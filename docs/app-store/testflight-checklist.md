@@ -7,14 +7,14 @@ Follow these 5 steps to take Cirque from source code to TestFlight for iOS and m
 In [Apple Developer Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list):
 
 1. Create an **App Group**:
-   - Identifier: `group.com.cirque.weather.shared`
+   - Identifier: `group.com.biermancollective.cirque.shared`
    - Description: `Cirque Shared Data`
 2. Register the **Main App ID**:
-   - Bundle ID: `com.cirque.weather.app`
-   - Capabilities: enable **App Groups** (assign `group.com.cirque.weather.shared`).
+   - Bundle ID: `com.biermancollective.cirque.app`
+   - Capabilities: enable **App Groups** (assign `group.com.biermancollective.cirque.shared`).
 3. Register the **Widget Extension App ID**:
-   - Bundle ID: `com.cirque.weather.app.widgets`
-   - Capabilities: enable **App Groups** (assign `group.com.cirque.weather.shared`).
+   - Bundle ID: `com.biermancollective.cirque.app.widgets`
+   - Capabilities: enable **App Groups** (assign `group.com.biermancollective.cirque.shared`).
 
 ## 2. Create the App Record in App Store Connect
 
@@ -22,7 +22,7 @@ In [App Store Connect](https://appstoreconnect.apple.com/apps):
 
 1. Click **+** -> **New App**.
 2. Select **iOS** and **macOS** platforms.
-3. Enter **Name** (`Cirque: Ski & Snow Forecast`), **Primary Language**, **Bundle ID** (`com.cirque.weather.app`), and **SKU** (e.g., `cirque-weather-app`).
+3. Enter **Name** (`Cirque: Ski & Snow Forecast`), **Primary Language**, **Bundle ID** (`com.biermancollective.cirque.app`), and **SKU** (e.g., `cirque-weather-app`).
 4. Paste the listing copy, privacy policy URL, and review notes from [asc-metadata.md](asc-metadata.md).
 
 ## 3. Generate an App Store Connect API Key
@@ -49,13 +49,21 @@ In your GitHub repository (**Settings -> Secrets and variables -> Actions**), ad
 | `APP_STORE_CONNECT_API_KEY_ID` | Your 10-character Key ID |
 | `APP_STORE_CONNECT_ISSUER_ID` | Your Issuer ID UUID |
 | `APP_STORE_CONNECT_API_KEY_BASE64` | Single-line base64 contents of the `.p8` file |
-| `APPLE_TEAM_ID` | Your 10-character Apple Developer Team ID |
+| `APPLE_TEAM_ID` | Optional override (defaults to `666HGMV2LU` — Bierman Collective LLC) |
 
 Then trigger `.github/workflows/testflight.yml` via **Actions -> TestFlight Release -> Run workflow** (choose `ios`, `macos`, or `both`), or push a `v*` tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`).
 
-## 5. Alternative: Local Archive & Upload from Xcode
+## 5. Alternative: Xcode Cloud or Local Release Archive
 
-If you prefer archiving locally on macOS:
+- **Xcode Cloud**: `apps/apple/ci_scripts/ci_post_clone.sh` automatically runs `xcodegen generate` after clone, so Xcode Cloud workflows can archive `Cirque_iOS` / `Cirque_macOS` directly.
+- **Local Mac Release Script**:
+
+```bash
+cd apps/apple
+./scripts/release_archive.sh --platform both --upload
+```
+
+Or open the generated Xcode project directly:
 
 ```bash
 brew install xcodegen
@@ -63,6 +71,6 @@ xcodegen generate --spec apps/apple/project.yml
 open apps/apple/Cirque.xcodeproj
 ```
 
-1. Select your **Team** in **Signing & Capabilities** (or pass `DEVELOPMENT_TEAM=<TEAM_ID>`).
-2. Choose the **Cirque** scheme and destination **Any iOS Device (arm64)** or **Any Mac (Apple Silicon, Intel)**.
-3. Run **Product -> Archive**, then click **Distribute App -> TestFlight & App Store**.
+1. Select **Bierman Collective LLC (`666HGMV2LU`)** in **Signing & Capabilities** (already defaulted in `project.yml`).
+2. Choose **Cirque_iOS** or **Cirque_macOS** and destination **Any iOS Device (arm64)** or **Any Mac (Apple Silicon, Intel)**.
+3. Run **Product -> Archive**, then click **Distribute App -> App Store Connect**.

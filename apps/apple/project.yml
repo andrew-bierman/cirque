@@ -1,6 +1,6 @@
 name: Cirque
 options:
-  bundleIdPrefix: com.cirque.weather
+  bundleIdPrefix: com.biermancollective.cirque
   deploymentTarget:
     iOS: "18.0"
     macOS: "15.0"
@@ -16,8 +16,9 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: "$(DEVELOPMENT_TEAM)"
+    DEVELOPMENT_TEAM: "666HGMV2LU"
     CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 targets:
   Cirque:
@@ -38,7 +39,7 @@ targets:
       - target: CirqueWidgets_${platform}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app
         INFOPLIST_KEY_CFBundleDisplayName: Cirque
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
@@ -66,7 +67,7 @@ targets:
       - sdk: SwiftUI.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.widgets
         INFOPLIST_KEY_CFBundleDisplayName: Cirque Snow Widgets
         INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
         CODE_SIGN_ENTITLEMENTS: Sources/CirqueWidgets/CirqueWidgets.entitlements

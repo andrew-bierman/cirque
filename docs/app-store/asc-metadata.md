@@ -12,8 +12,9 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
   ```text
   Elevation-Band Snow Forecasts
   ```
-- **Bundle ID (App)**: `com.cirque.weather.app`
-- **Bundle ID (Widgets)**: `com.cirque.weather.app.widgets`
+- **Bundle ID (App)**: `com.biermancollective.cirque.app`
+- **Bundle ID (Widgets)**: `com.biermancollective.cirque.app.widgets`
+- **Team**: Bierman Collective LLC (`666HGMV2LU`)
 - **Primary Category**: `Weather`
 - **Secondary Category**: `Sports`
 - **Age Rating**: `4+` (No objectionable content)
