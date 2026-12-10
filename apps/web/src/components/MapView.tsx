@@ -4,18 +4,20 @@ import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { ThemeMode } from "@/lib/theme";
-import { type UnitSystem, formatSnow } from "@/lib/units";
+import { type UnitSystem, formatSnow, formatSwe, mToFt } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import {
   type CompareResortItem,
   type ForecastResponse,
   RESORTS_CATALOG,
   type Resort,
+  type SearchLocationResult,
+  type SnotelObservation,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { CloudRain, LocateFixed, Pause, Play, Radio } from "lucide-react";
+import { CloudRain, LocateFixed, Pause, Play, Radio, Route } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface MapPointLocation {
@@ -27,6 +29,7 @@ export interface MapPointLocation {
 export interface MapViewProps {
   resorts: Resort[];
   compareItems: CompareResortItem[];
+  observations?: SnotelObservation[];
   isLoading: boolean;
   unit: UnitSystem;
   theme: ThemeMode;
@@ -34,6 +37,7 @@ export interface MapViewProps {
   activePointLocation?: MapPointLocation | null;
   activeForecast?: ForecastResponse | null;
   onSelectResort: (slug: string) => void;
+  onSelectLocation: (loc: SearchLocationResult) => void;
 }
 
 type SnowWindow = "24h" | "48h" | "7d";
@@ -61,6 +65,8 @@ interface ResortPinDatum {
 const TOPO_ATTRIBUTION = "&copy; OpenStreetMap contributors, &copy; OpenTopoMap (CC-BY-SA)";
 const TOPO_URL = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png";
 const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OPENSKIMAP_URL = "https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png";
+const OPENSKIMAP_ATTRIBUTION = "&copy; OpenSnowMap / OpenStreetMap";
 const RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json";
 
 function escapeHtml(raw: string): string {
@@ -251,6 +257,7 @@ async function fetchRainViewerRadar(signal?: AbortSignal): Promise<{
 export function MapView({
   resorts,
   compareItems,
+  observations = [],
   isLoading,
   unit,
   theme,
@@ -258,6 +265,7 @@ export function MapView({
   activePointLocation = null,
   activeForecast = null,
   onSelectResort,
+  onSelectLocation,
 }: MapViewProps) {
   const selectedTarget = useMemo(() => {
     if (activePointLocation) {
@@ -288,6 +296,9 @@ export function MapView({
 
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [showRadar, setShowRadar] = useState(true);
+  const [showSkiRuns, setShowSkiRuns] = useState(false);
+  const [showSnotel, setShowSnotel] = useState(true);
+  const [clickedPoint, setClickedPoint] = useState<{ lat: number; lng: number } | null>(null);
   const [isPlayingRadar, setIsPlayingRadar] = useState(false);
   const [radarFrameIdx, setRadarFrameIdx] = useState<number | null>(null);
   const [regionPreset, setRegionPreset] = useState<RegionPreset>(
@@ -297,10 +308,18 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const basemapLayerRef = useRef<L.TileLayer | null>(null);
+  const skiRunsLayerRef = useRef<L.TileLayer | null>(null);
   const radarLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const snotelLayerRef = useRef<L.LayerGroup | null>(null);
+  const customPointLayerRef = useRef<L.LayerGroup | null>(null);
+  const onSelectLocationRef = useRef(onSelectLocation);
   const hasFittedInitialRef = useRef(false);
   const hasPositionedTargetRef = useRef(false);
+
+  useEffect(() => {
+    onSelectLocationRef.current = onSelectLocation;
+  }, [onSelectLocation]);
 
   const radarQuery = useQuery({
     queryKey: ["rainviewer-radar"],
@@ -326,6 +345,27 @@ export function MapView({
       })
       .filter((pin): pin is ResortPinDatum => pin !== null);
   }, [compareItems, resorts]);
+
+  const stationCoordsById = useMemo(() => {
+    const coords = new Map<string, { latitude: number; longitude: number }>();
+    for (const r of RESORTS_CATALOG) {
+      for (const st of r.stations) {
+        coords.set(st.stationId.toUpperCase(), {
+          latitude: st.latitude,
+          longitude: st.longitude,
+        });
+      }
+    }
+    for (const r of resorts) {
+      for (const st of r.stations) {
+        coords.set(st.stationId.toUpperCase(), {
+          latitude: st.latitude,
+          longitude: st.longitude,
+        });
+      }
+    }
+    return coords;
+  }, [resorts]);
 
   const fitToPreset = useCallback(
     (preset: RegionPreset) => {
@@ -361,8 +401,20 @@ export function MapView({
     });
 
     const markersLayer = L.layerGroup().addTo(map);
+    const snotelLayer = L.layerGroup().addTo(map);
+    const customPointLayer = L.layerGroup().addTo(map);
     mapRef.current = map;
     markersLayerRef.current = markersLayer;
+    snotelLayerRef.current = snotelLayer;
+    customPointLayerRef.current = customPointLayer;
+
+    const handleMapClick = (event: L.LeafletMouseEvent) => {
+      setClickedPoint({
+        lat: event.latlng.lat,
+        lng: event.latlng.lng,
+      });
+    };
+    map.on("click", handleMapClick);
 
     const timer = window.setTimeout(() => {
       map.invalidateSize();
@@ -379,11 +431,15 @@ export function MapView({
     return () => {
       window.clearTimeout(timer);
       resizeObserver?.disconnect();
+      map.off("click", handleMapClick);
       map.remove();
       mapRef.current = null;
       basemapLayerRef.current = null;
+      skiRunsLayerRef.current = null;
       radarLayerRef.current = null;
       markersLayerRef.current = null;
+      snotelLayerRef.current = null;
+      customPointLayerRef.current = null;
       hasFittedInitialRef.current = false;
       hasPositionedTargetRef.current = false;
     };
@@ -440,6 +496,30 @@ export function MapView({
     basemapLayerRef.current = layer;
   }, [theme]);
 
+  // Toggle OpenSkiMap pistes & lifts tile overlay
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (skiRunsLayerRef.current) {
+      map.removeLayer(skiRunsLayerRef.current);
+      skiRunsLayerRef.current = null;
+    }
+
+    if (!showSkiRuns) {
+      return;
+    }
+
+    const skiLayer = L.tileLayer(OPENSKIMAP_URL, {
+      opacity: 0.78,
+      maxZoom: 18,
+      attribution: OPENSKIMAP_ATTRIBUTION,
+      zIndex: 250,
+    });
+    skiLayer.addTo(map);
+    skiRunsLayerRef.current = skiLayer;
+  }, [showSkiRuns]);
+
   const radarFrames = radarQuery.data?.frames ?? [];
   const activeRadarIdx =
     radarFrames.length > 0
@@ -480,10 +560,139 @@ export function MapView({
       maxNativeZoom: 7,
       maxZoom: 19,
       attribution: "&copy; RainViewer",
+      zIndex: 300,
     });
     radarLayer.addTo(map);
     radarLayerRef.current = radarLayer;
   }, [activeRadarFrame?.tileUrl, showRadar]);
+
+  // Render temporary crosshair pin + popup for click/tap-anywhere point forecast
+  useEffect(() => {
+    const customPointLayer = customPointLayerRef.current;
+    if (!customPointLayer) return;
+
+    customPointLayer.clearLayers();
+    if (!clickedPoint) return;
+
+    let isActive = true;
+    const { lat, lng } = clickedPoint;
+
+    const crosshairIcon = L.divIcon({
+      className: "cirque-map-pin-wrapper",
+      html: `<div class="cirque-custom-crosshair" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <circle cx="14" cy="14" r="9" stroke="#0284c7" stroke-width="2" fill="rgba(2, 132, 199, 0.14)" />
+          <circle cx="14" cy="14" r="2.5" fill="#0284c7" />
+          <path d="M14 2V7M14 21V26M2 14H7M21 14H26" stroke="#0284c7" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+
+    const popupEl = document.createElement("div");
+    popupEl.className = "cirque-map-popup";
+
+    const titleEl = document.createElement("p");
+    titleEl.className = "cirque-map-popup-title";
+    titleEl.textContent = "Custom Mountain Point";
+
+    const coordsEl = document.createElement("p");
+    coordsEl.className = "cirque-map-popup-meta tabular-nums";
+    coordsEl.textContent = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+
+    const ctaButton = document.createElement("button");
+    ctaButton.type = "button";
+    ctaButton.className = "cirque-map-popup-cta";
+    ctaButton.textContent = "Forecast this peak";
+    ctaButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onSelectLocationRef.current({
+        name: `Peak ${lat.toFixed(2)}°, ${lng.toFixed(2)}°`,
+        region: "Custom Point",
+        country: "GL",
+        latitude: lat,
+        longitude: lng,
+        elevationM: 2600,
+        timezone: "auto",
+        isCurated: false,
+      });
+    });
+
+    popupEl.append(titleEl, coordsEl, ctaButton);
+
+    const marker = L.marker([lat, lng], {
+      icon: crosshairIcon,
+      zIndexOffset: 1200,
+      title: `Custom Mountain Point (${lat.toFixed(3)}°, ${lng.toFixed(3)}°)`,
+    });
+    marker.bindPopup(popupEl, { closeButton: true, offset: [0, -8] });
+    marker.on("popupclose", () => {
+      if (isActive) {
+        setClickedPoint(null);
+      }
+    });
+    marker.addTo(customPointLayer);
+    marker.openPopup();
+
+    return () => {
+      isActive = false;
+      customPointLayer.clearLayers();
+    };
+  }, [clickedPoint]);
+
+  // Render live USDA SNOTEL station pins
+  useEffect(() => {
+    const snotelLayer = snotelLayerRef.current;
+    if (!snotelLayer) return;
+
+    snotelLayer.clearLayers();
+    if (!showSnotel || observations.length === 0) {
+      return;
+    }
+
+    for (const obs of observations) {
+      const coords = stationCoordsById.get(obs.stationId.toUpperCase());
+      if (!coords) continue;
+
+      const elevationFt = Math.round(mToFt(obs.elevationM));
+      const elevationM = Math.round(obs.elevationM);
+      const snowDepth = formatSnow(obs.snowDepthCm, unit);
+      const sweDisplay = `${formatSwe(obs.sweMm, unit)}${
+        unit === "imperial" ? ` (${Math.round(obs.sweMm)} mm)` : ""
+      }`;
+
+      const marker = L.circleMarker([coords.latitude, coords.longitude], {
+        radius: 7,
+        color: "#ffffff",
+        weight: 2,
+        fillColor: "#0d9488",
+        fillOpacity: 0.95,
+      });
+
+      marker.bindPopup(
+        `<div class="cirque-map-popup">
+          <p class="cirque-map-popup-title">${escapeHtml(obs.stationName)}</p>
+          <p class="cirque-map-popup-meta tabular-nums">${elevationFt.toLocaleString("en-US")} ft / ${elevationM.toLocaleString("en-US")} m</p>
+          <div class="cirque-map-popup-stats tabular-nums">
+            <span>Snow Depth: <strong>${escapeHtml(snowDepth)}</strong></span>
+            <span>SWE: <strong>${escapeHtml(sweDisplay)}</strong></span>
+          </div>
+        </div>`,
+        { closeButton: true },
+      );
+
+      marker.bindTooltip(
+        `<div style="font-family: inherit; font-size: 12px; line-height: 1.4;">
+          <strong>${escapeHtml(obs.stationName)}</strong><br/>
+          <span>SNOTEL Depth: <strong>${escapeHtml(snowDepth)}</strong></span>
+        </div>`,
+        { direction: "top", offset: [0, -8], opacity: 0.96 },
+      );
+
+      marker.addTo(snotelLayer);
+    }
+  }, [observations, showSnotel, stationCoordsById, unit]);
 
   // Update resort markers and predictive snowfall-intensity halos
   useEffect(() => {
@@ -607,8 +816,38 @@ export function MapView({
           )}
 
           <Button
+            variant={showSkiRuns ? "primary" : "outline"}
+            size="md"
+            className="rounded-full"
+            onClick={() => setShowSkiRuns((prev) => !prev)}
+            aria-pressed={showSkiRuns}
+            title="Toggle OpenSkiMap ski runs and lifts overlay"
+          >
+            <Route className="h-4 w-4" aria-hidden="true" />
+            Ski Runs
+          </Button>
+
+          <Button
+            variant={showSnotel && observations.length > 0 ? "primary" : "outline"}
+            size="md"
+            className="rounded-full"
+            disabled={observations.length === 0}
+            onClick={() => setShowSnotel((prev) => !prev)}
+            aria-pressed={showSnotel && observations.length > 0}
+            title={
+              observations.length > 0
+                ? "Toggle live USDA SNOTEL station pins"
+                : "No SNOTEL station observations available for this mountain"
+            }
+          >
+            <Radio className="h-4 w-4" aria-hidden="true" />
+            SNOTEL
+          </Button>
+
+          <Button
             variant={showRadar && radarAvailable ? "primary" : "outline"}
             size="md"
+            className="rounded-full"
             onClick={() => setShowRadar((prev) => !prev)}
             aria-pressed={showRadar}
             title={
@@ -694,9 +933,19 @@ export function MapView({
                 </span>
               );
             })}
+            {showSnotel && observations.length > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-white"
+                  style={{ backgroundColor: "#0d9488" }}
+                  aria-hidden="true"
+                />
+                SNOTEL station
+              </span>
+            )}
           </div>
           <span className={cn("tabular-nums")}>
-            {pins.length} curated mountains • {snowWindow} consensus p50
+            {pins.length} curated mountains • {snowWindow} consensus p50 • Click map for custom peak
           </span>
         </div>
       </Card>

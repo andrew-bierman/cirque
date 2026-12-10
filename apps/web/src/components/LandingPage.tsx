@@ -4,10 +4,11 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchCompare } from "@/lib/api";
 import { formatSnow, loadUnitSystem } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ArrowRight, ArrowUpRight, Mountain } from "lucide-react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 
 const GITHUB_URL = "https://github.com/andrew-bierman/cirque";
 
@@ -25,9 +26,87 @@ const LANDING_FOOTER_LINKS = [
   { label: "GitHub", href: GITHUB_URL, external: true as const },
 ];
 
+const ELEVATION_STAGES = [
+  { key: "base", label: "Base", elevationLabel: "8,530 ft", elevationFt: 8530, threshold: 0 },
+  { key: "mid", label: "Mid", elevationLabel: "9,662 ft", elevationFt: 9662, threshold: 0.42 },
+  { key: "summit", label: "Summit", elevationLabel: "11,068 ft", elevationFt: 11068, threshold: 0.82 },
+] as const;
+
+const BASE_ELEVATION_FT = 8530;
+const SUMMIT_ELEVATION_FT = 11068;
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function easeOutCubic(value: number): number {
+  const t = clamp01(value);
+  return 1 - (1 - t) ** 3;
+}
+
+function getEditorialSectionStyle(
+  scrollProgress: number,
+  start: number,
+  end: number,
+  prefersReducedMotion: boolean,
+): CSSProperties {
+  if (prefersReducedMotion) {
+    return { opacity: 1, transform: "translate3d(0, 0, 0)" };
+  }
+  const span = Math.max(0.01, end - start);
+  const eased = easeOutCubic((scrollProgress - start) / span);
+  const translateY = (1 - eased) * 14;
+  const opacity = 0.78 + eased * 0.22;
+  return {
+    opacity,
+    transform: `translate3d(0, ${translateY.toFixed(2)}px, 0)`,
+  };
+}
+
 /** Usage-first landing page explaining Cirque's elevation-calibrated forecasts. */
 export function LandingPage() {
   const [unit] = useState(() => loadUnitSystem());
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      : false,
+  );
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleMotionChange = () => {
+      setPrefersReducedMotion(mediaQuery.matches);
+    };
+    handleMotionChange();
+    mediaQuery.addEventListener("change", handleMotionChange);
+
+    const updateProgress = () => {
+      rafRef.current = null;
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      const next = maxScroll > 0 ? clamp01(window.scrollY / maxScroll) : 0;
+      setScrollProgress((prev) => (Math.abs(next - prev) >= 0.002 ? next : prev));
+    };
+
+    const scheduleUpdate = () => {
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame(updateProgress);
+    };
+
+    updateProgress();
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    return () => {
+      mediaQuery.removeEventListener("change", handleMotionChange);
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
 
   const compareQuery = useQuery({
     queryKey: ["compare"],
@@ -45,12 +124,33 @@ export function LandingPage() {
       .slice(0, 3);
   }, [compareQuery.data]);
 
+  const effectiveProgress = prefersReducedMotion ? 0 : scrollProgress;
+  const activeStageKey =
+    scrollProgress >= 0.78 ? "summit" : scrollProgress >= 0.36 ? "mid" : "base";
+  const currentElevationFt = Math.round(
+    BASE_ELEVATION_FT + effectiveProgress * (SUMMIT_ELEVATION_FT - BASE_ELEVATION_FT),
+  );
+  const snowLineScale = prefersReducedMotion ? 1 : 0.06 + effectiveProgress * 0.94;
+
   return (
     <EditorialChrome footerLinks={LANDING_FOOTER_LINKS}>
-      <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-16">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          opacity: prefersReducedMotion ? 0.25 : 0.16 + effectiveProgress * 0.72,
+          transform: prefersReducedMotion
+            ? "translate3d(0, 0, 0)"
+            : `translate3d(0, ${(-effectiveProgress * 28).toFixed(1)}px, 0)`,
+          backgroundImage:
+            "radial-gradient(115% 65% at 50% 0%, rgba(14, 165, 233, 0.18) 0%, rgba(30, 64, 175, 0.08) 52%, transparent 84%)",
+        }}
+      />
+
+      <main className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-16">
         <section
           aria-labelledby="landing-hero-title"
-          className="space-y-6 pb-12 sm:pb-16"
+          className="space-y-6 pb-10 sm:pb-12"
         >
           <h1
             id="landing-hero-title"
@@ -103,6 +203,60 @@ export function LandingPage() {
             ))}
           </nav>
         </section>
+
+        <aside
+          aria-label="Elevation ascent indicator"
+          className="sticky top-3 z-20 mb-10 sm:mb-12"
+        >
+          <div className="cirque-glass-pill mx-auto flex flex-col gap-2 px-4 py-2.5 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                <Mountain className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+                <span>Elevation Ascent</span>
+                <span className="text-ink-secondary tabular-nums">
+                  {currentElevationFt.toLocaleString("en-US")} ft
+                </span>
+              </span>
+
+              <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+                {ELEVATION_STAGES.map((stage) => {
+                  const isActive = stage.key === activeStageKey;
+                  return (
+                    <span
+                      key={stage.key}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 transition-colors tabular-nums",
+                        isActive ? "font-semibold text-ink" : "text-ink-muted",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full",
+                          isActive ? "bg-glacier" : "bg-border-strong",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>{stage.label}</span>
+                      <span>{stage.elevationLabel}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div
+              className="h-1 w-full overflow-hidden rounded-full bg-border-strong/50"
+              aria-hidden="true"
+            >
+              <div
+                className="h-full w-full origin-left rounded-full bg-glacier"
+                style={{
+                  transform: `scaleX(${snowLineScale.toFixed(4)})`,
+                }}
+              />
+            </div>
+          </div>
+        </aside>
 
         <section aria-labelledby="storm-leaders-heading" className="pb-12 sm:pb-16">
           <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
@@ -196,7 +350,10 @@ export function LandingPage() {
           aria-label="How Cirque models mountain weather"
           className="divide-y divide-border border-t border-border"
         >
-          <div className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10">
+          <div
+            style={getEditorialSectionStyle(scrollProgress, 0.0, 0.3, prefersReducedMotion)}
+            className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10"
+          >
             <h2 className="text-lg font-semibold tracking-tight text-ink md:col-span-5">
               Base, Mid &amp; Summit Precision
             </h2>
@@ -208,7 +365,10 @@ export function LandingPage() {
             </p>
           </div>
 
-          <div className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10">
+          <div
+            style={getEditorialSectionStyle(scrollProgress, 0.18, 0.58, prefersReducedMotion)}
+            className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10"
+          >
             <h2 className="text-lg font-semibold tracking-tight text-ink md:col-span-5">
               Open NWP Ensemble &amp; SNOTEL Verification
             </h2>
@@ -229,7 +389,10 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10">
+          <div
+            style={getEditorialSectionStyle(scrollProgress, 0.36, 0.85, prefersReducedMotion)}
+            className="grid gap-3 py-8 md:grid-cols-12 md:gap-8 sm:py-10"
+          >
             <h2 className="text-lg font-semibold tracking-tight text-ink md:col-span-5">
               Native Apple + Web, Free &amp; Private
             </h2>
