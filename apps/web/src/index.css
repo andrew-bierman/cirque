@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--cirque-canvas);
+  --color-surface: var(--cirque-surface);
+  --color-surface-elevated: var(--cirque-surface-elevated);
+  --color-surface-subtle: var(--cirque-surface-subtle);
+  --color-ink: var(--cirque-ink);
+  --color-ink-secondary: var(--cirque-ink-secondary);
+  --color-ink-muted: var(--cirque-ink-muted);
+  --color-border: var(--cirque-border);
+  --color-border-strong: var(--cirque-border-strong);
+  --color-glacier: var(--cirque-glacier);
+  --color-glacier-soft: var(--cirque-glacier-soft);
+  --color-alpine: var(--cirque-alpine);
+  --color-powder: var(--cirque-powder);
+  --color-amber: var(--cirque-amber);
+  --color-rose: var(--cirque-rose);
+}
+
+:root {
+  color-scheme: light dark;
+  --cirque-canvas: #f5f7fa;
+  --cirque-surface: #ffffff;
+  --cirque-surface-elevated: #ffffff;
+  --cirque-surface-subtle: #eef2f7;
+  --cirque-ink: #0f172a;
+  --cirque-ink-secondary: #334155;
+  --cirque-ink-muted: #64748b;
+  --cirque-border: rgba(15, 23, 42, 0.08);
+  --cirque-border-strong: rgba(15, 23, 42, 0.14);
+  --cirque-glacier: #0284c7;
+  --cirque-glacier-soft: rgba(2, 132, 199, 0.1);
+  --cirque-alpine: #0d9488;
+  --cirque-powder: #2563eb;
+  --cirque-amber: #d97706;
+  --cirque-rose: #dc2626;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cirque-canvas: #090d16;
+    --cirque-surface: #111827;
+    --cirque-surface-elevated: #172033;
+    --cirque-surface-subtle: #1a2438;
+    --cirque-ink: #f8fafc;
+    --cirque-ink-secondary: #cbd5e1;
+    --cirque-ink-muted: #94a3b8;
+    --cirque-border: rgba(248, 250, 252, 0.08);
+    --cirque-border-strong: rgba(248, 250, 252, 0.16);
+    --cirque-glacier: #38bdf8;
+    --cirque-glacier-soft: rgba(56, 189, 248, 0.14);
+    --cirque-alpine: #2dd4bf;
+    --cirque-powder: #60a5fa;
+    --cirque-amber: #fbbf24;
+    --cirque-rose: #f87171;
+  }
+}
+
+:root[data-theme="dark"] {
+  --cirque-canvas: #090d16;
+  --cirque-surface: #111827;
+  --cirque-surface-elevated: #172033;
+  --cirque-surface-subtle: #1a2438;
+  --cirque-ink: #f8fafc;
+  --cirque-ink-secondary: #cbd5e1;
+  --cirque-ink-muted: #94a3b8;
+  --cirque-border: rgba(248, 250, 252, 0.08);
+  --cirque-border-strong: rgba(248, 250, 252, 0.16);
+  --cirque-glacier: #38bdf8;
+  --cirque-glacier-soft: rgba(56, 189, 248, 0.14);
+  --cirque-alpine: #2dd4bf;
+  --cirque-powder: #60a5fa;
+  --cirque-amber: #fbbf24;
+  --cirque-rose: #f87171;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle horizontal scrollbar for Apple-style hourly strip */
+.cirque-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cirque-border-strong) transparent;
+}
+.cirque-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.cirque-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.cirque-scroll::-webkit-scrollbar-thumb {
+  background: var(--cirque-border-strong);
+  border-radius: 9999px;
+}
