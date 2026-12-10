@@ -10,9 +10,8 @@ from cirque_engine.ml.bias_blend import (
     blend_model_precip,
     calibrate_snow_quantiles,
 )
-from cirque_engine.ml.features import StormFeatureInput
 from cirque_engine.ml.slr_model import SlrEnsembleModel
-from cirque_engine.ml.train import StormRecord, train_pipeline
+from cirque_engine.ml.train import StormRecord, adjusted_feature_input, train_pipeline
 from cirque_engine.schemas import AccuracyScorecard
 
 
@@ -32,23 +31,13 @@ def evaluate_holdout_records(
             bias_config,
             horizon_hours=float(rec.horizon_hours),
         )
-        adj_feat = StormFeatureInput(
-            temp_c=rec.features.temp_c,
-            rh_pct=rec.features.rh_pct,
-            wind_kph=rec.features.wind_kph,
-            precip_mm=p50_mm,
-            lapse_rate=rec.features.lapse_rate,
-            elevation_m=rec.features.elevation_m,
-            aspect_deg=rec.features.aspect_deg,
-            slope_deg=rec.features.slope_deg,
-            temp_500hpa_proxy=rec.features.temp_500hpa_proxy,
-        )
-        cirque_slr = slr_model.predict_sample(adj_feat)
+        cirque_slr = slr_model.predict_sample(adjusted_feature_input(rec.features, p50_mm))
         snow_p10, snow_p50, snow_p90 = calibrate_snow_quantiles(
             p10_mm=p10_mm,
             p50_mm=p50_mm,
             p90_mm=p90_mm,
             slr=cirque_slr,
+            config=bias_config,
         )
 
         model_snow: dict[str, float] = {"cirque_ml_v1": snow_p50}

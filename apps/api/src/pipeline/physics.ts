@@ -1,23 +1,26 @@
 import type { SnowQuality, SnowRange } from "@cirque/contracts";
 
 /**
- * Embedded SLR weights ("slr-rf-lgbm-v1") calibrated on Wasatch / mountain
+ * Embedded SLR weights ("slr-rf-lgbm-v2") calibrated on Wasatch / mountain
  * cool-season observations following Pletcher et al. (2024) & Veals et al. (2025).
  */
 export const SLR_MODEL_WEIGHTS = {
-  version: "slr-rf-lgbm-v1",
+  version: "slr-rf-lgbm-v2",
   intercept: 8.6,
-  /** Dendritic growth zone Gaussian centered at -14 C (sigma = 4.2 C). */
+  /** Dendritic growth zone Gaussian centered at -14 C (sigma = 4.5 C). */
   dendriticAmplitude: 6.4,
   dendriticCenterC: -14.0,
-  dendriticSigmaC: 4.2,
-  /** Linear coldness contribution below 0 C. */
-  tempSlope: -0.22,
-  /** Wind speed fragmentation/riming penalty above 15 kph. */
-  windPenaltyPerKph: 0.085,
-  windThresholdKph: 15.0,
+  dendriticSigmaC: 4.5,
+  /** Linear coldness contribution below 0 C (surface + Stull wet-bulb). */
+  tempSlope: -0.14,
+  wetBulbSlope: -0.08,
+  /** Wind speed fragmentation/riming penalty above 18 kph (amplified in cold air). */
+  windPenaltyPerKph: 0.08,
+  windThresholdKph: 18.0,
+  /** Dewpoint depression sublimation penalty when boundary layer is unsaturated. */
+  dewpointDepressionPenaltyPerC: 0.12,
   /** Relative humidity boost when near saturation in dendritic zone. */
-  rhBoostPerPct: 0.028,
+  rhBoostPerPct: 0.026,
   rhBaselinePct: 75.0,
   /** High-altitude air density reduction favors higher fluff ratio. */
   elevationBoostPerKm: 0.55,
@@ -148,7 +151,7 @@ export function computeSnowFraction(wetBulbC: number): number {
 }
 
 /**
- * Learned SLR prediction using embedded slr-rf-lgbm-v1 weights.
+ * Learned SLR prediction using embedded slr-rf-lgbm-v2 weights and physics priors.
  */
 export function computeLearnedSlr(params: {
   tempC: number;
@@ -160,18 +163,28 @@ export function computeLearnedSlr(params: {
 }): number {
   if (params.snowFraction <= 0.05) return 0;
   const w = SLR_MODEL_WEIGHTS;
-  const dendriticTerm =
-    w.dendriticAmplitude *
-    Math.exp(-0.5 * ((params.tempC - w.dendriticCenterC) / w.dendriticSigmaC) ** 2);
-  const coldTerm = w.tempSlope * Math.min(0, params.tempC);
-  const windExcess = Math.max(0, params.windKph - w.windThresholdKph);
-  const windPenalty = w.windPenaltyPerKph * windExcess;
+  const wetBulbC = computeWetBulbTempC(params.tempC, params.rhPct);
+  const dgzProximity = Math.exp(-(((params.tempC + 14.0) / w.dendriticSigmaC) ** 2));
+  const dendriticTerm = w.dendriticAmplitude * dgzProximity;
+  const coldTerm = w.tempSlope * Math.min(0, params.tempC) + w.wetBulbSlope * Math.min(0, wetBulbC);
+  const windCompaction =
+    Math.max(0, params.windKph - w.windThresholdKph) * (1 + Math.max(0, -params.tempC) / 20);
+  const windPenalty = w.windPenaltyPerKph * windCompaction;
+  const dewpointDepressionC = Math.max(0, (100 - clamp(params.rhPct, 10, 100)) / 5);
+  const depressionPenalty = w.dewpointDepressionPenaltyPerC * dewpointDepressionC;
   const rhTerm = w.rhBoostPerPct * (clamp(params.rhPct, 30, 100) - w.rhBaselinePct);
   const elevTerm = w.elevationBoostPerKm * (params.elevationM / 1000 - w.elevationBaselineKm);
   const ratePenalty = w.precipRatePenaltyPerMm * Math.max(0, params.precipMm - 2.0);
 
   const rawSlr =
-    w.intercept + dendriticTerm + coldTerm - windPenalty + rhTerm + elevTerm - ratePenalty;
+    w.intercept +
+    dendriticTerm +
+    coldTerm -
+    windPenalty -
+    depressionPenalty +
+    rhTerm +
+    elevTerm -
+    ratePenalty;
   const phaseAdjusted = rawSlr * (0.45 + 0.55 * params.snowFraction);
   return roundTo(clamp(phaseAdjusted, w.minSlr, w.maxSlr), 1);
 }

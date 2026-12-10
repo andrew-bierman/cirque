@@ -70,3 +70,25 @@ jobs:
 
       - name: Build Swift package
         run: swift build --package-path apps/apple
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec apps/apple/project.yml
+
+      - name: Build iOS Xcode target
+        run: >
+          xcodebuild -project apps/apple/Cirque.xcodeproj
+          -scheme Cirque_iOS
+          -destination 'generic/platform=iOS'
+          CODE_SIGNING_ALLOWED=NO
+          build
+
+      - name: Build macOS Xcode target
+        run: >
+          xcodebuild -project apps/apple/Cirque.xcodeproj
+          -scheme Cirque_macOS
+          -destination 'generic/platform=macOS'
+          CODE_SIGNING_ALLOWED=NO
+          build

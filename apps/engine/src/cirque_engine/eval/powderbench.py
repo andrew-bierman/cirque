@@ -43,7 +43,7 @@ class PowderBenchRecord:
 
 
 MODEL_METADATA: dict[str, tuple[str, ModelCategory]] = {
-    "cirque_ml_v1": ("Cirque Consensus ML v1", "cirque_ml"),
+    "cirque_ml_v1": ("Cirque Consensus ML v2", "cirque_ml"),
     "ecmwf_ifs": ("ECMWF IFS (9km)", "nwp_global"),
     "noaa_hrrr": ("NOAA HRRR (3km)", "nwp_regional"),
     "noaa_nbm": ("NOAA NBM Blend", "nws_blend"),

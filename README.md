@@ -9,10 +9,18 @@
 [![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
 [![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
 
-**Cirque** is a free, open-source, Apple-grade mountain weather forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent [PowderBench](https://github.com/andrewnakas/powderbench)-compatible verification.
+**Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent [PowderBench](https://github.com/andrewnakas/powderbench)-compatible verification.
 
 - **Live Web App:** https://cirque-web.abbierman101.workers.dev
 - **Live Edge API:** https://cirque-api.abbierman101.workers.dev/v1/health
+
+---
+
+## Preview
+
+<p align="center">
+  <img src="assets/cirque-web-preview.png" alt="Cirque web forecast dashboard showing snowfall, temperature, wind, and multi-model NWP consensus charts" width="100%" />
+</p>
 
 ---
 
@@ -37,7 +45,7 @@ Trained chronologically on **2019–2023** and validated on **2023–2024** real
 
 | Model | MAE (cm) | RMSE (cm) | Bias (cm) | SLR MAE | Brier (15 cm) | Skill vs Raw |
 |---|---:|---:|---:|---:|---:|---:|
-| **Cirque Consensus ML v1** | **5.71** | **7.90** | **-0.47** | **3.42** | **0.1653** | **+0.067** |
+| **Cirque Consensus ML v2** | **5.60** | **7.62** | **-0.73** | **3.38** | **0.1649** | **+0.100** |
 | NOAA HRRR (3 km) | 6.05 | 8.24 | -2.43 | 3.73 | 0.1938 | +0.028 |
 | NOAA NBM Blend | 6.34 | 8.62 | -2.64 | 3.70 | 0.2216 | -0.018 |
 | ECMWF IFS (9 km) | 6.35 | 8.67 | -3.58 | 3.71 | 0.2288 | -0.023 |
@@ -163,7 +171,7 @@ flowchart LR
 | [`packages/contracts`](packages/contracts) | TypeScript, Zod | Canonical forecast, resort, observation, alert, search, and accuracy schemas + golden fixtures |
 | [`apps/engine`](apps/engine) | Python 3.12+, `uv`, LightGBM, scikit-learn | Ingestion, physics downscaling, SLR/bias ML training, PowderBench eval, Colab GPU scripts |
 | [`apps/api`](apps/api) | Cloudflare Workers, Hono, D1, R2 | Edge API (`/v1/resorts`, `/v1/forecast/point`, `/v1/resorts/search`, `/v1/accuracy`, Cron) |
-| [`apps/web`](apps/web) | Bun, Vite 6, React 19, Tailwind v4, Recharts, Leaflet | Apple Weather-inspired responsive web app & live accuracy dashboard |
+| [`apps/web`](apps/web) | Bun, Vite 6, React 19, Tailwind v4, Recharts, Leaflet | Responsive web application & live accuracy dashboard |
 | [`apps/apple`](apps/apple) | Swift 6, SwiftUI, Swift Charts, MapKit, WidgetKit | Native iOS 18, iPadOS 18, and macOS 15 app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) |
 
 ---
@@ -199,6 +207,16 @@ swift build
 # Generate full Xcode project (including WidgetKit extension):
 xcodegen generate && open Cirque.xcodeproj
 ```
+
+---
+
+## TestFlight & App Store
+
+Release preparation and App Store Connect documentation for the native Apple app (`apps/apple`) live in `docs/app-store/`:
+
+- [TestFlight Release Checklist](docs/app-store/testflight-checklist.md) — build, signing, and pre-submission verification steps
+- [App Store Connect Metadata](docs/app-store/asc-metadata.md) — store copy, keywords, categories, and review notes
+- [Privacy Policy](docs/app-store/privacy-policy.md) — public data-handling and zero-tracking policy
 
 ---
 
