@@ -474,7 +474,7 @@ public struct ResortDetailView: View {
                 HStack(spacing: 8) {
                     ForEach(ElevationBandKey.allCases) { key in
                         let isSelected = store.selectedBand == key
-                        let bandElevationM = resort?.bands[key]?.elevationM ?? forecast.bands[key].elevationM
+                        let bandElevationM = resort?.bands[key].elevationM ?? forecast.bands[key].elevationM
                         Button {
                             withAnimation(.snappy) {
                                 store.selectedBand = key
