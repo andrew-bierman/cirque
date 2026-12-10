@@ -121,6 +121,14 @@ async function installDeterministicApiMocks(page: Page) {
       body: TRANSPARENT_PNG,
     }),
   );
+
+  await page.route("https://tiles.opensnowmap.org/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: TRANSPARENT_PNG,
+    }),
+  );
 }
 
 test.describe("Cirque Web E2E", () => {
@@ -287,6 +295,16 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByRole("button", { name: "North America" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Europe" })).toBeVisible();
 
+    const skiRunsButton = page.getByRole("button", { name: "Ski Runs" });
+    await expect(skiRunsButton).toBeVisible();
+    await expect(skiRunsButton).toHaveAttribute("aria-pressed", "false");
+    await skiRunsButton.click();
+    await expect(skiRunsButton).toHaveAttribute("aria-pressed", "true");
+
+    const snotelButton = page.getByRole("button", { name: "SNOTEL" });
+    await expect(snotelButton).toBeVisible();
+    await expect(snotelButton).toHaveAttribute("aria-pressed", "true");
+
     const mapContainer = page.locator(".leaflet-container");
     await expect(mapContainer).toBeVisible();
 
@@ -294,6 +312,14 @@ test.describe("Cirque Web E2E", () => {
     expect(box).not.toBeNull();
     expect(box?.width ?? 0).toBeGreaterThan(200);
     expect(box?.height ?? 0).toBeGreaterThan(200);
+
+    await mapContainer.click({ position: { x: 120, y: 120 } });
+    await expect(page.getByText("Custom Mountain Point")).toBeVisible();
+    const forecastPeakBtn = page.getByRole("button", { name: "Forecast this peak" });
+    await expect(forecastPeakBtn).toBeVisible();
+    await forecastPeakBtn.click();
+
+    await expect(page.getByText("Global Point Forecast")).toBeVisible();
   });
 
   test("Saving a mountain in ResortHeader persists across reload and appears under Compare -> Saved", async ({
@@ -420,6 +446,15 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
     ).toBeVisible();
     await expect(page.getByText("48h mid").first()).toBeVisible();
+
+    const ascentRail = page.getByRole("complementary", { name: "Elevation ascent indicator" });
+    await expect(ascentRail).toBeVisible();
+    await expect(ascentRail.getByText("Base")).toBeVisible();
+    await expect(ascentRail.getByText("8,530 ft").first()).toBeVisible();
+    await expect(ascentRail.getByText("Mid")).toBeVisible();
+    await expect(ascentRail.getByText("9,662 ft")).toBeVisible();
+    await expect(ascentRail.getByText("Summit")).toBeVisible();
+    await expect(ascentRail.getByText("11,068 ft")).toBeVisible();
 
     const noHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,

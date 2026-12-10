@@ -4,10 +4,11 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 
 ## App Information
 
-- **Name** (`<= 30` chars, 27 chars):
+- **Name** (`<= 30` chars, 6 chars):
   ```text
-  Cirque: Ski & Snow Forecast
+  Cirque
   ```
+  *(Fallback if globally taken on App Store: `Cirque Weather` or `Cirque Snow` — icon display name remains `Cirque`.)*
 - **Subtitle** (`<= 30` chars, 29 chars):
   ```text
   Elevation-Band Snow Forecasts
@@ -31,6 +32,10 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
   ski,snow,powder,weather,forecast,mountain,resort,avalanche,snowfall,alpine,backcountry,conditions
   ```
 
+- **Marketing URL**: `https://cirque-web.abbierman101.workers.dev/about`
+- **Privacy Policy URL**: `https://cirque-web.abbierman101.workers.dev/privacy`
+- **Support URL**: `https://github.com/andrew-bierman/cirque`
+
 ### Description
 
 ```text
@@ -43,7 +48,7 @@ ELEVATION-BAND FORECASTS
 
 MULTI-MODEL CONSENSUS & ACCURACY
 • Compare forecasts across weather models and inspect historical verification scorecards against real mountain telemetry (SNOTEL, MesoWest, SLF, and GHCN stations).
-• Track storm rankings across curated resorts worldwide—from the Utah Wasatch and North America to Europe, Japan, and the Southern Hemisphere—or search any custom mountain coordinate.
+• Track storm rankings across curated resorts and backcountry peaks worldwide (including Mt. Superior, Tuckerman Ravine, and Rogers Pass)—from North America to Europe, Japan, and the Southern Hemisphere—or search any custom mountain coordinate.
 
 INTERACTIVE SNOW MAP & RESORT COMPARE
 • Browse ski regions on an interactive snow map and compare side-by-side 24h/48h snowfall and powder scores across resorts.
@@ -60,7 +65,7 @@ PRIVATE BY DESIGN
 
 - **Data Not Collected**: Cirque does not collect any user data.
 - **Tracking**: None (`NSPrivacyTracking = false`).
-- **Required Reason APIs**: `UserDefaults` (`CA92.1`) strictly for storing user preferences (selected resort, elevation band, favorite resorts, unit system, and local alert rules) on-device.
+- **Required Reason APIs**: `UserDefaults` (`CA92.1`) strictly for storing user preferences (selected resort, elevation band, saved mountains, unit system, and local alert rules) on-device.
 
 ## App Review Notes
 

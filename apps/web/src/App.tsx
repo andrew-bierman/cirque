@@ -172,7 +172,7 @@ export function App() {
   const observationsQuery = useQuery({
     queryKey: ["observations", activeResort.slug],
     queryFn: ({ signal }) => fetchObservations(activeResort.slug, { signal }),
-    enabled: activeTab === "forecast" && !pointLocation,
+    enabled: (activeTab === "forecast" || activeTab === "map") && !pointLocation,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -558,6 +558,7 @@ export function App() {
             <MapView
               resorts={resorts}
               compareItems={compareQuery.data?.data ?? []}
+              observations={observationsQuery.data?.data?.stations ?? []}
               isLoading={compareQuery.isPending}
               unit={unit}
               theme={theme}
@@ -565,6 +566,7 @@ export function App() {
               activePointLocation={pointLocation}
               activeForecast={forecast}
               onSelectResort={handleSelectResort}
+              onSelectLocation={handleSelectLocation}
             />
           ))}
 
