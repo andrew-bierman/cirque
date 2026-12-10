@@ -9,7 +9,7 @@
 [![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
 [![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
 
-**Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent [PowderBench](https://github.com/andrewnakas/powderbench)-compatible verification.
+**Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent historical SNOTEL verification.
 
 - **Live Web App:** https://cirque-web.abbierman101.workers.dev
 - **Live Edge API:** https://cirque-api.abbierman101.workers.dev/v1/health
@@ -75,7 +75,7 @@ flowchart TB
     engine["apps/engine (Python, Herbie, Xarray, LightGBM + Random Forest)"]
     colab["Google Colab GPU Training"]
     weights["model_weights.json"]
-    powderbench["PowderBench & accuracy-scorecard.json"]
+    powderbench["Historical Verification & accuracy-scorecard.json"]
   end
 
   subgraph edge ["Cloudflare Edge & API"]
@@ -145,7 +145,7 @@ flowchart LR
 
   subgraph outputs ["Outputs & Continuous Verification"]
     weights_out["model_weights.json (Exported to apps/api)"]
-    scorecard_out["PowderBench Retrospective Scorecard (accuracy-scorecard.json)"]
+    scorecard_out["Retrospective SNOTEL Scorecard (accuracy-scorecard.json)"]
     live_downscale["Live apps/api Ensemble + Terrain Downscaling"]
   end
 
@@ -169,7 +169,7 @@ flowchart LR
 | Package | Stack | Purpose |
 |---|---|---|
 | [`packages/contracts`](packages/contracts) | TypeScript, Zod | Canonical forecast, resort, observation, alert, search, and accuracy schemas + golden fixtures |
-| [`apps/engine`](apps/engine) | Python 3.12+, `uv`, LightGBM, scikit-learn | Ingestion, physics downscaling, SLR/bias ML training, PowderBench eval, Colab GPU scripts |
+| [`apps/engine`](apps/engine) | Python 3.12+, `uv`, LightGBM, scikit-learn | Ingestion, physics downscaling, SLR/bias ML training, historical SNOTEL eval, Colab GPU scripts |
 | [`apps/api`](apps/api) | Cloudflare Workers, Hono, D1, R2 | Edge API (`/v1/resorts`, `/v1/forecast/point`, `/v1/resorts/search`, `/v1/accuracy`, Cron) |
 | [`apps/web`](apps/web) | Bun, Vite 6, React 19, Tailwind v4, Recharts, Leaflet | Responsive web application & live accuracy dashboard |
 | [`apps/apple`](apps/apple) | Swift 6, SwiftUI, Swift Charts, MapKit, WidgetKit | Native iOS 18, iPadOS 18, and macOS 15 app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) |

@@ -33,6 +33,7 @@ public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
 
 private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
     case utahWasatch = "Utah Wasatch"
+    case backcountryPeaks = "Backcountry & Alpine Peaks"
     case northAmerica = "North America"
     case europe = "Europe"
     case japan = "Japan"
@@ -41,6 +42,9 @@ private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 
     static func classify(_ resort: Resort) -> ResortMacroRegion {
+        if resort.region.localizedCaseInsensitiveContains("Backcountry") {
+            return .backcountryPeaks
+        }
         if resort.region.localizedCaseInsensitiveContains("Wasatch") {
             return .utahWasatch
         }
@@ -312,11 +316,6 @@ public struct CirqueRootView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if store.isFavorite(resort.slug) {
-                    Image(systemName: "star.fill")
-                        .font(.caption)
-                        .foregroundStyle(.yellow)
-                }
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())

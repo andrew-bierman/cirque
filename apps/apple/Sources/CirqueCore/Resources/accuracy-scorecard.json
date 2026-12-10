@@ -1,5 +1,5 @@
 {
-  "benchmarkName": "Cirque Wasatch / PowderBench Verification",
+  "benchmarkName": "Cirque Wasatch Historical Verification",
   "powderBenchCompatible": true,
   "evaluationPeriod": "2024-2025 Real SNOTEL Cool-Season Holdout",
   "referenceStation": "Wasatch SNOTEL (1308, 766, 366, 814, 689) + ERA5",
