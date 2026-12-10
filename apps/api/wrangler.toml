@@ -1,0 +1,22 @@
+name = "cirque-api"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "production"
+ENGINE_VERSION = "0.1.0"
+ML_MODEL_VERSION = "slr-rf-lgbm-v1"
+
+[triggers]
+crons = ["0 */3 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cirque-db"
+database_id = "c7f9da96-dff3-43b9-bb4e-80b0e9844923"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FORECAST_BUCKET"
+bucket_name = "cirque-forecasts"

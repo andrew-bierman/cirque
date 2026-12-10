@@ -1,0 +1,168 @@
+import {
+  type AccuracyScorecard,
+  type CompareResortItem,
+  type ForecastResponse,
+  type ObservationsResponse,
+  RESORTS_CATALOG,
+  type Resort,
+} from "@cirque/contracts";
+import {
+  getFixtureAccuracy,
+  getFixtureCompare,
+  getFixtureForecast,
+  getFixtureObservations,
+} from "./fixtures";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly url: string;
+  readonly isNetworkError: boolean;
+
+  constructor(message: string, options: { status: number; url: string; isNetworkError?: boolean }) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status;
+    this.url = options.url;
+    this.isNetworkError = Boolean(options.isNetworkError);
+  }
+}
+
+export interface FetchClientOptions {
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  allowFixtureFallback?: boolean;
+  isProd?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ApiResult<T> {
+  data: T;
+  fromFallback: boolean;
+}
+
+export function getEnvApiBaseUrl(): string {
+  const env = (import.meta as { env?: Record<string, string | boolean | undefined> }).env;
+  const raw = typeof env?.VITE_API_URL === "string" ? env.VITE_API_URL : "";
+  return raw.trim().replace(/\/+$/, "");
+}
+
+export function isProductionRuntime(): boolean {
+  const env = (import.meta as { env?: Record<string, string | boolean | undefined> }).env;
+  return Boolean(env?.PROD);
+}
+
+export function buildApiUrl(path: string, baseUrl = getEnvApiBaseUrl()): string {
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return normalizedBase ? `${normalizedBase}${normalizedPath}` : normalizedPath;
+}
+
+async function extractErrorMessage(res: Response): Promise<string> {
+  const fallback = res.statusText || `Request failed with status ${res.status}`;
+  try {
+    const body = (await res.json()) as { error?: unknown; message?: unknown };
+    if (typeof body?.message === "string" && body.message.trim()) {
+      return body.message;
+    }
+    if (typeof body?.error === "string" && body.error.trim()) {
+      return body.error;
+    }
+  } catch {
+    // Non-JSON error body; fall through to statusText.
+  }
+  return fallback;
+}
+
+export async function requestJson<T>(
+  path: string,
+  options: FetchClientOptions & { fallback?: () => T } = {},
+): Promise<ApiResult<T>> {
+  const url = buildApiUrl(path, options.baseUrl);
+  const fetchFn = options.fetchImpl ?? fetch;
+  const isProd = options.isProd ?? isProductionRuntime();
+  const canFallback = options.allowFixtureFallback ?? !isProd;
+
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      headers: { Accept: "application/json" },
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    if (canFallback && options.fallback) {
+      return { data: options.fallback(), fromFallback: true };
+    }
+    const reason = err instanceof Error ? err.message : "Network request failed";
+    throw new ApiError(reason, { status: 0, url, isNetworkError: true });
+  }
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(response);
+    throw new ApiError(message, {
+      status: response.status,
+      url,
+      isNetworkError: false,
+    });
+  }
+
+  const data = (await response.json()) as T;
+  return { data, fromFallback: false };
+}
+
+export async function fetchResorts(options?: FetchClientOptions): Promise<ApiResult<Resort[]>> {
+  const result = await requestJson<Resort[] | { resorts: Resort[] }>("/v1/resorts", {
+    ...options,
+    fallback: () => RESORTS_CATALOG,
+  });
+  const resorts = Array.isArray(result.data) ? result.data : result.data.resorts;
+  return { data: resorts, fromFallback: result.fromFallback };
+}
+
+export async function fetchForecast(
+  slug: string,
+  options?: FetchClientOptions,
+): Promise<ApiResult<ForecastResponse>> {
+  return requestJson<ForecastResponse>(`/v1/resorts/${encodeURIComponent(slug)}/forecast`, {
+    ...options,
+    fallback: () => getFixtureForecast(slug),
+  });
+}
+
+export async function fetchObservations(
+  slug: string,
+  options?: FetchClientOptions,
+): Promise<ApiResult<ObservationsResponse>> {
+  return requestJson<ObservationsResponse>(`/v1/resorts/${encodeURIComponent(slug)}/observations`, {
+    ...options,
+    fallback: () => getFixtureObservations(slug),
+  });
+}
+
+export async function fetchCompare(
+  options?: FetchClientOptions,
+): Promise<ApiResult<CompareResortItem[]>> {
+  const result = await requestJson<
+    CompareResortItem[] | { resorts?: CompareResortItem[]; items?: CompareResortItem[] }
+  >("/v1/compare", {
+    ...options,
+    fallback: () => getFixtureCompare(),
+  });
+  const list = Array.isArray(result.data)
+    ? result.data
+    : (result.data.resorts ?? result.data.items ?? []);
+  return { data: list, fromFallback: result.fromFallback };
+}
+
+export async function fetchAccuracy(
+  region?: string,
+  options?: FetchClientOptions,
+): Promise<ApiResult<AccuracyScorecard>> {
+  const query = region ? `?region=${encodeURIComponent(region)}` : "";
+  return requestJson<AccuracyScorecard>(`/v1/accuracy${query}`, {
+    ...options,
+    fallback: () => getFixtureAccuracy(),
+  });
+}

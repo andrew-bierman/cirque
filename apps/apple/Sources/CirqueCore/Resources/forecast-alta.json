@@ -1,0 +1,238 @@
+{
+  "resortSlug": "alta",
+  "resortName": "Alta Ski Area",
+  "region": "Utah Wasatch",
+  "timezone": "America/Denver",
+  "briefing": {
+    "headline": "18 cm of cold-smoke Utah powder targeting Collins Mid through Thursday morning.",
+    "powderDayAlert": true,
+    "bestWindow": "Thu 05:00 – 11:00 MST",
+    "snowQualityNote": "14:1 SLR blower powder above 2,700 m; light SW ridge gusts.",
+    "windHoldRisk": "low",
+    "modelAgreementPct": 86
+  },
+  "bands": {
+    "base": {
+      "band": "base",
+      "elevationM": 2600,
+      "elevationFt": 8530,
+      "snowOvernightCm": 9.4,
+      "snow24h": { "p10Cm": 9.0, "p50Cm": 13.5, "p90Cm": 19.2 },
+      "snow48h": { "p10Cm": 14.0, "p50Cm": 21.0, "p90Cm": 29.5 },
+      "snow7d": { "p10Cm": 26.0, "p50Cm": 39.0, "p90Cm": 54.0 },
+      "currentTempC": -6.2,
+      "currentWindKph": 18.0,
+      "avgSlr24h": 13.1,
+      "snowQuality": "dry_powder",
+      "powderScore": 8.2,
+      "hourly": [
+        {
+          "time": "2026-12-10T06:00:00-07:00",
+          "tempC": -7.8,
+          "apparentTempC": -13.2,
+          "precipMm": 1.8,
+          "snowfallCm": 2.4,
+          "snowP10Cm": 1.6,
+          "snowP90Cm": 3.4,
+          "slr": 13.3,
+          "windKph": 19.0,
+          "windGustKph": 31.0,
+          "windDirDeg": 295,
+          "freezingLevelM": 1750,
+          "snowLineM": 1520,
+          "precipProbPct": 90,
+          "cloudCoverPct": 96,
+          "visibilityM": 900,
+          "snowQuality": "dry_powder"
+        }
+      ],
+      "daily": [
+        {
+          "date": "2026-12-10",
+          "dayName": "Thu",
+          "snow": { "p10Cm": 9.0, "p50Cm": 13.5, "p90Cm": 19.2 },
+          "overnightSnowCm": 9.4,
+          "daytimeSnowCm": 4.1,
+          "precipMm": 10.3,
+          "tempMinC": -9.5,
+          "tempMaxC": -4.8,
+          "windMaxKph": 24.0,
+          "gustMaxKph": 38.0,
+          "avgSlr": 13.1,
+          "snowLineMinM": 1450,
+          "snowLineMaxM": 1780,
+          "snowQuality": "dry_powder",
+          "confidencePct": 86,
+          "powderScore": 8.2,
+          "summary": "Steady NW orographic snow showers tapering by afternoon."
+        }
+      ]
+    },
+    "mid": {
+      "band": "mid",
+      "elevationM": 2945,
+      "elevationFt": 9662,
+      "snowOvernightCm": 12.6,
+      "snow24h": { "p10Cm": 12.4, "p50Cm": 18.2, "p90Cm": 25.4 },
+      "snow48h": { "p10Cm": 19.5, "p50Cm": 28.4, "p90Cm": 39.2 },
+      "snow7d": { "p10Cm": 35.0, "p50Cm": 51.0, "p90Cm": 70.0 },
+      "currentTempC": -8.6,
+      "currentWindKph": 24.0,
+      "avgSlr24h": 14.4,
+      "snowQuality": "blower",
+      "powderScore": 9.1,
+      "hourly": [
+        {
+          "time": "2026-12-10T06:00:00-07:00",
+          "tempC": -10.2,
+          "apparentTempC": -16.8,
+          "precipMm": 2.2,
+          "snowfallCm": 3.2,
+          "snowP10Cm": 2.2,
+          "snowP90Cm": 4.5,
+          "slr": 14.5,
+          "windKph": 24.0,
+          "windGustKph": 39.0,
+          "windDirDeg": 300,
+          "freezingLevelM": 1750,
+          "snowLineM": 1520,
+          "precipProbPct": 92,
+          "cloudCoverPct": 98,
+          "visibilityM": 650,
+          "snowQuality": "blower"
+        }
+      ],
+      "daily": [
+        {
+          "date": "2026-12-10",
+          "dayName": "Thu",
+          "snow": { "p10Cm": 12.4, "p50Cm": 18.2, "p90Cm": 25.4 },
+          "overnightSnowCm": 12.6,
+          "daytimeSnowCm": 5.6,
+          "precipMm": 12.6,
+          "tempMinC": -11.8,
+          "tempMaxC": -7.1,
+          "windMaxKph": 29.0,
+          "gustMaxKph": 45.0,
+          "avgSlr": 14.4,
+          "snowLineMinM": 1450,
+          "snowLineMaxM": 1780,
+          "snowQuality": "blower",
+          "confidencePct": 86,
+          "powderScore": 9.1,
+          "summary": "Prime blower powder at Collins with cold dendritic growth."
+        }
+      ]
+    },
+    "summit": {
+      "band": "summit",
+      "elevationM": 3374,
+      "elevationFt": 11068,
+      "snowOvernightCm": 15.1,
+      "snow24h": { "p10Cm": 14.8, "p50Cm": 21.8, "p90Cm": 30.1 },
+      "snow48h": { "p10Cm": 23.0, "p50Cm": 33.5, "p90Cm": 46.0 },
+      "snow7d": { "p10Cm": 42.0, "p50Cm": 60.5, "p90Cm": 82.0 },
+      "currentTempC": -11.4,
+      "currentWindKph": 38.0,
+      "avgSlr24h": 15.2,
+      "snowQuality": "blower",
+      "powderScore": 8.9,
+      "hourly": [
+        {
+          "time": "2026-12-10T06:00:00-07:00",
+          "tempC": -13.1,
+          "apparentTempC": -21.9,
+          "precipMm": 2.5,
+          "snowfallCm": 3.8,
+          "snowP10Cm": 2.6,
+          "snowP90Cm": 5.2,
+          "slr": 15.2,
+          "windKph": 38.0,
+          "windGustKph": 56.0,
+          "windDirDeg": 305,
+          "freezingLevelM": 1750,
+          "snowLineM": 1520,
+          "precipProbPct": 94,
+          "cloudCoverPct": 100,
+          "visibilityM": 400,
+          "snowQuality": "blower"
+        }
+      ],
+      "daily": [
+        {
+          "date": "2026-12-10",
+          "dayName": "Thu",
+          "snow": { "p10Cm": 14.8, "p50Cm": 21.8, "p90Cm": 30.1 },
+          "overnightSnowCm": 15.1,
+          "daytimeSnowCm": 6.7,
+          "precipMm": 14.3,
+          "tempMinC": -14.5,
+          "tempMaxC": -9.8,
+          "windMaxKph": 44.0,
+          "gustMaxKph": 64.0,
+          "avgSlr": 15.2,
+          "snowLineMinM": 1450,
+          "snowLineMaxM": 1780,
+          "snowQuality": "blower",
+          "confidencePct": 84,
+          "powderScore": 8.9,
+          "summary": "Deep cold snow on Baldy with moderate ridge gusts."
+        }
+      ]
+    }
+  },
+  "models": [
+    {
+      "modelId": "ecmwf_ifs",
+      "displayName": "ECMWF IFS",
+      "provider": "ECMWF",
+      "resolutionKm": 9.0,
+      "weight": 0.32,
+      "snow24hCm": 17.5,
+      "snow48hCm": 27.8,
+      "snow7dCm": 49.0,
+      "initializedAt": "2026-12-09T18:00:00Z"
+    },
+    {
+      "modelId": "noaa_hrrr",
+      "displayName": "NOAA HRRR",
+      "provider": "NOAA",
+      "resolutionKm": 3.0,
+      "weight": 0.30,
+      "snow24hCm": 19.2,
+      "snow48hCm": 29.4,
+      "snow7dCm": 29.4,
+      "initializedAt": "2026-12-10T00:00:00Z"
+    },
+    {
+      "modelId": "noaa_nbm",
+      "displayName": "NOAA NBM",
+      "provider": "NOAA",
+      "resolutionKm": 2.5,
+      "weight": 0.22,
+      "snow24hCm": 17.9,
+      "snow48hCm": 28.0,
+      "snow7dCm": 50.2,
+      "initializedAt": "2026-12-10T00:00:00Z"
+    },
+    {
+      "modelId": "noaa_gfs",
+      "displayName": "NOAA GFS",
+      "provider": "NOAA",
+      "resolutionKm": 13.0,
+      "weight": 0.16,
+      "snow24hCm": 15.4,
+      "snow48hCm": 24.5,
+      "snow7dCm": 44.1,
+      "initializedAt": "2026-12-09T18:00:00Z"
+    }
+  ],
+  "provenance": {
+    "generatedAt": "2026-12-10T03:00:00Z",
+    "engineVersion": "0.1.0",
+    "mlModelVersion": "slr-rf-lgbm-v1",
+    "modelsUsed": ["ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"],
+    "dataSources": ["Open-Meteo", "USDA NRCS SNOTEL", "NOAA NWS"],
+    "cacheStatus": "live"
+  }
+}

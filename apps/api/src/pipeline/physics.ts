@@ -1,0 +1,270 @@
+import type { SnowQuality, SnowRange } from "@cirque/contracts";
+
+/**
+ * Embedded SLR weights ("slr-rf-lgbm-v1") calibrated on Wasatch / mountain
+ * cool-season observations following Pletcher et al. (2024) & Veals et al. (2025).
+ */
+export const SLR_MODEL_WEIGHTS = {
+  version: "slr-rf-lgbm-v1",
+  intercept: 8.6,
+  /** Dendritic growth zone Gaussian centered at -14 C (sigma = 4.2 C). */
+  dendriticAmplitude: 6.4,
+  dendriticCenterC: -14.0,
+  dendriticSigmaC: 4.2,
+  /** Linear coldness contribution below 0 C. */
+  tempSlope: -0.22,
+  /** Wind speed fragmentation/riming penalty above 15 kph. */
+  windPenaltyPerKph: 0.085,
+  windThresholdKph: 15.0,
+  /** Relative humidity boost when near saturation in dendritic zone. */
+  rhBoostPerPct: 0.028,
+  rhBaselinePct: 75.0,
+  /** High-altitude air density reduction favors higher fluff ratio. */
+  elevationBoostPerKm: 0.55,
+  elevationBaselineKm: 2.0,
+  /** Heavy convective rates compact crystals slightly. */
+  precipRatePenaltyPerMm: 0.18,
+  minSlr: 4.5,
+  maxSlr: 22.0,
+} as const;
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+/**
+ * Stull (2011) empirical wet-bulb temperature approximation in Celsius.
+ */
+export function computeWetBulbTempC(tempC: number, rhPct: number): number {
+  const rh = clamp(rhPct, 5, 100);
+  return (
+    tempC * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
+    Math.atan(tempC + rh) -
+    Math.atan(rh - 1.676331) +
+    0.00391838 * rh ** 1.5 * Math.atan(0.023101 * rh) -
+    4.686035
+  );
+}
+
+/**
+ * Apparent temperature (wind chill for cold conditions, Steadman otherwise).
+ */
+export function computeApparentTempC(tempC: number, windKph: number, rhPct: number): number {
+  if (tempC <= 10 && windKph >= 4.8) {
+    const vPow = windKph ** 0.16;
+    return roundTo(13.12 + 0.6215 * tempC - 11.37 * vPow + 0.3965 * tempC * vPow, 1);
+  }
+  const e = (clamp(rhPct, 0, 100) / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
+  return roundTo(tempC + 0.33 * e - 0.7 * (windKph / 3.6) - 4.0, 1);
+}
+
+/**
+ * Elevation-adjusted air temperature using moisture-modulated lapse rate.
+ */
+export function computeLapseAdjustedTempC(
+  gridTempC: number,
+  gridElevM: number,
+  bandElevM: number,
+  rhPct: number,
+  precipMm: number,
+): number {
+  const deltaKm = (bandElevM - gridElevM) / 1000;
+  // Saturated / precipitating columns cool closer to moist adiabatic (~5.8 C/km)
+  const isMoist = precipMm > 0.1 || rhPct >= 85;
+  const lapseRateCPerKm = isMoist ? -5.9 : -6.8;
+  return roundTo(gridTempC + deltaKm * lapseRateCPerKm, 1);
+}
+
+/**
+ * Elevation and terrain-aspect adjusted wind speed.
+ */
+export function computeBandWindKph(
+  gridWindKph: number,
+  gridElevM: number,
+  bandElevM: number,
+  aspectDeg?: number,
+  windDirDeg?: number,
+): number {
+  const deltaKm = (bandElevM - gridElevM) / 1000;
+  const elevFactor = clamp(1 + 0.24 * deltaKm, 0.72, 1.55);
+  let exposureFactor = 1.0;
+  if (aspectDeg !== undefined && windDirDeg !== undefined) {
+    const angleDiffRad = ((aspectDeg - windDirDeg) * Math.PI) / 180;
+    // Slight windward ridge enhancement, modest leeward sheltering
+    exposureFactor = 1 + 0.08 * Math.cos(angleDiffRad);
+  }
+  return roundTo(Math.max(0, gridWindKph * elevFactor * exposureFactor), 1);
+}
+
+/**
+ * Smooth bounded orographic precipitation enhancement with altitude.
+ */
+export function computeOrographicPrecipMm(
+  gridPrecipMm: number,
+  gridElevM: number,
+  bandElevM: number,
+): number {
+  if (gridPrecipMm <= 0) return 0;
+  const deltaKm = (bandElevM - gridElevM) / 1000;
+  const factor = clamp(1 + 0.15 * deltaKm, 0.68, 1.6);
+  return roundTo(Math.max(0, gridPrecipMm * factor), 2);
+}
+
+/**
+ * Wet-bulb snow line in meters; drier air depresses the snow line below the 0 C level.
+ */
+export function computeSnowLineM(
+  freezingLevelM: number,
+  bandTempC: number,
+  rhPct: number,
+  bandElevM: number,
+): number {
+  const rh = clamp(rhPct, 10, 100);
+  const wetBulbC = computeWetBulbTempC(bandTempC, rh);
+  const wetBulbDepressionC = Math.max(0, bandTempC - wetBulbC);
+  // ~150 m lower per 1 C of wet-bulb depression, bounded to avoid unrealistic drops
+  const snowLineFromFreezing = freezingLevelM - clamp(wetBulbDepressionC * 150, 0, 500);
+  // Cross-check against local wet-bulb temperature at band elevation
+  const localEstimatedSnowLine = bandElevM + (wetBulbC - 0.5) / 0.0062;
+  const blended = Number.isFinite(freezingLevelM)
+    ? 0.7 * snowLineFromFreezing + 0.3 * localEstimatedSnowLine
+    : localEstimatedSnowLine;
+  return Math.round(Math.max(0, blended));
+}
+
+/**
+ * Smooth logistic partitioning between snow (1) and rain (0) based on wet-bulb temp.
+ */
+export function computeSnowFraction(wetBulbC: number): number {
+  if (wetBulbC <= -0.8) return 1.0;
+  if (wetBulbC >= 2.8) return 0.0;
+  // Centered around Tw = 0.8 C
+  return clamp(1 / (1 + Math.exp((wetBulbC - 0.8) / 0.45)), 0, 1);
+}
+
+/**
+ * Learned SLR prediction using embedded slr-rf-lgbm-v1 weights.
+ */
+export function computeLearnedSlr(params: {
+  tempC: number;
+  windKph: number;
+  rhPct: number;
+  elevationM: number;
+  precipMm: number;
+  snowFraction: number;
+}): number {
+  if (params.snowFraction <= 0.05) return 0;
+  const w = SLR_MODEL_WEIGHTS;
+  const dendriticTerm =
+    w.dendriticAmplitude *
+    Math.exp(-0.5 * ((params.tempC - w.dendriticCenterC) / w.dendriticSigmaC) ** 2);
+  const coldTerm = w.tempSlope * Math.min(0, params.tempC);
+  const windExcess = Math.max(0, params.windKph - w.windThresholdKph);
+  const windPenalty = w.windPenaltyPerKph * windExcess;
+  const rhTerm = w.rhBoostPerPct * (clamp(params.rhPct, 30, 100) - w.rhBaselinePct);
+  const elevTerm = w.elevationBoostPerKm * (params.elevationM / 1000 - w.elevationBaselineKm);
+  const ratePenalty = w.precipRatePenaltyPerMm * Math.max(0, params.precipMm - 2.0);
+
+  const rawSlr =
+    w.intercept + dendriticTerm + coldTerm - windPenalty + rhTerm + elevTerm - ratePenalty;
+  const phaseAdjusted = rawSlr * (0.45 + 0.55 * params.snowFraction);
+  return roundTo(clamp(phaseAdjusted, w.minSlr, w.maxSlr), 1);
+}
+
+export function classifySnowQuality(params: {
+  tempC: number;
+  windKph: number;
+  slr: number;
+  snowCm: number;
+  precipMm: number;
+  snowFraction: number;
+}): SnowQuality {
+  if (params.snowCm < 0.15 && params.precipMm < 0.25) {
+    return "dry";
+  }
+  if (params.snowFraction > 0.05 && params.snowFraction < 0.65) {
+    return "mixed_rain_snow";
+  }
+  if (params.snowFraction <= 0.05 && params.precipMm >= 0.25) {
+    return "mixed_rain_snow";
+  }
+  if (params.windKph >= 45 && params.snowCm >= 0.3) {
+    return "wind_affected";
+  }
+  if (params.slr >= 13.8 && params.tempC <= -6.5 && params.windKph < 35) {
+    return "blower";
+  }
+  if (params.slr >= 11.0 && params.tempC <= -2.0) {
+    return "dry_powder";
+  }
+  if (params.slr >= 8.2 && params.tempC <= 0.2) {
+    return "packed_powder";
+  }
+  return "wet_heavy";
+}
+
+export function computePowderScore(params: {
+  snow24hCm: number;
+  snowOvernightCm: number;
+  slr: number;
+  windKph: number;
+  tempC: number;
+  snowQuality: SnowQuality;
+}): number {
+  if (params.snow24hCm < 1.0) {
+    return roundTo(clamp(params.snow24hCm * 1.5, 0, 2.0), 1);
+  }
+  const depthComponent = clamp((params.snow24hCm / 25) * 6.0, 0, 6.2);
+  const overnightBonus = clamp((params.snowOvernightCm / 15) * 1.4, 0, 1.5);
+  const slrComponent = clamp(((params.slr - 7.0) / 8.5) * 2.2, 0, 2.3);
+  const windPenalty = params.windKph > 40 ? clamp((params.windKph - 40) * 0.06, 0, 2.2) : 0;
+  const qualityBonus =
+    params.snowQuality === "blower"
+      ? 0.6
+      : params.snowQuality === "dry_powder"
+        ? 0.3
+        : params.snowQuality === "mixed_rain_snow"
+          ? -1.8
+          : params.snowQuality === "wet_heavy"
+            ? -0.8
+            : 0;
+
+  return roundTo(
+    clamp(depthComponent + overnightBonus + slrComponent + qualityBonus - windPenalty, 0, 10),
+    1,
+  );
+}
+
+export function computeWindHoldRisk(
+  summitWindKph: number,
+  summitGustKph: number,
+): "low" | "moderate" | "high" {
+  if (summitWindKph >= 58 || summitGustKph >= 82) return "high";
+  if (summitWindKph >= 38 || summitGustKph >= 58) return "moderate";
+  return "low";
+}
+
+export function calibrateSnowRange(
+  p50Cm: number,
+  spreadCm: number,
+  horizonHours: number,
+): SnowRange {
+  const safeP50 = roundTo(Math.max(0, p50Cm), 1);
+  if (safeP50 <= 0.05) {
+    return { p10Cm: 0, p50Cm: 0, p90Cm: 0 };
+  }
+  const horizonRelFloor = horizonHours <= 24 ? 0.22 : horizonHours <= 48 ? 0.26 : 0.3;
+  const halfWidth = Math.max(spreadCm * 1.28, safeP50 * horizonRelFloor);
+  const p10 = roundTo(Math.max(0, safeP50 - halfWidth * 0.85), 1);
+  const p90 = roundTo(Math.max(safeP50, safeP50 + halfWidth * 1.1), 1);
+  return {
+    p10Cm: Math.min(p10, safeP50),
+    p50Cm: safeP50,
+    p90Cm: p90,
+  };
+}

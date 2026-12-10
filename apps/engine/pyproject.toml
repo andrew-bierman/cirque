@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cirque-engine"
+version = "0.1.0"
+description = "Cirque ML & physics mountain snow forecasting engine"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic>=2.10",
+  "httpx>=0.28",
+  "numpy>=2.1",
+  "scikit-learn>=1.6",
+  "lightgbm>=4.5",
+  "scipy>=1.14",
+  "typer>=0.15",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.25",
+  "ruff>=0.9",
+]
+
+[project.scripts]
+cirque-engine = "cirque_engine.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cirque_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008"]
