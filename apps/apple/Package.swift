@@ -30,7 +30,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "CirqueApp",
-            dependencies: ["CirqueCore", "CirqueUI"]
+            dependencies: ["CirqueCore", "CirqueUI"],
+            exclude: ["Assets.xcassets"]
         ),
         .testTarget(
             name: "CirqueCoreTests",
