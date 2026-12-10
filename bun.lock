@@ -33,6 +33,7 @@
         "@tanstack/react-query": "^5.66.0",
         "clsx": "^2.1.1",
         "leaflet": "^1.9.4",
+        "liquidglass-tailwind": "^0.1.0",
         "lucide-react": "^0.475.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
@@ -569,6 +570,8 @@
     "lightningcss-win32-arm64-msvc": ["lightningcss-win32-arm64-msvc@1.33.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-1K+MPfLSFVpphzpdbfkhlWk6wBrTObBzS2T6db10PNOZgR9GoVsAWzwNyuhUYYbTp23j+4RrncfujZ4uAzXvwA=="],
 
     "lightningcss-win32-x64-msvc": ["lightningcss-win32-x64-msvc@1.33.0", "", { "os": "win32", "cpu": "x64" }, "sha512-OlEICDx/Xl0FqSp4bry8zFnCvGpig3Gl4gCquvYwHuqJKEC1+n9NgDniFvqHGmMv1ZkqDJrDqKKSykTDX+ehuA=="],
+
+    "liquidglass-tailwind": ["liquidglass-tailwind@0.1.0", "", { "peerDependencies": { "tailwindcss": ">=3.4.0 || >=4.0.0" }, "hasInstallScript": true }, "sha512-VA80tiPHIm/ldV2Jswof59vm72JIx+tZEIiCiT0lnAjPsXpSRx2by1P6FP7GeaUe0eoqLWY5Az81FTofLFqqhw=="],
 
     "lodash": ["lodash@4.18.1", "", {}, "sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q=="],
 

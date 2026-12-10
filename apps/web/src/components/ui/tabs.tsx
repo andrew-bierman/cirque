@@ -26,7 +26,7 @@ export function TabsList({ className, ...props }: HTMLAttributes<HTMLDivElement>
     <div
       role="tablist"
       className={cn(
-        "cirque-glass-pill inline-flex items-center gap-1 rounded-xl p-1",
+        "cirque-glass-pill glass-surface inline-flex items-center gap-1 rounded-xl p-1",
         className,
       )}
       {...props}
