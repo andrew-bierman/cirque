@@ -5,12 +5,23 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import { type CompareResortItem, RESORTS_CATALOG, type Resort } from "@cirque/contracts";
+import {
+  type CompareResortItem,
+  type ForecastResponse,
+  RESORTS_CATALOG,
+  type Resort,
+} from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { CloudRain, LocateFixed, Pause, Play, Radio } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+export interface MapPointLocation {
+  name: string;
+  latitude: number;
+  longitude: number;
+}
 
 export interface MapViewProps {
   resorts: Resort[];
@@ -19,6 +30,8 @@ export interface MapViewProps {
   unit: UnitSystem;
   theme: ThemeMode;
   selectedSlug: string;
+  activePointLocation?: MapPointLocation | null;
+  activeForecast?: ForecastResponse | null;
   onSelectResort: (slug: string) => void;
 }
 
@@ -77,6 +90,19 @@ function getPowderScoreColors(score: number): { bg: string; border: string; labe
   return { bg: "#475569", border: "#94a3b8", label: "Moderate (<6.5)" };
 }
 
+function getRegionPresetForResort(
+  resort: Pick<Resort, "region" | "country" | "latitude">,
+): RegionPreset {
+  if (resort.region === "Utah Wasatch") return "wasatch";
+  if (resort.country === "US" || resort.country === "CA") return "north-america";
+  if (["FR", "AT", "CH", "IT", "SE"].includes(resort.country)) return "europe";
+  if (resort.country === "JP") return "japan";
+  if (["CL", "NZ", "AU"].includes(resort.country) || resort.latitude < 0) {
+    return "southern-hemisphere";
+  }
+  return "all";
+}
+
 function matchesPreset(resort: ResortPinDatum, preset: RegionPreset): boolean {
   if (preset === "all") return true;
   if (preset === "wasatch") return resort.item.region === "Utah Wasatch";
@@ -90,6 +116,123 @@ function matchesPreset(resort: ResortPinDatum, preset: RegionPreset): boolean {
     return resort.item.country === "JP";
   }
   return ["CL", "NZ", "AU"].includes(resort.item.country) || resort.latitude < 0;
+}
+
+function getSnowCmForWindow(
+  source: {
+    snow24h: { p50Cm: number };
+    snow48h: { p50Cm: number };
+    snow7d: { p50Cm: number };
+  },
+  snowWindow: SnowWindow,
+): number {
+  if (snowWindow === "24h") return source.snow24h.p50Cm;
+  if (snowWindow === "48h") return source.snow48h.p50Cm;
+  return source.snow7d.p50Cm;
+}
+
+interface PinRenderOptions {
+  markersLayer: L.LayerGroup;
+  name: string;
+  latitude: number;
+  longitude: number;
+  snowCm: number | null;
+  powderScore: number | null;
+  snowWindow: SnowWindow;
+  unit: UnitSystem;
+  isSelected: boolean;
+  isCustomPoint?: boolean;
+  onClick?: () => void;
+}
+
+function addSnowPinMarker({
+  markersLayer,
+  name,
+  latitude,
+  longitude,
+  snowCm,
+  powderScore,
+  snowWindow,
+  unit,
+  isSelected,
+  isCustomPoint = false,
+  onClick,
+}: PinRenderOptions): void {
+  const snowLabel = snowCm !== null ? formatSnow(snowCm, unit) : null;
+  const colors =
+    powderScore !== null
+      ? getPowderScoreColors(powderScore)
+      : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
+
+  if (snowCm !== null && snowCm >= 1) {
+    const radiusMeters = Math.min(28000, Math.max(4500, snowCm * 480));
+    L.circle([latitude, longitude], {
+      radius: radiusMeters,
+      color: colors.border,
+      weight: isCustomPoint ? 1.5 : 1,
+      opacity: isCustomPoint ? 0.65 : 0.55,
+      fillColor: colors.bg,
+      fillOpacity: isCustomPoint ? 0.22 : 0.18,
+      interactive: false,
+    }).addTo(markersLayer);
+  }
+
+  const badgeText = snowLabel ?? (isCustomPoint ? "Peak" : "Selected");
+  const markerPrefix = isCustomPoint ? "◆ " : "";
+  const selectedRingStyle = isSelected
+    ? `box-shadow: 0 0 0 2px ${colors.bg}, 0 6px 18px rgba(2, 132, 199, 0.48);`
+    : "";
+  const iconHtml = `
+    <div class="cirque-map-pin ${isSelected ? "cirque-map-pin-selected" : ""}" style="
+      background: ${colors.bg};
+      border: 2px solid ${isSelected ? "#ffffff" : colors.border};
+      ${selectedRingStyle}
+      color: #ffffff;
+    ">
+      <span class="cirque-map-pin-snow">${escapeHtml(badgeText)}</span>
+      <span class="cirque-map-pin-name">${markerPrefix}${escapeHtml(name)}</span>
+    </div>
+  `;
+
+  const icon = L.divIcon({
+    className: "cirque-map-pin-wrapper",
+    html: iconHtml,
+    iconSize: [0, 0],
+    iconAnchor: [0, 14],
+  });
+
+  const marker = L.marker([latitude, longitude], {
+    icon,
+    keyboard: true,
+    zIndexOffset: isSelected ? 1000 : 0,
+    title: snowLabel ? `${name} — ${snowLabel} (${snowWindow})` : name,
+  });
+
+  const tooltipLines = [
+    `<strong>${escapeHtml(name)}</strong>${isCustomPoint ? " <span>(Custom Peak)</span>" : ""}`,
+  ];
+  if (snowLabel !== null) {
+    tooltipLines.push(`<span>${snowWindow} Snow: <strong>${escapeHtml(snowLabel)}</strong></span>`);
+  }
+  if (powderScore !== null) {
+    tooltipLines.push(`<span>Powder Score: <strong>${powderScore.toFixed(1)}</strong> / 10</span>`);
+  }
+  if (snowLabel === null && powderScore === null) {
+    tooltipLines.push(`<span>${latitude.toFixed(3)}°, ${longitude.toFixed(3)}°</span>`);
+  }
+
+  marker.bindTooltip(
+    `<div style="font-family: inherit; font-size: 12px; line-height: 1.4;">
+      ${tooltipLines.join("<br/>")}
+    </div>`,
+    { direction: "top", offset: [0, -14], opacity: 0.96 },
+  );
+
+  if (onClick) {
+    marker.on("click", onClick);
+  }
+
+  marker.addTo(markersLayer);
 }
 
 interface RadarTimelineFrame {
@@ -135,13 +278,44 @@ export function MapView({
   unit,
   theme,
   selectedSlug,
+  activePointLocation = null,
+  activeForecast = null,
   onSelectResort,
 }: MapViewProps) {
+  const selectedTarget = useMemo(() => {
+    if (activePointLocation) {
+      return {
+        name: activePointLocation.name,
+        latitude: activePointLocation.latitude,
+        longitude: activePointLocation.longitude,
+        preset: "all" as RegionPreset,
+        isCustomPoint: true,
+      };
+    }
+
+    const resort =
+      resorts.find((r) => r.slug === selectedSlug) ??
+      RESORTS_CATALOG.find((r) => r.slug === selectedSlug);
+    if (!resort) {
+      return null;
+    }
+
+    return {
+      name: resort.name,
+      latitude: resort.latitude,
+      longitude: resort.longitude,
+      preset: getRegionPresetForResort(resort),
+      isCustomPoint: false,
+    };
+  }, [activePointLocation, resorts, selectedSlug]);
+
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [showRadar, setShowRadar] = useState(true);
   const [isPlayingRadar, setIsPlayingRadar] = useState(false);
   const [radarFrameIdx, setRadarFrameIdx] = useState<number | null>(null);
-  const [regionPreset, setRegionPreset] = useState<RegionPreset>("wasatch");
+  const [regionPreset, setRegionPreset] = useState<RegionPreset>(
+    () => selectedTarget?.preset ?? "wasatch",
+  );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -149,6 +323,7 @@ export function MapView({
   const radarLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const hasFittedInitialRef = useRef(false);
+  const hasPositionedTargetRef = useRef(false);
 
   const radarQuery = useQuery({
     queryKey: ["rainviewer-radar"],
@@ -233,8 +408,34 @@ export function MapView({
       radarLayerRef.current = null;
       markersLayerRef.current = null;
       hasFittedInitialRef.current = false;
+      hasPositionedTargetRef.current = false;
     };
   }, []);
+
+  const targetLatitude = selectedTarget?.latitude;
+  const targetLongitude = selectedTarget?.longitude;
+  const targetName = selectedTarget?.name;
+  const targetPreset = selectedTarget?.preset;
+
+  // Center or fly to the active resort or custom searched peak
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || targetLatitude === undefined || targetLongitude === undefined || !targetPreset) {
+      return;
+    }
+    void targetName;
+
+    setRegionPreset(targetPreset);
+    hasFittedInitialRef.current = true;
+
+    if (!hasPositionedTargetRef.current) {
+      hasPositionedTargetRef.current = true;
+      map.setView([targetLatitude, targetLongitude], 10, { animate: false });
+      return;
+    }
+
+    map.flyTo([targetLatitude, targetLongitude], 10, { duration: 0.75 });
+  }, [selectedSlug, targetLatitude, targetLongitude, targetName, targetPreset]);
 
   // Update free alpine basemap when theme changes
   useEffect(() => {
@@ -314,76 +515,62 @@ export function MapView({
 
     markersLayer.clearLayers();
 
+    let hasSelectedMarkerInPins = false;
+
     for (const pin of pins) {
       const { item, latitude, longitude } = pin;
-      const snowCm =
-        snowWindow === "24h"
-          ? item.snow24h.p50Cm
-          : snowWindow === "48h"
-            ? item.snow48h.p50Cm
-            : item.snow7d.p50Cm;
-      const snowLabel = formatSnow(snowCm, unit);
-      const colors = getPowderScoreColors(item.powderScore);
-      const isSelected = item.slug === selectedSlug;
-
-      if (snowCm >= 1) {
-        const radiusMeters = Math.min(28000, Math.max(4500, snowCm * 480));
-        L.circle([latitude, longitude], {
-          radius: radiusMeters,
-          color: colors.border,
-          weight: 1,
-          opacity: 0.55,
-          fillColor: colors.bg,
-          fillOpacity: 0.18,
-          interactive: false,
-        }).addTo(markersLayer);
+      const isSelected = !activePointLocation && item.slug === selectedSlug;
+      if (isSelected) {
+        hasSelectedMarkerInPins = true;
       }
 
-      const iconHtml = `
-        <div class="cirque-map-pin ${isSelected ? "cirque-map-pin-selected" : ""}" style="
-          background: ${colors.bg};
-          border: 2px solid ${isSelected ? "#ffffff" : colors.border};
-          color: #ffffff;
-        ">
-          <span class="cirque-map-pin-snow">${escapeHtml(snowLabel)}</span>
-          <span class="cirque-map-pin-name">${escapeHtml(item.name)}</span>
-        </div>
-      `;
-
-      const icon = L.divIcon({
-        className: "cirque-map-pin-wrapper",
-        html: iconHtml,
-        iconSize: [0, 0],
-        iconAnchor: [0, 14],
+      addSnowPinMarker({
+        markersLayer,
+        name: item.name,
+        latitude,
+        longitude,
+        snowCm: getSnowCmForWindow(item, snowWindow),
+        powderScore: item.powderScore,
+        snowWindow,
+        unit,
+        isSelected,
+        onClick: () => onSelectResort(item.slug),
       });
+    }
 
-      const marker = L.marker([latitude, longitude], {
-        icon,
-        keyboard: true,
-        title: `${item.name} — ${snowLabel} (${snowWindow})`,
+    if (selectedTarget && (selectedTarget.isCustomPoint || !hasSelectedMarkerInPins)) {
+      const midBand = activeForecast?.bands.mid ?? null;
+      addSnowPinMarker({
+        markersLayer,
+        name: selectedTarget.name,
+        latitude: selectedTarget.latitude,
+        longitude: selectedTarget.longitude,
+        snowCm: midBand ? getSnowCmForWindow(midBand, snowWindow) : null,
+        powderScore: midBand ? midBand.powderScore : null,
+        snowWindow,
+        unit,
+        isSelected: true,
+        isCustomPoint: selectedTarget.isCustomPoint,
+        onClick: selectedTarget.isCustomPoint ? undefined : () => onSelectResort(selectedSlug),
       });
-
-      marker.bindTooltip(
-        `<div style="font-family: inherit; font-size: 12px; line-height: 1.4;">
-          <strong>${escapeHtml(item.name)}</strong><br/>
-          <span>${snowWindow} Snow: <strong>${escapeHtml(snowLabel)}</strong></span><br/>
-          <span>Powder Score: <strong>${item.powderScore.toFixed(1)}</strong> / 10</span>
-        </div>`,
-        { direction: "top", offset: [0, -14], opacity: 0.96 },
-      );
-
-      marker.on("click", () => {
-        onSelectResort(item.slug);
-      });
-
-      marker.addTo(markersLayer);
     }
 
     if (!hasFittedInitialRef.current && pins.length > 0) {
       hasFittedInitialRef.current = true;
       fitToPreset(regionPreset);
     }
-  }, [fitToPreset, onSelectResort, pins, regionPreset, selectedSlug, snowWindow, unit]);
+  }, [
+    activeForecast,
+    activePointLocation,
+    fitToPreset,
+    onSelectResort,
+    pins,
+    regionPreset,
+    selectedSlug,
+    selectedTarget,
+    snowWindow,
+    unit,
+  ]);
 
   const handleSelectPreset = (preset: RegionPreset) => {
     setRegionPreset(preset);

@@ -21,7 +21,7 @@ public enum MapSnowHorizon: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-private struct ResortMapPin: Identifiable {
+private struct ResortMapPin: Identifiable, Sendable {
     let resort: Resort
     let compareItem: CompareResortItem?
     let snow24hCm: Double?
@@ -46,7 +46,7 @@ private struct ResortMapPin: Identifiable {
 
 public struct ResortMapView: View {
     @Bindable private var store: ResortStore
-    @State private var preset: MapCameraPreset = .wasatch
+    @State private var preset: MapCameraPreset
     @State private var horizon: MapSnowHorizon = .h48
     @State private var cameraPosition: MapCameraPosition
     private let onSelectResort: ((String) -> Void)?
@@ -54,7 +54,9 @@ public struct ResortMapView: View {
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
         self.onSelectResort = onSelectResort
-        _cameraPosition = State(initialValue: Self.cameraPosition(for: .wasatch))
+        let initialState = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: true)
+        _preset = State(initialValue: initialState.preset)
+        _cameraPosition = State(initialValue: initialState.position)
     }
 
     private var pins: [ResortMapPin] {
@@ -93,7 +95,7 @@ public struct ResortMapView: View {
                 }
             }
 
-            if let point = store.activePointLocation, !point.isCurated {
+            if let point = store.activePointLocation {
                 Annotation(
                     point.name,
                     coordinate: CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude),
@@ -106,6 +108,11 @@ public struct ResortMapView: View {
                             .padding(.vertical, 4)
                             .background(Color.indigo, in: Capsule())
                             .foregroundStyle(.white)
+                            .overlay {
+                                Capsule()
+                                    .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
+                            }
+                            .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                     }
                 }
             }
@@ -118,10 +125,16 @@ public struct ResortMapView: View {
         .safeAreaInset(edge: .top) {
             presetPickerBar
         }
-        .onChange(of: preset) { _, newPreset in
-            withAnimation(.easeInOut(duration: 0.45)) {
-                cameraPosition = Self.cameraPosition(for: newPreset)
-            }
+        .onAppear {
+            let target = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: true)
+            preset = target.preset
+            cameraPosition = target.position
+        }
+        .onChange(of: store.selectedResortSlug) { _, _ in
+            animateCameraToSelection()
+        }
+        .onChange(of: store.activePointLocation?.name) { _, _ in
+            animateCameraToSelection()
         }
         .navigationTitle("Resort Map")
         #if os(iOS)
@@ -137,8 +150,9 @@ public struct ResortMapView: View {
                         ForEach(MapCameraPreset.allCases) { option in
                             let isSelected = preset == option
                             Button {
-                                withAnimation(.snappy) {
+                                withAnimation(.easeInOut(duration: 0.45)) {
                                     preset = option
+                                    cameraPosition = Self.cameraPosition(for: option)
                                 }
                             } label: {
                                 Text(option.rawValue)
@@ -254,6 +268,81 @@ public struct ResortMapView: View {
         if score >= 7.0 { return .green }
         if score >= 5.0 { return .orange }
         return .gray
+    }
+
+    private func animateCameraToSelection() {
+        let target = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: false)
+        withAnimation(.easeInOut(duration: 0.45)) {
+            preset = target.preset
+            cameraPosition = target.position
+        }
+    }
+
+    private static func targetCameraState(
+        for store: ResortStore,
+        preferWasatchOverviewForAlta: Bool
+    ) -> (preset: MapCameraPreset, position: MapCameraPosition) {
+        if let point = store.activePointLocation {
+            return (
+                matchingPreset(
+                    region: point.region,
+                    country: point.country,
+                    latitude: point.latitude,
+                    longitude: point.longitude
+                ),
+                focusedCameraPosition(latitude: point.latitude, longitude: point.longitude)
+            )
+        }
+        if let resort = store.selectedResort, !(preferWasatchOverviewForAlta && resort.slug == "alta") {
+            return (
+                matchingPreset(
+                    region: resort.region,
+                    country: resort.country,
+                    latitude: resort.latitude,
+                    longitude: resort.longitude
+                ),
+                focusedCameraPosition(latitude: resort.latitude, longitude: resort.longitude)
+            )
+        }
+        return (.wasatch, cameraPosition(for: .wasatch))
+    }
+
+    private static func focusedCameraPosition(latitude: Double, longitude: Double) -> MapCameraPosition {
+        .region(
+            MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                span: MKCoordinateSpan(latitudeDelta: 0.45, longitudeDelta: 0.45)
+            )
+        )
+    }
+
+    private static func matchingPreset(
+        region: String,
+        country: String,
+        latitude: Double,
+        longitude: Double
+    ) -> MapCameraPreset {
+        let normalizedCountry = country.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if latitude < 0 || ["CL", "AR", "NZ", "AU"].contains(normalizedCountry) {
+            return .southernHemisphere
+        }
+        if region.localizedCaseInsensitiveContains("wasatch")
+            || (latitude >= 40.3 && latitude <= 41.6 && longitude >= -112.2 && longitude <= -111.2) {
+            return .wasatch
+        }
+        if normalizedCountry == "JP"
+            || (latitude >= 30.0 && latitude <= 46.0 && longitude >= 128.0 && longitude <= 146.0) {
+            return .japan
+        }
+        if ["FR", "AT", "CH", "IT", "SE", "NO", "DE", "ES", "AD", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"].contains(normalizedCountry)
+            || (latitude >= 35.0 && latitude <= 71.0 && longitude >= -15.0 && longitude <= 40.0) {
+            return .europe
+        }
+        if ["US", "CA", "MX", "USA", "CANADA"].contains(normalizedCountry)
+            || (latitude >= 15.0 && latitude <= 72.0 && longitude >= -170.0 && longitude <= -50.0) {
+            return .northAmerica
+        }
+        return .global
     }
 
     private static func cameraPosition(for preset: MapCameraPreset) -> MapCameraPosition {
