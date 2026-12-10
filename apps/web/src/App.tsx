@@ -44,7 +44,7 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -459,7 +459,23 @@ export function App() {
               </section>
 
               <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-ink-muted">
-                <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
+                  <nav aria-label="Footer links" className="flex items-center gap-3">
+                    <Link
+                      to="/about"
+                      className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                    >
+                      About Cirque
+                    </Link>
+                    <Link
+                      to="/privacy"
+                      className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                    >
+                      Privacy
+                    </Link>
+                  </nav>
+                </div>
                 <span className="tabular-nums">
                   {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion} •{" "}
                   cache: {forecast.provenance.cacheStatus}

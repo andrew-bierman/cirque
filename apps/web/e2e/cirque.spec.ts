@@ -354,4 +354,70 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).toHaveClass(/\blight\b/);
     await expect(html).not.toHaveClass(/\bdark\b/);
   });
+
+  test("Landing page (/about) renders storm leaders, quick-jumps to forecast, and has zero overflow", async ({
+    page,
+  }) => {
+    await page.goto("/about");
+
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Mountain snow forecasts, calibrated by elevation.",
+      }),
+    ).toBeVisible();
+
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
+    ).toBeVisible();
+    await expect(page.getByText("48h mid").first()).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page
+      .getByRole("navigation", { name: "Quick-jump resort forecasts" })
+      .getByRole("link", { name: "Jackson Hole" })
+      .click();
+
+    await expect(page).toHaveURL(/resort=jackson-hole/);
+    await expect(page).toHaveURL(/tab=forecast/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
+    ).toBeVisible();
+  });
+
+  test("Privacy page (/privacy) renders Apple privacy details and footer links from / work", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    await page.getByRole("link", { name: "Privacy" }).click();
+    await expect(page).toHaveURL(/\/privacy$/);
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Cirque Privacy Policy" }),
+    ).toBeVisible();
+    await expect(page.getByText("Data Not Collected")).toBeVisible();
+    await expect(page.getByText("NSPrivacyTracking = false")).toBeVisible();
+    await expect(
+      page.getByText("https://cirque-api.abbierman101.workers.dev"),
+    ).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page
+      .getByRole("navigation", { name: "Page navigation" })
+      .getByRole("link", { name: "About" })
+      .click();
+    await expect(page).toHaveURL(/\/about$/);
+  });
 });

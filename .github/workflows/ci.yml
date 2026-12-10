@@ -71,7 +71,7 @@ jobs:
         run: bun install
 
       - name: Install Playwright Chromium
-        run: bun --cwd apps/web x playwright install --with-deps chromium
+        run: cd apps/web && bunx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
         run: bun run test:e2e

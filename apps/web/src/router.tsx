@@ -7,6 +7,8 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import App from "./App";
+import LandingPage from "./components/LandingPage";
+import PrivacyPage from "./components/PrivacyPage";
 import { type CirqueSearchParams, validateCirqueSearch } from "./lib/search-params";
 
 export type { CirqueSearchParams };
@@ -23,7 +25,19 @@ const indexRoute = createRoute({
   component: App,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute]);
+const aboutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/about",
+  component: LandingPage,
+});
+
+const privacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/privacy",
+  component: PrivacyPage,
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, aboutRoute, privacyRoute]);
 
 export function createAppRouter() {
   const history =
