@@ -15,12 +15,19 @@ import { createApp } from "../src/app";
 import { refreshFeaturedResorts } from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { selectModelsForResort } from "../src/pipeline/forecast";
-import { clearInMemoryCaches } from "../src/storage/cache";
+import {
+  DEFAULT_EDGE_MODEL_V3,
+  EdgeModelV3WeightsSchema,
+  evaluateEdgeModelV3,
+  isEdgeModelV3Weights,
+  loadEdgeModelV3,
+} from "../src/services/edge-ml";
+import { VerificationLedgerResponseSchema, clearInMemoryCaches } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
 function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: number }) {
   const totalHours = options?.hours ?? 168;
-  const baseTime = new Date("2026-12-10T00:00:00Z").getTime();
+  const baseTime = Math.floor(Date.now() / 3_600_000) * 3_600_000;
   const time: string[] = [];
 
   for (let h = 0; h < totalHours; h++) {
@@ -842,5 +849,284 @@ describe("@cirque/api routes", () => {
     const limited = await app.request("/v1/resorts/search?q=alta", { headers });
     expect(limited.status).toBe(429);
     expect(limited.headers.get("Retry-After")).toBe("60");
+  });
+
+  it("evaluateEdgeModelV3 produces monotonic quantiles, DGZ/lake-effect boosts, and sub-5ms runtime", () => {
+    expect(isEdgeModelV3Weights(DEFAULT_EDGE_MODEL_V3)).toBe(true);
+    expect(isEdgeModelV3Weights({ version: "bad" })).toBe(false);
+
+    const startMs = performance.now();
+    const out = evaluateEdgeModelV3(
+      {
+        precipMm: 18,
+        precipSpreadMm: 3.5,
+        tempC: -13.5,
+        rhPct: 92,
+        windKph: 16,
+        windDirDeg: 320,
+        aspectDeg: 335,
+        elevationM: 2945,
+        horizonHours: 24,
+      },
+      DEFAULT_EDGE_MODEL_V3,
+    );
+    const elapsedMs = performance.now() - startMs;
+    expect(elapsedMs).toBeLessThan(5);
+
+    expect(out.sweP10Mm).toBeGreaterThanOrEqual(0);
+    expect(out.sweP10Mm).toBeLessThanOrEqual(out.sweP50Mm);
+    expect(out.sweP50Mm).toBeLessThanOrEqual(out.sweP90Mm);
+    expect(out.snowP10Cm).toBeGreaterThanOrEqual(0);
+    expect(out.snowP10Cm).toBeLessThanOrEqual(out.snowP50Cm);
+    expect(out.snowP50Cm).toBeLessThanOrEqual(out.snowP90Cm);
+
+    // DGZ temperature (-14 C) yields higher SLR & snow than warmer marginal snow (-2 C)
+    const dgzOut = evaluateEdgeModelV3({
+      precipMm: 15,
+      tempC: -14,
+      rhPct: 90,
+      windKph: 14,
+      elevationM: 2800,
+    });
+    const warmOut = evaluateEdgeModelV3({
+      precipMm: 15,
+      tempC: -2,
+      rhPct: 90,
+      windKph: 14,
+      elevationM: 2800,
+    });
+    expect(dgzOut.slrP50).toBeGreaterThan(warmOut.slrP50);
+    expect(dgzOut.snowP50Cm).toBeGreaterThan(warmOut.snowP50Cm);
+
+    // Lake-effect enhancement increases SLR and p50 snowfall
+    const lakeOut = evaluateEdgeModelV3({
+      precipMm: 15,
+      tempC: -10,
+      rhPct: 88,
+      windKph: 16,
+      lakeEffectIndex: 1,
+    });
+    const nonLakeOut = evaluateEdgeModelV3({
+      precipMm: 15,
+      tempC: -10,
+      rhPct: 88,
+      windKph: 16,
+      lakeEffectIndex: 0,
+    });
+    expect(lakeOut.slrP50).toBeGreaterThan(nonLakeOut.slrP50);
+    expect(lakeOut.snowP50Cm).toBeGreaterThan(nonLakeOut.snowP50Cm);
+
+    // Zero precip yields zero snow/SWE quantiles
+    const dryOut = evaluateEdgeModelV3({ precipMm: 0, tempC: -12 });
+    expect(dryOut).toEqual({
+      sweP10Mm: 0,
+      sweP50Mm: 0,
+      sweP90Mm: 0,
+      slrP50: 0,
+      snowP10Cm: 0,
+      snowP50Cm: 0,
+      snowP90Cm: 0,
+    });
+  });
+
+  it("loadEdgeModelV3 reads R2 weights when valid and falls back safely otherwise", async () => {
+    expect(await loadEdgeModelV3(undefined)).toEqual(DEFAULT_EDGE_MODEL_V3);
+
+    const customWeights = EdgeModelV3WeightsSchema.parse({
+      version: "edge-ml-v3-trained-2026",
+      sweBiasSlope: 1.09,
+      sweSpreadScale: 1.22,
+      slrBase: 9.8,
+      slrDgzBoost: 6.1,
+      slrWindPenalty: 0.08,
+      slrLakeEffectBoost: 2.7,
+      windwardOrographicGain: 0.21,
+    });
+
+    const r2Store = new Map<string, string>([
+      ["models/edge_model_v3.json", JSON.stringify(customWeights)],
+    ]);
+    const mockBucket = {
+      get: async (key: string) => {
+        const val = r2Store.get(key);
+        if (!val) return null;
+        return { json: async () => JSON.parse(val) };
+      },
+    } as unknown as R2Bucket;
+
+    const loaded = await loadEdgeModelV3(mockBucket);
+    expect(loaded).toEqual(customWeights);
+
+    // Invalid weights payload in R2 falls back to DEFAULT_EDGE_MODEL_V3
+    r2Store.set("models/edge_model_v3.json", JSON.stringify({ version: "broken" }));
+    expect(await loadEdgeModelV3(mockBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+
+    // Missing object or R2 error falls back cleanly
+    r2Store.clear();
+    expect(await loadEdgeModelV3(mockBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+
+    const failingBucket = {
+      get: async () => {
+        throw new Error("R2 unavailable");
+      },
+    } as unknown as R2Bucket;
+    expect(await loadEdgeModelV3(failingBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+  });
+
+  it("GET /v1/accuracy/ledger returns valid schema with and without D1 and archives during refresh", async () => {
+    const app = createApp();
+
+    // Without D1 bound -> returns empty ledger summary
+    const emptyRes = await app.request("/v1/accuracy/ledger");
+    expect(emptyRes.status).toBe(200);
+    const emptyBody = VerificationLedgerResponseSchema.parse(await emptyRes.json());
+    expect(emptyBody).toEqual({
+      entries: [],
+      scores: [],
+      totalArchived: 0,
+      source: "empty",
+    });
+
+    // In-memory mock D1 recording forecast_ledger inserts and serving queries
+    const ledgerRows: Array<{
+      id: string;
+      resort_slug: string;
+      issued_at: string;
+      target_window_start: string;
+      target_window_end: string;
+      horizon_hours: number;
+      band_key: string;
+      cirque_p10_cm: number;
+      cirque_p50_cm: number;
+      cirque_p90_cm: number;
+      model_totals_json: string;
+      edge_model_version: string;
+      created_at: string;
+    }> = [];
+    const scoreRows = [
+      {
+        id: "score-alta-1",
+        ledger_id: "alta:2026-12-10T00:00:00.000Z:24h:mid",
+        resort_slug: "alta",
+        observed_snow_cm: 24.5,
+        observed_swe_mm: 18.2,
+        cirque_error_cm: -1.4,
+        crps_cm: 0.95,
+        within_p10_p90: 1,
+        raw_model_errors_json: JSON.stringify({ ecmwf_ifs: -3.2, noaa_hrrr: -2.1 }),
+        scored_at: "2026-12-11T00:05:00.000Z",
+      },
+    ];
+
+    const mockDb = {
+      prepare: (sql: string) => {
+        const execWithArgs = (args: unknown[]) => ({
+          run: async () => {
+            if (sql.includes("INSERT OR REPLACE INTO forecast_ledger")) {
+              const [
+                id,
+                resortSlug,
+                issuedAt,
+                targetWindowStart,
+                targetWindowEnd,
+                horizonHours,
+                bandKey,
+                p10,
+                p50,
+                p90,
+                modelTotalsJson,
+                edgeModelVersion,
+              ] = args;
+              ledgerRows.push({
+                id: String(id),
+                resort_slug: String(resortSlug),
+                issued_at: String(issuedAt),
+                target_window_start: String(targetWindowStart),
+                target_window_end: String(targetWindowEnd),
+                horizon_hours: Number(horizonHours),
+                band_key: String(bandKey),
+                cirque_p10_cm: Number(p10),
+                cirque_p50_cm: Number(p50),
+                cirque_p90_cm: Number(p90),
+                model_totals_json: String(modelTotalsJson),
+                edge_model_version: String(edgeModelVersion),
+                created_at: new Date().toISOString(),
+              });
+            }
+            return { success: true };
+          },
+          all: async () => {
+            if (sql.includes("FROM forecast_ledger")) {
+              const hasWhere = sql.includes("WHERE resort_slug = ?");
+              const resort = hasWhere ? String(args[0]) : undefined;
+              const limit = Number(hasWhere ? args[1] : args[0]) || 50;
+              const filtered = resort
+                ? ledgerRows.filter((r) => r.resort_slug === resort)
+                : ledgerRows;
+              return { results: filtered.slice(0, limit) };
+            }
+            if (sql.includes("FROM verification_scores")) {
+              const hasWhere = sql.includes("WHERE resort_slug = ?");
+              const resort = hasWhere ? String(args[0]) : undefined;
+              const limit = Number(hasWhere ? args[1] : args[0]) || 50;
+              const filtered = resort
+                ? scoreRows.filter((r) => r.resort_slug === resort)
+                : scoreRows;
+              return { results: filtered.slice(0, limit) };
+            }
+            return { results: [] };
+          },
+          first: async () => {
+            if (sql.includes("COUNT(*)")) {
+              const resort = sql.includes("WHERE resort_slug = ?") ? String(args[0]) : undefined;
+              const count = resort
+                ? ledgerRows.filter((r) => r.resort_slug === resort).length
+                : ledgerRows.length;
+              return { total: count };
+            }
+            return null;
+          },
+        });
+        return {
+          bind: (...args: unknown[]) => execWithArgs(args),
+          ...execWithArgs([]),
+        };
+      },
+    } as unknown as D1Database;
+
+    const mock = createMockFetcher();
+    const env: Env = { DB: mockDb };
+    const refreshRes = await refreshFeaturedResorts(env, { fetchFn: mock.fetchFn });
+    expect(refreshRes.failed).toEqual([]);
+    const featuredCount = RESORTS_CATALOG.filter((r) => r.featured).length;
+    expect(ledgerRows.length).toBe(featuredCount * 2);
+    expect(ledgerRows.every((r) => r.band_key === "mid")).toBe(true);
+    expect(ledgerRows.some((r) => r.horizon_hours === 24)).toBe(true);
+    expect(ledgerRows.some((r) => r.horizon_hours === 48)).toBe(true);
+
+    const d1Res = await app.request("/v1/accuracy/ledger?resort=alta&limit=2", {}, env);
+    expect(d1Res.status).toBe(200);
+    const d1Body = VerificationLedgerResponseSchema.parse(await d1Res.json());
+    expect(d1Body.source).toBe("d1");
+    expect(d1Body.totalArchived).toBe(2);
+    expect(d1Body.entries.length).toBe(2);
+    expect(d1Body.entries.every((e) => e.resortSlug === "alta")).toBe(true);
+    expect(d1Body.entries.map((e) => e.horizonHours).sort((a, b) => a - b)).toEqual([24, 48]);
+    expect(d1Body.entries[0]?.edgeModelVersion).toBe(DEFAULT_EDGE_MODEL_V3.version);
+    expect(Object.keys(d1Body.entries[0]?.modelTotals ?? {}).length).toBeGreaterThan(0);
+    expect(d1Body.scores.length).toBe(1);
+    expect(d1Body.scores[0]?.withinP10P90).toBe(true);
+
+    // D1 errors during scheduled refresh never fail the refresh
+    const brokenDb = {
+      prepare: () => {
+        throw new Error("D1 write failure");
+      },
+    } as unknown as D1Database;
+    const brokenRefresh = await refreshFeaturedResorts(
+      { DB: brokenDb },
+      { fetchFn: mock.fetchFn },
+    );
+    expect(brokenRefresh.failed).toEqual([]);
   });
 });

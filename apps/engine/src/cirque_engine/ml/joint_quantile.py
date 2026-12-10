@@ -1,0 +1,657 @@
+"""Cirque ML v3: Joint Quantile SWE + SLR + Snowfall model, probabilistic skill, and EdgeModelV3."""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TypedDict
+
+import numpy as np
+from lightgbm import LGBMRegressor
+from scipy.stats import norm
+
+from cirque_engine.eval.metrics import (
+    bias_error,
+    brier_score_threshold,
+    crps_quantiles,
+    mae,
+    rmse,
+)
+from cirque_engine.ml.slr_model import _eval_forest, _export_lgbm_node
+from cirque_engine.physics.snow_quality import kuchera_slr
+
+THRESHOLD_6IN_CM = 15.24
+THRESHOLD_12IN_CM = 30.48
+DEFAULT_EDGE_R2_KEY = "models/edge_model_v3.json"
+MAX_EDGE_MODEL_BYTES = 200 * 1024
+
+SWE_FEATURE_NAMES: tuple[str, ...] = (
+    "nwp_p10_swe_mm",
+    "nwp_p50_swe_mm",
+    "nwp_p90_swe_mm",
+    "nwp_model_spread_mm",
+    "temp_c",
+    "temp_700mb_c",
+    "dgz_fraction",
+    "ridge_wind_kph",
+    "windward_alignment",
+    "elevation_anomaly_m",
+    "slope_deg",
+    "aspect_sin",
+    "aspect_cos",
+    "lake_effect_signal",
+)
+
+SLR_FEATURE_NAMES: tuple[str, ...] = (
+    *SWE_FEATURE_NAMES,
+    "predicted_swe_mm",
+    "wind_fragmentation",
+    "dgz_lake_interaction",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class JointQuantileFeatures:
+    """Terrain, synoptic, and multi-model ensemble inputs for Cirque ML v3."""
+
+    nwp_p10_swe_mm: float
+    nwp_p50_swe_mm: float
+    nwp_p90_swe_mm: float
+    nwp_model_spread_mm: float
+    temp_c: float
+    temp_700mb_c: float
+    dgz_fraction: float
+    ridge_wind_kph: float
+    windward_alignment: float
+    elevation_anomaly_m: float
+    slope_deg: float
+    aspect_deg: float
+    lake_effect_signal: float
+
+
+class JointQuantilePrediction(TypedDict):
+    """Calibrated joint quantile output for SWE, SLR, and snow depth."""
+
+    swe_p10_mm: float
+    swe_p50_mm: float
+    swe_p90_mm: float
+    slr_p10: float
+    slr_p50: float
+    slr_p90: float
+    snow_p10_cm: float
+    snow_p50_cm: float
+    snow_p90_cm: float
+
+
+class ProbabilisticSkillReport(TypedDict):
+    """Summary probabilistic verification metrics for snowfall quantile forecasts."""
+
+    mae_cm: float
+    rmse_cm: float
+    bias_cm: float
+    crps_cm: float
+    brier_6in: float
+    brier_12in: float
+    coverage_80pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class ProbabilisticEvalRecord:
+    """Optional typed record for evaluate_probabilistic_skill."""
+
+    observed_snow_cm: float
+    snow_p10_cm: float
+    snow_p50_cm: float
+    snow_p90_cm: float
+    prob_6in: float | None = None
+    prob_12in: float | None = None
+
+
+def _coerce_features(
+    features: JointQuantileFeatures | Mapping[str, float],
+) -> JointQuantileFeatures:
+    if isinstance(features, JointQuantileFeatures):
+        return features
+    return JointQuantileFeatures(
+        nwp_p10_swe_mm=float(features["nwp_p10_swe_mm"]),
+        nwp_p50_swe_mm=float(features["nwp_p50_swe_mm"]),
+        nwp_p90_swe_mm=float(features["nwp_p90_swe_mm"]),
+        nwp_model_spread_mm=float(features["nwp_model_spread_mm"]),
+        temp_c=float(features["temp_c"]),
+        temp_700mb_c=float(features["temp_700mb_c"]),
+        dgz_fraction=float(features["dgz_fraction"]),
+        ridge_wind_kph=float(features["ridge_wind_kph"]),
+        windward_alignment=float(features["windward_alignment"]),
+        elevation_anomaly_m=float(features["elevation_anomaly_m"]),
+        slope_deg=float(features["slope_deg"]),
+        aspect_deg=float(features["aspect_deg"]),
+        lake_effect_signal=float(features["lake_effect_signal"]),
+    )
+
+
+def _wind_fragmentation_index(features: JointQuantileFeatures) -> float:
+    wind = max(0.0, features.ridge_wind_kph)
+    wind_align = max(-1.0, min(1.0, features.windward_alignment))
+    slope = max(0.0, min(90.0, features.slope_deg))
+    exposure = 1.0 + 0.15 * max(0.0, wind_align) + 0.10 * max(0.0, (slope - 20.0) / 25.0)
+    effective_wind = wind * exposure
+    return min(0.45, max(0.0, (effective_wind - 22.0) / 85.0))
+
+
+def extract_swe_feature_vector(features: JointQuantileFeatures) -> np.ndarray:
+    """Convert JointQuantileFeatures into a 1D float64 vector matching SWE_FEATURE_NAMES."""
+    aspect_rad = math.radians(features.aspect_deg % 360.0)
+    return np.array(
+        [
+            float(max(0.0, features.nwp_p10_swe_mm)),
+            float(max(0.0, features.nwp_p50_swe_mm)),
+            float(max(0.0, features.nwp_p90_swe_mm)),
+            float(max(0.0, features.nwp_model_spread_mm)),
+            float(features.temp_c),
+            float(features.temp_700mb_c),
+            float(max(0.0, min(1.0, features.dgz_fraction))),
+            float(max(0.0, features.ridge_wind_kph)),
+            float(max(-1.0, min(1.0, features.windward_alignment))),
+            float(features.elevation_anomaly_m),
+            float(max(0.0, min(90.0, features.slope_deg))),
+            math.sin(aspect_rad),
+            math.cos(aspect_rad),
+            float(max(0.0, min(1.0, features.lake_effect_signal))),
+        ],
+        dtype=np.float64,
+    )
+
+
+def extract_slr_feature_vector(
+    features: JointQuantileFeatures,
+    predicted_swe_mm: float,
+) -> np.ndarray:
+    """Build conditioned SLR feature vector combining terrain/synoptic inputs with predicted SWE."""
+    base = extract_swe_feature_vector(features)
+    frag = _wind_fragmentation_index(features)
+    dgz = max(0.0, min(1.0, features.dgz_fraction))
+    lake = max(0.0, min(1.0, features.lake_effect_signal))
+    cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.0) / 8.0))
+    dgz_lake = (dgz + 0.6 * lake) * cold_gate
+    return np.concatenate(
+        [
+            base,
+            np.array(
+                [float(max(0.0, predicted_swe_mm)), float(frag), float(dgz_lake)],
+                dtype=np.float64,
+            ),
+        ]
+    )
+
+
+def _physics_swe_quantiles(features: JointQuantileFeatures) -> tuple[float, float, float]:
+    """Compute orographic & lake-effect adjusted prior SWE quantiles (p10, p50, p90)."""
+    p10_in, p50_in, p90_in = sorted(
+        (
+            max(0.0, float(features.nwp_p10_swe_mm)),
+            max(0.0, float(features.nwp_p50_swe_mm)),
+            max(0.0, float(features.nwp_p90_swe_mm)),
+        )
+    )
+    spread = max(0.0, float(features.nwp_model_spread_mm))
+    lake = max(0.0, min(1.0, float(features.lake_effect_signal)))
+
+    if p50_in <= 0.02 and p90_in <= 0.05 and lake <= 0.05:
+        return 0.0, 0.0, 0.0
+
+    wind = max(0.0, float(features.ridge_wind_kph))
+    wind_align = max(-1.0, min(1.0, float(features.windward_alignment)))
+    elev_factor = max(-0.30, min(0.45, float(features.elevation_anomaly_m) / 600.0))
+    wind_force = min(1.5, wind / 40.0)
+    orographic_mult = max(
+        0.65,
+        min(1.45, 1.0 + 0.22 * wind_align * max(0.2, wind_force) + 0.14 * elev_factor),
+    )
+
+    cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.0) / 8.0))
+    lake_swe_boost = lake * (2.5 + 0.18 * p50_in) * (0.4 + 0.6 * cold_gate)
+
+    base_p50 = max(0.0, p50_in * orographic_mult + lake_swe_boost)
+    low_span = max(0.20 * base_p50, (p50_in - p10_in) * orographic_mult, 0.80 * spread)
+    high_span = (
+        max(0.24 * base_p50, (p90_in - p50_in) * orographic_mult, 1.00 * spread)
+        + 0.65 * lake_swe_boost
+    )
+
+    swe_p10 = max(0.0, base_p50 - low_span)
+    swe_p50 = max(swe_p10, base_p50)
+    swe_p90 = max(swe_p50, base_p50 + high_span)
+    return swe_p10, swe_p50, swe_p90
+
+
+def _physics_conditioned_slr(features: JointQuantileFeatures, predicted_swe_mm: float) -> float:
+    """Compute SLR conditioned on predicted SWE, DGZ fraction, lake effect, and wind scour."""
+    dgz = max(0.0, min(1.0, float(features.dgz_fraction)))
+    lake = max(0.0, min(1.0, float(features.lake_effect_signal)))
+    wind = max(0.0, float(features.ridge_wind_kph))
+
+    # Storm humidity proxy rises with active DGZ or lake-effect moisture.
+    rh_proxy = min(98.0, 82.0 + 10.0 * dgz + 6.0 * lake)
+    t500_proxy = float(features.temp_700mb_c) - 12.0
+    base_kuchera = kuchera_slr(
+        temp_c=float(features.temp_c),
+        rh_pct=rh_proxy,
+        wind_kph=min(wind, 22.0),  # Apply wind fragmentation explicitly below with slope exposure
+        temp_500hpa_proxy_c=t500_proxy,
+    )
+    if base_kuchera <= 0.0:
+        return 0.0
+
+    cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.5) / 7.5))
+    dgz_boost = (dgz - 0.30) * 4.4 * cold_gate
+    lake_boost = lake * 2.4 * cold_gate
+
+    frag_penalty = _wind_fragmentation_index(features)
+    swe_compaction = min(2.0, max(0.0, (predicted_swe_mm - 18.0) / 30.0) * 1.35)
+
+    conditioned = (base_kuchera + dgz_boost + lake_boost) * (1.0 - frag_penalty) - swe_compaction
+    return max(1.0, min(26.0, conditioned))
+
+
+def _dump_lgbm_trees(booster: Any) -> list[list[dict[str, Any]]]:
+    dumped = booster.booster_.dump_model()
+    trees: list[list[dict[str, Any]]] = []
+    for tree_info in dumped.get("tree_info", []):
+        flat: list[dict[str, Any]] = []
+        _export_lgbm_node(tree_info["tree_structure"], flat)
+        trees.append(flat)
+    return trees
+
+
+@dataclass
+class EdgeModelV3:
+    """Compact JSON tree-ensemble weights for zero-GPU edge inference (Cloudflare R2 v3)."""
+
+    version: str = "cirque-joint-quantile-v3"
+    r2_key: str = DEFAULT_EDGE_R2_KEY
+    swe_features: tuple[str, ...] = SWE_FEATURE_NAMES
+    slr_features: tuple[str, ...] = SLR_FEATURE_NAMES
+    swe_trees: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
+    slr_trees: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
+    swe_blend_weight: float = 0.65
+    slr_blend_weight: float = 0.70
+    swe_calibration_scale: float = 1.0
+    slr_spread_joint_scale: float = 0.78
+    snow_calibration_scale: float = 1.0
+    snow_calibration_offset_cm: float = 0.0
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_trained(self) -> bool:
+        required = ("p10", "p50", "p90")
+        return all(q in self.swe_trees and self.swe_trees[q] for q in required) and all(
+            q in self.slr_trees and self.slr_trees[q] for q in required
+        )
+
+    def fit(
+        self,
+        features: Sequence[JointQuantileFeatures],
+        observed_swe_mm: Sequence[float] | np.ndarray,
+        observed_slr: Sequence[float] | np.ndarray,
+        *,
+        n_estimators: int = 24,
+        max_depth: int = 3,
+        num_leaves: int = 6,
+        random_state: int = 42,
+    ) -> EdgeModelV3:
+        """Fit joint LightGBM quantile models (alpha=0.1, 0.5, 0.9) for SWE and conditioned SLR."""
+        if len(features) < 20:
+            raise ValueError("Need at least 20 samples to fit EdgeModelV3")
+
+        y_swe = np.maximum(0.0, np.asarray(observed_swe_mm, dtype=np.float64))
+        y_slr = np.clip(np.asarray(observed_slr, dtype=np.float64), 0.0, 26.0)
+        if len(y_swe) != len(features) or len(y_slr) != len(features):
+            raise ValueError("Feature and target lengths must match")
+
+        X_swe = np.vstack([extract_swe_feature_vector(f) for f in features])
+        phys_swe_triplets = [_physics_swe_quantiles(f) for f in features]
+        phys_swe_p50 = np.array([t[1] for t in phys_swe_triplets], dtype=np.float64)
+        swe_residuals = y_swe - phys_swe_p50
+
+        quantiles = (("p10", 0.1), ("p50", 0.5), ("p90", 0.9))
+        self.swe_trees = {}
+        for label, alpha in quantiles:
+            model = LGBMRegressor(
+                objective="quantile",
+                alpha=alpha,
+                n_estimators=n_estimators,
+                max_depth=max_depth,
+                num_leaves=num_leaves,
+                learning_rate=0.08,
+                min_child_samples=10,
+                reg_alpha=0.5,
+                reg_lambda=2.0,
+                subsample=0.85,
+                colsample_bytree=0.85,
+                random_state=random_state,
+                n_jobs=1,
+                deterministic=True,
+                verbose=-1,
+            )
+            model.fit(X_swe, swe_residuals)
+            self.swe_trees[label] = _dump_lgbm_trees(model)
+
+        # Stage 2: Condition SLR quantile models on predicted median SWE
+        pred_swe_p50 = np.array(
+            [
+                max(
+                    0.0,
+                    phys_swe_p50[i]
+                    + self.swe_blend_weight
+                    * _eval_forest(self.swe_trees["p50"], X_swe[i], reduce="sum"),
+                )
+                for i in range(len(features))
+            ],
+            dtype=np.float64,
+        )
+        X_slr = np.vstack(
+            [extract_slr_feature_vector(f, float(pred_swe_p50[i])) for i, f in enumerate(features)]
+        )
+        phys_slr = np.array(
+            [_physics_conditioned_slr(f, float(pred_swe_p50[i])) for i, f in enumerate(features)],
+            dtype=np.float64,
+        )
+        slr_residuals = y_slr - phys_slr
+
+        self.slr_trees = {}
+        for label, alpha in quantiles:
+            model = LGBMRegressor(
+                objective="quantile",
+                alpha=alpha,
+                n_estimators=n_estimators,
+                max_depth=max_depth,
+                num_leaves=num_leaves,
+                learning_rate=0.08,
+                min_child_samples=10,
+                reg_alpha=0.5,
+                reg_lambda=2.0,
+                subsample=0.85,
+                colsample_bytree=0.85,
+                random_state=random_state,
+                n_jobs=1,
+                deterministic=True,
+                verbose=-1,
+            )
+            model.fit(X_slr, slr_residuals)
+            self.slr_trees[label] = _dump_lgbm_trees(model)
+
+        self.metadata = {
+            **self.metadata,
+            "nTrainSamples": len(features),
+            "nEstimators": n_estimators,
+            "maxDepth": max_depth,
+        }
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "r2Key": self.r2_key,
+            "sweFeatures": list(self.swe_features),
+            "slrFeatures": list(self.slr_features),
+            "sweTrees": self.swe_trees,
+            "slrTrees": self.slr_trees,
+            "calibration": {
+                "sweBlendWeight": round(float(self.swe_blend_weight), 5),
+                "slrBlendWeight": round(float(self.slr_blend_weight), 5),
+                "sweCalibrationScale": round(float(self.swe_calibration_scale), 5),
+                "slrSpreadJointScale": round(float(self.slr_spread_joint_scale), 5),
+                "snowCalibrationScale": round(float(self.snow_calibration_scale), 5),
+                "snowCalibrationOffsetCm": round(float(self.snow_calibration_offset_cm), 5),
+            },
+            "metadata": self.metadata,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EdgeModelV3:
+        cal = data.get("calibration") or {}
+        return cls(
+            version=str(data.get("version", "cirque-joint-quantile-v3")),
+            r2_key=str(data.get("r2Key", DEFAULT_EDGE_R2_KEY)),
+            swe_features=tuple(data.get("sweFeatures", SWE_FEATURE_NAMES)),
+            slr_features=tuple(data.get("slrFeatures", SLR_FEATURE_NAMES)),
+            swe_trees=dict(data.get("sweTrees") or {}),
+            slr_trees=dict(data.get("slrTrees") or {}),
+            swe_blend_weight=float(cal.get("sweBlendWeight", 0.65)),
+            slr_blend_weight=float(cal.get("slrBlendWeight", 0.70)),
+            swe_calibration_scale=float(cal.get("sweCalibrationScale", 1.0)),
+            slr_spread_joint_scale=float(cal.get("slrSpreadJointScale", 0.78)),
+            snow_calibration_scale=float(cal.get("snowCalibrationScale", 1.0)),
+            snow_calibration_offset_cm=float(cal.get("snowCalibrationOffsetCm", 0.0)),
+            metadata=dict(data.get("metadata") or {}),
+        )
+
+    @classmethod
+    def from_json_file(cls, path: Path | str) -> EdgeModelV3:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_dict(raw)
+
+
+def export_edge_model_v3(
+    output_path: Path | str,
+    model: EdgeModelV3 | None = None,
+    *,
+    max_bytes: int = MAX_EDGE_MODEL_BYTES,
+) -> Path:
+    """Serialize EdgeModelV3 to compact JSON (< 200 KB) for Cloudflare R2 edge deployment."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    target = model if model is not None else EdgeModelV3()
+    payload = json.dumps(target.to_dict(), separators=(",", ":"), ensure_ascii=True)
+    size_bytes = len(payload.encode("utf-8"))
+    if size_bytes > max_bytes:
+        raise ValueError(
+            f"Exported EdgeModelV3 JSON ({size_bytes} bytes) exceeds {max_bytes} byte limit"
+        )
+    out.write_text(payload, encoding="utf-8")
+    return out
+
+
+def predict_joint_quantile_snow(
+    features: JointQuantileFeatures | Mapping[str, float],
+    weights: EdgeModelV3 | None = None,
+) -> JointQuantilePrediction:
+    """Predict calibrated monotonic SWE, conditioned SLR, and snowfall quantiles (p10/p50/p90)."""
+    feat = _coerce_features(features)
+    model = weights
+
+    phys_swe_p10, phys_swe_p50, phys_swe_p90 = _physics_swe_quantiles(feat)
+    if model is not None and model.is_trained and phys_swe_p90 > 0.0:
+        x_swe = extract_swe_feature_vector(feat)
+        w_swe = max(0.0, min(1.0, model.swe_blend_weight))
+        scale_swe = max(0.5, model.swe_calibration_scale)
+        res_p10 = _eval_forest(model.swe_trees["p10"], x_swe, reduce="sum")
+        res_p50 = _eval_forest(model.swe_trees["p50"], x_swe, reduce="sum")
+        res_p90 = _eval_forest(model.swe_trees["p90"], x_swe, reduce="sum")
+
+        raw_swe_p10 = max(0.0, (phys_swe_p10 + w_swe * res_p10) * scale_swe)
+        raw_swe_p50 = max(0.0, (phys_swe_p50 + w_swe * res_p50) * scale_swe)
+        raw_swe_p90 = max(0.0, (phys_swe_p90 + w_swe * res_p90) * scale_swe)
+        swe_p10, swe_p50, swe_p90 = sorted((raw_swe_p10, raw_swe_p50, raw_swe_p90))
+    else:
+        swe_p10, swe_p50, swe_p90 = phys_swe_p10, phys_swe_p50, phys_swe_p90
+
+    # Jointly condition SLR on predicted SWE quantiles, DGZ fraction, lake effect, and wind scour
+    slr_phys_at_p50 = _physics_conditioned_slr(feat, swe_p50)
+    if slr_phys_at_p50 <= 0.0:
+        return JointQuantilePrediction(
+            swe_p10_mm=round(swe_p10, 3),
+            swe_p50_mm=round(swe_p50, 3),
+            swe_p90_mm=round(swe_p90, 3),
+            slr_p10=0.0,
+            slr_p50=0.0,
+            slr_p90=0.0,
+            snow_p10_cm=0.0,
+            snow_p50_cm=0.0,
+            snow_p90_cm=0.0,
+        )
+
+    joint_scale = model.slr_spread_joint_scale if model is not None else 0.78
+    lake = max(0.0, min(1.0, feat.lake_effect_signal))
+    wind = max(0.0, feat.ridge_wind_kph)
+    rel_slr_spread = (0.11 + 0.05 * lake + 0.04 * min(1.5, wind / 60.0)) * joint_scale
+    half_slr_span = max(0.8, slr_phys_at_p50 * rel_slr_spread)
+
+    # Conditioning at the quantile SWE endpoints accounts for SWE-driven overburden settling
+    slr_phys_low_swe = _physics_conditioned_slr(feat, swe_p10)
+    slr_phys_high_swe = _physics_conditioned_slr(feat, swe_p90)
+    phys_slr_p10 = max(1.0, min(slr_phys_at_p50, slr_phys_high_swe) - half_slr_span)
+    phys_slr_p90 = min(26.0, max(slr_phys_at_p50, slr_phys_low_swe) + half_slr_span)
+
+    if model is not None and model.is_trained:
+        w_slr = max(0.0, min(1.0, model.slr_blend_weight))
+        x_slr_10 = extract_slr_feature_vector(feat, swe_p10)
+        x_slr_50 = extract_slr_feature_vector(feat, swe_p50)
+        x_slr_90 = extract_slr_feature_vector(feat, swe_p90)
+
+        cand_10 = float(
+            np.clip(
+                phys_slr_p10 + w_slr * _eval_forest(model.slr_trees["p10"], x_slr_10, reduce="sum"),
+                1.0,
+                26.0,
+            )
+        )
+        cand_50 = float(
+            np.clip(
+                slr_phys_at_p50
+                + w_slr * _eval_forest(model.slr_trees["p50"], x_slr_50, reduce="sum"),
+                1.0,
+                26.0,
+            )
+        )
+        cand_90 = float(
+            np.clip(
+                phys_slr_p90 + w_slr * _eval_forest(model.slr_trees["p90"], x_slr_90, reduce="sum"),
+                1.0,
+                26.0,
+            )
+        )
+        slr_p10, slr_p50, slr_p90 = sorted((cand_10, cand_50, cand_90))
+    else:
+        slr_p10, slr_p50, slr_p90 = sorted((phys_slr_p10, slr_phys_at_p50, phys_slr_p90))
+
+    cal_scale = model.snow_calibration_scale if model is not None else 1.0
+    cal_offset = model.snow_calibration_offset_cm if (model is not None and swe_p50 > 0.05) else 0.0
+
+    raw_snow_10 = max(0.0, cal_scale * ((swe_p10 * slr_p10) / 10.0) + cal_offset)
+    raw_snow_50 = max(0.0, cal_scale * ((swe_p50 * slr_p50) / 10.0) + cal_offset)
+    raw_snow_90 = max(0.0, cal_scale * ((swe_p90 * slr_p90) / 10.0) + cal_offset)
+    snow_p10, snow_p50, snow_p90 = sorted((raw_snow_10, raw_snow_50, raw_snow_90))
+
+    # Round and preserve non-decreasing invariant after rounding
+    s_swe_10 = round(swe_p10, 3)
+    s_swe_50 = max(s_swe_10, round(swe_p50, 3))
+    s_swe_90 = max(s_swe_50, round(swe_p90, 3))
+
+    s_slr_10 = round(slr_p10, 2)
+    s_slr_50 = max(s_slr_10, round(slr_p50, 2))
+    s_slr_90 = max(s_slr_50, round(slr_p90, 2))
+
+    s_snow_10 = round(snow_p10, 2)
+    s_snow_50 = max(s_snow_10, round(snow_p50, 2))
+    s_snow_90 = max(s_snow_50, round(snow_p90, 2))
+
+    return JointQuantilePrediction(
+        swe_p10_mm=s_swe_10,
+        swe_p50_mm=s_swe_50,
+        swe_p90_mm=s_swe_90,
+        slr_p10=s_slr_10,
+        slr_p50=s_slr_50,
+        slr_p90=s_slr_90,
+        snow_p10_cm=s_snow_10,
+        snow_p50_cm=s_snow_50,
+        snow_p90_cm=s_snow_90,
+    )
+
+
+def _extract_record_field(rec: Mapping[str, Any] | Any, *keys: str) -> float:
+    for key in keys:
+        if isinstance(rec, Mapping):
+            if key in rec and rec[key] is not None:
+                return float(rec[key])
+        elif hasattr(rec, key):
+            val = getattr(rec, key)
+            if val is not None:
+                return float(val)
+    raise KeyError(f"Record missing required keys {keys}")
+
+
+def _optional_record_field(rec: Mapping[str, Any] | Any, *keys: str) -> float | None:
+    for key in keys:
+        if isinstance(rec, Mapping):
+            if key in rec and rec[key] is not None:
+                return float(rec[key])
+        elif hasattr(rec, key):
+            val = getattr(rec, key)
+            if val is not None:
+                return float(val)
+    return None
+
+
+def _exceedance_prob(p10: float, p50: float, p90: float, threshold_cm: float) -> float:
+    width = p90 - p10
+    if width <= 1e-4:
+        return 1.0 if p50 >= threshold_cm else 0.0
+    sigma = max(0.5, width / 2.563103)
+    return float(1.0 - norm.cdf((threshold_cm - p50) / sigma))
+
+
+def evaluate_probabilistic_skill(
+    records: Sequence[Mapping[str, Any] | ProbabilisticEvalRecord | Any],
+) -> ProbabilisticSkillReport:
+    """Compute MAE, RMSE, Bias, quantile pinball CRPS, Brier (6in/12in), and 80% coverage."""
+    if not records:
+        raise ValueError("Cannot evaluate probabilistic skill on empty records")
+
+    obs = np.array(
+        [_extract_record_field(r, "observed_snow_cm", "obs_snow_cm", "y_true") for r in records],
+        dtype=np.float64,
+    )
+    p10 = np.array(
+        [_extract_record_field(r, "snow_p10_cm", "p10_cm", "p10") for r in records],
+        dtype=np.float64,
+    )
+    p50 = np.array(
+        [_extract_record_field(r, "snow_p50_cm", "p50_cm", "p50") for r in records],
+        dtype=np.float64,
+    )
+    p90 = np.array(
+        [_extract_record_field(r, "snow_p90_cm", "p90_cm", "p90") for r in records],
+        dtype=np.float64,
+    )
+
+    p_6in = np.empty(len(records), dtype=np.float64)
+    p_12in = np.empty(len(records), dtype=np.float64)
+    for i, rec in enumerate(records):
+        opt_6 = _optional_record_field(rec, "prob_6in", "prob_15cm")
+        opt_12 = _optional_record_field(rec, "prob_12in", "prob_30cm")
+        p_6in[i] = (
+            float(np.clip(opt_6, 0.0, 1.0))
+            if opt_6 is not None
+            else _exceedance_prob(float(p10[i]), float(p50[i]), float(p90[i]), THRESHOLD_6IN_CM)
+        )
+        p_12in[i] = (
+            float(np.clip(opt_12, 0.0, 1.0))
+            if opt_12 is not None
+            else _exceedance_prob(float(p10[i]), float(p50[i]), float(p90[i]), THRESHOLD_12IN_CM)
+        )
+
+    coverage_80 = float(np.mean((obs >= p10 - 1e-9) & (obs <= p90 + 1e-9)))
+
+    return ProbabilisticSkillReport(
+        mae_cm=mae(obs, p50),
+        rmse_cm=rmse(obs, p50),
+        bias_cm=bias_error(obs, p50),
+        crps_cm=crps_quantiles(obs, p10, p50, p90),
+        brier_6in=brier_score_threshold(obs, p_6in, threshold_cm=THRESHOLD_6IN_CM),
+        brier_12in=brier_score_threshold(obs, p_12in, threshold_cm=THRESHOLD_12IN_CM),
+        coverage_80pct=round(coverage_80, 4),
+    )
