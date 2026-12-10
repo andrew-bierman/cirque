@@ -25,14 +25,17 @@ import {
   fetchResorts,
 } from "@/lib/api";
 import { pointLocationToResort } from "@/lib/fixtures";
-import { loadSelectedResort, saveSelectedResort } from "@/lib/preferences";
 import {
-  type ThemeMode,
-  applyThemeToDocument,
-  loadThemePreference,
-  saveThemePreference,
-} from "@/lib/theme";
-import { type UnitSystem, loadUnitSystem, saveUnitSystem } from "@/lib/units";
+  type SavedMountain,
+  createSavedPointId,
+  isMountainSaved,
+  savedMountainsAtom,
+  selectedResortAtom,
+  themeAtom,
+  toggleSavedMountainAtom,
+  unitAtom,
+} from "@/lib/store";
+import { applyThemeToDocument } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import {
   type BandForecast,
@@ -45,6 +48,7 @@ import {
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -94,10 +98,12 @@ export function App() {
   const search = useSearch({ from: "/" });
   const navigate = useNavigate({ from: "/" });
 
-  const [storedSlug, setStoredSlug] = useState<string>(() => loadSelectedResort());
+  const [storedSlug, setStoredSlug] = useAtom(selectedResortAtom);
   const [pointLocation, setPointLocation] = useState<SearchLocationResult | null>(null);
-  const [unit, setUnit] = useState<UnitSystem>(() => loadUnitSystem());
-  const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
+  const [unit, setUnit] = useAtom(unitAtom);
+  const [theme, setTheme] = useAtom(themeAtom);
+  const savedMountains = useAtomValue(savedMountainsAtom);
+  const toggleSavedMountain = useSetAtom(toggleSavedMountainAtom);
 
   const selectedSlug = search.resort ?? storedSlug;
   const activeTab: AppTab = search.tab ?? "forecast";
@@ -108,20 +114,11 @@ export function App() {
       setPointLocation(null);
       setStoredSlug(search.resort);
     }
-  }, [search.resort]);
+  }, [search.resort, setStoredSlug]);
 
   useEffect(() => {
-    saveUnitSystem(unit);
-  }, [unit]);
-
-  useEffect(() => {
-    saveThemePreference(theme);
     applyThemeToDocument(theme);
   }, [theme]);
-
-  useEffect(() => {
-    saveSelectedResort(selectedSlug);
-  }, [selectedSlug]);
 
   const resortsQuery = useQuery({
     queryKey: ["resorts"],
@@ -237,6 +234,57 @@ export function App() {
     }
   };
 
+  const handleSelectSavedMountain = (mountain: SavedMountain) => {
+    if (mountain.kind === "curated") {
+      handleSelectResort(mountain.slug);
+      return;
+    }
+    setPointLocation({
+      name: mountain.name,
+      region: mountain.region ?? "Alpine",
+      country: mountain.country ?? "",
+      latitude: mountain.latitude,
+      longitude: mountain.longitude,
+      elevationM: mountain.elevationM,
+      timezone: mountain.timezone ?? "UTC",
+      isCurated: false,
+    });
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        resort: undefined,
+        tab: "forecast",
+      }),
+    });
+  };
+
+  const activePointId = pointLocation ? createSavedPointId(pointLocation) : undefined;
+
+  const activeSavedTarget: SavedMountain = useMemo(() => {
+    if (pointLocation) {
+      return {
+        kind: "point",
+        id: createSavedPointId(pointLocation),
+        name: pointLocation.name,
+        latitude: pointLocation.latitude,
+        longitude: pointLocation.longitude,
+        elevationM: pointLocation.elevationM,
+        region: pointLocation.region,
+        country: pointLocation.country,
+        timezone: pointLocation.timezone,
+      };
+    }
+    return {
+      kind: "curated",
+      slug: activeResort.slug,
+      name: activeResort.name,
+      region: activeResort.region,
+      country: activeResort.country,
+    };
+  }, [activeResort, pointLocation]);
+
+  const isCurrentSaved = isMountainSaved(savedMountains, activeSavedTarget);
+
   const handleChangeTab = (tab: AppTab) => {
     void navigate({
       search: (prev) => ({
@@ -316,6 +364,9 @@ export function App() {
         selectedSlug={activeResort.slug}
         onSelectResort={handleSelectResort}
         onSelectLocation={handleSelectLocation}
+        savedMountains={savedMountains}
+        onSelectSavedMountain={handleSelectSavedMountain}
+        activePointId={activePointId}
         pointLocationName={pointLocation?.name}
         unit={unit}
         onToggleUnit={handleToggleUnit}
@@ -399,6 +450,8 @@ export function App() {
                   selectedBand={selectedBand}
                   onSelectBand={handleSelectBand}
                   unit={unit}
+                  isSaved={isCurrentSaved}
+                  onToggleSave={() => toggleSavedMountain(activeSavedTarget)}
                 />
               </div>
 
@@ -539,6 +592,8 @@ export function App() {
               unit={unit}
               selectedSlug={activeResort.slug}
               onSelectResort={handleSelectResort}
+              savedMountains={savedMountains}
+              onToggleSaveMountain={toggleSavedMountain}
             />
           ))}
 

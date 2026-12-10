@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SearchLocationResult } from "@cirque/contracts";
+import { createStore } from "jotai";
 import {
   ApiError,
   buildApiUrl,
@@ -11,7 +12,21 @@ import {
   requestJson,
   searchLocations,
 } from "../src/lib/api";
+import { loadFavorites } from "../src/lib/preferences";
+import { getContinentForResort } from "../src/lib/regions";
 import { validateCirqueSearch } from "../src/lib/search-params";
+import {
+  type SavedMountain,
+  createSavedPointId,
+  getSavedMountainId,
+  isMountainSaved,
+  savedMountainsAtom,
+  selectedResortAtom,
+  themeAtom,
+  toggleSavedMountainAtom,
+  toggleSavedMountainList,
+  unitAtom,
+} from "../src/lib/store";
 import { applyThemeToDocument, loadThemePreference, saveThemePreference } from "../src/lib/theme";
 import {
   cToF,
@@ -387,5 +402,75 @@ describe("theme preference", () => {
     expect(classes.has("dark")).toBe(false);
     expect(classes.has("light")).toBe(true);
     expect(fakeRoot.dataset.theme).toBe("light");
+  });
+});
+
+describe("regions classification", () => {
+  test("getContinentForResort classifies resorts globally without Wasatch special-casing", () => {
+    expect(getContinentForResort({ country: "US", latitude: 40.5885 })).toBe("north-america");
+    expect(getContinentForResort({ country: "CA", latitude: 50.1163 })).toBe("north-america");
+    expect(getContinentForResort({ country: "FR", latitude: 45.9237 })).toBe("europe");
+    expect(getContinentForResort({ country: "CH", latitude: 46.0207 })).toBe("europe");
+    expect(getContinentForResort({ country: "JP", latitude: 42.8634 })).toBe("japan");
+    expect(getContinentForResort({ country: "NZ", latitude: -45.0537 })).toBe("southern-hemisphere");
+    expect(getContinentForResort({ country: "CL", latitude: -32.8364 })).toBe("southern-hemisphere");
+  });
+});
+
+describe("Jotai local store & saved mountains", () => {
+  test("defaults have zero hardcoded Wasatch favorites", () => {
+    const jotaiStore = createStore();
+    expect(jotaiStore.get(savedMountainsAtom)).toEqual([]);
+    expect(jotaiStore.get(unitAtom)).toBe("imperial");
+    expect(jotaiStore.get(themeAtom)).toBe("light");
+    expect(jotaiStore.get(selectedResortAtom)).toBe("alta");
+    expect(loadFavorites()).toEqual([]);
+  });
+
+  test("toggleSavedMountainList and isMountainSaved support curated resorts and custom points", () => {
+    const chamonix: SavedMountain = {
+      kind: "curated",
+      slug: "chamonix",
+      name: "Chamonix-Mont-Blanc",
+      region: "French Alps",
+      country: "FR",
+    };
+    const pointLoc = {
+      name: "Aiguille du Midi",
+      latitude: 45.879,
+      longitude: 6.887,
+      elevationM: 3842,
+      region: "Haute-Savoie",
+      country: "FR",
+    };
+    const customPoint: SavedMountain = {
+      kind: "point",
+      id: createSavedPointId(pointLoc),
+      ...pointLoc,
+    };
+
+    expect(getSavedMountainId(chamonix)).toBe("curated:chamonix");
+    expect(getSavedMountainId(customPoint)).toBe("point:45.8790,6.8870");
+
+    let list: SavedMountain[] = [];
+    expect(isMountainSaved(list, chamonix)).toBe(false);
+    expect(isMountainSaved(list, customPoint)).toBe(false);
+
+    list = toggleSavedMountainList(list, chamonix);
+    list = toggleSavedMountainList(list, customPoint);
+    expect(list).toHaveLength(2);
+    expect(isMountainSaved(list, chamonix)).toBe(true);
+    expect(isMountainSaved(list, customPoint)).toBe(true);
+
+    list = toggleSavedMountainList(list, chamonix);
+    expect(list).toHaveLength(1);
+    expect(isMountainSaved(list, chamonix)).toBe(false);
+    expect(isMountainSaved(list, customPoint)).toBe(true);
+
+    const jotaiStore = createStore();
+    jotaiStore.set(toggleSavedMountainAtom, customPoint);
+    expect(jotaiStore.get(savedMountainsAtom)).toEqual([customPoint]);
+    jotaiStore.set(toggleSavedMountainAtom, customPoint);
+    expect(jotaiStore.get(savedMountainsAtom)).toEqual([]);
   });
 });

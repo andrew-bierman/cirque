@@ -5,6 +5,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
+import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
   formatElevation,
@@ -14,7 +16,7 @@ import {
   formatTemp,
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { CompareResortItem } from "@cirque/contracts";
+import { type CompareResortItem, getResortBySlug } from "@cirque/contracts";
 import { type SortingState, flexRender } from "@tanstack/react-table";
 import {
   type LegacyColumnDef,
@@ -23,7 +25,7 @@ import {
   legacyCreateColumnHelper,
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
-import { ArrowDownUp } from "lucide-react";
+import { ArrowDownUp, Bookmark } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export interface CompareViewProps {
@@ -32,10 +34,12 @@ export interface CompareViewProps {
   unit: UnitSystem;
   selectedSlug: string;
   onSelectResort: (slug: string) => void;
+  savedMountains: SavedMountain[];
+  onToggleSaveMountain: (mountain: SavedMountain) => void;
 }
 
 type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
-type RegionFilter = "all" | "wasatch" | "global";
+type RegionFilter = "all" | ContinentKey | "saved";
 
 const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
 
@@ -68,19 +72,36 @@ export function CompareView({
   unit,
   selectedSlug,
   onSelectResort,
+  savedMountains,
+  onToggleSaveMountain,
 }: CompareViewProps) {
   const [sorting, setSorting] = useState<SortingState>([
     { id: "powderScore", desc: true },
   ]);
   const [regionFilter, setRegionFilter] = useState<RegionFilter>("all");
 
+  const savedCuratedSlugs = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const m of savedMountains) {
+      if (m.kind === "curated") {
+        slugs.add(m.slug);
+      }
+    }
+    return slugs;
+  }, [savedMountains]);
+
   const filteredItems = useMemo(() => {
+    if (regionFilter === "all") {
+      return items;
+    }
+    if (regionFilter === "saved") {
+      return items.filter((item) => savedCuratedSlugs.has(item.slug));
+    }
     return items.filter((item) => {
-      if (regionFilter === "wasatch") return item.region === "Utah Wasatch";
-      if (regionFilter === "global") return item.region !== "Utah Wasatch";
-      return true;
+      const latitude = getResortBySlug(item.slug)?.latitude ?? 0;
+      return getContinentForResort({ country: item.country, latitude }) === regionFilter;
     });
-  }, [items, regionFilter]);
+  }, [items, regionFilter, savedCuratedSlugs]);
 
   const columns = useMemo(
     () =>
@@ -90,12 +111,51 @@ export function CompareView({
           header: "Mountain",
           cell: ({ row }) => {
             const item = row.original;
+            const isSaved = savedCuratedSlugs.has(item.slug);
             return (
-              <div>
-                <p className="font-semibold text-ink">{item.name}</p>
-                <p className="text-xs text-ink-secondary tabular-nums">
-                  {item.region} • Mid {formatElevation(item.midElevationM, unit)}
-                </p>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  aria-label={`Save ${item.name} locally`}
+                  aria-pressed={isSaved}
+                  title={
+                    isSaved
+                      ? "Saved locally on this device"
+                      : "Save locally on this device"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSaveMountain({
+                      kind: "curated",
+                      slug: item.slug,
+                      name: item.name,
+                      region: item.region,
+                      country: item.country,
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.stopPropagation();
+                    }
+                  }}
+                  className={cn(
+                    "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
+                    isSaved
+                      ? "border-glacier/40 bg-glacier-soft text-glacier"
+                      : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+                  )}
+                >
+                  <Bookmark
+                    className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                    aria-hidden="true"
+                  />
+                </button>
+                <div>
+                  <p className="font-semibold text-ink">{item.name}</p>
+                  <p className="text-xs text-ink-secondary tabular-nums">
+                    {item.region} • Mid {formatElevation(item.midElevationM, unit)}
+                  </p>
+                </div>
               </div>
             );
           },
@@ -183,7 +243,7 @@ export function CompareView({
         ),
       }),
     ] as LegacyColumnDef<CompareResortItem>[],
-    [unit],
+    [onToggleSaveMountain, savedCuratedSlugs, unit],
   );
 
   const table = useLegacyTable({
@@ -223,30 +283,33 @@ export function CompareView({
             Powder Chase Comparison
           </h1>
           <p className="text-xs text-ink-muted sm:text-sm">
-            Mid-mountain consensus snowfall, crystal density, and wind-hold risk across Utah Wasatch
-            &amp; Global mountains
+            Mid-mountain consensus snowfall, crystal density, and wind-hold risk across resorts and
+            backcountry peaks worldwide.
           </p>
         </div>
 
         <Tabs value={regionFilter} onValueChange={(v) => setRegionFilter(v as RegionFilter)}>
-          <TabsList>
+          <TabsList className="flex-wrap">
             <TabsTrigger
               value="all"
               className="tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
               All ({items.length})
             </TabsTrigger>
+            {CONTINENT_OPTIONS.map(({ key, label }) => (
+              <TabsTrigger
+                key={key}
+                value={key}
+                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+              >
+                {label}
+              </TabsTrigger>
+            ))}
             <TabsTrigger
-              value="wasatch"
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+              value="saved"
+              className="tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
-              Wasatch
-            </TabsTrigger>
-            <TabsTrigger
-              value="global"
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
-            >
-              Global
+              Saved ({savedCuratedSlugs.size})
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -257,7 +320,9 @@ export function CompareView({
           <div>
             <CardTitle>Ranked Resorts</CardTitle>
             <CardDescription>
-              Click any column header to sort, or select a mountain to open its forecast
+              {regionFilter === "saved"
+                ? "Saved locally on this device. Click any row to open its forecast."
+                : "Click any column header to sort, or select a mountain to open its forecast"}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -323,7 +388,9 @@ export function CompareView({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={columns.length} className="px-6 py-10 text-center text-sm text-ink-muted">
-                      No resorts match the selected region filter.
+                      {regionFilter === "saved"
+                        ? "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally."
+                        : "No resorts match the selected region filter."}
                     </td>
                   </tr>
                 ) : (

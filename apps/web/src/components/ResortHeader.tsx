@@ -19,6 +19,7 @@ import type {
   Resort,
 } from "@cirque/contracts";
 import {
+  Bookmark,
   Compass,
   Layers,
   Mountain,
@@ -33,6 +34,8 @@ export interface ResortHeaderProps {
   selectedBand: ElevationBandKey;
   onSelectBand: (band: ElevationBandKey) => void;
   unit: UnitSystem;
+  isSaved?: boolean;
+  onToggleSave?: () => void;
 }
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
@@ -86,6 +89,8 @@ export function ResortHeader({
   selectedBand,
   onSelectBand,
   unit,
+  isSaved = false,
+  onToggleSave,
 }: ResortHeaderProps) {
   const bandForecast: BandForecast = forecast.bands[selectedBand];
   const activeBandMeta = resort.bands[selectedBand];
@@ -151,6 +156,26 @@ export function ResortHeader({
               quality={bandForecast.snowQuality}
               className="px-3 py-1"
             />
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={onToggleSave}
+                aria-pressed={isSaved}
+                title="Saved locally on this device"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                  isSaved
+                    ? "border-glacier/40 bg-glacier-soft text-glacier"
+                    : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+                )}
+              >
+                <Bookmark
+                  className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                  aria-hidden="true"
+                />
+                <span>{isSaved ? "Saved" : "Save"}</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
