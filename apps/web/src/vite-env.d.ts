@@ -4,6 +4,7 @@
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T = unknown>(colName?: string): Promise<T | null>;
+  all<T = unknown>(): Promise<{ results?: T[] }>;
   run<T = unknown>(): Promise<T>;
 }
 

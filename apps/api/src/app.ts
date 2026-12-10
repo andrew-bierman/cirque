@@ -101,6 +101,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           "/v1/forecast/point",
           "/v1/compare",
           "/v1/accuracy",
+          "/v1/accuracy/ledger",
         ],
       }))
       .use(createHealthRouter())

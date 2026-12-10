@@ -5,7 +5,7 @@
 # Cirque
 
 [![Cirque CI](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
 [![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
 
@@ -224,4 +224,4 @@ Release preparation and App Store Connect documentation for the native Apple app
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports follow [SECURITY.md](SECURITY.md).
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [GNU General Public License v3.0 (GPL-3.0-or-later)](LICENSE).

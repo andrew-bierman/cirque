@@ -2,6 +2,8 @@ import { RESORTS_CATALOG } from "@cirque/contracts";
 import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
+import { loadEdgeModelV3 } from "./services/edge-ml";
+import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
 export const app = createApp();
@@ -16,13 +18,17 @@ export async function refreshFeaturedResorts(
   const featured = RESORTS_CATALOG.filter((r) => r.featured);
   const refreshed: string[] = [];
   const failed: string[] = [];
+  const edgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
 
   const results = await Promise.allSettled(
     featured.map(async (resort) => {
-      await getOrFetchForecast(resort, env, {
+      const forecast = await getOrFetchForecast(resort, env, {
         refresh: true,
         fetchFn: options?.fetchFn,
       });
+      if (env.DB && edgeModel) {
+        await archiveForecastLedger(env, forecast, edgeModel.version);
+      }
       if (resort.stations.some((s) => s.network === "SNOTEL")) {
         await getOrFetchObservations(resort, env, {
           refresh: true,
