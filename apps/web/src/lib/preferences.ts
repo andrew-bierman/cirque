@@ -15,17 +15,17 @@ function safeStorage(): Storage | null {
 export function loadFavorites(): string[] {
   const storage = safeStorage();
   if (!storage) {
-    return ["alta", "snowbird", "niseko"];
+    return [];
   }
   try {
     const raw = storage.getItem(FAVORITES_KEY);
     if (!raw) {
-      return ["alta", "snowbird", "niseko"];
+      return [];
     }
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
   } catch {
-    return ["alta", "snowbird", "niseko"];
+    return [];
   }
 }
 

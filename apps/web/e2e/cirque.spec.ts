@@ -271,16 +271,21 @@ test.describe("Cirque Web E2E", () => {
     await snow24hHeader.getByRole("button").click();
     await expect(snow24hHeader).toHaveAttribute("aria-sort", "ascending");
 
+    await expect(page.getByRole("tab", { name: /wasatch/i })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /favorites/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /favorite/i })).toHaveCount(0);
     await expect(page.getByText(/favorites/i)).toHaveCount(0);
   });
 
-  test("Map tab renders visible Leaflet container with non-zero bounding box", async ({
+  test("Map tab renders visible Leaflet container with non-zero bounding box and global presets", async ({
     page,
   }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Map" }).click();
+
+    await expect(page.getByRole("button", { name: /wasatch/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "North America" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Europe" })).toBeVisible();
 
     const mapContainer = page.locator(".leaflet-container");
     await expect(mapContainer).toBeVisible();
@@ -289,6 +294,50 @@ test.describe("Cirque Web E2E", () => {
     expect(box).not.toBeNull();
     expect(box?.width ?? 0).toBeGreaterThan(200);
     expect(box?.height ?? 0).toBeGreaterThan(200);
+  });
+
+  test("Saving a mountain in ResortHeader persists across reload and appears under Compare -> Saved", async ({
+    page,
+  }) => {
+    await page.goto("/?resort=chamonix");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Chamonix-Mont-Blanc" }),
+    ).toBeVisible();
+
+    const saveButton = page.locator('button[title="Saved locally on this device"]');
+    await expect(saveButton).toHaveAttribute("aria-pressed", "false");
+    await expect(saveButton).toHaveText("Save");
+
+    await saveButton.click();
+    await expect(saveButton).toHaveAttribute("aria-pressed", "true");
+    await expect(saveButton).toHaveText("Saved");
+
+    await page.reload();
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Chamonix-Mont-Blanc" }),
+    ).toBeVisible();
+    const reloadedSaveButton = page.locator('button[title="Saved locally on this device"]');
+    await expect(reloadedSaveButton).toHaveAttribute("aria-pressed", "true");
+    await expect(reloadedSaveButton).toHaveText("Saved");
+
+    await page.getByRole("button", { name: "Search mountains worldwide" }).click();
+    const searchDialog = page.getByRole("dialog", { name: "Mountain Spotlight Search" });
+    await expect(searchDialog.getByText("Saved on this device")).toBeVisible();
+    await expect(
+      searchDialog.getByRole("button", { name: "Chamonix-Mont-Blanc" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("tab", { name: "Compare" }).click();
+    const savedTab = page.getByRole("tab", { name: /^Saved \(1\)$/ });
+    await expect(savedTab).toBeVisible();
+    await savedTab.click();
+
+    await expect(page.getByText(/Saved locally on this device/)).toBeVisible();
+    const rows = page.locator("tbody tr");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Chamonix-Mont-Blanc");
   });
 
   test("Accuracy tab renders verification scorecard and sortable model table", async ({

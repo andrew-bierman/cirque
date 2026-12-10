@@ -1,17 +1,13 @@
-import { useEffect, useState } from "react";
-import {
-  type ThemeMode,
-  applyThemeToDocument,
-  loadThemePreference,
-  saveThemePreference,
-} from "./theme";
+import { useAtom } from "jotai";
+import { useEffect } from "react";
+import { themeAtom } from "./store";
+import { applyThemeToDocument } from "./theme";
 
-/** Syncs light/dark theme mode with localStorage and the document root class. */
+/** Syncs light/dark theme mode with Jotai localStorage state and the document root class. */
 export function useThemeMode() {
-  const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
+  const [theme, setTheme] = useAtom(themeAtom);
 
   useEffect(() => {
-    saveThemePreference(theme);
     applyThemeToDocument(theme);
   }, [theme]);
 

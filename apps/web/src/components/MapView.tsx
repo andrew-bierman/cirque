@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
@@ -36,13 +37,7 @@ export interface MapViewProps {
 }
 
 type SnowWindow = "24h" | "48h" | "7d";
-type RegionPreset =
-  | "all"
-  | "wasatch"
-  | "north-america"
-  | "europe"
-  | "japan"
-  | "southern-hemisphere";
+type RegionPreset = "all" | ContinentKey;
 
 interface RainViewerFrame {
   time: number;
@@ -90,32 +85,14 @@ function getPowderScoreColors(score: number): { bg: string; border: string; labe
   return { bg: "#475569", border: "#94a3b8", label: "Moderate (<6.5)" };
 }
 
-function getRegionPresetForResort(
-  resort: Pick<Resort, "region" | "country" | "latitude">,
-): RegionPreset {
-  if (resort.region === "Utah Wasatch") return "wasatch";
-  if (resort.country === "US" || resort.country === "CA") return "north-america";
-  if (["FR", "AT", "CH", "IT", "SE"].includes(resort.country)) return "europe";
-  if (resort.country === "JP") return "japan";
-  if (["CL", "NZ", "AU"].includes(resort.country) || resort.latitude < 0) {
-    return "southern-hemisphere";
-  }
-  return "all";
-}
-
 function matchesPreset(resort: ResortPinDatum, preset: RegionPreset): boolean {
   if (preset === "all") return true;
-  if (preset === "wasatch") return resort.item.region === "Utah Wasatch";
-  if (preset === "north-america") {
-    return resort.item.country === "US" || resort.item.country === "CA";
-  }
-  if (preset === "europe") {
-    return ["FR", "AT", "CH", "IT", "SE"].includes(resort.item.country);
-  }
-  if (preset === "japan") {
-    return resort.item.country === "JP";
-  }
-  return ["CL", "NZ", "AU"].includes(resort.item.country) || resort.latitude < 0;
+  return (
+    getContinentForResort({
+      country: resort.item.country,
+      latitude: resort.latitude,
+    }) === preset
+  );
 }
 
 function getSnowCmForWindow(
@@ -304,7 +281,7 @@ export function MapView({
       name: resort.name,
       latitude: resort.latitude,
       longitude: resort.longitude,
-      preset: getRegionPresetForResort(resort),
+      preset: getContinentForResort(resort),
       isCustomPoint: false,
     };
   }, [activePointLocation, resorts, selectedSlug]);
@@ -314,7 +291,7 @@ export function MapView({
   const [isPlayingRadar, setIsPlayingRadar] = useState(false);
   const [radarFrameIdx, setRadarFrameIdx] = useState<number | null>(null);
   const [regionPreset, setRegionPreset] = useState<RegionPreset>(
-    () => selectedTarget?.preset ?? "wasatch",
+    () => selectedTarget?.preset ?? "all",
   );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -366,7 +343,7 @@ export function MapView({
       const bounds = L.latLngBounds(
         subset.map((p) => [p.latitude, p.longitude] as [number, number]),
       );
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: preset === "wasatch" ? 11 : 6 });
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: preset === "all" ? 6 : 8 });
     },
     [pins],
   );
@@ -377,8 +354,8 @@ export function MapView({
     if (!el || mapRef.current) return;
 
     const map = L.map(el, {
-      center: [40.6, -111.6],
-      zoom: 9,
+      center: [20, 0],
+      zoom: 2,
       zoomControl: true,
       worldCopyJump: true,
     });
@@ -655,12 +632,8 @@ export function MapView({
             </span>
             {(
               [
-                ["wasatch", "Utah Wasatch"],
-                ["north-america", "North America"],
-                ["europe", "Europe"],
-                ["japan", "Japan"],
-                ["southern-hemisphere", "South America & Oceania"],
-                ["all", "Global"],
+                ["all", "All"],
+                ...CONTINENT_OPTIONS.map((option) => [option.key, option.label] as const),
               ] as const
             ).map(([key, label]) => (
               <Button

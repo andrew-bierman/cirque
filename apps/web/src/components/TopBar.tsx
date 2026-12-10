@@ -3,12 +3,13 @@ import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { searchLocations } from "@/lib/api";
 import type { AppTab } from "@/lib/search-params";
+import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { Resort, SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
+import { Bookmark, Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 export type { AppTab };
@@ -18,6 +19,9 @@ export interface TopBarProps {
   selectedSlug: string;
   onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
+  savedMountains: SavedMountain[];
+  onSelectSavedMountain: (mountain: SavedMountain) => void;
+  activePointId?: string;
   pointLocationName?: string;
   unit: UnitSystem;
   onToggleUnit: () => void;
@@ -42,6 +46,9 @@ export function TopBar({
   selectedSlug,
   onSelectResort,
   onSelectLocation,
+  savedMountains,
+  onSelectSavedMountain,
+  activePointId,
   pointLocationName,
   unit,
   onToggleUnit,
@@ -173,13 +180,41 @@ export function TopBar({
     }
   };
 
+  const matchedSavedPoint = useMemo(() => {
+    if (!pointLocationName || !activePointId) {
+      return undefined;
+    }
+    return savedMountains.find(
+      (m): m is Extract<SavedMountain, { kind: "point" }> =>
+        m.kind === "point" && m.id === activePointId,
+    );
+  }, [activePointId, pointLocationName, savedMountains]);
+
+  const selectorValue = matchedSavedPoint
+    ? `saved-point:${matchedSavedPoint.id}`
+    : pointLocationName
+      ? POINT_SENTINEL
+      : selectedSlug;
+
   const renderResortSelector = (wrapperClassName: string) => (
     <Select
       aria-label="Select resort or backcountry peak"
-      value={pointLocationName ? POINT_SENTINEL : selectedSlug}
+      value={selectorValue}
       onChange={(e) => {
-        if (e.target.value === POINT_SENTINEL) return;
-        onSelectResort(e.target.value);
+        const value = e.target.value;
+        if (value === POINT_SENTINEL) return;
+        if (value.startsWith("saved-point:")) {
+          const pointId = value.slice("saved-point:".length);
+          const found = savedMountains.find(
+            (m): m is Extract<SavedMountain, { kind: "point" }> =>
+              m.kind === "point" && m.id === pointId,
+          );
+          if (found) {
+            onSelectSavedMountain(found);
+          }
+          return;
+        }
+        onSelectResort(value);
         if (activeTab !== "forecast") {
           onChangeTab("forecast");
         }
@@ -187,10 +222,26 @@ export function TopBar({
       wrapperClassName={wrapperClassName}
       className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium hover:bg-surface sm:text-sm lg:text-xs xl:text-sm"
     >
-      {pointLocationName && (
+      {pointLocationName && !matchedSavedPoint && (
         <option value={POINT_SENTINEL} disabled>
           Point: {pointLocationName}
         </option>
+      )}
+      {savedMountains.length > 0 && (
+        <optgroup label="Saved (this device)">
+          {savedMountains.map((m) =>
+            m.kind === "curated" ? (
+              <option key={`saved-${m.slug}`} value={m.slug}>
+                {m.name} ({m.country})
+              </option>
+            ) : (
+              <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
+                {m.name}
+                {m.country ? ` (${m.country})` : ""}
+              </option>
+            ),
+          )}
+        </optgroup>
       )}
       <optgroup label="Resorts">
         {resortOptions.map((r) => (
@@ -322,9 +373,41 @@ export function TopBar({
 
                     <div className="max-h-72 overflow-y-auto p-1.5">
                       {!hasSearchQuery ? (
-                        <div className="px-3 py-3 text-xs text-ink-muted">
-                          Type at least 2 characters to search curated resorts and global peaks.
-                        </div>
+                        savedMountains.length > 0 ? (
+                          <div className="space-y-2 px-2.5 py-2.5">
+                            <p className="text-xs font-medium text-ink-muted">
+                              Saved on this device
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {savedMountains.map((m) => (
+                                <button
+                                  key={getSavedMountainId(m)}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectSavedMountain(m);
+                                    setSearchInput("");
+                                    setDebouncedQuery("");
+                                    closeSpotlight(false);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                                >
+                                  <Bookmark
+                                    className="h-3 w-3 text-glacier"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{m.name}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <p className="pt-1 text-xs text-ink-muted">
+                              Type at least 2 characters to search curated resorts and global peaks.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="px-3 py-3 text-xs text-ink-muted">
+                            Type at least 2 characters to search curated resorts and global peaks.
+                          </div>
+                        )
                       ) : searchInput.trim() !== debouncedQuery || searchQuery.isFetching ? (
                         <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
                           <Loader2
