@@ -1,5 +1,6 @@
 import Charts
 import CirqueCore
+import Foundation
 import SwiftUI
 
 public struct ResortDetailView: View {
@@ -285,7 +286,7 @@ public struct ResortDetailView: View {
                 }
             }
 
-            Text(forecast.briefing.headline)
+            Text(formattedBriefingText(forecast.briefing.headline))
                 .font(.headline)
 
             HStack(spacing: 12) {
@@ -322,7 +323,7 @@ public struct ResortDetailView: View {
             HStack(spacing: 8) {
                 Image(systemName: "clock")
                     .foregroundStyle(.cyan)
-                Text("Best window: \(forecast.briefing.bestWindow)")
+                Text("Best window: \(formattedBriefingText(forecast.briefing.bestWindow))")
                     .font(.caption.weight(.medium))
                 Spacer()
                 Text("Wind hold: \(forecast.briefing.windHoldRisk.displayName)")
@@ -477,33 +478,20 @@ public struct ResortDetailView: View {
             }
             .pickerStyle(.segmented)
 
-            if let bandMeta = resort?.bands[store.selectedBand] {
-                HStack {
-                    Text(bandMeta.label)
-                        .font(.caption.weight(.semibold))
-                    Text("• \(store.formatElevation(bandMeta.elevationM))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(forecast.briefing.snowQualityNote)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else {
-                let bandForecast = forecast.bands[store.selectedBand]
-                HStack {
-                    Text(store.selectedBand.title)
-                        .font(.caption.weight(.semibold))
-                    Text("• \(store.formatElevation(bandForecast.elevationM))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(forecast.briefing.snowQualityNote)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+            let bandMeta = resort?.bands[store.selectedBand]
+            let bandLabel = bandMeta?.label ?? store.selectedBand.title
+            let bandElevationM = bandMeta?.elevationM ?? forecast.bands[store.selectedBand].elevationM
+            HStack {
+                Text(bandLabel)
+                    .font(.caption.weight(.semibold))
+                Text("• \(store.formatElevation(bandElevationM))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(formattedBriefingText(forecast.briefing.snowQualityNote))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
@@ -813,7 +801,7 @@ public struct ResortDetailView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(
-                    "Short-Term (0–48h): Expect \(store.formatSnowRange(band.snow48h)) at \(store.formatElevation(band.elevationM)) (\(store.formatSnow(base.snow48h.p50Cm)) base to \(store.formatSnow(summit.snow48h.p50Cm)) summit). Best window: \(forecast.briefing.bestWindow). \(forecast.briefing.snowQualityNote)"
+                    "Short-Term (0–48h): Expect \(store.formatSnowRange(band.snow48h)) at \(store.formatElevation(band.elevationM)) (\(store.formatSnow(base.snow48h.p50Cm)) base to \(store.formatSnow(summit.snow48h.p50Cm)) summit). Best window: \(formattedBriefingText(forecast.briefing.bestWindow)). \(formattedBriefingText(forecast.briefing.snowQualityNote))"
                 )
                 .font(.caption)
 
@@ -862,6 +850,74 @@ public struct ResortDetailView: View {
             return "wind"
         }
         return "cloud.fill"
+    }
+
+    private func formattedBriefingText(_ text: String) -> String {
+        guard store.unitSystem == .imperial else { return text }
+
+        let withConvertedRanges = replacingMetricMatches(
+            in: text,
+            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*([–-])\s*(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+        ) { result, match in
+            guard
+                let lowRange = Range(match.range(at: 1), in: result),
+                let separatorRange = Range(match.range(at: 2), in: result),
+                let highRange = Range(match.range(at: 3), in: result),
+                let unitRange = Range(match.range(at: 4), in: result),
+                let low = parseMetricNumber(result[lowRange]),
+                let high = parseMetricNumber(result[highRange])
+            else {
+                return nil
+            }
+            if result[unitRange] == "cm" {
+                return store.formatSnowRange(SnowRange(p10Cm: low, p50Cm: (low + high) / 2.0, p90Cm: high))
+            }
+            return "\(store.formatElevation(low))\(result[separatorRange])\(store.formatElevation(high))"
+        }
+
+        return replacingMetricMatches(
+            in: withConvertedRanges,
+            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+        ) { result, match in
+            guard
+                let valueRange = Range(match.range(at: 1), in: result),
+                let unitRange = Range(match.range(at: 2), in: result),
+                let value = parseMetricNumber(result[valueRange])
+            else {
+                return nil
+            }
+            if result[unitRange] == "cm" {
+                return store.formatSnow(value)
+            }
+            return store.formatElevation(value)
+        }
+    }
+
+    private func replacingMetricMatches(
+        in text: String,
+        pattern: String,
+        transform: (String, NSTextCheckingResult) -> String?
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: fullRange)
+        guard !matches.isEmpty else { return text }
+
+        var result = text
+        for match in matches.reversed() {
+            guard
+                let matchRange = Range(match.range, in: result),
+                let replacement = transform(result, match)
+            else {
+                continue
+            }
+            result.replaceSubrange(matchRange, with: replacement)
+        }
+        return result
+    }
+
+    private func parseMetricNumber(_ substring: Substring) -> Double? {
+        Double(substring.replacingOccurrences(of: ",", with: ""))
     }
 
     private func windHoldColor(_ risk: WindHoldRisk) -> Color {

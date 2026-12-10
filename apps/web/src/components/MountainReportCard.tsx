@@ -1,5 +1,12 @@
+import { formatBriefingSnowQualityNote } from "@/components/ResortHeader";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   type UnitSystem,
   formatElevation,
@@ -40,11 +47,16 @@ export function MountainReportCard({
     (best, d) => (d.snow.p50Cm > (best?.snow.p50Cm ?? -1) ? d : best),
     extendedDays[0],
   );
-  const topModel = [...forecast.models].sort((a, b) => b.snow48hCm - a.snow48hCm)[0];
-  const lowModel = [...forecast.models].sort((a, b) => a.snow48hCm - b.snow48hCm)[0];
+  const topModel = [...forecast.models].sort(
+    (a, b) => b.snow48hCm - a.snow48hCm,
+  )[0];
+  const lowModel = [...forecast.models].sort(
+    (a, b) => a.snow48hCm - b.snow48hCm,
+  )[0];
   const primaryStation = observations[0];
 
-  const snowLineM = firstDay?.snowLineMaxM ?? band.hourly[0]?.snowLineM ?? base.elevationM;
+  const snowLineM =
+    firstDay?.snowLineMaxM ?? band.hourly[0]?.snowLineM ?? base.elevationM;
   const snowLineRelation =
     snowLineM <= base.elevationM
       ? "all-mountain snow down to base"
@@ -65,8 +77,8 @@ export function MountainReportCard({
           </Badge>
         </div>
         <CardDescription>
-          Predictive storm narrative synthesized from multi-model NWP consensus, learned SLR, and
-          live SNOTEL snowpack.
+          Predictive storm narrative synthesized from multi-model NWP consensus,
+          learned SLR, and live SNOTEL snowpack.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-3">
@@ -76,10 +88,21 @@ export function MountainReportCard({
             Short-Term (0–48h)
           </div>
           <p className="text-sm leading-relaxed text-foreground">
-            Expect {formatSnowRange(band.snow48h, unit)} at {formatElevation(band.elevationM, unit)}{" "}
-            ({formatSnow(base.snow48h.p50Cm, unit)} base to {formatSnow(summit.snow48h.p50Cm, unit)}{" "}
-            summit). Best window: {forecast.briefing.bestWindow}, with {snowLineRelation} (snow line
-            ~{formatElevation(snowLineM, unit)}). {forecast.briefing.snowQualityNote}
+            Expect {formatSnowRange(band.snow48h, unit)} at{" "}
+            {formatElevation(band.elevationM, unit)} (
+            {formatSnow(base.snow48h.p50Cm, unit)} base to{" "}
+            {formatSnow(summit.snow48h.p50Cm, unit)} summit). Best window:{" "}
+            {forecast.briefing.bestWindow}, with {snowLineRelation} (snow line ~
+            {formatElevation(snowLineM, unit)}).{" "}
+            {formatBriefingSnowQualityNote(
+              band,
+              snowLineM,
+              forecast.briefing.windHoldRisk,
+              unit,
+              {
+                includeSnowLine: false,
+              },
+            )}
           </p>
         </div>
 
@@ -89,7 +112,8 @@ export function MountainReportCard({
             Extended Outlook (Days 3–7)
           </div>
           <p className="text-sm leading-relaxed text-foreground">
-            Days 3–7 add roughly {formatSnow(extendedSnowCm, unit)} of additional accumulation
+            Days 3–7 add roughly {formatSnow(extendedSnowCm, unit)} of
+            additional accumulation
             {bestExtendedDay && bestExtendedDay.snow.p50Cm >= 2
               ? `, peaking ${bestExtendedDay.dayName} (${formatSnow(bestExtendedDay.snow.p50Cm, unit)})`
               : ""}

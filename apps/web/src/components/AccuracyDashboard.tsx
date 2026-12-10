@@ -70,7 +70,9 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               {scorecard.powderBenchCompatible ? "PowderBench Compatible" : "Custom Verification"}
             </Badge>
-            <span className="text-xs text-ink-muted">{scorecard.evaluationPeriod}</span>
+            <span className="text-xs text-ink-secondary tabular-nums">
+              {scorecard.evaluationPeriod}
+            </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             {scorecard.benchmarkName}
@@ -91,7 +93,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
             <p className="mt-1 text-3xl font-semibold text-ink tabular-nums">
               {cirqueModel ? formatErrorCm(cirqueModel.maeCm, unit) : "—"}
             </p>
-            <p className="mt-1 text-xs text-ink-muted">
+            <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               Out-of-sample chronological holdout ({cirqueModel?.sampleCount.toLocaleString()}{" "}
               events)
             </p>
@@ -106,7 +108,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
             <p className="mt-1 text-3xl font-semibold text-alpine tabular-nums">
               {h24 ? `+${h24.improvementPct.toFixed(1)}%` : "—"}
             </p>
-            <p className="mt-1 text-xs text-ink-muted">
+            <p className="mt-1 text-xs text-ink-secondary">
               MAE reduction over uncalibrated global NWP
             </p>
           </CardContent>
@@ -120,7 +122,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
             <p className="mt-1 text-3xl font-semibold text-glacier tabular-nums">
               {cirqueModel ? cirqueModel.brierScore15cm.toFixed(3) : "—"}
             </p>
-            <p className="mt-1 text-xs text-ink-muted">
+            <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               Lower is sharper for ≥15 cm (6 in) storm alerts
             </p>
           </CardContent>
@@ -205,7 +207,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-muted uppercase tracking-wider">
+                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary uppercase tracking-wider">
                   <th className="py-3 pr-2 pl-6">Model</th>
                   <th className="px-3 py-3 text-right">MAE</th>
                   <th className="px-3 py-3 text-right">RMSE</th>
@@ -219,20 +221,26 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
                 {scorecard.models.map((m) => {
                   const isCirque = m.category === "cirque_ml";
                   return (
-                    <tr key={m.modelId} className={cn(isCirque && "bg-glacier-soft/40")}>
+                    <tr
+                      key={m.modelId}
+                      className={cn(
+                        "transition-colors hover:bg-surface-subtle/40",
+                        isCirque && "bg-glacier-soft/40 hover:bg-glacier-soft/55",
+                      )}
+                    >
                       <td className="py-3.5 pr-2 pl-6">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-ink">{m.displayName}</span>
                           {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
                         </div>
                       </td>
-                      <td className="px-3 py-3.5 text-right font-medium text-ink tabular-nums">
+                      <td className="px-3 py-3.5 text-right font-semibold text-ink tabular-nums">
                         {formatErrorCm(m.maeCm, unit)}
                       </td>
-                      <td className="px-3 py-3.5 text-right text-ink-secondary tabular-nums">
+                      <td className="px-3 py-3.5 text-right text-ink tabular-nums">
                         {formatErrorCm(m.rmseCm, unit)}
                       </td>
-                      <td className="px-3 py-3.5 text-right text-ink-secondary tabular-nums">
+                      <td className="px-3 py-3.5 text-right text-ink tabular-nums">
                         {formatBiasCm(m.biasCm, unit)}
                       </td>
                       <td className="px-3 py-3.5 text-right text-ink-secondary tabular-nums">

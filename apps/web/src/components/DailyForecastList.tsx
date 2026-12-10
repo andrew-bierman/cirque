@@ -52,28 +52,28 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
             return (
               <div
                 key={day.date}
-                className="grid grid-cols-1 gap-3 px-6 py-3.5 sm:grid-cols-12 sm:items-center"
+                className="grid grid-cols-1 gap-3 px-6 py-3.5 transition-colors hover:bg-surface-subtle/40 sm:grid-cols-12 sm:items-center"
               >
                 <div className="sm:col-span-2">
                   <div className="flex items-baseline justify-between sm:block">
                     <div className="flex items-center gap-1.5">
                       <p className="text-sm font-semibold text-ink">{day.dayName}</p>
                       {idx >= 7 && (
-                        <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                        <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
                           Ext
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-ink-muted">{day.date}</p>
+                    <p className="text-xs text-ink-muted tabular-nums">{day.date}</p>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 sm:col-span-3">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex items-baseline gap-2">
+                    <div className="flex items-baseline gap-2 tabular-nums">
                       <p
                         className={cn(
-                          "text-base font-semibold tabular-nums",
+                          "min-w-[3.25rem] text-base font-semibold tabular-nums",
                           day.snow.p50Cm >= 8 ? "text-glacier" : "text-ink",
                         )}
                       >
@@ -93,28 +93,30 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
                   <SnowQualityBadge quality={day.snowQuality} compact />
                 </div>
 
-                <div className="flex items-center gap-3.5 text-xs text-ink-secondary tabular-nums sm:col-span-3">
-                  <div>
-                    <span className="text-ink-muted">Night: </span>
-                    <span className="font-medium text-ink">
+                <div className="grid grid-cols-3 gap-2 text-xs text-ink-secondary tabular-nums sm:col-span-3">
+                  <div className="whitespace-nowrap">
+                    <span className="text-ink-muted">Night </span>
+                    <span className="font-medium text-ink tabular-nums">
                       {formatSnow(day.overnightSnowCm, unit)}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-ink-muted">Day: </span>
-                    <span className="font-medium text-ink">
+                  <div className="whitespace-nowrap">
+                    <span className="text-ink-muted">Day </span>
+                    <span className="font-medium text-ink tabular-nums">
                       {formatSnow(day.daytimeSnowCm, unit)}
                     </span>
                   </div>
-                  <div>
+                  <div className="whitespace-nowrap">
                     <span className="text-ink-muted">SLR </span>
-                    <span className="font-medium text-ink">{formatSlr(day.avgSlr)}</span>
+                    <span className="font-medium text-ink tabular-nums">
+                      {formatSlr(day.avgSlr)}
+                    </span>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 sm:col-span-4 sm:justify-end">
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 text-right text-xs font-medium text-ink-muted tabular-nums">
+                  <div className="flex items-center gap-2 tabular-nums">
+                    <span className="w-9 text-right text-xs font-medium text-ink-muted tabular-nums">
                       {formatTemp(day.tempMinC, unit)}
                     </span>
                     <div
@@ -129,14 +131,14 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
                         }}
                       />
                     </div>
-                    <span className="w-8 text-left text-xs font-semibold text-ink tabular-nums">
+                    <span className="w-9 text-right text-xs font-semibold text-ink tabular-nums">
                       {formatTemp(day.tempMaxC, unit)}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     <span
-                      className="min-w-[32px] text-right text-[11px] font-medium text-ink-muted tabular-nums"
+                      className="min-w-[36px] text-right text-[11px] font-medium text-ink-muted tabular-nums"
                       title={`Forecast confidence: ${day.confidencePct}%`}
                     >
                       {day.confidencePct}%
