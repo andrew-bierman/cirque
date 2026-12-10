@@ -1,0 +1,147 @@
+import { z } from "zod";
+import { ElevationBandKeySchema } from "./resort";
+
+export const SnowQualitySchema = z.enum([
+  "blower",
+  "dry_powder",
+  "packed_powder",
+  "wet_heavy",
+  "wind_affected",
+  "mixed_rain_snow",
+  "dry",
+]);
+export type SnowQuality = z.infer<typeof SnowQualitySchema>;
+
+export const SnowRangeSchema = z.object({
+  p10Cm: z.number().min(0),
+  p50Cm: z.number().min(0),
+  p90Cm: z.number().min(0),
+});
+export type SnowRange = z.infer<typeof SnowRangeSchema>;
+
+export const HourlyPointSchema = z.object({
+  time: z.string(),
+  tempC: z.number(),
+  apparentTempC: z.number(),
+  precipMm: z.number().min(0),
+  snowfallCm: z.number().min(0),
+  snowP10Cm: z.number().min(0),
+  snowP90Cm: z.number().min(0),
+  slr: z.number().min(0),
+  windKph: z.number().min(0),
+  windGustKph: z.number().min(0),
+  windDirDeg: z.number().min(0).max(360),
+  freezingLevelM: z.number(),
+  snowLineM: z.number(),
+  precipProbPct: z.number().min(0).max(100),
+  cloudCoverPct: z.number().min(0).max(100),
+  visibilityM: z.number().min(0),
+  snowQuality: SnowQualitySchema,
+});
+export type HourlyPoint = z.infer<typeof HourlyPointSchema>;
+
+export const DailySummarySchema = z.object({
+  date: z.string(),
+  dayName: z.string(),
+  snow: SnowRangeSchema,
+  overnightSnowCm: z.number().min(0),
+  daytimeSnowCm: z.number().min(0),
+  precipMm: z.number().min(0),
+  tempMinC: z.number(),
+  tempMaxC: z.number(),
+  windMaxKph: z.number().min(0),
+  gustMaxKph: z.number().min(0),
+  avgSlr: z.number().min(0),
+  snowLineMinM: z.number(),
+  snowLineMaxM: z.number(),
+  snowQuality: SnowQualitySchema,
+  confidencePct: z.number().min(0).max(100),
+  powderScore: z.number().min(0).max(10),
+  summary: z.string(),
+});
+export type DailySummary = z.infer<typeof DailySummarySchema>;
+
+export const ModelBreakdownSchema = z.object({
+  modelId: z.string(),
+  displayName: z.string(),
+  provider: z.string(),
+  resolutionKm: z.number(),
+  weight: z.number().min(0).max(1),
+  snow24hCm: z.number().min(0),
+  snow48hCm: z.number().min(0),
+  snow7dCm: z.number().min(0),
+  initializedAt: z.string(),
+});
+export type ModelBreakdown = z.infer<typeof ModelBreakdownSchema>;
+
+export const StormBriefingSchema = z.object({
+  headline: z.string(),
+  powderDayAlert: z.boolean(),
+  bestWindow: z.string(),
+  snowQualityNote: z.string(),
+  windHoldRisk: z.enum(["low", "moderate", "high"]),
+  modelAgreementPct: z.number().min(0).max(100),
+});
+export type StormBriefing = z.infer<typeof StormBriefingSchema>;
+
+export const ProvenanceSchema = z.object({
+  generatedAt: z.string(),
+  engineVersion: z.string(),
+  mlModelVersion: z.string(),
+  modelsUsed: z.array(z.string()),
+  dataSources: z.array(z.string()),
+  cacheStatus: z.enum(["live", "hit", "stale", "fallback"]),
+});
+export type Provenance = z.infer<typeof ProvenanceSchema>;
+
+export const BandForecastSchema = z.object({
+  band: ElevationBandKeySchema,
+  elevationM: z.number(),
+  elevationFt: z.number(),
+  snowOvernightCm: z.number().min(0),
+  snow24h: SnowRangeSchema,
+  snow48h: SnowRangeSchema,
+  snow7d: SnowRangeSchema,
+  currentTempC: z.number(),
+  currentWindKph: z.number().min(0),
+  avgSlr24h: z.number().min(0),
+  snowQuality: SnowQualitySchema,
+  powderScore: z.number().min(0).max(10),
+  hourly: z.array(HourlyPointSchema),
+  daily: z.array(DailySummarySchema),
+});
+export type BandForecast = z.infer<typeof BandForecastSchema>;
+
+export const ForecastResponseSchema = z.object({
+  resortSlug: z.string(),
+  resortName: z.string(),
+  region: z.string(),
+  timezone: z.string(),
+  briefing: StormBriefingSchema,
+  bands: z.object({
+    base: BandForecastSchema,
+    mid: BandForecastSchema,
+    summit: BandForecastSchema,
+  }),
+  models: z.array(ModelBreakdownSchema),
+  provenance: ProvenanceSchema,
+});
+export type ForecastResponse = z.infer<typeof ForecastResponseSchema>;
+
+export const CompareResortItemSchema = z.object({
+  slug: z.string(),
+  name: z.string(),
+  region: z.string(),
+  country: z.string(),
+  midElevationM: z.number(),
+  snow24h: SnowRangeSchema,
+  snow48h: SnowRangeSchema,
+  snow7d: SnowRangeSchema,
+  avgSlr24h: z.number(),
+  snowQuality: SnowQualitySchema,
+  powderScore: z.number(),
+  confidencePct: z.number(),
+  currentTempC: z.number(),
+  windHoldRisk: z.enum(["low", "moderate", "high"]),
+});
+export type CompareResortItem = z.infer<typeof CompareResortItemSchema>;

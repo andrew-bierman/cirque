@@ -1,0 +1,27 @@
+{
+  "name": "cirque",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "bun@1.4.4",
+  "workspaces": [
+    "packages/*",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:portless": "portless run --name cirque-api bun --cwd apps/api dev & portless run --name cirque-web bun --cwd apps/web dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "biome check .",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "portless": "^0.10.2",
+    "turbo": "^2.5.4",
+    "typescript": "^5.8.2"
+  }
+}
