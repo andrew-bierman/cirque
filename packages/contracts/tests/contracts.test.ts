@@ -8,7 +8,14 @@ import {
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
+  USER_STATE_SCHEMA_VERSION,
+  UserStateV1Schema,
+  createDefaultUserState,
+  dedupeSavedMountains,
   getResortBySlug,
+  migrateUserState,
+  parseImportedUserState,
+  serializeUserState,
 } from "../src";
 
 describe("@cirque/contracts", () => {
@@ -64,5 +71,73 @@ describe("@cirque/contracts", () => {
       isCurated: false,
     });
     expect(searchRes.success).toBe(true);
+  });
+
+  it("migrates legacy v0 snapshots, deduplicates saved mountains, and handles corrupt or future payloads", () => {
+    const defaults = createDefaultUserState("chamonix", "2026-12-10T12:00:00Z");
+    expect(defaults.schemaVersion).toBe(USER_STATE_SCHEMA_VERSION);
+    expect(defaults.savedMountains).toEqual([]);
+    expect(defaults.preferences.selectedResortSlug).toBe("chamonix");
+    expect(UserStateV1Schema.safeParse(defaults).success).toBe(true);
+
+    const legacyMigrated = migrateUserState(null, {
+      unit: "metric",
+      theme: "dark",
+      selectedResortSlug: "niseko",
+      savedMountains: [
+        {
+          kind: "curated",
+          slug: "niseko",
+          name: "Niseko United",
+          region: "Hokkaido",
+          country: "JP",
+        },
+        {
+          kind: "curated",
+          slug: "niseko",
+          name: "Niseko United",
+          region: "Hokkaido",
+          country: "JP",
+        },
+        { kind: "curated", slug: "" }, // invalid entry filtered safely
+      ],
+    });
+    expect(legacyMigrated.schemaVersion).toBe(1);
+    expect(legacyMigrated.preferences).toEqual({
+      unit: "metric",
+      theme: "dark",
+      selectedResortSlug: "niseko",
+    });
+    expect(legacyMigrated.savedMountains).toHaveLength(1);
+    expect(legacyMigrated.savedMountains[0]?.kind).toBe("curated");
+
+    const futurePayload = migrateUserState({
+      schemaVersion: 99,
+      updatedAt: "2027-01-01T00:00:00Z",
+      preferences: { unit: "metric", theme: "dark", selectedResortSlug: "zermatt" },
+      savedMountains: [
+        {
+          kind: "point",
+          id: "46.0207,7.7491",
+          name: "Zermatt",
+          latitude: 46.0207,
+          longitude: 7.7491,
+          elevationM: 2950,
+        },
+      ],
+    });
+    expect(futurePayload.schemaVersion).toBe(1);
+    expect(futurePayload.preferences.selectedResortSlug).toBe("zermatt");
+    expect(futurePayload.savedMountains).toHaveLength(1);
+
+    const deduped = dedupeSavedMountains([
+      ...futurePayload.savedMountains,
+      ...futurePayload.savedMountains,
+    ]);
+    expect(deduped).toHaveLength(1);
+
+    const serialized = serializeUserState(legacyMigrated);
+    expect(parseImportedUserState(serialized)).toEqual(legacyMigrated);
+    expect(parseImportedUserState("{not-json")).toBeNull();
   });
 });
