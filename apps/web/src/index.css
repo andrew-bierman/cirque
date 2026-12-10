@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "Segoe UI", Roboto, sans-serif;
@@ -42,7 +44,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not(.light):not([data-theme="light"]) {
+    color-scheme: dark;
     --cirque-canvas: #090d16;
     --cirque-surface: #111827;
     --cirque-surface-elevated: #172033;
@@ -61,7 +64,9 @@
   }
 }
 
+:root.dark,
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --cirque-canvas: #090d16;
   --cirque-surface: #111827;
   --cirque-surface-elevated: #172033;
@@ -77,6 +82,11 @@
   --cirque-powder: #60a5fa;
   --cirque-amber: #fbbf24;
   --cirque-rose: #f87171;
+}
+
+:root.light,
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 @layer base {
@@ -111,4 +121,79 @@
 .cirque-scroll::-webkit-scrollbar-thumb {
   background: var(--cirque-border-strong);
   border-radius: 9999px;
+}
+
+/* Leaflet map pins, tooltips, and theme-matched controls */
+.cirque-map-pin-wrapper {
+  background: transparent;
+  border: 0;
+}
+
+.cirque-map-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+  transform: translate(-50%, -50%);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.cirque-map-pin:hover,
+.cirque-map-pin-selected {
+  transform: translate(-50%, -50%) scale(1.06);
+  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.42);
+}
+
+.cirque-map-pin-snow {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cirque-map-pin-name {
+  font-weight: 500;
+  opacity: 0.94;
+}
+
+.leaflet-container {
+  background: var(--cirque-surface-subtle);
+  font-family: var(--font-sans);
+}
+
+.leaflet-tooltip {
+  background: var(--cirque-surface-elevated);
+  color: var(--cirque-ink);
+  border: 1px solid var(--cirque-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+  padding: 6px 10px;
+}
+
+.leaflet-tooltip-top::before {
+  border-top-color: var(--cirque-border-strong);
+}
+
+.leaflet-bar a {
+  background-color: var(--cirque-surface);
+  color: var(--cirque-ink);
+  border-bottom-color: var(--cirque-border);
+}
+
+.leaflet-bar a:hover {
+  background-color: var(--cirque-surface-subtle);
+  color: var(--cirque-ink);
+}
+
+.leaflet-control-attribution {
+  background: color-mix(in srgb, var(--cirque-surface) 82%, transparent);
+  color: var(--cirque-ink-muted);
+}
+
+.leaflet-control-attribution a {
+  color: var(--cirque-glacier);
 }

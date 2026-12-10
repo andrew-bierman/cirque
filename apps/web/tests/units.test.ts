@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { ApiError, buildApiUrl, fetchAccuracy, fetchForecast, requestJson } from "../src/lib/api";
+import type { SearchLocationResult } from "@cirque/contracts";
+import {
+  ApiError,
+  buildApiUrl,
+  fetchAccuracy,
+  fetchAlerts,
+  fetchForecast,
+  fetchPointForecast,
+  requestJson,
+  searchLocations,
+} from "../src/lib/api";
+import { applyThemeToDocument, loadThemePreference, saveThemePreference } from "../src/lib/theme";
 import {
   cToF,
   cmToIn,
@@ -154,5 +165,179 @@ describe("api client", () => {
 
     expect(accuracyResult.fromFallback).toBe(true);
     expect(accuracyResult.data.powderBenchCompatible).toBe(true);
+  });
+
+  test("searchLocations queries /v1/resorts/search and supports offline fixture fallback", async () => {
+    let requestedUrl = "";
+    const okFetch = (async (input: RequestInfo | URL) => {
+      requestedUrl = String(input);
+      return new Response(
+        JSON.stringify([
+          {
+            name: "Zermatt",
+            region: "Valais",
+            country: "CH",
+            latitude: 46.0207,
+            longitude: 7.7491,
+            elevationM: 1620,
+            timezone: "Europe/Zurich",
+            isCurated: false,
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const liveResults = await searchLocations("Zermatt", {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: okFetch,
+    });
+    expect(requestedUrl).toBe("http://127.0.0.1:8787/v1/resorts/search?q=Zermatt");
+    expect(liveResults).toHaveLength(1);
+    expect(liveResults[0]?.name).toBe("Zermatt");
+
+    expect(await searchLocations("   ", { fetchImpl: okFetch })).toEqual([]);
+
+    const offlineFetch = (async () => {
+      throw new TypeError("Connection refused");
+    }) as unknown as typeof fetch;
+
+    const fallbackResults = await searchLocations("Zermatt", {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: offlineFetch,
+      isProd: false,
+      allowFixtureFallback: true,
+    });
+    expect(fallbackResults.some((item) => item.name.includes("Zermatt"))).toBe(true);
+  });
+
+  test("fetchPointForecast sends coordinates and falls back cleanly in dev/test", async () => {
+    const loc: SearchLocationResult = {
+      name: "Zermatt",
+      region: "Valais",
+      country: "CH",
+      latitude: 46.0207,
+      longitude: 7.7491,
+      elevationM: 2950,
+      timezone: "Europe/Zurich",
+      isCurated: false,
+    };
+
+    let requestedUrl = "";
+    const okFetch = (async (input: RequestInfo | URL) => {
+      requestedUrl = String(input);
+      const fallback = await fetchPointForecast(loc, {
+        fetchImpl: (async () => {
+          throw new TypeError("offline");
+        }) as unknown as typeof fetch,
+        isProd: false,
+        allowFixtureFallback: true,
+      });
+      return new Response(JSON.stringify(fallback), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const liveForecast = await fetchPointForecast(loc, {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: okFetch,
+    });
+
+    expect(requestedUrl).toContain("http://127.0.0.1:8787/v1/forecast/point?");
+    expect(requestedUrl).toContain("lat=46.0207");
+    expect(requestedUrl).toContain("lon=7.7491");
+    expect(requestedUrl).toContain("elevationM=2950");
+    expect(liveForecast.resortName).toBe("Zermatt");
+    expect(liveForecast.bands.mid.elevationM).toBe(2950);
+  });
+
+  test("fetchAlerts calls /v1/resorts/:slug/alerts and returns fallback alerts when offline", async () => {
+    let requestedUrl = "";
+    const okFetch = (async (input: RequestInfo | URL) => {
+      requestedUrl = String(input);
+      return new Response(
+        JSON.stringify({
+          resortSlug: "alta",
+          resortName: "Alta Ski Area",
+          alerts: [],
+          updatedAt: "2026-12-10T05:00:00Z",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const liveAlerts = await fetchAlerts("alta", {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: okFetch,
+    });
+    expect(requestedUrl).toBe("http://127.0.0.1:8787/v1/resorts/alta/alerts");
+    expect(liveAlerts.alerts).toEqual([]);
+
+    const offlineFetch = (async () => {
+      throw new TypeError("Connection refused");
+    }) as unknown as typeof fetch;
+
+    const fallbackAlerts = await fetchAlerts("alta", {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: offlineFetch,
+      isProd: false,
+      allowFixtureFallback: true,
+    });
+    expect(fallbackAlerts.resortSlug).toBe("alta");
+    expect(fallbackAlerts.alerts.length).toBeGreaterThan(0);
+
+    const intlAlerts = await fetchAlerts("niseko", {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: offlineFetch,
+      isProd: false,
+      allowFixtureFallback: true,
+    });
+    expect(intlAlerts.alerts).toEqual([]);
+  });
+});
+
+describe("theme preference", () => {
+  test("loadThemePreference and saveThemePreference persist in Storage", () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage;
+
+    expect(loadThemePreference(mockStorage)).toBe("light");
+    saveThemePreference("dark", mockStorage);
+    expect(loadThemePreference(mockStorage)).toBe("dark");
+    saveThemePreference("light", mockStorage);
+    expect(loadThemePreference(mockStorage)).toBe("light");
+  });
+
+  test("applyThemeToDocument toggles .dark and .light classes and data-theme", () => {
+    const classes = new Set<string>();
+    const fakeRoot = {
+      classList: {
+        add: (cls: string) => classes.add(cls),
+        remove: (cls: string) => classes.delete(cls),
+      },
+      dataset: {} as DOMStringMap,
+    } as unknown as HTMLElement;
+
+    applyThemeToDocument("dark", fakeRoot);
+    expect(classes.has("dark")).toBe(true);
+    expect(classes.has("light")).toBe(false);
+    expect(fakeRoot.dataset.theme).toBe("dark");
+
+    applyThemeToDocument("light", fakeRoot);
+    expect(classes.has("dark")).toBe(false);
+    expect(classes.has("light")).toBe(true);
+    expect(fakeRoot.dataset.theme).toBe("light");
   });
 });
