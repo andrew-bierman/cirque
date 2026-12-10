@@ -107,12 +107,12 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
   }, [models, unit]);
 
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle>Multi-Model Consensus</CardTitle>
           <CardDescription>
-            Dynamic skill-weighted ensemble vs individual open NWP models
+            Skill-weighted ensemble vs individual open NWP models
           </CardDescription>
         </div>
         <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonKey)}>
@@ -124,7 +124,7 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
         </Tabs>
       </CardHeader>
 
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-1 flex-col justify-between space-y-4">
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
             <span>24h vs. 48h model spread ({snowLabel})</span>
@@ -186,7 +186,7 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
           </div>
         </div>
 
-        <div className="space-y-3 border-t border-slate-200/70 pt-4 dark:border-white/10">
+        <div className="divide-y divide-border/60 border-t border-border/70 pt-2">
           {models.map((model) => {
             const isConsensus = model.modelId.includes("cirque");
             const valCm = getHorizonValue(model, horizon);
@@ -196,14 +196,12 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
               <div
                 key={model.modelId}
                 className={cn(
-                  "rounded-xl border p-3.5 transition-colors",
-                  isConsensus
-                    ? "border-glacier/35 bg-glacier-soft/45"
-                    : "border-border bg-surface-subtle/40",
+                  "py-3 transition-colors first:pt-2.5 last:pb-1",
+                  isConsensus && "-mx-3 rounded-xl bg-glacier-soft/45 px-3",
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-ink">{model.displayName}</span>
                     {isConsensus ? (
                       <Badge variant="glacier">Ensemble</Badge>
@@ -217,7 +215,7 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-4 text-xs tabular-nums">
+                  <div className="flex items-center gap-3.5 text-xs tabular-nums">
                     <span className="text-ink-muted">
                       24h:{" "}
                       <strong className="font-medium text-ink">
@@ -239,8 +237,8 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
                   </div>
                 </div>
 
-                <div className="mt-2.5 flex items-center gap-3">
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-subtle">
+                <div className="mt-2 flex items-center gap-3">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
                     <div
                       className={cn(
                         "h-full rounded-full transition-all",
@@ -249,7 +247,7 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <span className="w-16 text-right text-sm font-semibold text-ink tabular-nums">
+                  <span className="w-14 text-right text-sm font-semibold text-ink tabular-nums">
                     {formatSnow(valCm, unit)}
                   </span>
                 </div>

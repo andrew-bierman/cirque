@@ -1,10 +1,20 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
 import { type UnitSystem, cmToIn, snowUnitLabel } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { AccuracyScorecard } from "@cirque/contracts";
+import type { AccuracyScorecard, ModelMetric } from "@cirque/contracts";
+import { type SortingState, flexRender } from "@tanstack/react-table";
+import {
+  type LegacyColumnDef,
+  getCoreRowModel,
+  getSortedRowModel,
+  legacyCreateColumnHelper,
+  useLegacyTable,
+} from "@tanstack/react-table/legacy";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -20,6 +30,31 @@ export interface AccuracyDashboardProps {
   scorecard?: AccuracyScorecard;
   isLoading: boolean;
   unit: UnitSystem;
+}
+
+const columnHelper = legacyCreateColumnHelper<ModelMetric>();
+
+const RIGHT_ALIGNED_COLUMNS = new Set([
+  "maeCm",
+  "rmseCm",
+  "biasCm",
+  "slrMae",
+  "brierScore15cm",
+  "skillScoreVsRaw",
+]);
+
+function getColumnHeaderPadding(columnId: string): string {
+  if (columnId === "displayName") return "py-3 pr-2 pl-6";
+  if (columnId === "skillScoreVsRaw") return "py-3 pr-6 pl-3 text-right";
+  if (RIGHT_ALIGNED_COLUMNS.has(columnId)) return "px-3 py-3 text-right";
+  return "px-3 py-3";
+}
+
+function getColumnCellPadding(columnId: string): string {
+  if (columnId === "displayName") return "py-3.5 pr-2 pl-6";
+  if (columnId === "skillScoreVsRaw") return "py-3.5 pr-6 pl-3 text-right tabular-nums";
+  if (RIGHT_ALIGNED_COLUMNS.has(columnId)) return "px-3 py-3.5 text-right tabular-nums";
+  return "px-3 py-3.5";
 }
 
 function formatErrorCm(cm: number, unit: UnitSystem): string {
@@ -38,6 +73,99 @@ function formatBiasCm(cm: number, unit: UnitSystem): string {
 }
 
 export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashboardProps) {
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: "maeCm", desc: false },
+  ]);
+
+  const models = scorecard?.models ?? [];
+
+  const columns = useMemo(
+    () =>
+      [
+        columnHelper.accessor("displayName", {
+        id: "displayName",
+        header: "Model",
+        cell: ({ row }) => {
+          const m = row.original;
+          const isCirque = m.category === "cirque_ml";
+          return (
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-ink">{m.displayName}</span>
+              {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
+            </div>
+          );
+        },
+      }),
+      columnHelper.accessor("maeCm", {
+        id: "maeCm",
+        header: "MAE",
+        cell: ({ row }) => (
+          <span className="font-semibold text-ink">
+            {formatErrorCm(row.original.maeCm, unit)}
+          </span>
+        ),
+      }),
+      columnHelper.accessor("rmseCm", {
+        id: "rmseCm",
+        header: "RMSE",
+        cell: ({ row }) => (
+          <span className="text-ink">{formatErrorCm(row.original.rmseCm, unit)}</span>
+        ),
+      }),
+      columnHelper.accessor("biasCm", {
+        id: "biasCm",
+        header: "Bias",
+        cell: ({ row }) => (
+          <span className="text-ink">{formatBiasCm(row.original.biasCm, unit)}</span>
+        ),
+      }),
+      columnHelper.accessor("slrMae", {
+        id: "slrMae",
+        header: "SLR MAE",
+        cell: ({ row }) => (
+          <span className="text-ink-secondary">{row.original.slrMae.toFixed(1)}:1</span>
+        ),
+      }),
+      columnHelper.accessor("brierScore15cm", {
+        id: "brierScore15cm",
+        header: "Brier (15 cm)",
+        cell: ({ row }) => (
+          <span className="text-ink-secondary">
+            {row.original.brierScore15cm.toFixed(3)}
+          </span>
+        ),
+      }),
+      columnHelper.accessor("skillScoreVsRaw", {
+        id: "skillScoreVsRaw",
+        header: "Skill vs Raw",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const skill = row.original.skillScoreVsRaw;
+          return (
+            <span
+              className={cn(
+                "font-semibold",
+                skill > 0.3 ? "text-alpine" : "text-ink-secondary",
+              )}
+            >
+              {skill > 0 ? `+${Math.round(skill * 100)}%` : "Baseline"}
+            </span>
+          );
+        },
+      }),
+    ] as LegacyColumnDef<ModelMetric>[],
+    [unit],
+  );
+
+  const table = useLegacyTable({
+    data: models,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+
   if (isLoading || !scorecard) {
     return (
       <div className="space-y-4">
@@ -61,73 +189,60 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
     improvementPct: h.improvementPct,
   }));
 
+  const rows = table.getRowModel().rows;
+
   return (
-    <section className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="alpine">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              {scorecard.powderBenchCompatible ? "Historical SNOTEL Verification" : "Custom Verification"}
-            </Badge>
-            <span className="text-xs text-ink-secondary tabular-nums">
-              {scorecard.evaluationPeriod}
-            </span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            {scorecard.benchmarkName}
-          </h1>
-          <p className="text-sm text-ink-muted">
-            Reference verification: {scorecard.referenceStation}
-          </p>
+    <section className="space-y-8">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+          {scorecard.benchmarkName}
+        </h1>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+          <Badge variant="alpine">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            {scorecard.powderBenchCompatible ? "Historical SNOTEL Verification" : "Custom Verification"}
+          </Badge>
+          <span className="text-ink-secondary tabular-nums">{scorecard.evaluationPeriod}</span>
+          <span className="text-ink-muted/40" aria-hidden="true">•</span>
+          <span>Reference verification: {scorecard.referenceStation}</span>
         </div>
       </div>
 
-      {/* Summary KPIs */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="pt-5">
-            <p className="text-xs font-medium text-ink-muted uppercase tracking-wider">
-              Cirque ML 48h MAE
-            </p>
-            <p className="mt-1 text-3xl font-semibold text-ink tabular-nums">
+      {/* Unified Summary KPI Strip */}
+      <Card>
+        <div className="grid divide-y divide-border/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="p-5 sm:px-6 sm:py-5">
+            <p className="text-xs font-medium text-ink-muted">Cirque ML 48h MAE</p>
+            <p className="mt-1 text-3xl font-light tracking-tight text-ink tabular-nums">
               {cirqueModel ? formatErrorCm(cirqueModel.maeCm, unit) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               Out-of-sample chronological holdout ({cirqueModel?.sampleCount.toLocaleString()}{" "}
               events)
             </p>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card>
-          <CardContent className="pt-5">
-            <p className="text-xs font-medium text-ink-muted uppercase tracking-wider">
-              24h Gain vs Raw NWP
-            </p>
-            <p className="mt-1 text-3xl font-semibold text-alpine tabular-nums">
+          <div className="p-5 sm:px-6 sm:py-5">
+            <p className="text-xs font-medium text-ink-muted">24h Gain vs Raw NWP</p>
+            <p className="mt-1 text-3xl font-light tracking-tight text-alpine tabular-nums">
               {h24 ? `+${h24.improvementPct.toFixed(1)}%` : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary">
               MAE reduction over uncalibrated global NWP
             </p>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card>
-          <CardContent className="pt-5">
-            <p className="text-xs font-medium text-ink-muted uppercase tracking-wider">
-              Powder Day Brier Score
-            </p>
-            <p className="mt-1 text-3xl font-semibold text-glacier tabular-nums">
+          <div className="p-5 sm:px-6 sm:py-5">
+            <p className="text-xs font-medium text-ink-muted">Powder Day Brier Score</p>
+            <p className="mt-1 text-3xl font-light tracking-tight text-glacier tabular-nums">
               {cirqueModel ? cirqueModel.brierScore15cm.toFixed(3) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               Lower is sharper for ≥15 cm (6 in) storm alerts
             </p>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </div>
+      </Card>
 
       {/* Horizon Improvement Chart */}
       <Card>
@@ -199,68 +314,65 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         <CardHeader>
           <CardTitle>Model Verification Scorecard</CardTitle>
           <CardDescription>
-            Transparent comparison across error, bias, snow-to-liquid ratio (SLR), and probabilistic
-            skill
+            Error, bias, snow-to-liquid ratio (SLR), and probabilistic skill — click column headers
+            to sort
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-2">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary uppercase tracking-wider">
-                  <th className="py-3 pr-2 pl-6">Model</th>
-                  <th className="px-3 py-3 text-right">MAE</th>
-                  <th className="px-3 py-3 text-right">RMSE</th>
-                  <th className="px-3 py-3 text-right">Bias</th>
-                  <th className="px-3 py-3 text-right">SLR MAE</th>
-                  <th className="px-3 py-3 text-right">Brier (15 cm)</th>
-                  <th className="py-3 pr-6 pl-3 text-right">Skill vs Raw</th>
-                </tr>
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <tr
+                    key={headerGroup.id}
+                    className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary"
+                  >
+                    {headerGroup.headers.map((header) => {
+                      const isRight = RIGHT_ALIGNED_COLUMNS.has(header.column.id);
+                      return (
+                        <th
+                          key={header.id}
+                          scope="col"
+                          aria-sort={getAriaSort(header.column.getIsSorted())}
+                          className={getColumnHeaderPadding(header.column.id)}
+                        >
+                          <SortableHeaderButton
+                            header={header}
+                            align={isRight ? "right" : "left"}
+                          >
+                            {flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                          </SortableHeaderButton>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                ))}
               </thead>
               <tbody className="divide-y divide-border">
-                {scorecard.models.map((m) => {
-                  const isCirque = m.category === "cirque_ml";
+                {rows.map((row) => {
+                  const isCirque = row.original.category === "cirque_ml";
                   return (
                     <tr
-                      key={m.modelId}
+                      key={row.id}
                       className={cn(
                         "transition-colors hover:bg-surface-subtle/40",
                         isCirque && "bg-glacier-soft/40 hover:bg-glacier-soft/55",
                       )}
                     >
-                      <td className="py-3.5 pr-2 pl-6">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-ink">{m.displayName}</span>
-                          {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-semibold text-ink tabular-nums">
-                        {formatErrorCm(m.maeCm, unit)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right text-ink tabular-nums">
-                        {formatErrorCm(m.rmseCm, unit)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right text-ink tabular-nums">
-                        {formatBiasCm(m.biasCm, unit)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right text-ink-secondary tabular-nums">
-                        {m.slrMae.toFixed(1)}:1
-                      </td>
-                      <td className="px-3 py-3.5 text-right text-ink-secondary tabular-nums">
-                        {m.brierScore15cm.toFixed(3)}
-                      </td>
-                      <td className="py-3.5 pr-6 pl-3 text-right tabular-nums">
-                        <span
-                          className={cn(
-                            "font-semibold",
-                            m.skillScoreVsRaw > 0.3 ? "text-alpine" : "text-ink-secondary",
-                          )}
+                      {row.getVisibleCells().map((cell) => (
+                        <td
+                          key={cell.id}
+                          className={getColumnCellPadding(cell.column.id)}
                         >
-                          {m.skillScoreVsRaw > 0
-                            ? `+${Math.round(m.skillScoreVsRaw * 100)}%`
-                            : "Baseline"}
-                        </span>
-                      </td>
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </td>
+                      ))}
                     </tr>
                   );
                 })}

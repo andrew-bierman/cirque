@@ -14,7 +14,7 @@ export interface SnowpackCardProps {
 export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProps) {
   if (isLoading) {
     return (
-      <Card>
+      <Card className="flex h-full flex-col">
         <CardHeader>
           <Skeleton className="h-5 w-44" />
           <Skeleton className="h-4 w-64" />
@@ -29,7 +29,7 @@ export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProp
   const stations = observations?.stations ?? [];
 
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader className="flex flex-row items-start justify-between gap-2">
         <div>
           <CardTitle>USDA SNOTEL Snowpack</CardTitle>
@@ -43,19 +43,16 @@ export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProp
         </Badge>
       </CardHeader>
 
-      <CardContent>
+      <CardContent className="flex-1">
         {stations.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/40 px-4 py-6 text-center text-sm text-ink-muted">
+          <div className="rounded-xl bg-surface-subtle/50 px-4 py-6 text-center text-xs text-ink-muted">
             No USDA NRCS SNOTEL telemetry stations are linked to this international resort.
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="divide-y divide-border/70 border-t border-border/70">
             {stations.map((station) => (
-              <div
-                key={station.stationId}
-                className="rounded-xl border border-border bg-surface-subtle/45 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+              <div key={station.stationId} className="py-4 first:pt-4 last:pb-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                   <div>
                     <p className="text-sm font-semibold text-ink">{station.stationName}</p>
                     <p className="text-xs text-ink-muted tabular-nums">
@@ -68,30 +65,28 @@ export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProp
                   </span>
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 border-t border-border/50 pt-3 sm:grid-cols-4">
                   <div>
-                    <p className="text-[11px] text-ink-muted uppercase tracking-wider">
-                      Snow Depth
-                    </p>
-                    <p className="text-lg font-semibold text-ink tabular-nums">
+                    <p className="text-xs text-ink-muted">Snow Depth</p>
+                    <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
                       {formatSnow(station.snowDepthCm, unit)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-ink-muted uppercase tracking-wider">SWE</p>
-                    <p className="text-lg font-semibold text-ink tabular-nums">
+                    <p className="text-xs text-ink-muted">SWE</p>
+                    <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
                       {formatSwe(station.sweMm, unit)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-ink-muted uppercase tracking-wider">24h Obs</p>
-                    <p className="text-lg font-semibold text-glacier tabular-nums">
+                    <p className="text-xs text-ink-muted">24h Obs</p>
+                    <p className="mt-0.5 text-lg font-semibold text-glacier tabular-nums">
                       {formatSnow(station.snow24hCm, unit)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-ink-muted uppercase tracking-wider">72h Obs</p>
-                    <p className="text-lg font-semibold text-ink tabular-nums">
+                    <p className="text-xs text-ink-muted">72h Obs</p>
+                    <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
                       {formatSnow(station.snow72hCm, unit)}
                     </p>
                   </div>

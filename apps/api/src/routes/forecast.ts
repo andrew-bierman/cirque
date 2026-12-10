@@ -1,37 +1,34 @@
 import { getResortBySlug } from "@cirque/contracts";
-import { Hono } from "hono";
+import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
-import type { AppBindings, RuntimeDeps } from "../types";
+import type { RuntimeDeps } from "../types";
+import { getRequestRuntime, getWaitUntil } from "./runtime";
 
-export function createForecastRouter(deps?: RuntimeDeps): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
-
-  router.get("/:slug/forecast", async (c) => {
-    const slug = c.req.param("slug");
-    const resort = getResortBySlug(slug);
-    if (!resort) {
-      return c.json({ error: "Resort not found", slug }, 404);
-    }
-
-    const refresh = c.req.query("refresh") === "true";
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
-    try {
-      const ctx = c.executionCtx;
-      if (ctx && typeof ctx.waitUntil === "function") {
-        waitUntil = (p) => ctx.waitUntil(p);
+export function createForecastRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
+    "/:slug/forecast",
+    async ({ params, query }) => {
+      const resort = getResortBySlug(params.slug);
+      if (!resort) {
+        return status(404, { error: "Resort not found", slug: params.slug });
       }
-    } catch {
-      // Hono throws when executionCtx is absent (e.g. direct app.request in tests)
-    }
 
-    const forecast = await getOrFetchForecast(resort, c.env ?? {}, {
-      refresh,
-      fetchFn: deps?.fetchFn,
-      waitUntil,
-    });
+      const { env } = getRequestRuntime();
+      const refresh = query.refresh === "true" || query.refresh === true;
 
-    return c.json(forecast);
-  });
-
-  return router;
+      return getOrFetchForecast(resort, env, {
+        refresh,
+        fetchFn: deps?.fetchFn,
+        waitUntil: getWaitUntil(),
+      });
+    },
+    {
+      params: t.Object({
+        slug: t.String(),
+      }),
+      query: t.Object({
+        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+      }),
+    },
+  );
 }

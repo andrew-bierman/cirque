@@ -1,14 +1,10 @@
-import { Hono } from "hono";
+import { Elysia } from "elysia";
 import { getLatestScorecard } from "../storage/cache";
-import type { AppBindings } from "../types";
+import { getRequestRuntime } from "./runtime";
 
-export function createAccuracyRouter(): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
-
-  router.get("/", async (c) => {
-    const scorecard = await getLatestScorecard(c.env ?? {});
-    return c.json(scorecard);
+export function createAccuracyRouter() {
+  return new Elysia({ prefix: "/v1/accuracy", aot: false }).get("/", async () => {
+    const { env } = getRequestRuntime();
+    return getLatestScorecard(env);
   });
-
-  return router;
 }

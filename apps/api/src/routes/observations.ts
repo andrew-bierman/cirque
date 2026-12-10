@@ -1,26 +1,33 @@
 import { getResortBySlug } from "@cirque/contracts";
-import { Hono } from "hono";
+import { Elysia, status, t } from "elysia";
 import { getOrFetchObservations } from "../pipeline/service";
-import type { AppBindings, RuntimeDeps } from "../types";
+import type { RuntimeDeps } from "../types";
+import { getRequestRuntime } from "./runtime";
 
-export function createObservationsRouter(deps?: RuntimeDeps): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
+export function createObservationsRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
+    "/:slug/observations",
+    async ({ params, query }) => {
+      const resort = getResortBySlug(params.slug);
+      if (!resort) {
+        return status(404, { error: "Resort not found", slug: params.slug });
+      }
 
-  router.get("/:slug/observations", async (c) => {
-    const slug = c.req.param("slug");
-    const resort = getResortBySlug(slug);
-    if (!resort) {
-      return c.json({ error: "Resort not found", slug }, 404);
-    }
+      const { env } = getRequestRuntime();
+      const refresh = query.refresh === "true" || query.refresh === true;
 
-    const refresh = c.req.query("refresh") === "true";
-    const observations = await getOrFetchObservations(resort, c.env ?? {}, {
-      refresh,
-      fetchFn: deps?.fetchFn,
-    });
-
-    return c.json(observations);
-  });
-
-  return router;
+      return getOrFetchObservations(resort, env, {
+        refresh,
+        fetchFn: deps?.fetchFn,
+      });
+    },
+    {
+      params: t.Object({
+        slug: t.String(),
+      }),
+      query: t.Object({
+        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+      }),
+    },
+  );
 }

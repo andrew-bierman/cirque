@@ -1,6 +1,6 @@
 import { SnowQualityBadge } from "@/components/SnowQualityBadge";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
   type UnitSystem,
   formatElevation,
@@ -135,29 +135,8 @@ export function ResortHeader({
   return (
     <section className="space-y-4">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-              {forecast.region}
-            </span>
-            <span className="text-ink-muted/40">•</span>
-            <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              {resort.primaryAspect} aspect
-            </span>
-            <span className="text-ink-muted/40">•</span>
-            <span className="text-xs text-ink-muted tabular-nums">
-              {activeBandMeta.label} (
-              {formatElevation(
-                bandForecast.elevationM,
-                unit,
-                bandForecast.elevationFt,
-              )}
-              )
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
               {forecast.resortName}
             </h1>
@@ -173,12 +152,31 @@ export function ResortHeader({
               className="px-3 py-1"
             />
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span className="font-medium text-ink-secondary">{forecast.region}</span>
+            <span className="text-ink-muted/40" aria-hidden="true">•</span>
+            <span className="inline-flex items-center gap-1">
+              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+              {resort.primaryAspect} aspect
+            </span>
+            <span className="text-ink-muted/40" aria-hidden="true">•</span>
+            <span className="tabular-nums">
+              {activeBandMeta.label} (
+              {formatElevation(
+                bandForecast.elevationM,
+                unit,
+                bandForecast.elevationFt,
+              )}
+              )
+            </span>
+          </div>
         </div>
 
         {/* Base / Mid / Summit Pill Segmented Control */}
         <fieldset
           aria-label="Elevation band"
-          className="m-0 inline-grid grid-cols-3 rounded-full border border-border/80 bg-surface-subtle/85 p-1 backdrop-blur-md shadow-2xs"
+          className="cirque-glass-pill m-0 inline-grid grid-cols-3 p-1"
         >
           {BAND_ORDER.map((bandKey) => {
             const bandInfo = resort.bands[bandKey];
@@ -190,7 +188,7 @@ export function ResortHeader({
                 onClick={() => onSelectBand(bandKey)}
                 aria-pressed={active}
                 className={cn(
-                  "flex flex-col items-center rounded-full px-4 py-1.5 text-center transition-all cursor-pointer",
+                  "flex flex-col items-center rounded-full px-3.5 py-1.5 text-center transition-all cursor-pointer sm:px-4",
                   active
                     ? "bg-surface text-ink shadow-sm dark:bg-surface-elevated"
                     : "text-ink-muted hover:text-ink",
@@ -212,17 +210,18 @@ export function ResortHeader({
         </fieldset>
       </div>
 
-      {/* Forecast Hero + Storm Briefing */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="rounded-3xl lg:col-span-7">
-          <CardContent className="space-y-6 pt-6">
+      {/* Unified Hero Surface */}
+      <Card className="rounded-3xl">
+        <div className="grid divide-y divide-border/70 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Primary Temp + Accumulation */}
+          <div className="space-y-6 p-5 sm:p-6 lg:col-span-7">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
               <div className="flex items-baseline gap-4">
                 <span className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
                   {formatTemp(bandForecast.currentTempC, unit)}
                 </span>
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-ink">
+                  <p className="text-sm font-medium text-ink tabular-nums">
                     {activeBandMeta.label} •{" "}
                     {formatElevation(
                       bandForecast.elevationM,
@@ -239,74 +238,63 @@ export function ResortHeader({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 text-right">
-                <div>
-                  <p className="text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                    Overnight
-                  </p>
-                  <p className="text-2xl font-light tracking-tight text-glacier tabular-nums">
-                    {formatSnow(bandForecast.snowOvernightCm, unit)}
-                  </p>
-                </div>
+              <div className="text-right">
+                <p className="text-xs font-medium text-ink-muted">Overnight</p>
+                <p className="text-2xl font-light tracking-tight text-glacier tabular-nums">
+                  {formatSnow(bandForecast.snowOvernightCm, unit)}
+                </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 sm:gap-6">
-              <div className="space-y-1">
-                <p className="text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                  24h Snow
-                </p>
-                <p className="text-3xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
+            <div className="grid grid-cols-3 divide-x divide-border/70">
+              <div className="space-y-1 pr-3 sm:pr-5">
+                <p className="text-xs font-medium text-ink-muted">24h Snow</p>
+                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
                   {formatSnow(bandForecast.snow24h.p50Cm, unit)}
                 </p>
                 <p className="text-xs text-ink-muted tabular-nums">
-                  p10–p90: {formatSnowInterval(bandForecast.snow24h, unit)}
+                  {formatSnowInterval(bandForecast.snow24h, unit)}
                 </p>
               </div>
 
-              <div className="space-y-1 border-l border-border/70 pl-4 sm:pl-6">
-                <p className="text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                  48h Snow
-                </p>
-                <p className="text-3xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
+              <div className="space-y-1 px-3 sm:px-5">
+                <p className="text-xs font-medium text-ink-muted">48h Snow</p>
+                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
                   {formatSnow(bandForecast.snow48h.p50Cm, unit)}
                 </p>
                 <p className="text-xs text-ink-muted tabular-nums">
-                  p10–p90: {formatSnowInterval(bandForecast.snow48h, unit)}
+                  {formatSnowInterval(bandForecast.snow48h, unit)}
                 </p>
               </div>
 
-              <div className="space-y-1 border-l border-border/70 pl-4 sm:pl-6">
-                <p className="text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                  7d Total
-                </p>
-                <p className="text-3xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
+              <div className="space-y-1 pl-3 sm:pl-5">
+                <p className="text-xs font-medium text-ink-muted">7d Total</p>
+                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
                   {formatSnow(bandForecast.snow7d.p50Cm, unit)}
                 </p>
                 <p className="text-xs text-ink-muted tabular-nums">
-                  p10–p90: {formatSnowInterval(bandForecast.snow7d, unit)}
+                  {formatSnowInterval(bandForecast.snow7d, unit)}
                 </p>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="rounded-3xl lg:col-span-5">
-          <CardContent className="flex h-full flex-col justify-between gap-4 pt-6">
+          {/* Storm Briefing */}
+          <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
+                <h2 className="inline-flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-ink">
                   <Layers
-                    className="h-3.5 w-3.5 text-glacier"
+                    className="h-4 w-4 text-glacier"
                     aria-hidden="true"
                   />
                   Storm Briefing
-                </span>
+                </h2>
                 {forecast.briefing.powderDayAlert && (
                   <Badge variant="glacier">Powder Day Alert</Badge>
                 )}
               </div>
-              <p className="text-base font-medium leading-snug text-ink">
+              <p className="text-sm font-medium leading-snug text-ink sm:text-base">
                 {formatBriefingHeadline(
                   bandForecast,
                   activeBandMeta.label,
@@ -330,7 +318,7 @@ export function ResortHeader({
                   {forecast.briefing.bestWindow}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge
                   variant={WIND_RISK_VARIANT[forecast.briefing.windHoldRisk]}
                 >
@@ -342,15 +330,13 @@ export function ResortHeader({
                 </Badge>
               </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </div>
 
-      {/* 4-Tile Forecast Metrics Bento Grid */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="rounded-2xl">
-          <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
+        {/* Hairline-divided Secondary Metrics Strip */}
+        <div className="grid grid-cols-2 border-t border-border/70 lg:grid-cols-4">
+          <div className="flex flex-col justify-between gap-2 p-4 sm:px-6 sm:py-4">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <Mountain
                 className="h-3.5 w-3.5 text-glacier"
                 aria-hidden="true"
@@ -368,12 +354,10 @@ export function ResortHeader({
                 </p>
               )}
             </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="rounded-2xl">
-          <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
+          <div className="flex flex-col justify-between gap-2 border-l border-border/70 p-4 sm:px-6 sm:py-4">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <Wind className="h-3.5 w-3.5 text-alpine" aria-hidden="true" />
               <span>Wind &amp; Gusts</span>
             </div>
@@ -388,12 +372,10 @@ export function ResortHeader({
                 Hold risk: {forecast.briefing.windHoldRisk}
               </p>
             </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="rounded-2xl">
-          <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
+          <div className="flex flex-col justify-between gap-2 border-t border-border/70 p-4 sm:px-6 sm:py-4 lg:border-t-0 lg:border-l">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <Snowflake
                 className="h-3.5 w-3.5 text-powder"
                 aria-hidden="true"
@@ -407,12 +389,10 @@ export function ResortHeader({
               <SnowQualityBadge quality={bandForecast.snowQuality} compact />
               <p>{slrNote}</p>
             </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="rounded-2xl">
-          <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
+          <div className="flex flex-col justify-between gap-2 border-t border-l border-border/70 p-4 sm:px-6 sm:py-4 lg:border-t-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <Sparkles className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
               <span>Powder Score</span>
             </div>
@@ -435,9 +415,9 @@ export function ResortHeader({
                 {powderTier} • {forecast.briefing.modelAgreementPct}% consensus
               </p>
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </div>
+      </Card>
     </section>
   );
 }

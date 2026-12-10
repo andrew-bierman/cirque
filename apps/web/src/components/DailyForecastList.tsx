@@ -1,6 +1,6 @@
 import { SnowQualityBadge } from "@/components/SnowQualityBadge";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type UnitSystem,
   formatSlr,
@@ -10,38 +10,55 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { DailySummary } from "@cirque/contracts";
+import { useState } from "react";
 
 export interface DailyForecastListProps {
   daily: DailySummary[];
   unit: UnitSystem;
 }
 
+type HorizonWindow = "7d" | "all";
+
 export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
-  const minTempC = daily.length > 0 ? Math.min(...daily.map((d) => d.tempMinC)) : 0;
-  const maxTempC = daily.length > 0 ? Math.max(...daily.map((d) => d.tempMaxC)) : 1;
+  const [horizon, setHorizon] = useState<HorizonWindow>("7d");
+  const hasExtended = daily.length > 7;
+  const visibleDays = horizon === "7d" ? daily.slice(0, 7) : daily;
+
+  const minTempC = visibleDays.length > 0 ? Math.min(...visibleDays.map((d) => d.tempMinC)) : 0;
+  const maxTempC = visibleDays.length > 0 ? Math.max(...visibleDays.map((d) => d.tempMaxC)) : 1;
   const tempSpan = Math.max(1, maxTempC - minTempC);
-  const maxSnowCm = Math.max(1, ...daily.map((d) => d.snow.p50Cm));
-  const totalSnowCm = daily.reduce((sum, d) => sum + d.snow.p50Cm, 0);
+  const maxSnowCm = Math.max(1, ...visibleDays.map((d) => d.snow.p50Cm));
+  const totalSnowCm = visibleDays.reduce((sum, d) => sum + d.snow.p50Cm, 0);
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{daily.length}-Day Extended Outlook</CardTitle>
-          <Badge variant="glacier" className="tabular-nums">
-            Total: {formatSnow(totalSnowCm, unit)}
-          </Badge>
+    <Card className="flex h-full flex-col">
+      <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+        <div className="min-w-0">
+          <CardTitle>{visibleDays.length}-Day Daily Breakdown</CardTitle>
+          <CardDescription className="tabular-nums">
+            {formatSnow(totalSnowCm, unit)} total • p10–p90 &amp; night/day splits
+          </CardDescription>
         </div>
-        <CardDescription>
-          Free 15-day extended snowfall, overnight vs daytime splits, confidence scores, and
-          daily temperature &amp; snow ranges
-        </CardDescription>
+
+        {hasExtended && (
+          <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonWindow)}>
+            <TabsList>
+              <TabsTrigger value="7d" className="px-2.5 py-1 text-xs">
+                7d
+              </TabsTrigger>
+              <TabsTrigger value="all" className="px-2.5 py-1 text-xs">
+                {daily.length}d
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
       </CardHeader>
-      <CardContent className="px-0 pb-2">
-        <div className="divide-y divide-border/70">
-          {daily.map((day, idx) => {
+
+      <CardContent className="flex-1 px-0 pb-2">
+        <div className="divide-y divide-border/60">
+          {visibleDays.map((day, idx) => {
             const rawLeft = ((day.tempMinC - minTempC) / tempSpan) * 100;
-            const rawWidth = Math.max(10, ((day.tempMaxC - day.tempMinC) / tempSpan) * 100);
+            const rawWidth = Math.max(12, ((day.tempMaxC - day.tempMinC) / tempSpan) * 100);
             const barWidthPct = Math.min(100, rawWidth);
             const barLeftPct = Math.max(0, Math.min(100 - barWidthPct, rawLeft));
             const snowFillPct =
@@ -52,75 +69,25 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
             return (
               <div
                 key={day.date}
-                className="grid grid-cols-1 gap-3 px-6 py-3.5 transition-colors hover:bg-surface-subtle/40 sm:grid-cols-12 sm:items-center"
+                className="flex flex-col gap-1.5 px-5 py-2.5 transition-colors hover:bg-surface-subtle/40 sm:px-6"
               >
-                <div className="sm:col-span-2">
-                  <div className="flex items-baseline justify-between sm:block">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-semibold text-ink">{day.dayName}</p>
-                      {idx >= 7 && (
-                        <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
-                          Ext
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-ink-muted tabular-nums">{day.date}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="text-sm font-semibold text-ink">{day.dayName}</span>
+                    <span className="text-[11px] text-ink-muted tabular-nums">{day.date}</span>
+                    {idx >= 7 && (
+                      <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                        Ext
+                      </span>
+                    )}
                   </div>
-                </div>
 
-                <div className="flex items-center justify-between gap-2 sm:col-span-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-baseline gap-2 tabular-nums">
-                      <p
-                        className={cn(
-                          "min-w-[3.25rem] text-base font-semibold tabular-nums",
-                          day.snow.p50Cm >= 8 ? "text-glacier" : "text-ink",
-                        )}
-                      >
-                        {formatSnow(day.snow.p50Cm, unit)}
-                      </p>
-                      <p className="text-[11px] text-ink-muted tabular-nums">
-                        {formatSnowInterval(day.snow, unit)}
-                      </p>
-                    </div>
-                    <div className="h-1 w-20 overflow-hidden rounded-full bg-surface-subtle">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-500"
-                        style={{ width: `${snowFillPct}%` }}
-                      />
-                    </div>
-                  </div>
-                  <SnowQualityBadge quality={day.snowQuality} compact />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-xs text-ink-secondary tabular-nums sm:col-span-3">
-                  <div className="whitespace-nowrap">
-                    <span className="text-ink-muted">Night </span>
-                    <span className="font-medium text-ink tabular-nums">
-                      {formatSnow(day.overnightSnowCm, unit)}
-                    </span>
-                  </div>
-                  <div className="whitespace-nowrap">
-                    <span className="text-ink-muted">Day </span>
-                    <span className="font-medium text-ink tabular-nums">
-                      {formatSnow(day.daytimeSnowCm, unit)}
-                    </span>
-                  </div>
-                  <div className="whitespace-nowrap">
-                    <span className="text-ink-muted">SLR </span>
-                    <span className="font-medium text-ink tabular-nums">
-                      {formatSlr(day.avgSlr)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 sm:col-span-4 sm:justify-end">
-                  <div className="flex items-center gap-2 tabular-nums">
-                    <span className="w-9 text-right text-xs font-medium text-ink-muted tabular-nums">
+                  <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                    <span className="w-8 text-right text-xs text-ink-muted">
                       {formatTemp(day.tempMinC, unit)}
                     </span>
                     <div
-                      className="relative h-1.5 w-24 overflow-hidden rounded-full bg-surface-subtle sm:w-28"
+                      className="relative h-1.5 w-14 overflow-hidden rounded-full bg-surface-subtle sm:w-16"
                       aria-label={`Temperature range from ${formatTemp(day.tempMinC, unit)} to ${formatTemp(day.tempMaxC, unit)}`}
                     >
                       <div
@@ -131,14 +98,38 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
                         }}
                       />
                     </div>
-                    <span className="w-9 text-right text-xs font-semibold text-ink tabular-nums">
+                    <span className="w-8 text-right text-xs font-semibold text-ink">
                       {formatTemp(day.tempMaxC, unit)}
                     </span>
                   </div>
+                </div>
 
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <span
-                      className="min-w-[36px] text-right text-[11px] font-medium text-ink-muted tabular-nums"
+                      className={cn(
+                        "min-w-[2.5rem] text-sm font-semibold tabular-nums",
+                        day.snow.p50Cm >= 8 ? "text-glacier" : "text-ink",
+                      )}
+                    >
+                      {formatSnow(day.snow.p50Cm, unit)}
+                    </span>
+                    <div className="hidden h-1 w-12 overflow-hidden rounded-full bg-surface-subtle sm:block">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-500"
+                        style={{ width: `${snowFillPct}%` }}
+                      />
+                    </div>
+                    <span className="truncate text-[11px] text-ink-muted tabular-nums">
+                      {formatSnowInterval(day.snow, unit)} • N {formatSnow(day.overnightSnowCm, unit)} / D{" "}
+                      {formatSnow(day.daytimeSnowCm, unit)} • {formatSlr(day.avgSlr)}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <SnowQualityBadge quality={day.snowQuality} compact />
+                    <span
+                      className="min-w-[2rem] text-right text-[11px] font-medium text-ink-muted tabular-nums"
                       title={`Forecast confidence: ${day.confidencePct}%`}
                     >
                       {day.confidencePct}%

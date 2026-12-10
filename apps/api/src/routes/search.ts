@@ -3,8 +3,8 @@ import {
   type SearchLocationResult,
   SearchLocationResultSchema,
 } from "@cirque/contracts";
-import { Hono } from "hono";
-import type { AppBindings, RuntimeDeps } from "../types";
+import { Elysia, t } from "elysia";
+import type { RuntimeDeps } from "../types";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
@@ -54,84 +54,88 @@ function isDuplicateLocation(
 /**
  * Creates the resort and global mountain location search router.
  */
-export function createSearchRouter(deps?: RuntimeDeps): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
-
-  router.get("/search", async (c) => {
-    const query = (c.req.query("q") ?? "").trim();
-    if (!query) {
-      return c.json([]);
-    }
-
-    const queryLower = query.toLowerCase();
-    const results: SearchLocationResult[] = RESORTS_CATALOG.filter(
-      (resort) =>
-        resort.name.toLowerCase().includes(queryLower) ||
-        resort.slug.toLowerCase().includes(queryLower) ||
-        resort.region.toLowerCase().includes(queryLower),
-    ).map((resort) =>
-      SearchLocationResultSchema.parse({
-        slug: resort.slug,
-        name: resort.name,
-        region: resort.region,
-        country: resort.country,
-        latitude: resort.latitude,
-        longitude: resort.longitude,
-        elevationM: resort.bands.mid.elevationM,
-        timezone: resort.timezone,
-        isCurated: true,
-      }),
-    );
-
-    if (query.length < 2) {
-      return c.json(results);
-    }
-
-    const fetchFn = deps?.fetchFn ?? fetch;
-    const url = new URL(OPEN_METEO_GEOCODING_URL);
-    url.searchParams.set("name", query);
-    url.searchParams.set("count", "8");
-    url.searchParams.set("language", "en");
-    url.searchParams.set("format", "json");
-
-    try {
-      const response = await fetchFn(url.toString(), {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(GEOCODING_TIMEOUT_MS),
-      });
-
-      if (!response.ok) {
-        return c.json(results);
+export function createSearchRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
+    "/search",
+    async ({ query }) => {
+      const q = (query.q ?? "").trim();
+      if (!q) {
+        return [] as SearchLocationResult[];
       }
 
-      const payload = (await response.json()) as OpenMeteoGeocodingPayload;
-      if (!Array.isArray(payload?.results)) {
-        return c.json(results);
+      const queryLower = q.toLowerCase();
+      const results: SearchLocationResult[] = RESORTS_CATALOG.filter(
+        (resort) =>
+          resort.name.toLowerCase().includes(queryLower) ||
+          resort.slug.toLowerCase().includes(queryLower) ||
+          resort.region.toLowerCase().includes(queryLower),
+      ).map((resort) =>
+        SearchLocationResultSchema.parse({
+          slug: resort.slug,
+          name: resort.name,
+          region: resort.region,
+          country: resort.country,
+          latitude: resort.latitude,
+          longitude: resort.longitude,
+          elevationM: resort.bands.mid.elevationM,
+          timezone: resort.timezone,
+          isCurated: true,
+        }),
+      );
+
+      if (q.length < 2) {
+        return results;
       }
 
-      for (const item of payload.results) {
-        const parsed = SearchLocationResultSchema.safeParse({
-          name: item.name,
-          region: item.admin1 ?? item.country ?? "Global",
-          country: item.country_code ?? "",
-          latitude: item.latitude,
-          longitude: item.longitude,
-          elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
-          timezone: typeof item.timezone === "string" && item.timezone ? item.timezone : "UTC",
-          isCurated: false,
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const url = new URL(OPEN_METEO_GEOCODING_URL);
+      url.searchParams.set("name", q);
+      url.searchParams.set("count", "8");
+      url.searchParams.set("language", "en");
+      url.searchParams.set("format", "json");
+
+      try {
+        const response = await fetchFn(url.toString(), {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(GEOCODING_TIMEOUT_MS),
         });
 
-        if (!parsed.success) continue;
-        if (results.some((existing) => isDuplicateLocation(existing, parsed.data))) continue;
+        if (!response.ok) {
+          return results;
+        }
 
-        results.push(parsed.data);
+        const payload = (await response.json()) as OpenMeteoGeocodingPayload;
+        if (!Array.isArray(payload?.results)) {
+          return results;
+        }
+
+        for (const item of payload.results) {
+          const parsed = SearchLocationResultSchema.safeParse({
+            name: item.name,
+            region: item.admin1 ?? item.country ?? "Global",
+            country: item.country_code ?? "",
+            latitude: item.latitude,
+            longitude: item.longitude,
+            elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
+            timezone: typeof item.timezone === "string" && item.timezone ? item.timezone : "UTC",
+            isCurated: false,
+          });
+
+          if (!parsed.success) continue;
+          if (results.some((existing) => isDuplicateLocation(existing, parsed.data))) continue;
+
+          results.push(parsed.data);
+        }
+      } catch {
+        // Return curated matches gracefully if geocoding fails or times out
       }
-    } catch {
-      // Return curated matches gracefully if geocoding fails or times out
-    }
 
-    return c.json(results);
-  });
-
-  return router;
+      return results;
+    },
+    {
+      query: t.Object({
+        q: t.Optional(t.String()),
+      }),
+    },
+  );
 }

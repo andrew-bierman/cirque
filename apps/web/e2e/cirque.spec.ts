@@ -1,0 +1,423 @@
+import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
+import { type Page, expect, test } from "@playwright/test";
+import {
+  getFixtureAccuracy,
+  getFixtureAlerts,
+  getFixtureCompare,
+  getFixtureForecast,
+  getFixtureObservations,
+  getFixturePointForecast,
+  getFixtureSearchLocations,
+} from "../src/lib/fixtures";
+
+const TRANSPARENT_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+
+async function installDeterministicApiMocks(page: Page) {
+  await page.route("**/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    const pathname = url.pathname;
+
+    if (pathname === "/v1/resorts") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(RESORTS_CATALOG),
+      });
+    }
+
+    if (pathname === "/v1/resorts/search") {
+      const q = url.searchParams.get("q") ?? "";
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureSearchLocations(q)),
+      });
+    }
+
+    const forecastMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/forecast$/);
+    if (forecastMatch) {
+      const slug = decodeURIComponent(forecastMatch[1] ?? "alta");
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureForecast(slug)),
+      });
+    }
+
+    const observationsMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/observations$/);
+    if (observationsMatch) {
+      const slug = decodeURIComponent(observationsMatch[1] ?? "alta");
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureObservations(slug)),
+      });
+    }
+
+    const alertsMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/alerts$/);
+    if (alertsMatch) {
+      const slug = decodeURIComponent(alertsMatch[1] ?? "alta");
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureAlerts(slug)),
+      });
+    }
+
+    if (pathname === "/v1/compare") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureCompare()),
+      });
+    }
+
+    if (pathname === "/v1/accuracy") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureAccuracy()),
+      });
+    }
+
+    if (pathname === "/v1/forecast/point") {
+      const loc: SearchLocationResult = {
+        name: url.searchParams.get("name") ?? "Custom Peak",
+        region: url.searchParams.get("region") ?? "Alpine",
+        country: url.searchParams.get("country") ?? "US",
+        latitude: Number(url.searchParams.get("lat") ?? "40.588"),
+        longitude: Number(url.searchParams.get("lon") ?? "-111.638"),
+        elevationM: Number(url.searchParams.get("elevationM") ?? "3000"),
+        timezone: url.searchParams.get("timezone") ?? "America/Denver",
+        isCurated: false,
+      };
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixturePointForecast(loc)),
+      });
+    }
+
+    return route.abort();
+  });
+
+  await page.route("https://api.rainviewer.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    }),
+  );
+
+  await page.route(/^https:\/\/([a-z]\.)?tile\.(opentopomap|openstreetmap)\.org\//, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: TRANSPARENT_PNG,
+    }),
+  );
+}
+
+test.describe("Cirque Web E2E", () => {
+  let pageErrors: Error[] = [];
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = [];
+    page.on("pageerror", (error) => {
+      pageErrors.push(error);
+    });
+
+    if (!isExternalBaseUrl) {
+      await installDeterministicApiMocks(page);
+    }
+  });
+
+  test.afterEach(async () => {
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("forecast hero, elevation bands, telemetry switcher, and zero horizontal overflow", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    const bandGroup = page.getByRole("group", { name: "Elevation band" });
+    const baseBtn = bandGroup.getByRole("button", { name: /base/i });
+    const midBtn = bandGroup.getByRole("button", { name: /mid/i });
+    const summitBtn = bandGroup.getByRole("button", { name: /summit/i });
+
+    await expect(midBtn).toHaveAttribute("aria-pressed", "true");
+
+    await baseBtn.click();
+    await expect(page).toHaveURL(/band=base/);
+    await expect(baseBtn).toHaveAttribute("aria-pressed", "true");
+
+    await summitBtn.click();
+    await expect(page).toHaveURL(/band=summit/);
+    await expect(summitBtn).toHaveAttribute("aria-pressed", "true");
+
+    const atmosphereTab = page.getByRole("tab", { name: "Atmosphere & Wind" });
+    const elevationTab = page.getByRole("tab", { name: "Elevation Profile" });
+    await expect(atmosphereTab).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByText("48h temperature, wind chill, ridge gusts, and freezing level"),
+    ).toBeVisible();
+
+    await elevationTab.click();
+    await expect(elevationTab).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByText("Base, mid, and summit snowfall gradient with 48h crystal density (SLR & SWE)"),
+    ).toBeVisible();
+
+    await atmosphereTab.click();
+    await expect(atmosphereTab).toHaveAttribute("aria-selected", "true");
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+  });
+
+  test("TanStack Router URL deep-linking preserves resort and transitions tab", async ({
+    page,
+  }) => {
+    await page.goto("/?resort=mt-superior&tab=compare");
+
+    const compareTab = page.getByRole("tab", { name: "Compare" });
+    const forecastTab = page.getByRole("tab", { name: "Forecast" });
+    await expect(compareTab).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+    ).toBeVisible();
+    await expect(
+      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
+    ).toHaveValue("mt-superior");
+
+    await forecastTab.click();
+    await expect(page).toHaveURL(/resort=mt-superior/);
+    await expect(page).toHaveURL(/tab=forecast/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
+    ).toBeVisible();
+  });
+
+  test("Spotlight Search switches forecast to Jackson Hole", async ({ page }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Search mountains worldwide" })
+      .click();
+
+    const searchDialog = page.getByRole("dialog", {
+      name: "Mountain Spotlight Search",
+    });
+    await expect(searchDialog).toBeVisible();
+
+    const searchInput = searchDialog.getByRole("searchbox", {
+      name: "Search mountains worldwide",
+    });
+    await searchInput.fill("Jackson");
+
+    const jacksonResult = searchDialog.getByRole("button", {
+      name: /Jackson Hole/i,
+    });
+    await expect(jacksonResult).toBeVisible();
+    await jacksonResult.click();
+
+    await expect(searchDialog).toBeHidden();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/resort=jackson-hole/);
+  });
+
+  test("Compare tab renders sortable TanStack Table without Favorites", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Compare" }).click();
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+    ).toBeVisible();
+
+    const rows = page.locator("tbody tr");
+    await expect(rows.first()).toBeVisible();
+    expect(await rows.count()).toBeGreaterThan(5);
+
+    const powderScoreHeader = page.locator("thead th", {
+      hasText: "Powder Score",
+    });
+    await expect(powderScoreHeader).toHaveAttribute("aria-sort", "descending");
+
+    const snow24hHeader = page.locator("thead th", { hasText: "24h" });
+    await expect(snow24hHeader).toHaveAttribute("aria-sort", "none");
+
+    await snow24hHeader.getByRole("button").click();
+    await expect(snow24hHeader).toHaveAttribute("aria-sort", "descending");
+
+    await snow24hHeader.getByRole("button").click();
+    await expect(snow24hHeader).toHaveAttribute("aria-sort", "ascending");
+
+    await expect(page.getByRole("tab", { name: /favorites/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /favorite/i })).toHaveCount(0);
+    await expect(page.getByText(/favorites/i)).toHaveCount(0);
+  });
+
+  test("Map tab renders visible Leaflet container with non-zero bounding box", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Map" }).click();
+
+    const mapContainer = page.locator(".leaflet-container");
+    await expect(mapContainer).toBeVisible();
+
+    const box = await mapContainer.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.width ?? 0).toBeGreaterThan(200);
+    expect(box?.height ?? 0).toBeGreaterThan(200);
+  });
+
+  test("Accuracy tab renders verification scorecard and sortable model table", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Accuracy" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Model Verification Scorecard" }),
+    ).toBeVisible();
+    await expect(page.getByText("Cirque ML 48h MAE")).toBeVisible();
+
+    const rows = page.locator("tbody tr");
+    await expect(rows.first()).toBeVisible();
+    expect(await rows.count()).toBeGreaterThanOrEqual(3);
+
+    const maeHeader = page.locator("thead th", { hasText: /^MAE$/ });
+    await expect(maeHeader).toHaveAttribute("aria-sort", "ascending");
+
+    const skillHeader = page.locator("thead th", { hasText: "Skill vs Raw" });
+    await expect(skillHeader).toHaveAttribute("aria-sort", "none");
+
+    await skillHeader.getByRole("button").click();
+    await expect(skillHeader).toHaveAttribute("aria-sort", "descending");
+
+    await skillHeader.getByRole("button").click();
+    await expect(skillHeader).toHaveAttribute("aria-sort", "ascending");
+  });
+
+  test("Units and theme toggles update UI and persist across reload", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    const html = page.locator("html");
+    await expect(html).toHaveClass(/\blight\b/);
+    await expect(html).not.toHaveClass(/\bdark\b/);
+
+    const unitButton = page.getByRole("button", {
+      name: "Toggle imperial or metric units",
+    });
+    await expect(unitButton).toHaveText("°F/in");
+    await unitButton.click();
+    await expect(unitButton).toHaveText("°C/cm");
+
+    await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    await expect(html).toHaveClass(/\bdark\b/);
+    await expect(html).not.toHaveClass(/\blight\b/);
+
+    await page.reload();
+
+    await expect(html).toHaveClass(/\bdark\b/);
+    await expect(html).not.toHaveClass(/\blight\b/);
+    await expect(
+      page.getByRole("button", { name: "Toggle imperial or metric units" }),
+    ).toHaveText("°C/cm");
+
+    await page.getByRole("button", { name: "Switch to light mode" }).click();
+    await expect(html).toHaveClass(/\blight\b/);
+    await expect(html).not.toHaveClass(/\bdark\b/);
+  });
+
+  test("Landing page (/about) renders storm leaders, quick-jumps to forecast, and has zero overflow", async ({
+    page,
+  }) => {
+    await page.goto("/about");
+
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Mountain snow forecasts, calibrated by elevation.",
+      }),
+    ).toBeVisible();
+
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
+    ).toBeVisible();
+    await expect(page.getByText("48h mid").first()).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page
+      .getByRole("navigation", { name: "Quick-jump resort forecasts" })
+      .getByRole("link", { name: "Jackson Hole" })
+      .click();
+
+    await expect(page).toHaveURL(/resort=jackson-hole/);
+    await expect(page).toHaveURL(/tab=forecast/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
+    ).toBeVisible();
+  });
+
+  test("Privacy page (/privacy) renders Apple privacy details and footer links from / work", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    await page.getByRole("link", { name: "Privacy" }).click();
+    await expect(page).toHaveURL(/\/privacy$/);
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Cirque Privacy Policy" }),
+    ).toBeVisible();
+    await expect(page.getByText("Data Not Collected")).toBeVisible();
+    await expect(page.getByText("NSPrivacyTracking = false")).toBeVisible();
+    await expect(
+      page.getByText("https://cirque-api.abbierman101.workers.dev"),
+    ).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page
+      .getByRole("navigation", { name: "Page navigation" })
+      .getByRole("link", { name: "About" })
+      .click();
+    await expect(page).toHaveURL(/\/about$/);
+  });
+});

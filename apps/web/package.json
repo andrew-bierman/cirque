@@ -8,11 +8,16 @@
     "dev:portless": "portless run --name cirque-web vite",
     "build": "bun check && vite build",
     "typecheck": "bun check",
-    "test": "bun test"
+    "test": "bun test tests",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@cirque/api": "workspace:*",
     "@cirque/contracts": "workspace:*",
+    "@elysiajs/eden": "^1.4.9",
     "@tanstack/react-query": "^5.66.0",
+    "@tanstack/react-router": "^1.171.0",
+    "@tanstack/react-table": "^9.3.1",
     "clsx": "^2.1.1",
     "leaflet": "^1.9.4",
     "liquidglass-tailwind": "^0.1.0",
@@ -23,12 +28,14 @@
     "tailwind-merge": "^3.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.0.6",
     "@types/bun": "^1.2.4",
     "@types/leaflet": "^1.9.16",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^4.3.4",
+    "elysia": "^1.4.32",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.8.2",
     "vite": "^6.1.0"

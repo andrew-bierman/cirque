@@ -1,3 +1,4 @@
+import type { CirqueApiApp } from "@cirque/api/rpc";
 import {
   type AccuracyScorecard,
   type AlertsResponse,
@@ -8,6 +9,7 @@ import {
   type Resort,
   type SearchLocationResult,
 } from "@cirque/contracts";
+import { treaty } from "@elysiajs/eden";
 import {
   getFixtureAccuracy,
   getFixtureAlerts,
@@ -60,6 +62,18 @@ export function buildApiUrl(path: string, baseUrl = getEnvApiBaseUrl()): string 
   const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return normalizedBase ? `${normalizedBase}${normalizedPath}` : normalizedPath;
+}
+
+export function createCirqueRpcClient(
+  baseUrl = getEnvApiBaseUrl(),
+  options?: { fetchImpl?: typeof fetch },
+) {
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
+  return treaty<CirqueApiApp>(normalizedBase, {
+    keepDomain: normalizedBase === "",
+    parseDate: false,
+    fetcher: options?.fetchImpl,
+  });
 }
 
 async function extractErrorMessage(res: Response): Promise<string> {

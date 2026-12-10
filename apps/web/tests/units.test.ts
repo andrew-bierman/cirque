@@ -3,6 +3,7 @@ import type { SearchLocationResult } from "@cirque/contracts";
 import {
   ApiError,
   buildApiUrl,
+  createCirqueRpcClient,
   fetchAccuracy,
   fetchAlerts,
   fetchForecast,
@@ -10,6 +11,7 @@ import {
   requestJson,
   searchLocations,
 } from "../src/lib/api";
+import { validateCirqueSearch } from "../src/lib/search-params";
 import { applyThemeToDocument, loadThemePreference, saveThemePreference } from "../src/lib/theme";
 import {
   cToF,
@@ -294,6 +296,52 @@ describe("api client", () => {
       allowFixtureFallback: true,
     });
     expect(intlAlerts.alerts).toEqual([]);
+  });
+
+  test("createCirqueRpcClient creates an Eden Treaty client bound to baseUrl", async () => {
+    let requestedUrl = "";
+    const okFetch = (async (input: RequestInfo | URL) => {
+      requestedUrl = input instanceof Request ? input.url : String(input);
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const rpc = createCirqueRpcClient("http://127.0.0.1:8787/", { fetchImpl: okFetch });
+    const res = await rpc.v1.health.get();
+    expect(requestedUrl).toBe("http://127.0.0.1:8787/v1/health");
+    expect(res.status).toBe(200);
+    expect(res.error).toBeNull();
+
+    const relativeRpc = createCirqueRpcClient("", { fetchImpl: okFetch });
+    expect(relativeRpc.v1.resorts["~path"]).toBe("/v1/resorts");
+  });
+});
+
+describe("router search validation", () => {
+  test("validateCirqueSearch preserves valid resort, tab, and band params", () => {
+    expect(
+      validateCirqueSearch({
+        resort: "mt-superior",
+        tab: "compare",
+        band: "summit",
+      }),
+    ).toEqual({
+      resort: "mt-superior",
+      tab: "compare",
+      band: "summit",
+    });
+  });
+
+  test("validateCirqueSearch drops invalid or empty search params", () => {
+    expect(
+      validateCirqueSearch({
+        resort: "   ",
+        tab: "unknown",
+        band: "ridge",
+      }),
+    ).toEqual({});
   });
 });
 

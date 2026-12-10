@@ -1,17 +1,17 @@
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { searchLocations } from "@/lib/api";
+import type { AppTab } from "@/lib/search-params";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { Resort, SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
-export type AppTab = "forecast" | "map" | "compare" | "accuracy";
+export type { AppTab };
 
 export interface TopBarProps {
   resorts: Resort[];
@@ -19,8 +19,6 @@ export interface TopBarProps {
   onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
   pointLocationName?: string;
-  favorites?: string[];
-  onToggleFavorite?: (slug: string) => void;
   unit: UnitSystem;
   onToggleUnit: () => void;
   theme: ThemeMode;
@@ -31,6 +29,13 @@ export interface TopBarProps {
 }
 
 const POINT_SENTINEL = "__point__";
+
+const NAV_TABS: ReadonlyArray<{ value: AppTab; label: string }> = [
+  { value: "forecast", label: "Forecast" },
+  { value: "compare", label: "Compare" },
+  { value: "map", label: "Map" },
+  { value: "accuracy", label: "Accuracy" },
+];
 
 export function TopBar({
   resorts,
@@ -46,42 +51,18 @@ export function TopBar({
   onChangeTab,
   isOfflinePreview,
 }: TopBarProps) {
-  const backcountryPeaks = resorts.filter((r) =>
-    r.region.toLowerCase().includes("backcountry"),
-  );
-  const backcountrySlugs = new Set(backcountryPeaks.map((r) => r.slug));
-  const wasatchResorts = resorts.filter(
-    (r) => !backcountrySlugs.has(r.slug) && r.region === "Utah Wasatch",
-  );
-  const northAmericaResorts = resorts.filter(
-    (r) =>
-      !backcountrySlugs.has(r.slug) &&
-      r.region !== "Utah Wasatch" &&
-      (r.country === "US" || r.country === "CA"),
-  );
-  const europeResorts = resorts.filter(
-    (r) =>
-      !backcountrySlugs.has(r.slug) &&
-      ["FR", "AT", "CH", "IT", "SE"].includes(r.country),
-  );
-  const japanResorts = resorts.filter(
-    (r) => !backcountrySlugs.has(r.slug) && r.country === "JP",
-  );
-  const southernHemisphereResorts = resorts.filter(
-    (r) =>
-      !backcountrySlugs.has(r.slug) && ["CL", "NZ", "AU"].includes(r.country),
-  );
-  const categorizedSlugs = new Set(
-    [
-      ...backcountryPeaks,
-      ...wasatchResorts,
-      ...northAmericaResorts,
-      ...europeResorts,
-      ...japanResorts,
-      ...southernHemisphereResorts,
-    ].map((r) => r.slug),
-  );
-  const otherResorts = resorts.filter((r) => !categorizedSlugs.has(r.slug));
+  const { resortOptions, backcountryOptions } = useMemo(() => {
+    const resortList: Resort[] = [];
+    const backcountryList: Resort[] = [];
+    for (const resort of resorts) {
+      if (resort.region.toLowerCase().includes("backcountry")) {
+        backcountryList.push(resort);
+      } else {
+        resortList.push(resort);
+      }
+    }
+    return { resortOptions: resortList, backcountryOptions: backcountryList };
+  }, [resorts]);
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -89,6 +70,7 @@ export function TopBar({
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -101,6 +83,17 @@ export function TopBar({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    if (!isSearchOpen) {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isSearchOpen]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -119,8 +112,11 @@ export function TopBar({
     const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        setIsSearchOpen(true);
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
@@ -130,29 +126,35 @@ export function TopBar({
   const searchQuery = useQuery({
     queryKey: ["search-locations", debouncedQuery],
     queryFn: ({ signal }) => searchLocations(debouncedQuery, { signal }),
-    enabled: debouncedQuery.length >= 2,
+    enabled: isSearchOpen && debouncedQuery.length >= 2,
     staleTime: 1000 * 60 * 5,
   });
 
   const searchResults = searchQuery.data ?? [];
-  const showPopover = isSearchOpen && searchInput.trim().length >= 2;
+  const hasSearchQuery = searchInput.trim().length >= 2;
+
+  const closeSpotlight = (restoreFocus = false) => {
+    setIsSearchOpen(false);
+    setHighlightIndex(-1);
+    if (restoreFocus) {
+      searchTriggerRef.current?.focus();
+    }
+  };
 
   const handleChooseResult = (loc: SearchLocationResult) => {
     onSelectLocation(loc);
     setSearchInput("");
     setDebouncedQuery("");
-    setIsSearchOpen(false);
-    setHighlightIndex(-1);
-    searchInputRef.current?.blur();
+    closeSpotlight(false);
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
-      setIsSearchOpen(false);
-      setHighlightIndex(-1);
+      event.preventDefault();
+      closeSpotlight(true);
       return;
     }
-    if (!showPopover || searchResults.length === 0) {
+    if (!hasSearchQuery || searchResults.length === 0) {
       return;
     }
     if (event.key === "ArrowDown") {
@@ -160,9 +162,7 @@ export function TopBar({
       setHighlightIndex((prev) => (prev + 1) % searchResults.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setHighlightIndex((prev) =>
-        prev <= 0 ? searchResults.length - 1 : prev - 1,
-      );
+      setHighlightIndex((prev) => (prev <= 0 ? searchResults.length - 1 : prev - 1));
     } else if (
       event.key === "Enter" &&
       highlightIndex >= 0 &&
@@ -173,305 +173,283 @@ export function TopBar({
     }
   };
 
+  const renderResortSelector = (wrapperClassName: string) => (
+    <Select
+      aria-label="Select resort or backcountry peak"
+      value={pointLocationName ? POINT_SENTINEL : selectedSlug}
+      onChange={(e) => {
+        if (e.target.value === POINT_SENTINEL) return;
+        onSelectResort(e.target.value);
+        if (activeTab !== "forecast") {
+          onChangeTab("forecast");
+        }
+      }}
+      wrapperClassName={wrapperClassName}
+      className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium hover:bg-surface sm:text-sm lg:text-xs xl:text-sm"
+    >
+      {pointLocationName && (
+        <option value={POINT_SENTINEL} disabled>
+          Point: {pointLocationName}
+        </option>
+      )}
+      <optgroup label="Resorts">
+        {resortOptions.map((r) => (
+          <option key={r.slug} value={r.slug}>
+            {r.name} ({r.country})
+          </option>
+        ))}
+      </optgroup>
+      {backcountryOptions.length > 0 && (
+        <optgroup label="Backcountry">
+          {backcountryOptions.map((r) => (
+            <option key={r.slug} value={r.slug}>
+              {r.name} ({r.country})
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </Select>
+  );
+
   return (
-    <header className="sticky top-0 z-30 border-b border-border/60 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:bg-surface/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-      <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5 lg:contents">
-          <div className="flex shrink-0 items-center gap-2.5 lg:order-1">
-            <button
-              type="button"
-              onClick={() => onChangeTab("forecast")}
-              className="flex items-center gap-2 text-left cursor-pointer"
-            >
-              <img
-                src="/cirque-icon.png"
-                alt="Cirque"
-                className="h-9 w-9 rounded-[10px] shadow-xs ring-1 ring-black/15 dark:ring-white/20 sm:h-10 sm:w-10 sm:rounded-[11px]"
-              />
-              <div>
+    <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:bg-surface/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+      <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6 lg:py-0">
+        <div className="flex flex-col gap-2 lg:h-14 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          {/* Row 1 (<lg) / Left & Right Zones (lg+) */}
+          <div className="flex items-center justify-between gap-2 lg:contents">
+            {/* Zone 1 (Left): Logo + Cirque wordmark + Resort/Backcountry selector */}
+            <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
+              <button
+                type="button"
+                onClick={() => onChangeTab("forecast")}
+                className="flex shrink-0 items-center gap-2 rounded-lg text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+              >
+                <img
+                  src="/cirque-icon.png"
+                  alt="Cirque"
+                  className="h-8 w-8 rounded-lg shadow-2xs ring-1 ring-black/15 dark:ring-white/20"
+                />
                 <span className="text-base font-semibold tracking-tight text-ink">
                   Cirque
                 </span>
-                <span className="ml-2 hidden text-xs text-ink-muted sm:inline lg:hidden">
-                  Open Mountain Weather
-                </span>
-              </div>
-            </button>
+              </button>
 
-            {isOfflinePreview && (
-              <Badge
-                variant="outline"
-                title="API unreachable in local preview; showing deterministic golden fixture"
-              >
-                Preview Fixture
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto lg:order-4 lg:flex-nowrap">
-            {/* Spotlight-style Global Mountain Search */}
-            <div
-              ref={searchContainerRef}
-              className="relative min-w-0 flex-1 sm:w-64 sm:flex-none lg:w-48 xl:w-60"
-            >
-              <Search
-                className="pointer-events-none absolute top-1/2 left-3.5 z-10 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary"
-                aria-hidden="true"
-              />
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label="Search mountains worldwide"
-                placeholder="Search any peak (Zermatt, Alta...)"
-                value={searchInput}
-                onFocus={() => setIsSearchOpen(true)}
-                onChange={(e) => {
-                  setSearchInput(e.target.value);
-                  setIsSearchOpen(true);
-                  setHighlightIndex(-1);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                className="h-9 w-full rounded-full border border-border/80 bg-surface-subtle/85 pr-8 pl-9 text-xs font-medium text-ink shadow-2xs backdrop-blur-md placeholder:text-ink-muted transition-all focus:border-glacier/60 focus:bg-surface focus:ring-4 focus:ring-glacier/15 focus:outline-none sm:pr-12"
-              />
-              {searchInput ? (
-                <button
-                  type="button"
-                  aria-label="Clear mountain search"
-                  onClick={() => {
-                    setSearchInput("");
-                    setDebouncedQuery("");
-                    setHighlightIndex(-1);
-                    searchInputRef.current?.focus();
-                  }}
-                  className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-full p-0.5 text-ink-secondary hover:text-ink cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : (
-                <kbd
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 z-10 hidden -translate-y-1/2 items-center rounded-md border border-border-strong/80 bg-surface/80 px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-muted sm:inline-flex"
-                >
-                  ⌘K
-                </kbd>
-              )}
-
-              {showPopover && (
-                <div className="cirque-glass absolute right-0 left-0 z-50 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-border-strong bg-surface-elevated/95 p-1.5 shadow-xl lg:left-auto lg:w-80">
-                  {searchInput.trim() !== debouncedQuery ||
-                  searchQuery.isFetching ? (
-                    <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
-                      <Loader2
-                        className="h-3.5 w-3.5 animate-spin text-glacier"
-                        aria-hidden="true"
-                      />
-                      Searching global mountains…
-                    </div>
-                  ) : searchQuery.isError ? (
-                    <div className="px-3 py-3 text-xs text-rose">
-                      {searchQuery.error instanceof Error
-                        ? searchQuery.error.message
-                        : "Search failed"}
-                    </div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="px-3 py-3 text-xs text-ink-muted">
-                      No peaks found for “{debouncedQuery}”
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5">
-                      {searchResults.map((loc, idx) => (
-                        <button
-                          key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
-                          type="button"
-                          onClick={() => handleChooseResult(loc)}
-                          className={cn(
-                            "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                            idx === highlightIndex
-                              ? "bg-glacier-soft text-ink"
-                              : "hover:bg-surface-subtle/80",
-                          )}
-                        >
-                          <div className="flex min-w-0 items-start gap-2">
-                            <MapPin
-                              className={cn(
-                                "mt-0.5 h-3.5 w-3.5 shrink-0",
-                                loc.isCurated
-                                  ? "text-glacier"
-                                  : "text-ink-muted",
-                              )}
-                              aria-hidden="true"
-                            />
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-ink">
-                                {loc.name}
-                              </p>
-                              <p className="truncate text-[11px] text-ink-muted">
-                                {loc.region}
-                                {loc.country ? `, ${loc.country}` : ""} •{" "}
-                                {formatElevation(loc.elevationM, unit)}
-                              </p>
-                            </div>
-                          </div>
-                          <Badge
-                            variant={loc.isCurated ? "glacier" : "secondary"}
-                            className="shrink-0 text-[10px]"
-                          >
-                            {loc.isCurated ? "Curated" : "Point"}
-                          </Badge>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <Button
-              variant="outline"
-              size="md"
-              onClick={onToggleUnit}
-              aria-label="Toggle imperial or metric units"
-              className="min-w-[78px] shrink-0 rounded-full border-border/80 bg-surface-subtle/75 tabular-nums hover:bg-surface"
-            >
-              {unit === "imperial" ? "°F / in" : "°C / cm"}
-            </Button>
-
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={onToggleTheme}
-              aria-label={
-                theme === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode"
-              }
-              title={
-                theme === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode"
-              }
-              className="shrink-0 rounded-full border-border/80 bg-surface-subtle/75 hover:bg-surface"
-            >
-              {theme === "dark" ? (
-                <Sun className="h-4 w-4 text-amber" aria-hidden="true" />
-              ) : (
-                <Moon
-                  className="h-4 w-4 text-ink-secondary"
-                  aria-hidden="true"
+              {isOfflinePreview && (
+                <span
+                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber"
+                  title="Offline preview fixture active"
+                  aria-label="Offline preview fixture active"
                 />
               )}
-            </Button>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5 lg:contents">
-          <div className="flex items-center gap-1.5 lg:order-2">
-            <Select
-              aria-label="Select ski resort"
-              value={pointLocationName ? POINT_SENTINEL : selectedSlug}
-              onChange={(e) => {
-                if (e.target.value === POINT_SENTINEL) return;
-                onSelectResort(e.target.value);
-                if (activeTab !== "forecast") {
-                  onChangeTab("forecast");
-                }
-              }}
-              wrapperClassName="min-w-[200px] sm:min-w-[230px] lg:min-w-0 lg:w-44 xl:w-52"
-              className="rounded-full border-border/80 bg-surface-subtle/80 pr-9 pl-3.5 hover:bg-surface"
+              <div className="hidden lg:block lg:w-44 xl:w-52">
+                {renderResortSelector("w-full")}
+              </div>
+            </div>
+
+            {/* Zone 3 (Right): Spotlight search trigger + Utility pill */}
+            <div className="flex shrink-0 items-center gap-2 lg:order-3">
+              <div ref={searchContainerRef} className="relative">
+                <button
+                  ref={searchTriggerRef}
+                  type="button"
+                  onClick={() => setIsSearchOpen((prev) => !prev)}
+                  aria-expanded={isSearchOpen}
+                  aria-haspopup="dialog"
+                  aria-label="Search mountains worldwide"
+                  className="inline-flex h-9 items-center gap-2 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary shadow-2xs transition-colors hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                >
+                  <Search
+                    className="h-3.5 w-3.5 shrink-0 text-ink-secondary"
+                    aria-hidden="true"
+                  />
+                  <span>Search</span>
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted sm:inline-flex"
+                  >
+                    ⌘K
+                  </kbd>
+                </button>
+
+                {isSearchOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Mountain Spotlight Search"
+                    className="cirque-glass absolute right-0 z-50 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 shadow-xl"
+                  >
+                    <div className="relative flex items-center border-b border-border px-3">
+                      <Search
+                        className="h-4 w-4 shrink-0 text-ink-secondary"
+                        aria-hidden="true"
+                      />
+                      <input
+                        ref={searchInputRef}
+                        type="search"
+                        aria-label="Search mountains worldwide"
+                        placeholder="Search any peak (Zermatt, Alta...)"
+                        value={searchInput}
+                        onChange={(e) => {
+                          setSearchInput(e.target.value);
+                          setHighlightIndex(-1);
+                        }}
+                        onKeyDown={handleSearchKeyDown}
+                        className="h-11 w-full bg-transparent px-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+                      />
+                      {searchInput ? (
+                        <button
+                          type="button"
+                          aria-label="Clear mountain search"
+                          onClick={() => {
+                            setSearchInput("");
+                            setDebouncedQuery("");
+                            setHighlightIndex(-1);
+                            searchInputRef.current?.focus();
+                          }}
+                          className="rounded-full p-1 text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <kbd
+                          aria-hidden="true"
+                          className="shrink-0 rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted"
+                        >
+                          Esc
+                        </kbd>
+                      )}
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto p-1.5">
+                      {!hasSearchQuery ? (
+                        <div className="px-3 py-3 text-xs text-ink-muted">
+                          Type at least 2 characters to search curated resorts and global peaks.
+                        </div>
+                      ) : searchInput.trim() !== debouncedQuery || searchQuery.isFetching ? (
+                        <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin text-glacier"
+                            aria-hidden="true"
+                          />
+                          Searching global mountains…
+                        </div>
+                      ) : searchQuery.isError ? (
+                        <div className="px-3 py-3 text-xs text-rose">
+                          {searchQuery.error instanceof Error
+                            ? searchQuery.error.message
+                            : "Search failed"}
+                        </div>
+                      ) : searchResults.length === 0 ? (
+                        <div className="px-3 py-3 text-xs text-ink-muted">
+                          No peaks found for “{debouncedQuery}”
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5">
+                          {searchResults.map((loc, idx) => (
+                            <button
+                              key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
+                              type="button"
+                              onClick={() => handleChooseResult(loc)}
+                              className={cn(
+                                "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                                idx === highlightIndex
+                                  ? "bg-glacier-soft text-ink"
+                                  : "hover:bg-surface-subtle/80",
+                              )}
+                            >
+                              <div className="flex min-w-0 items-start gap-2">
+                                <MapPin
+                                  className={cn(
+                                    "mt-0.5 h-3.5 w-3.5 shrink-0",
+                                    loc.isCurated ? "text-glacier" : "text-ink-muted",
+                                  )}
+                                  aria-hidden="true"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-semibold text-ink">
+                                    {loc.name}
+                                  </p>
+                                  <p className="truncate text-[11px] text-ink-muted tabular-nums">
+                                    {loc.region}
+                                    {loc.country ? `, ${loc.country}` : ""} •{" "}
+                                    {formatElevation(loc.elevationM, unit)}
+                                  </p>
+                                </div>
+                              </div>
+                              <Badge
+                                variant={loc.isCurated ? "glacier" : "secondary"}
+                                className="shrink-0 text-[11px]"
+                              >
+                                {loc.isCurated ? "Curated" : "Point"}
+                              </Badge>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Display preferences"
+                className="inline-flex h-9 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs"
+              >
+                <button
+                  type="button"
+                  onClick={onToggleUnit}
+                  aria-label="Toggle imperial or metric units"
+                  className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-ink tabular-nums transition-colors hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                >
+                  {unit === "imperial" ? "°F/in" : "°C/cm"}
+                </button>
+                <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-strong" />
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  aria-label={
+                    theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+                  }
+                  title={
+                    theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+                  }
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                >
+                  {theme === "dark" ? (
+                    <Sun className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2 (<lg): Selector + 4-tab pill / Zone 2 (Center) on lg+ */}
+          <div className="flex flex-wrap items-center justify-between gap-2 lg:order-2 lg:contents">
+            <div className="min-w-0 flex-1 sm:flex-none sm:w-52 lg:hidden">
+              {renderResortSelector("w-full")}
+            </div>
+
+            <Tabs
+              value={activeTab}
+              onValueChange={(v) => onChangeTab(v as AppTab)}
+              className="w-full sm:w-auto lg:order-2 lg:shrink-0"
             >
-              {pointLocationName && (
-                <option value={POINT_SENTINEL} disabled>
-                  Point: {pointLocationName}
-                </option>
-              )}
-              <optgroup label="Utah Wasatch">
-                {wasatchResorts.map((r) => (
-                  <option key={r.slug} value={r.slug}>
-                    {r.name}
-                  </option>
+              <TabsList className="grid w-full grid-cols-4 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto">
+                {NAV_TABS.map((tab) => (
+                  <TabsTrigger
+                    key={tab.value}
+                    value={tab.value}
+                    className="rounded-full px-2.5 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3"
+                  >
+                    {tab.label}
+                  </TabsTrigger>
                 ))}
-              </optgroup>
-              {backcountryPeaks.length > 0 && (
-                <optgroup label="Backcountry & Alpine Peaks">
-                  {backcountryPeaks.map((r) => (
-                    <option key={r.slug} value={r.slug}>
-                      {r.name} ({r.country})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              <optgroup label="North America">
-                {northAmericaResorts.map((r) => (
-                  <option key={r.slug} value={r.slug}>
-                    {r.name} ({r.country})
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Europe">
-                {europeResorts.map((r) => (
-                  <option key={r.slug} value={r.slug}>
-                    {r.name} ({r.country})
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Japan">
-                {japanResorts.map((r) => (
-                  <option key={r.slug} value={r.slug}>
-                    {r.name} ({r.country})
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Southern Hemisphere">
-                {southernHemisphereResorts.map((r) => (
-                  <option key={r.slug} value={r.slug}>
-                    {r.name} ({r.country})
-                  </option>
-                ))}
-              </optgroup>
-              {otherResorts.length > 0 && (
-                <optgroup label="Other">
-                  {otherResorts.map((r) => (
-                    <option key={r.slug} value={r.slug}>
-                      {r.name} ({r.country})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </Select>
+              </TabsList>
+            </Tabs>
           </div>
-
-          <Tabs
-            value={activeTab}
-            onValueChange={(v) => onChangeTab(v as AppTab)}
-            className="lg:order-3 lg:shrink-0"
-          >
-            <TabsList className="rounded-full border border-border/70 bg-surface-subtle/80 p-1">
-              <TabsTrigger
-                value="forecast"
-                className="rounded-full px-3 py-1.5 lg:px-2.5 lg:text-xs xl:px-3 xl:text-sm"
-              >
-                Forecast
-              </TabsTrigger>
-              <TabsTrigger
-                value="map"
-                className="rounded-full px-3 py-1.5 lg:px-2.5 lg:text-xs xl:px-3 xl:text-sm"
-              >
-                Map
-              </TabsTrigger>
-              <TabsTrigger
-                value="compare"
-                className="rounded-full px-3 py-1.5 lg:px-2.5 lg:text-xs xl:px-3 xl:text-sm"
-              >
-                Compare
-              </TabsTrigger>
-              <TabsTrigger
-                value="accuracy"
-                className="rounded-full px-3 py-1.5 lg:px-2.5 lg:text-xs xl:px-3 xl:text-sm"
-              >
-                Accuracy
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
         </div>
       </div>
     </header>

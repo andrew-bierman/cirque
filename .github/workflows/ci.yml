@@ -55,6 +55,27 @@ jobs:
       - name: Build
         run: bun run build
 
+  web-e2e:
+    name: Web E2E (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Playwright Chromium
+        run: cd apps/web && bunx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: bun run test:e2e
+
   apple-swiftui:
     name: Apple SwiftUI (macOS 15)
     runs-on: macos-15
