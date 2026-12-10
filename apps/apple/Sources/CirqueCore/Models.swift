@@ -764,6 +764,122 @@ public struct AccuracyScorecard: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+// MARK: - Weather Alerts & Global Search
+
+public enum AlertSeverity: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case extreme
+    case severe
+    case moderate
+    case minor
+    case unknown
+
+    public var displayName: String {
+        switch self {
+        case .extreme: "Extreme"
+        case .severe: "Severe"
+        case .moderate: "Moderate"
+        case .minor: "Minor"
+        case .unknown: "Unknown"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = AlertSeverity(rawValue: raw.lowercased()) ?? .unknown
+    }
+}
+
+public struct WeatherAlert: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let event: String
+    public let severity: AlertSeverity
+    public let headline: String
+    public let description: String
+    public let startsAt: String
+    public let expiresAt: String
+    public let source: String
+
+    public init(
+        id: String,
+        event: String,
+        severity: AlertSeverity,
+        headline: String,
+        description: String,
+        startsAt: String,
+        expiresAt: String,
+        source: String
+    ) {
+        self.id = id
+        self.event = event
+        self.severity = severity
+        self.headline = headline
+        self.description = description
+        self.startsAt = startsAt
+        self.expiresAt = expiresAt
+        self.source = source
+    }
+}
+
+public struct AlertsResponse: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let resortSlug: String
+    public let resortName: String
+    public let alerts: [WeatherAlert]
+    public let updatedAt: String
+
+    public var id: String { resortSlug }
+
+    public init(
+        resortSlug: String,
+        resortName: String,
+        alerts: [WeatherAlert],
+        updatedAt: String
+    ) {
+        self.resortSlug = resortSlug
+        self.resortName = resortName
+        self.alerts = alerts
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct SearchLocationResult: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let slug: String?
+    public let name: String
+    public let region: String
+    public let country: String
+    public let latitude: Double
+    public let longitude: Double
+    public let elevationM: Double
+    public let timezone: String
+    public let isCurated: Bool
+
+    public var id: String {
+        slug ?? "\(name)-\(latitude)-\(longitude)"
+    }
+
+    public init(
+        slug: String? = nil,
+        name: String,
+        region: String,
+        country: String,
+        latitude: Double,
+        longitude: Double,
+        elevationM: Double,
+        timezone: String,
+        isCurated: Bool
+    ) {
+        self.slug = slug
+        self.name = name
+        self.region = region
+        self.country = country
+        self.latitude = latitude
+        self.longitude = longitude
+        self.elevationM = elevationM
+        self.timezone = timezone
+        self.isCurated = isCurated
+    }
+}
+
 // MARK: - Bundled Fixtures & Offline Fallback
 
 public enum CirqueFixtureError: Error, Sendable {

@@ -20,6 +20,8 @@ def evaluate_holdout_records(
     test_records: list[StormRecord],
     slr_model: SlrEnsembleModel,
     bias_config: BiasBlendConfig,
+    evaluation_period: str = "2023-2025 Cool Seasons (Chronological Holdout)",
+    reference_station: str = "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)",
 ) -> AccuracyScorecard:
     """Evaluate trained Cirque ML models vs raw NWP baselines on chronological holdout."""
     bench_records: list[PowderBenchRecord] = []
@@ -69,17 +71,41 @@ def evaluate_holdout_records(
             )
         )
 
-    return build_powderbench_scorecard(bench_records)
+    return build_powderbench_scorecard(
+        bench_records,
+        evaluation_period=evaluation_period,
+        reference_station=reference_station,
+    )
 
 
 def run_chronological_backtest(
     data_csv: Path | str | None = None,
     weights_out: Path | str | None = None,
+    csv_path: Path | str | None = None,
+    output_path: Path | str | None = None,
 ) -> AccuracyScorecard:
     """Train chronologically on earlier seasons and backtest strictly on holdout seasons."""
-    train_res = train_pipeline(data_csv=data_csv, weights_out=weights_out)
-    return evaluate_holdout_records(
+    source_csv = csv_path if csv_path is not None else data_csv
+    train_res = train_pipeline(data_csv=source_csv, weights_out=weights_out)
+
+    if source_csv is not None and train_res.split.test:
+        start_yr = min(r.timestamp.year for r in train_res.split.test)
+        end_yr = max(r.timestamp.year for r in train_res.split.test)
+        eval_period = f"{start_yr}-{end_yr} Real SNOTEL Cool-Season Holdout"
+        ref_station = "Wasatch SNOTEL (1308, 766, 366, 814, 689) + ERA5"
+    else:
+        eval_period = "2023-2025 Cool Seasons (Chronological Holdout)"
+        ref_station = "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)"
+
+    scorecard = evaluate_holdout_records(
         test_records=train_res.split.test,
         slr_model=train_res.slr_model,
         bias_config=train_res.bias_config,
+        evaluation_period=eval_period,
+        reference_station=ref_station,
     )
+    if output_path is not None:
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(scorecard.model_dump_json(by_alias=True, indent=2), encoding="utf-8")
+    return scorecard

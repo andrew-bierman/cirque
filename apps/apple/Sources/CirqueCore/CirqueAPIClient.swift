@@ -81,9 +81,64 @@ public actor CirqueAPIClient {
         return try decoder.decode(AccuracyScorecard.self, from: data)
     }
 
-    private func getData(path: String) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+    public func searchLocations(query: String) async throws -> [SearchLocationResult] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let data = try await getData(
+            path: "v1/resorts/search",
+            queryItems: [URLQueryItem(name: "q", value: trimmed)]
+        )
+        if let direct = try? decoder.decode([SearchLocationResult].self, from: data) {
+            return direct
+        }
+        struct ResultsEnvelope: Decodable {
+            let results: [SearchLocationResult]
+        }
+        if let wrapped = try? decoder.decode(ResultsEnvelope.self, from: data) {
+            return wrapped.results
+        }
+        struct ItemsEnvelope: Decodable {
+            let items: [SearchLocationResult]
+        }
+        return try decoder.decode(ItemsEnvelope.self, from: data).items
+    }
+
+    public func fetchPointForecast(location: SearchLocationResult) async throws -> ForecastResponse {
+        let queryItems = [
+            URLQueryItem(name: "lat", value: String(location.latitude)),
+            URLQueryItem(name: "lon", value: String(location.longitude)),
+            URLQueryItem(name: "elevationM", value: String(Int(location.elevationM.rounded()))),
+            URLQueryItem(name: "name", value: location.name),
+            URLQueryItem(name: "region", value: location.region),
+            URLQueryItem(name: "country", value: location.country),
+            URLQueryItem(name: "timezone", value: location.timezone)
+        ]
+        let data = try await getData(path: "v1/forecast/point", queryItems: queryItems)
+        return try decoder.decode(ForecastResponse.self, from: data)
+    }
+
+    public func fetchAlerts(slug: String) async throws -> AlertsResponse {
+        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/alerts")
+        return try decoder.decode(AlertsResponse.self, from: data)
+    }
+
+    private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
+        guard let base = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw CirqueAPIError.invalidURL(path)
+        }
+        let url: URL
+        if queryItems.isEmpty {
+            url = base
+        } else {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
+                throw CirqueAPIError.invalidURL(path)
+            }
+            components.queryItems = queryItems
+            guard let composed = components.url else {
+                throw CirqueAPIError.invalidURL(path)
+            }
+            url = composed
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"

@@ -1,4 +1,5 @@
 import CirqueCore
+import Foundation
 import Testing
 
 @Suite("CirqueCore Contract & Engine Tests")
@@ -107,5 +108,100 @@ struct CirqueCoreTests {
         let range = SnowRange(p10Cm: 12.7, p50Cm: 18.2, p90Cm: 25.4)
         #expect(CirqueUnits.formatSnowRange(range, unit: .metric) == "13–25 cm")
         #expect(CirqueUnits.formatSnowRange(range, unit: .imperial) == "5–10\"")
+    }
+
+    @Test("Decodes AlertsResponse and WeatherAlert JSON")
+    func decodesAlertsResponse() throws {
+        let json = """
+        {
+          "resortSlug": "alta",
+          "resortName": "Alta Ski Area",
+          "alerts": [
+            {
+              "id": "nws-slc-1",
+              "event": "Winter Storm Warning",
+              "severity": "severe",
+              "headline": "Winter Storm Warning for Wasatch Mountains",
+              "description": "Heavy snow expected above 7000 feet.",
+              "startsAt": "2026-12-10T06:00:00Z",
+              "expiresAt": "2026-12-11T12:00:00Z",
+              "source": "NOAA NWS"
+            },
+            {
+              "id": "nws-slc-2",
+              "event": "Wind Advisory",
+              "severity": "unexpected_value",
+              "headline": "Gusty ridge winds expected",
+              "description": "Ridge gusts up to 55 mph.",
+              "startsAt": "2026-12-10T08:00:00Z",
+              "expiresAt": "2026-12-10T20:00:00Z",
+              "source": "NOAA NWS"
+            }
+          ],
+          "updatedAt": "2026-12-10T05:00:00Z"
+        }
+        """
+        let response = try JSONDecoder().decode(AlertsResponse.self, from: Data(json.utf8))
+        #expect(response.id == "alta")
+        #expect(response.resortSlug == "alta")
+        #expect(response.resortName == "Alta Ski Area")
+        #expect(response.updatedAt == "2026-12-10T05:00:00Z")
+        #expect(response.alerts.count == 2)
+
+        let first = try #require(response.alerts.first)
+        #expect(first.id == "nws-slc-1")
+        #expect(first.event == "Winter Storm Warning")
+        #expect(first.severity == .severe)
+        #expect(first.headline == "Winter Storm Warning for Wasatch Mountains")
+        #expect(first.description == "Heavy snow expected above 7000 feet.")
+        #expect(first.source == "NOAA NWS")
+
+        #expect(response.alerts.last?.severity == .unknown)
+    }
+
+    @Test("Decodes SearchLocationResult JSON for curated and global locations")
+    func decodesSearchLocationResult() throws {
+        let json = """
+        [
+          {
+            "name": "Zermatt",
+            "region": "Valais",
+            "country": "CH",
+            "latitude": 46.0207,
+            "longitude": 7.7491,
+            "elevationM": 1620,
+            "timezone": "Europe/Zurich",
+            "isCurated": false
+          },
+          {
+            "slug": "alta",
+            "name": "Alta Ski Area",
+            "region": "Utah Wasatch",
+            "country": "US",
+            "latitude": 40.5885,
+            "longitude": -111.638,
+            "elevationM": 2945,
+            "timezone": "America/Denver",
+            "isCurated": true
+          }
+        ]
+        """
+        let results = try JSONDecoder().decode([SearchLocationResult].self, from: Data(json.utf8))
+        #expect(results.count == 2)
+
+        let zermatt = results[0]
+        #expect(zermatt.slug == nil)
+        #expect(zermatt.name == "Zermatt")
+        #expect(zermatt.region == "Valais")
+        #expect(zermatt.country == "CH")
+        #expect(zermatt.elevationM == 1620)
+        #expect(zermatt.timezone == "Europe/Zurich")
+        #expect(zermatt.isCurated == false)
+        #expect(!zermatt.id.isEmpty)
+
+        let alta = results[1]
+        #expect(alta.slug == "alta")
+        #expect(alta.id == "alta")
+        #expect(alta.isCurated == true)
     }
 }

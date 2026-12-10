@@ -1,100 +1,100 @@
 {
   "benchmarkName": "Cirque Wasatch / PowderBench Verification",
   "powderBenchCompatible": true,
-  "evaluationPeriod": "2023-2025 Cool Seasons (Chronological Holdout)",
-  "referenceStation": "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)",
+  "evaluationPeriod": "2024-2025 Real SNOTEL Cool-Season Holdout",
+  "referenceStation": "Wasatch SNOTEL (1308, 766, 366, 814, 689) + ERA5",
   "region": "Utah Wasatch",
-  "updatedAt": "2026-12-09T21:00:00Z",
+  "updatedAt": "2026-12-10T05:33:20.253817Z",
   "models": [
     {
       "modelId": "cirque_ml_v1",
       "displayName": "Cirque Consensus ML v1",
       "category": "cirque_ml",
-      "maeCm": 2.4,
-      "rmseCm": 3.8,
-      "biasCm": -0.2,
-      "slrMae": 1.6,
-      "brierScore15cm": 0.089,
-      "skillScoreVsRaw": 0.34,
-      "sampleCount": 420
+      "maeCm": 5.7099,
+      "rmseCm": 7.9012,
+      "biasCm": -0.4735,
+      "slrMae": 3.4183,
+      "brierScore15cm": 0.1653,
+      "skillScoreVsRaw": 0.067,
+      "sampleCount": 205
     },
     {
       "modelId": "ecmwf_ifs",
       "displayName": "ECMWF IFS (9km)",
       "category": "nwp_global",
-      "maeCm": 3.5,
-      "rmseCm": 5.1,
-      "biasCm": -1.4,
-      "slrMae": 2.9,
-      "brierScore15cm": 0.132,
-      "skillScoreVsRaw": 0.04,
-      "sampleCount": 420
+      "maeCm": 6.3459,
+      "rmseCm": 8.6652,
+      "biasCm": -3.58,
+      "slrMae": 3.7139,
+      "brierScore15cm": 0.2288,
+      "skillScoreVsRaw": -0.0232,
+      "sampleCount": 205
     },
     {
       "modelId": "noaa_hrrr",
       "displayName": "NOAA HRRR (3km)",
       "category": "nwp_regional",
-      "maeCm": 3.2,
-      "rmseCm": 4.9,
-      "biasCm": -0.9,
-      "slrMae": 2.5,
-      "brierScore15cm": 0.118,
-      "skillScoreVsRaw": 0.12,
-      "sampleCount": 420
+      "maeCm": 6.0506,
+      "rmseCm": 8.2351,
+      "biasCm": -2.432,
+      "slrMae": 3.7281,
+      "brierScore15cm": 0.1938,
+      "skillScoreVsRaw": 0.0276,
+      "sampleCount": 205
     },
     {
       "modelId": "noaa_nbm",
       "displayName": "NOAA NBM Blend",
       "category": "nws_blend",
-      "maeCm": 3.3,
-      "rmseCm": 4.8,
-      "biasCm": -0.7,
-      "slrMae": 2.6,
-      "brierScore15cm": 0.121,
-      "skillScoreVsRaw": 0.1,
-      "sampleCount": 420
+      "maeCm": 6.3355,
+      "rmseCm": 8.6179,
+      "biasCm": -2.6399,
+      "slrMae": 3.7025,
+      "brierScore15cm": 0.2216,
+      "skillScoreVsRaw": -0.0176,
+      "sampleCount": 205
     },
     {
       "modelId": "noaa_gfs",
       "displayName": "NOAA GFS (13km)",
       "category": "nwp_global",
-      "maeCm": 4.3,
-      "rmseCm": 6.4,
-      "biasCm": -2.1,
-      "slrMae": 3.4,
-      "brierScore15cm": 0.164,
-      "skillScoreVsRaw": -0.18,
-      "sampleCount": 420
+      "maeCm": 6.8881,
+      "rmseCm": 9.6532,
+      "biasCm": -4.7927,
+      "slrMae": 3.5992,
+      "brierScore15cm": 0.2421,
+      "skillScoreVsRaw": -0.1398,
+      "sampleCount": 205
     }
   ],
   "horizons": [
     {
       "horizonHours": 24,
-      "cirqueMaeCm": 2.1,
-      "rawNwpMaeCm": 3.3,
-      "nwsMaeCm": 3.0,
-      "improvementPct": 36.4
+      "cirqueMaeCm": 5.6637,
+      "rawNwpMaeCm": 6.0344,
+      "nwsMaeCm": 6.1775,
+      "improvementPct": 6.1
     },
     {
       "horizonHours": 48,
-      "cirqueMaeCm": 2.8,
-      "rawNwpMaeCm": 4.1,
-      "nwsMaeCm": 3.8,
-      "improvementPct": 31.7
+      "cirqueMaeCm": 5.4275,
+      "rawNwpMaeCm": 4.8854,
+      "nwsMaeCm": 5.1448,
+      "improvementPct": -11.1
     },
     {
       "horizonHours": 72,
-      "cirqueMaeCm": 3.6,
-      "rawNwpMaeCm": 5.2,
-      "nwsMaeCm": 4.9,
-      "improvementPct": 30.8
+      "cirqueMaeCm": 5.3263,
+      "rawNwpMaeCm": 6.6759,
+      "nwsMaeCm": 6.5627,
+      "improvementPct": 20.2
     },
     {
       "horizonHours": 120,
-      "cirqueMaeCm": 4.9,
-      "rawNwpMaeCm": 6.8,
-      "nwsMaeCm": 6.4,
-      "improvementPct": 27.9
+      "cirqueMaeCm": 6.4275,
+      "rawNwpMaeCm": 6.5129,
+      "nwsMaeCm": 7.4804,
+      "improvementPct": 1.3
     }
   ],
   "notes": [

@@ -146,11 +146,16 @@ public final class ResortStore {
     public var observations: [String: ObservationsResponse] = [:]
     public var compareItems: [CompareResortItem] = []
     public var accuracyScorecard: AccuracyScorecard?
+    public var alerts: [WeatherAlert] = []
 
     public var isLoading: Bool = false
+    public var isSearching: Bool = false
     public var lastError: String?
     public var usingOfflineFallback: Bool = false
     public var searchQuery: String = ""
+    public var searchResults: [SearchLocationResult] = []
+    public var activePointLocation: SearchLocationResult?
+    private var activePointForecast: ForecastResponse?
 
     private let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
@@ -199,11 +204,21 @@ public final class ResortStore {
     }
 
     public var currentForecast: ForecastResponse? {
-        forecasts[selectedResortSlug]
+        if activePointLocation != nil {
+            return activePointForecast
+        }
+        return forecasts[selectedResortSlug]
     }
 
     public var currentObservations: ObservationsResponse? {
-        observations[selectedResortSlug]
+        if activePointLocation != nil {
+            return nil
+        }
+        return observations[selectedResortSlug]
+    }
+
+    public var activeDisplayName: String {
+        activePointLocation?.name ?? selectedResort?.name ?? "Cirque Forecast"
     }
 
     public var filteredResorts: [Resort] {
@@ -257,23 +272,27 @@ public final class ResortStore {
             async let fetchedAccuracy = apiClient.fetchAccuracy()
             async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
             async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
+            async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
 
-            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations) = try await (
+            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts) = try await (
                 fetchedResorts,
                 fetchedCompare,
                 fetchedAccuracy,
                 fetchedForecast,
-                fetchedObservations
+                fetchedObservations,
+                fetchedAlerts
             )
             self.resorts = liveResorts
             self.compareItems = liveCompare
             self.accuracyScorecard = liveAccuracy
             self.forecasts[selectedResortSlug] = liveForecast
             self.observations[selectedResortSlug] = liveObservations
+            self.alerts = liveAlerts
             self.usingOfflineFallback = false
         } catch {
             self.usingOfflineFallback = true
             self.lastError = error.localizedDescription
+            self.alerts = []
             if resorts.isEmpty {
                 seedBundledFixtures()
             }
@@ -281,6 +300,8 @@ public final class ResortStore {
     }
 
     public func selectResort(_ slug: String) async {
+        activePointLocation = nil
+        activePointForecast = nil
         selectedResortSlug = slug
         await refreshCurrentResort()
     }
@@ -290,20 +311,104 @@ public final class ResortStore {
         lastError = nil
         defer { isLoading = false }
 
+        if let pointLocation = activePointLocation {
+            alerts = []
+            do {
+                let forecast = try await apiClient.fetchPointForecast(location: pointLocation)
+                activePointForecast = forecast
+                usingOfflineFallback = false
+            } catch {
+                usingOfflineFallback = true
+                lastError = error.localizedDescription
+            }
+            return
+        }
+
         let slug = selectedResortSlug
         do {
             async let forecastTask = apiClient.fetchForecast(slug: slug)
             async let obsTask = apiClient.fetchObservations(slug: slug)
-            let (liveForecast, liveObs) = try await (forecastTask, obsTask)
+            async let alertsTask = fetchAlertsSafely(slug: slug)
+            let (liveForecast, liveObs, liveAlerts) = try await (forecastTask, obsTask, alertsTask)
             forecasts[slug] = liveForecast
             observations[slug] = liveObs
+            alerts = liveAlerts
             usingOfflineFallback = false
         } catch {
             usingOfflineFallback = true
             lastError = error.localizedDescription
+            alerts = []
             if observations[slug] == nil, let resort = resorts.first(where: { $0.slug == slug }) {
                 observations[slug] = CirqueFixtures.sampleObservations(for: resort)
             }
+        }
+    }
+
+    public func performSearch() async {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchResults = []
+            isSearching = false
+            return
+        }
+
+        isSearching = true
+        defer { isSearching = false }
+
+        do {
+            let results = try await apiClient.searchLocations(query: trimmed)
+            guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            searchResults = results
+        } catch {
+            guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            searchResults = filteredResorts.map { resort in
+                SearchLocationResult(
+                    slug: resort.slug,
+                    name: resort.name,
+                    region: resort.region,
+                    country: resort.country,
+                    latitude: resort.latitude,
+                    longitude: resort.longitude,
+                    elevationM: resort.bands.mid.elevationM,
+                    timezone: resort.timezone,
+                    isCurated: true
+                )
+            }
+        }
+    }
+
+    public func selectSearchResult(_ location: SearchLocationResult) async {
+        if location.isCurated, let slug = location.slug, !slug.isEmpty {
+            await selectResort(slug)
+            return
+        }
+
+        activePointLocation = location
+        activePointForecast = nil
+        alerts = []
+        isLoading = true
+        lastError = nil
+        defer { isLoading = false }
+
+        do {
+            let forecast = try await apiClient.fetchPointForecast(location: location)
+            activePointForecast = forecast
+            usingOfflineFallback = false
+        } catch {
+            usingOfflineFallback = true
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func fetchAlertsSafely(slug: String) async -> [WeatherAlert] {
+        do {
+            return try await apiClient.fetchAlerts(slug: slug).alerts
+        } catch {
+            return []
         }
     }
 

@@ -3,6 +3,7 @@ import SwiftUI
 
 public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
     case forecast
+    case map
     case compare
     case accuracy
     case alerts
@@ -12,6 +13,7 @@ public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
     public var title: String {
         switch self {
         case .forecast: "Forecast"
+        case .map: "Map"
         case .compare: "Compare"
         case .accuracy: "Accuracy"
         case .alerts: "Alerts"
@@ -21,6 +23,7 @@ public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
     public var systemImage: String {
         switch self {
         case .forecast: "snowflake"
+        case .map: "map.fill"
         case .compare: "arrow.left.arrow.right"
         case .accuracy: "chart.xyaxis.line"
         case .alerts: "bell.badge"
@@ -59,6 +62,16 @@ public struct CirqueRootView: View {
             hasLoaded = true
             await store.loadInitialData()
         }
+        .task(id: store.searchQuery) {
+            let trimmed = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                store.searchResults = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await store.performSearch()
+        }
     }
 
     #if !os(macOS)
@@ -67,11 +80,46 @@ public struct CirqueRootView: View {
             NavigationStack {
                 ResortDetailView(store: store)
                     .toolbar { sharedToolbarContent }
+                    .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
+                    .searchSuggestions {
+                        if store.isSearching {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Searching mountains...")
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            ForEach(store.searchResults) { result in
+                                Button {
+                                    Task {
+                                        await store.selectSearchResult(result)
+                                        store.searchQuery = ""
+                                    }
+                                } label: {
+                                    searchResultRow(result)
+                                }
+                            }
+                        }
+                    }
             }
             .tabItem {
                 Label(CirqueSection.forecast.title, systemImage: CirqueSection.forecast.systemImage)
             }
             .tag(CirqueSection.forecast)
+
+            NavigationStack {
+                ResortMapView(store: store) { slug in
+                    Task {
+                        await store.selectResort(slug)
+                        activeTab = .forecast
+                    }
+                }
+                .toolbar { sharedToolbarContent }
+            }
+            .tabItem {
+                Label(CirqueSection.map.title, systemImage: CirqueSection.map.systemImage)
+            }
+            .tag(CirqueSection.map)
 
             NavigationStack {
                 CompareView(store: store) { slug in
@@ -130,6 +178,41 @@ public struct CirqueRootView: View {
                     }
                 }
 
+                if !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section("Global Mountain Search") {
+                        if store.isSearching && store.searchResults.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Searching mountains...")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if store.searchResults.isEmpty {
+                            Text("No global locations found.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(store.searchResults) { result in
+                                Button {
+                                    selectedSection = .forecast
+                                    Task {
+                                        await store.selectSearchResult(result)
+                                    }
+                                } label: {
+                                    searchResultRow(result)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(
+                                    store.activePointLocation?.id == result.id
+                                        ? Color.accentColor.opacity(0.14)
+                                        : Color.clear
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Section("Resorts") {
                     ForEach(store.filteredResorts) { resort in
                         Button {
@@ -141,7 +224,7 @@ public struct CirqueRootView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(resort.name)
-                                        .font(.body.weight(resort.slug == store.selectedResortSlug ? .semibold : .regular))
+                                        .font(.body.weight(store.activePointLocation == nil && resort.slug == store.selectedResortSlug ? .semibold : .regular))
                                         .foregroundStyle(.primary)
                                     Text(resort.region)
                                         .font(.caption)
@@ -159,14 +242,14 @@ public struct CirqueRootView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(
-                            resort.slug == store.selectedResortSlug
+                            store.activePointLocation == nil && resort.slug == store.selectedResortSlug
                                 ? Color.accentColor.opacity(0.14)
                                 : Color.clear
                         )
                     }
                 }
             }
-            .searchable(text: $store.searchQuery, prompt: "Search resorts")
+            .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
             .navigationTitle("Cirque")
             #if os(macOS)
             .navigationSplitViewColumnWidth(min: 220, ideal: 250)
@@ -184,6 +267,13 @@ public struct CirqueRootView: View {
         switch section {
         case .forecast:
             ResortDetailView(store: store)
+        case .map:
+            ResortMapView(store: store) { slug in
+                Task {
+                    await store.selectResort(slug)
+                    selectedSection = .forecast
+                }
+            }
         case .compare:
             CompareView(store: store) { slug in
                 Task {
@@ -196,6 +286,34 @@ public struct CirqueRootView: View {
         case .alerts:
             AlertsView(store: store)
         }
+    }
+
+    private func searchResultRow(_ result: SearchLocationResult) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text("\(result.region), \(result.country) • \(store.formatElevation(result.elevationM))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if result.isCurated {
+                Text("Curated")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.cyan.opacity(0.18), in: Capsule())
+                    .foregroundStyle(.cyan)
+            } else {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 
     @ToolbarContentBuilder

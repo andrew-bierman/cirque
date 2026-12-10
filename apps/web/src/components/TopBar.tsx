@@ -2,85 +2,307 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { UnitSystem } from "@/lib/units";
+import { searchLocations } from "@/lib/api";
+import type { ThemeMode } from "@/lib/theme";
+import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { Resort } from "@cirque/contracts";
-import { MountainSnow, Star } from "lucide-react";
+import type { Resort, SearchLocationResult } from "@cirque/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { Loader2, MapPin, Moon, MountainSnow, Search, Star, Sun, X } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
-export type AppTab = "forecast" | "compare" | "accuracy";
+export type AppTab = "forecast" | "map" | "compare" | "accuracy";
 
 export interface TopBarProps {
   resorts: Resort[];
   selectedSlug: string;
   onSelectResort: (slug: string) => void;
+  onSelectLocation: (loc: SearchLocationResult) => void;
+  pointLocationName?: string;
   favorites: string[];
   onToggleFavorite: (slug: string) => void;
   unit: UnitSystem;
   onToggleUnit: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   activeTab: AppTab;
   onChangeTab: (tab: AppTab) => void;
   isOfflinePreview: boolean;
 }
 
+const POINT_SENTINEL = "__point__";
+
 export function TopBar({
   resorts,
   selectedSlug,
   onSelectResort,
+  onSelectLocation,
+  pointLocationName,
   favorites,
   onToggleFavorite,
   unit,
   onToggleUnit,
+  theme,
+  onToggleTheme,
   activeTab,
   onChangeTab,
   isOfflinePreview,
 }: TopBarProps) {
   const wasatchResorts = resorts.filter((r) => r.region === "Utah Wasatch");
   const globalResorts = resorts.filter((r) => r.region !== "Utah Wasatch");
-  const isFav = favorites.includes(selectedSlug);
+  const isFav = !pointLocationName && favorites.includes(selectedSlug);
+
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [highlightIndex, setHighlightIndex] = useState(-1);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed.length < 2) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, []);
+
+  const searchQuery = useQuery({
+    queryKey: ["search-locations", debouncedQuery],
+    queryFn: ({ signal }) => searchLocations(debouncedQuery, { signal }),
+    enabled: debouncedQuery.length >= 2,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const searchResults = searchQuery.data ?? [];
+  const showPopover = isSearchOpen && searchInput.trim().length >= 2;
+
+  const handleChooseResult = (loc: SearchLocationResult) => {
+    onSelectLocation(loc);
+    setSearchInput("");
+    setDebouncedQuery("");
+    setIsSearchOpen(false);
+    setHighlightIndex(-1);
+    searchInputRef.current?.blur();
+  };
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      setIsSearchOpen(false);
+      setHighlightIndex(-1);
+      return;
+    }
+    if (!showPopover || searchResults.length === 0) {
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setHighlightIndex((prev) => (prev + 1) % searchResults.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setHighlightIndex((prev) => (prev <= 0 ? searchResults.length - 1 : prev - 1));
+    } else if (event.key === "Enter" && highlightIndex >= 0 && searchResults[highlightIndex]) {
+      event.preventDefault();
+      handleChooseResult(searchResults[highlightIndex]);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-surface/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => onChangeTab("forecast")}
-            className="flex items-center gap-2.5 text-left cursor-pointer"
-          >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-glacier-soft text-glacier">
-              <MountainSnow className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <span className="text-base font-semibold tracking-tight text-ink">Cirque</span>
-              <span className="ml-2 hidden text-xs text-ink-muted sm:inline">
-                Open Mountain Weather
-              </span>
-            </div>
-          </button>
-
-          {isOfflinePreview && (
-            <Badge
-              variant="outline"
-              title="API unreachable in local preview; showing deterministic golden fixture"
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onChangeTab("forecast")}
+              className="flex items-center gap-2.5 text-left cursor-pointer"
             >
-              Preview Fixture
-            </Badge>
-          )}
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-glacier-soft text-glacier">
+                <MountainSnow className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <span className="text-base font-semibold tracking-tight text-ink">Cirque</span>
+                <span className="ml-2 hidden text-xs text-ink-muted sm:inline">
+                  Open Mountain Weather
+                </span>
+              </div>
+            </button>
+
+            {isOfflinePreview && (
+              <Badge
+                variant="outline"
+                title="API unreachable in local preview; showing deterministic golden fixture"
+              >
+                Preview Fixture
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Global Mountain Search */}
+            <div ref={searchContainerRef} className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="Search mountains worldwide"
+                placeholder="Search any peak (Zermatt, Alta...)"
+                value={searchInput}
+                onFocus={() => setIsSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setIsSearchOpen(true);
+                  setHighlightIndex(-1);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                className="h-9 w-full rounded-xl border border-border-strong bg-surface pr-8 pl-8 text-xs font-medium text-ink placeholder:text-ink-muted focus:border-glacier focus:outline-2 focus:outline-offset-0 focus:outline-glacier/30"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="Clear mountain search"
+                  onClick={() => {
+                    setSearchInput("");
+                    setDebouncedQuery("");
+                    setHighlightIndex(-1);
+                    searchInputRef.current?.focus();
+                  }}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-0.5 text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+
+              {showPopover && (
+                <div className="absolute right-0 left-0 z-50 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-border-strong bg-surface-elevated p-1.5 shadow-lg">
+                  {searchInput.trim() !== debouncedQuery || searchQuery.isFetching ? (
+                    <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin text-glacier"
+                        aria-hidden="true"
+                      />
+                      Searching global mountains…
+                    </div>
+                  ) : searchQuery.isError ? (
+                    <div className="px-3 py-3 text-xs text-rose">
+                      {searchQuery.error instanceof Error
+                        ? searchQuery.error.message
+                        : "Search failed"}
+                    </div>
+                  ) : searchResults.length === 0 ? (
+                    <div className="px-3 py-3 text-xs text-ink-muted">
+                      No peaks found for “{debouncedQuery}”
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {searchResults.map((loc, idx) => (
+                        <button
+                          key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
+                          type="button"
+                          onClick={() => handleChooseResult(loc)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+                            idx === highlightIndex
+                              ? "bg-glacier-soft text-ink"
+                              : "hover:bg-surface-subtle",
+                          )}
+                        >
+                          <div className="flex min-w-0 items-start gap-2">
+                            <MapPin
+                              className={cn(
+                                "mt-0.5 h-3.5 w-3.5 shrink-0",
+                                loc.isCurated ? "text-glacier" : "text-ink-muted",
+                              )}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-ink">{loc.name}</p>
+                              <p className="truncate text-[11px] text-ink-muted">
+                                {loc.region}
+                                {loc.country ? `, ${loc.country}` : ""} •{" "}
+                                {formatElevation(loc.elevationM, unit)}
+                              </p>
+                            </div>
+                          </div>
+                          <Badge
+                            variant={loc.isCurated ? "glacier" : "secondary"}
+                            className="shrink-0 text-[10px]"
+                          >
+                            {loc.isCurated ? "Curated" : "Point"}
+                          </Badge>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <Button
+              variant="outline"
+              size="md"
+              onClick={onToggleUnit}
+              aria-label="Toggle imperial or metric units"
+              className="min-w-[82px] tabular-nums"
+            >
+              {unit === "imperial" ? "°F / in" : "°C / cm"}
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={onToggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4 text-amber" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+              )}
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-1.5">
             <Select
               aria-label="Select ski resort"
-              value={selectedSlug}
+              value={pointLocationName ? POINT_SENTINEL : selectedSlug}
               onChange={(e) => {
+                if (e.target.value === POINT_SENTINEL) return;
                 onSelectResort(e.target.value);
                 if (activeTab !== "forecast") {
                   onChangeTab("forecast");
                 }
               }}
-              wrapperClassName="min-w-[205px]"
+              wrapperClassName="min-w-[215px]"
             >
+              {pointLocationName && (
+                <option value={POINT_SENTINEL} disabled>
+                  Point: {pointLocationName}
+                </option>
+              )}
               <optgroup label="Utah Wasatch">
                 {wasatchResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
@@ -102,9 +324,17 @@ export function TopBar({
             <Button
               variant="outline"
               size="icon"
+              disabled={Boolean(pointLocationName)}
               aria-label={isFav ? "Remove resort from favorites" : "Add resort to favorites"}
               aria-pressed={isFav}
               onClick={() => onToggleFavorite(selectedSlug)}
+              title={
+                pointLocationName
+                  ? "Favorites are available for curated resorts"
+                  : isFav
+                    ? "Remove from favorites"
+                    : "Save to favorites"
+              }
             >
               <Star
                 className={cn(
@@ -115,19 +345,10 @@ export function TopBar({
             </Button>
           </div>
 
-          <Button
-            variant="outline"
-            size="md"
-            onClick={onToggleUnit}
-            aria-label="Toggle imperial or metric units"
-            className="min-w-[84px] tabular-nums"
-          >
-            {unit === "imperial" ? "°F / in" : "°C / cm"}
-          </Button>
-
           <Tabs value={activeTab} onValueChange={(v) => onChangeTab(v as AppTab)}>
             <TabsList>
               <TabsTrigger value="forecast">Forecast</TabsTrigger>
+              <TabsTrigger value="map">Map</TabsTrigger>
               <TabsTrigger value="compare">Compare</TabsTrigger>
               <TabsTrigger value="accuracy">Accuracy</TabsTrigger>
             </TabsList>
