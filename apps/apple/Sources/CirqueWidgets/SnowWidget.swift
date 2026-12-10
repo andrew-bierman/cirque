@@ -36,6 +36,14 @@ public struct SnowWidgetEntry: TimelineEntry, Sendable {
     }
 }
 
+private final class SendableCompletionBox<Value>: @unchecked Sendable {
+    let call: (Value) -> Void
+
+    init(_ call: @escaping (Value) -> Void) {
+        self.call = call
+    }
+}
+
 public struct SnowWidgetProvider: TimelineProvider {
     public init() {}
 
@@ -50,12 +58,12 @@ public struct SnowWidgetProvider: TimelineProvider {
     public func getTimeline(in context: Context, completion: @escaping (Timeline<SnowWidgetEntry>) -> Void) {
         let now = Date()
         let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
-        nonisolated(unsafe) let finish = completion
+        let completionBox = SendableCompletionBox(completion)
 
         Task {
             let entry = await Self.fetchLiveOrFallbackEntry()
             let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-            finish(timeline)
+            completionBox.call(timeline)
         }
     }
 
