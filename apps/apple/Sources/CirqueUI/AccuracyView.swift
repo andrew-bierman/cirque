@@ -59,7 +59,7 @@ public struct AccuracyView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func horizonChartCard(_ scorecard: AccuracyScorecard) -> some View {
@@ -95,7 +95,7 @@ public struct AccuracyView: View {
             .frame(height: 210)
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func modelTableCard(_ scorecard: AccuracyScorecard) -> some View {
@@ -132,7 +132,7 @@ public struct AccuracyView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func metricBadge(_ label: String, _ value: String) -> some View {
@@ -157,6 +157,6 @@ public struct AccuracyView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 }

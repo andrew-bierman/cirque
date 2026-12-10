@@ -332,7 +332,7 @@ export function App() {
           ) : (
             <div className="space-y-6">
               {pointLocation ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
+                <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2 text-ink">
                     <Badge variant="glacier">
                       <MapPin className="h-3 w-3" aria-hidden="true" />

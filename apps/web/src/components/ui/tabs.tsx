@@ -26,7 +26,7 @@ export function TabsList({ className, ...props }: HTMLAttributes<HTMLDivElement>
     <div
       role="tablist"
       className={cn(
-        "inline-flex items-center gap-1 rounded-xl border border-border bg-surface-subtle p-1",
+        "cirque-glass-pill inline-flex items-center gap-1 rounded-xl p-1",
         className,
       )}
       {...props}
@@ -54,7 +54,7 @@ export function TabsTrigger({ value, className, disabled, ...props }: TabsTrigge
       onClick={() => ctx.onValueChange(value)}
       className={cn(
         "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all cursor-pointer whitespace-nowrap",
-        active ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink",
+        active ? "bg-surface-elevated text-ink shadow-xs" : "text-ink-muted hover:text-ink",
         className,
       )}
       {...props}
