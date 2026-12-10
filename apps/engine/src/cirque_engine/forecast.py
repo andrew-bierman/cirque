@@ -297,7 +297,7 @@ def _build_band_forecast(
     )
 
     daily_summaries: list[DailySummary] = []
-    for day_str in sorted(by_day.keys())[:7]:
+    for day_str in sorted(by_day.keys())[:15]:
         pts = by_day[day_str]
         dt_day = datetime.fromisoformat(day_str)
         day_range = _window_range(pts)

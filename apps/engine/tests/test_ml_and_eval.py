@@ -250,6 +250,6 @@ async def test_offline_forecast_generation(tmp_path: Path) -> None:
     fc = await generate_resort_forecast(alta, offline=True, weights_path=weights_path)
     assert isinstance(fc, ForecastResponse)
     assert fc.resort_slug == "alta"
-    assert len(fc.bands.mid.hourly) == 168
-    assert len(fc.bands.mid.daily) == 7
+    assert len(fc.bands.mid.hourly) == 360
+    assert len(fc.bands.mid.daily) >= 14
     assert fc.provenance.cache_status == "fallback"
