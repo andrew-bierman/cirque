@@ -1,0 +1,27 @@
+# Dependencies & caches
+node_modules/
+.turbo/
+.wrangler/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.uv-cache/
+
+# Build outputs
+dist/
+build/
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+
+# Environment & secrets
+.env
+.env.local
+.dev.vars
+
+# OS & editors
+.DS_Store
+*.swp
