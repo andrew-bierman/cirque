@@ -51,7 +51,7 @@
       "biasCm": -0.7,
       "slrMae": 2.6,
       "brierScore15cm": 0.121,
-      "skillScoreVsRaw": 0.10,
+      "skillScoreVsRaw": 0.1,
       "sampleCount": 420
     },
     {
@@ -68,10 +68,34 @@
     }
   ],
   "horizons": [
-    { "horizonHours": 24, "cirqueMaeCm": 2.1, "rawNwpMaeCm": 3.3, "nwsMaeCm": 3.0, "improvementPct": 36.4 },
-    { "horizonHours": 48, "cirqueMaeCm": 2.8, "rawNwpMaeCm": 4.1, "nwsMaeCm": 3.8, "improvementPct": 31.7 },
-    { "horizonHours": 72, "cirqueMaeCm": 3.6, "rawNwpMaeCm": 5.2, "nwsMaeCm": 4.9, "improvementPct": 30.8 },
-    { "horizonHours": 120, "cirqueMaeCm": 4.9, "rawNwpMaeCm": 6.8, "nwsMaeCm": 6.4, "improvementPct": 27.9 }
+    {
+      "horizonHours": 24,
+      "cirqueMaeCm": 2.1,
+      "rawNwpMaeCm": 3.3,
+      "nwsMaeCm": 3.0,
+      "improvementPct": 36.4
+    },
+    {
+      "horizonHours": 48,
+      "cirqueMaeCm": 2.8,
+      "rawNwpMaeCm": 4.1,
+      "nwsMaeCm": 3.8,
+      "improvementPct": 31.7
+    },
+    {
+      "horizonHours": 72,
+      "cirqueMaeCm": 3.6,
+      "rawNwpMaeCm": 5.2,
+      "nwsMaeCm": 4.9,
+      "improvementPct": 30.8
+    },
+    {
+      "horizonHours": 120,
+      "cirqueMaeCm": 4.9,
+      "rawNwpMaeCm": 6.8,
+      "nwsMaeCm": 6.4,
+      "improvementPct": 27.9
+    }
   ],
   "notes": [
     "Evaluated strictly on out-of-sample chronological cool-season windows with zero future observation leakage.",

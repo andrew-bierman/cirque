@@ -4,11 +4,7 @@
   "private": true,
   "license": "MIT",
   "packageManager": "bun@1.4.4",
-  "workspaces": [
-    "packages/*",
-    "apps/api",
-    "apps/web"
-  ],
+  "workspaces": ["packages/*", "apps/api", "apps/web"],
   "scripts": {
     "dev": "turbo run dev",
     "dev:portless": "portless run --name cirque-api bun --cwd apps/api dev & portless run --name cirque-web bun --cwd apps/web dev",
