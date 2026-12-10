@@ -168,7 +168,7 @@ async def test_mocked_ingest_clients_and_om_helper() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(om_handler)) as om_http:
         om = OpenMeteoClient(client=om_http)
         runs = await om.fetch_multi_model(40.5885, -111.638, timezone="America/Denver")
-        assert len(runs) == 6
+        assert len(runs) == 5
         assert runs[0].hourly[1].precip_mm == 2.0
 
     # Mock SNOTEL AWDB
@@ -250,6 +250,6 @@ async def test_offline_forecast_generation(tmp_path: Path) -> None:
     fc = await generate_resort_forecast(alta, offline=True, weights_path=weights_path)
     assert isinstance(fc, ForecastResponse)
     assert fc.resort_slug == "alta"
-    assert len(fc.bands.mid.hourly) == 168
-    assert len(fc.bands.mid.daily) == 7
+    assert len(fc.bands.mid.hourly) == 360
+    assert len(fc.bands.mid.daily) >= 14
     assert fc.provenance.cache_status == "fallback"

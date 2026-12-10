@@ -10,8 +10,8 @@
     "./resorts": "./src/resorts-catalog.ts"
   },
   "scripts": {
-    "build": "tsc --noEmit",
-    "typecheck": "tsc --noEmit",
+    "build": "bun check",
+    "typecheck": "bun check",
     "test": "bun test"
   },
   "dependencies": {

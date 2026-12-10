@@ -8,17 +8,18 @@ import {
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
+  getResortBySlug,
 } from "@cirque/contracts";
 import { z } from "zod";
 import { createApp } from "../src/app";
 import { refreshFeaturedResorts } from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
+import { selectModelsForResort } from "../src/pipeline/forecast";
 import { clearInMemoryCaches } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
-function buildMockOpenMeteoResponse(options?: { includeUsModels?: boolean; hours?: number }) {
+function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: number }) {
   const totalHours = options?.hours ?? 168;
-  const includeUs = options?.includeUsModels ?? true;
   const baseTime = new Date("2026-12-10T00:00:00Z").getTime();
   const time: string[] = [];
 
@@ -27,9 +28,10 @@ function buildMockOpenMeteoResponse(options?: { includeUsModels?: boolean; hours
     time.push(dt.toISOString().slice(0, 16));
   }
 
-  const models = includeUs
-    ? ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "icon_seamless", "gfs_seamless"]
-    : ["ecmwf_ifs025", "icon_seamless", "gfs_seamless"];
+  const models =
+    options?.models && options.models.length > 0
+      ? options.models
+      : ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"];
 
   const hourly: Record<string, unknown> = { time };
 
@@ -178,15 +180,14 @@ function createMockFetcher(options?: {
         return new Response(JSON.stringify({ error: true, reason: "Rate limit" }), { status: 429 });
       }
       const u = new URL(urlStr);
-      const models = u.searchParams.get("models") ?? "";
-      const includeUs = models.includes("ncep_hrrr_conus");
-      return new Response(
-        JSON.stringify(buildMockOpenMeteoResponse({ includeUsModels: includeUs })),
-        {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        },
-      );
+      const requestedModels = (u.searchParams.get("models") ?? "")
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
+      return new Response(JSON.stringify(buildMockOpenMeteoResponse({ models: requestedModels })), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     }
 
     if (urlStr.startsWith("https://geocoding-api.open-meteo.com/")) {
@@ -346,7 +347,7 @@ describe("@cirque/api routes", () => {
 
     expect(forecast1.resortSlug).toBe("alta");
     expect(forecast1.provenance.cacheStatus).toBe("live");
-    expect(forecast1.models.length).toBe(5);
+    expect(forecast1.models.length).toBe(4);
     expect(forecast1.bands.mid.hourly.length).toBeGreaterThan(24);
     expect(forecast1.bands.mid.daily.length).toBe(7);
 
@@ -390,8 +391,9 @@ describe("@cirque/api routes", () => {
     const chamRes = await appOk.request("/v1/resorts/chamonix/forecast");
     expect(chamRes.status).toBe(200);
     const chamForecast = ForecastResponseSchema.parse(await chamRes.json());
-    expect(chamForecast.models.length).toBe(3);
+    expect(chamForecast.models.length).toBe(4);
     expect(chamForecast.models.some((m) => m.modelId === "noaa_hrrr")).toBe(false);
+    expect(chamForecast.models.some((m) => m.modelId === "meteofrance_arome")).toBe(true);
 
     const missingRes = await appOk.request("/v1/resorts/does-not-exist/forecast");
     expect(missingRes.status).toBe(404);
@@ -576,7 +578,7 @@ describe("@cirque/api routes", () => {
     expect(forecast.bands.base.elevationM).toBe(2960);
     expect(forecast.bands.mid.elevationM).toBe(3360);
     expect(forecast.bands.summit.elevationM).toBe(3810);
-    expect(forecast.models.length).toBe(5);
+    expect(forecast.models.length).toBe(4);
     expect(forecast.briefing.headline).toContain("Mt Superior Mid");
     expect(forecast.bands.summit.currentTempC).toBeLessThan(forecast.bands.mid.currentTempC);
     expect(forecast.bands.mid.currentTempC).toBeLessThan(forecast.bands.base.currentTempC);
@@ -658,5 +660,165 @@ describe("@cirque/api routes", () => {
     expect(failRes.status).toBe(200);
     const failAlerts = AlertsResponseSchema.parse(await failRes.json());
     expect(failAlerts.alerts).toEqual([]);
+  });
+
+  it("selectModelsForResort routes regional high-res NWP models across US, CA, EU, JP, and SH", async () => {
+    const cases: Array<{
+      slug: string;
+      expectedOpenMeteoIds: string[];
+      expectedModelIds: string[];
+    }> = [
+      {
+        slug: "alta",
+        expectedOpenMeteoIds: ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"],
+        expectedModelIds: ["ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"],
+      },
+      {
+        slug: "whistler-blackcomb",
+        expectedOpenMeteoIds: ["ecmwf_ifs025", "gem_seamless", "gfs_seamless", "icon_seamless"],
+        expectedModelIds: ["ecmwf_ifs", "msc_gem", "noaa_gfs", "dwd_icon"],
+      },
+      {
+        slug: "chamonix",
+        expectedOpenMeteoIds: [
+          "ecmwf_ifs025",
+          "icon_seamless",
+          "meteofrance_seamless",
+          "gfs_seamless",
+        ],
+        expectedModelIds: ["ecmwf_ifs", "dwd_icon", "meteofrance_arome", "noaa_gfs"],
+      },
+      {
+        slug: "niseko",
+        expectedOpenMeteoIds: ["ecmwf_ifs025", "jma_seamless", "gfs_seamless", "icon_seamless"],
+        expectedModelIds: ["ecmwf_ifs", "jma_msm", "noaa_gfs", "dwd_icon"],
+      },
+      {
+        slug: "portillo",
+        expectedOpenMeteoIds: ["ecmwf_ifs025", "icon_seamless", "gfs_seamless"],
+        expectedModelIds: ["ecmwf_ifs", "dwd_icon", "noaa_gfs"],
+      },
+    ];
+
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    for (const tc of cases) {
+      const resort = getResortBySlug(tc.slug);
+      expect(resort).toBeDefined();
+      if (!resort) continue;
+
+      const selected = selectModelsForResort(resort);
+      expect(selected.map((m) => m.openMeteoId)).toEqual(tc.expectedOpenMeteoIds);
+      const weightSum = selected.reduce((sum, m) => sum + m.baseWeight, 0);
+      expect(weightSum).toBeCloseTo(1, 5);
+
+      const res = await app.request(`/v1/resorts/${tc.slug}/forecast`);
+      expect(res.status).toBe(200);
+      const forecast = ForecastResponseSchema.parse(await res.json());
+      expect(forecast.models.map((m) => m.modelId)).toEqual(tc.expectedModelIds);
+      expect(forecast.provenance.modelsUsed).toEqual(tc.expectedModelIds);
+    }
+
+    // Verify metadata for newly registered regional models
+    const whistler = getResortBySlug("whistler-blackcomb");
+    const chamonix = getResortBySlug("chamonix");
+    const niseko = getResortBySlug("niseko");
+    expect(
+      whistler && selectModelsForResort(whistler).find((m) => m.openMeteoId === "gem_seamless"),
+    ).toMatchObject({
+      displayName: "GEM Regional",
+      provider: "MSC",
+      resolutionKm: 2.5,
+    });
+    expect(
+      chamonix &&
+        selectModelsForResort(chamonix).find((m) => m.openMeteoId === "meteofrance_seamless"),
+    ).toMatchObject({
+      displayName: "Météo-France AROME/ARPEGE",
+      provider: "Météo-France",
+      resolutionKm: 2.5,
+    });
+    expect(
+      niseko && selectModelsForResort(niseko).find((m) => m.openMeteoId === "jma_seamless"),
+    ).toMatchObject({
+      displayName: "JMA GSM/MSM",
+      provider: "JMA",
+      resolutionKm: 5.0,
+    });
+
+    // US resort outside CONUS (e.g. Alaska) falls back to global suite rather than CONUS HRRR/NBM
+    const alta = getResortBySlug("alta");
+    expect(alta).toBeDefined();
+    if (alta) {
+      const alaskaResort = { ...alta, slug: "alyeska", latitude: 60.97, longitude: -149.1 };
+      expect(selectModelsForResort(alaskaResort).map((m) => m.openMeteoId)).toEqual([
+        "ecmwf_ifs025",
+        "icon_seamless",
+        "gfs_seamless",
+      ]);
+    }
+  });
+
+  it("GET /v1/resorts supports ?continent= filtering across the 32-resort catalog", async () => {
+    const app = createApp();
+    expect(RESORTS_CATALOG.length).toBe(32);
+
+    const expectations: Array<{
+      continent: string;
+      expectedCount: number;
+      check: (resorts: ReturnType<typeof ResortSchema.parse>[]) => boolean;
+    }> = [
+      {
+        continent: "wasatch",
+        expectedCount: 8,
+        check: (resorts) => resorts.every((r) => r.region === "Utah Wasatch"),
+      },
+      {
+        continent: "north-america",
+        expectedCount: 19,
+        check: (resorts) => resorts.every((r) => r.country === "US" || r.country === "CA"),
+      },
+      {
+        continent: "europe",
+        expectedCount: 7,
+        check: (resorts) =>
+          resorts.every((r) => ["FR", "CH", "AT", "IT", "SE"].includes(r.country)),
+      },
+      {
+        continent: "japan",
+        expectedCount: 3,
+        check: (resorts) => resorts.every((r) => r.country === "JP"),
+      },
+      {
+        continent: "southern-hemisphere",
+        expectedCount: 3,
+        check: (resorts) =>
+          resorts.every((r) => r.latitude < 0 && ["CL", "NZ", "AU"].includes(r.country)),
+      },
+    ];
+
+    for (const item of expectations) {
+      const res = await app.request(`/v1/resorts?continent=${item.continent}`);
+      expect(res.status).toBe(200);
+      const data = z.array(ResortSchema).parse(await res.json());
+      expect(data.length).toBe(item.expectedCount);
+      expect(item.check(data)).toBe(true);
+    }
+
+    // Combines cleanly with ?featured=true and ?region=
+    const euFeaturedRes = await app.request("/v1/resorts?continent=europe&featured=true");
+    expect(euFeaturedRes.status).toBe(200);
+    const euFeatured = z.array(ResortSchema).parse(await euFeaturedRes.json());
+    expect(euFeatured.map((r) => r.slug)).toEqual(["chamonix", "zermatt"]);
+
+    const naCoastRes = await app.request("/v1/resorts?continent=north-america&region=Coast");
+    expect(naCoastRes.status).toBe(200);
+    const naCoast = z.array(ResortSchema).parse(await naCoastRes.json());
+    expect(naCoast.map((r) => r.slug)).toEqual(["whistler-blackcomb"]);
+
+    const unknownRes = await app.request("/v1/resorts?continent=antarctica");
+    expect(unknownRes.status).toBe(200);
+    expect(await unknownRes.json()).toEqual([]);
   });
 });

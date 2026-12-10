@@ -31,6 +31,33 @@ public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
+    case utahWasatch = "Utah Wasatch"
+    case northAmerica = "North America"
+    case europe = "Europe"
+    case japan = "Japan"
+    case southernHemisphere = "Southern Hemisphere"
+
+    var id: String { rawValue }
+
+    static func classify(_ resort: Resort) -> ResortMacroRegion {
+        if resort.region.localizedCaseInsensitiveContains("Wasatch") {
+            return .utahWasatch
+        }
+        let country = resort.country.uppercased()
+        if country == "JP" {
+            return .japan
+        }
+        if resort.latitude < 0 || ["CL", "AR", "NZ", "AU"].contains(country) {
+            return .southernHemisphere
+        }
+        if ["US", "CA"].contains(country) {
+            return .northAmerica
+        }
+        return .europe
+    }
+}
+
 public struct CirqueRootView: View {
     @State private var store: ResortStore
     @State private var selectedSection: CirqueSection? = .forecast
@@ -213,39 +240,16 @@ public struct CirqueRootView: View {
                     }
                 }
 
-                Section("Resorts") {
-                    ForEach(store.filteredResorts) { resort in
-                        Button {
-                            selectedSection = .forecast
-                            Task {
-                                await store.selectResort(resort.slug)
+                ForEach(ResortMacroRegion.allCases) { macroRegion in
+                    let regionResorts = store.filteredResorts.filter {
+                        ResortMacroRegion.classify($0) == macroRegion
+                    }
+                    if !regionResorts.isEmpty {
+                        Section(macroRegion.rawValue) {
+                            ForEach(regionResorts) { resort in
+                                resortSidebarRow(resort)
                             }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(resort.name)
-                                        .font(.body.weight(store.activePointLocation == nil && resort.slug == store.selectedResortSlug ? .semibold : .regular))
-                                        .foregroundStyle(.primary)
-                                    Text(resort.region)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if store.isFavorite(resort.slug) {
-                                    Image(systemName: "star.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.yellow)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .listRowBackground(
-                            store.activePointLocation == nil && resort.slug == store.selectedResortSlug
-                                ? Color.accentColor.opacity(0.14)
-                                : Color.clear
-                        )
                     }
                 }
             }
@@ -286,6 +290,38 @@ public struct CirqueRootView: View {
         case .alerts:
             AlertsView(store: store)
         }
+    }
+
+    private func resortSidebarRow(_ resort: Resort) -> some View {
+        let isSelected = store.activePointLocation == nil && resort.slug == store.selectedResortSlug
+
+        return Button {
+            selectedSection = .forecast
+            Task {
+                await store.selectResort(resort.slug)
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(resort.name)
+                        .font(.body.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                    Text(resort.region)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.isFavorite(resort.slug) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
     }
 
     private func searchResultRow(_ result: SearchLocationResult) -> some View {

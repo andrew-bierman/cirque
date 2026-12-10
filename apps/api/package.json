@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "wrangler dev --port 8787",
     "dev:portless": "portless run --name cirque-api wrangler dev",
-    "build": "tsc --noEmit",
-    "typecheck": "tsc --noEmit",
+    "build": "bun check",
+    "typecheck": "bun check",
     "test": "bun test",
     "deploy": "wrangler deploy"
   },

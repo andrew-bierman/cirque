@@ -4,10 +4,7 @@ import type { HTMLAttributes } from "react";
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn(
-        "rounded-2xl border border-border bg-surface text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors",
-        className,
-      )}
+      className={cn("cirque-glass rounded-2xl text-ink transition-colors", className)}
       {...props}
     />
   );

@@ -25,11 +25,12 @@ public struct ResortDetailView: View {
                     }
 
                     heroHeader(forecast: forecast, band: band)
-                    mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
                     elevationPicker(
                         resort: store.activePointLocation == nil ? store.selectedResort : nil,
                         forecast: forecast
                     )
+                    bentoMetricsGrid(forecast: forecast, band: band)
+                    mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
                     snowfallChartSection(band: band)
                     hourlyStripSection(band: band)
                     dailyForecastSection(band: band)
@@ -47,7 +48,17 @@ public struct ResortDetailView: View {
             }
             .padding()
         }
-        .background(alpineBackground.ignoresSafeArea())
+        .background {
+            if let forecast = store.currentForecast {
+                alpineBackground(for: forecast, band: forecast.bands[store.selectedBand])
+                    .ignoresSafeArea()
+            } else {
+                defaultAlpineBackground
+                    .ignoresSafeArea()
+            }
+        }
+        .animation(.easeInOut(duration: 0.45), value: store.selectedBand)
+        .animation(.easeInOut(duration: 0.45), value: store.selectedResortSlug)
         .navigationTitle(store.activeDisplayName)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -82,13 +93,51 @@ public struct ResortDetailView: View {
         }
     }
 
-    private var alpineBackground: some View {
+    private var defaultAlpineBackground: some View {
         LinearGradient(
             colors: [
-                Color.cyan.opacity(0.12),
-                Color.indigo.opacity(0.06),
+                Color.cyan.opacity(0.14),
+                Color.indigo.opacity(0.07),
                 Color.clear
             ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private func alpineBackground(for forecast: ForecastResponse, band: BandForecast) -> some View {
+        let colors: [Color] = {
+            if forecast.briefing.windHoldRisk == .high {
+                return [
+                    Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.42),
+                    Color(red: 0.26, green: 0.31, blue: 0.39).opacity(0.24),
+                    Color.clear
+                ]
+            }
+            switch band.snowQuality {
+            case .blower, .dryPowder:
+                return [
+                    Color(red: 0.05, green: 0.15, blue: 0.42).opacity(0.38),
+                    Color(red: 0.11, green: 0.30, blue: 0.58).opacity(0.20),
+                    Color.clear
+                ]
+            case .dry, .packedPowder:
+                return [
+                    Color(red: 0.12, green: 0.46, blue: 0.85).opacity(0.26),
+                    Color.cyan.opacity(0.14),
+                    Color.clear
+                ]
+            case .wetHeavy, .windAffected, .mixedRainSnow:
+                return [
+                    Color(red: 0.18, green: 0.27, blue: 0.38).opacity(0.32),
+                    Color.indigo.opacity(0.14),
+                    Color.clear
+                ]
+            }
+        }()
+
+        return LinearGradient(
+            colors: colors,
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -213,6 +262,8 @@ public struct ResortDetailView: View {
                     Text("\(store.formatElevation(band.elevationM)) • \(band.snowQuality.displayName)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
@@ -229,6 +280,8 @@ public struct ResortDetailView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
                 }
             }
 
@@ -242,9 +295,24 @@ public struct ResortDetailView: View {
             }
 
             HStack(spacing: 16) {
-                Label(store.formatTemp(band.currentTempC), systemImage: "thermometer.snowflake")
-                Label(store.formatWind(band.currentWindKph), systemImage: "wind")
-                Label(String(format: "%.1f:1 SLR", band.avgSlr24h), systemImage: "sparkles")
+                HStack(spacing: 4) {
+                    Image(systemName: "thermometer.snowflake")
+                    Text(store.formatTemp(band.currentTempC))
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "wind")
+                    Text(store.formatWind(band.currentWindKph))
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                    Text(String(format: "%.1f:1 SLR", band.avgSlr24h))
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
+                }
                 Spacer()
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% agree")
                     .foregroundStyle(.secondary)
@@ -274,13 +342,130 @@ public struct ResortDetailView: View {
             Text(store.formatSnow(range.p50Cm))
                 .font(.system(.title2, design: .rounded, weight: .bold))
                 .foregroundStyle(highlight ? Color.cyan : Color.primary)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: store.selectedBand)
             Text("p10–p90: \(store.formatSnowRange(range))")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: store.selectedBand)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(Color.primary.opacity(highlight ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func bentoMetricsGrid(forecast: ForecastResponse, band: BandForecast) -> some View {
+        let firstHour = band.hourly.first
+        let firstDay = band.daily.first
+        let snowLineM = firstHour?.snowLineM ?? firstDay?.snowLineMinM
+        let gustKph = firstHour?.windGustKph ?? firstDay?.gustMaxKph
+
+        return LazyVGrid(
+            columns: [GridItem(.flexible()), GridItem(.flexible())],
+            spacing: 12
+        ) {
+            bentoTile(title: "Snow Line", systemImage: "mountain.2.fill") {
+                Text(snowLineM.map { store.formatElevation($0) } ?? "--")
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: store.selectedBand)
+                Spacer(minLength: 4)
+                if let firstDay {
+                    Text("Range \(store.formatElevation(firstDay.snowLineMinM))–\(store.formatElevation(firstDay.snowLineMaxM))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let freezingLevelM = firstHour?.freezingLevelM {
+                    Text("Freezing lvl \(store.formatElevation(freezingLevelM))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            bentoTile(title: "Wind & Gusts", systemImage: "wind") {
+                Text(store.formatWind(band.currentWindKph))
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: store.selectedBand)
+                Spacer(minLength: 4)
+                if let gustKph {
+                    Text("Gusts to \(store.formatWind(gustKph))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
+                }
+                Text("Hold risk: \(forecast.briefing.windHoldRisk.displayName)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(windHoldColor(forecast.briefing.windHoldRisk))
+            }
+
+            bentoTile(title: "SLR & Quality", systemImage: "sparkles") {
+                Text(String(format: "%.1f:1", band.avgSlr24h))
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: store.selectedBand)
+                Spacer(minLength: 4)
+                Text(band.snowQuality.displayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.cyan)
+                Text("Overnight \(store.formatSnow(band.snowOvernightCm))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: store.selectedBand)
+            }
+
+            bentoTile(title: "Powder Score", systemImage: "snowflake") {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(String(format: "%.1f", band.powderScore))
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.selectedBand)
+                    Text("/ 10")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                GeometryReader { geo in
+                    let ratio = min(1.0, max(0.0, band.powderScore / 10.0))
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.10))
+                        Capsule()
+                            .fill(Color.cyan.gradient)
+                            .frame(width: max(6, geo.size.width * ratio))
+                    }
+                }
+                .frame(height: 5)
+                Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% model consensus")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func bentoTile<Content: View>(
+        title: String,
+        systemImage: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title.uppercased(), systemImage: systemImage)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+        }
     }
 
     private func elevationPicker(resort: Resort?, forecast: ForecastResponse) -> some View {
@@ -416,31 +601,59 @@ public struct ResortDetailView: View {
     }
 
     private func dailyForecastSection(band: BandForecast) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Daily Outlook", systemImage: "calendar")
-                .font(.headline)
+        let days = Array(band.daily.prefix(15))
+        let overallMin = days.map(\.tempMinC).min() ?? -10.0
+        let overallMax = days.map(\.tempMaxC).max() ?? 0.0
+        let span = max(overallMax - overallMin, 1.0)
+        let totalSnowCm = days.reduce(0.0) { $0 + $1.snow.p50Cm }
 
-            ForEach(band.daily) { day in
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("\(days.count)-Day Forecast", systemImage: "calendar")
+                    .font(.headline)
+                Spacer()
+                Text("Total \(store.formatSnow(totalSnowCm))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.cyan)
+            }
+
+            ForEach(days) { day in
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(day.dayName)
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: 44, alignment: .leading)
-                        Text(day.snowQuality.displayName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(store.formatTemp(day.tempMinC)) / \(store.formatTemp(day.tempMaxC))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .frame(width: 38, alignment: .leading)
+
                         Text(store.formatSnowRange(day.snow))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.cyan)
-                            .frame(minWidth: 70, alignment: .trailing)
+                            .frame(minWidth: 56, alignment: .leading)
+
+                        Spacer(minLength: 4)
+
+                        Text(store.formatTemp(day.tempMinC))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 36, alignment: .trailing)
+
+                        temperatureRangeBar(day: day, overallMin: overallMin, span: span)
+
+                        Text(store.formatTemp(day.tempMaxC))
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .frame(minWidth: 36, alignment: .leading)
                     }
-                    Text(day.summary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 6) {
+                        Text(day.snowQuality.displayName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.cyan)
+                        Text("•")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(day.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.vertical, 6)
                 if day.id != band.daily.last?.id {
@@ -450,6 +663,46 @@ public struct ResortDetailView: View {
         }
         .padding(16)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func temperatureRangeBar(day: DailySummary, overallMin: Double, span: Double) -> some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let lowFrac = max(0.0, min(1.0, (day.tempMinC - overallMin) / span))
+            let highFrac = max(lowFrac, min(1.0, (day.tempMaxC - overallMin) / span))
+            let startX = width * lowFrac
+            let barWidth = min(width - startX, max(8.0, width * (highFrac - lowFrac)))
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.10))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: temperatureBarColors(minC: day.tempMinC, maxC: day.tempMaxC),
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: barWidth)
+                    .offset(x: startX)
+            }
+        }
+        .frame(minWidth: 64, maxWidth: 112)
+        .frame(height: 6)
+    }
+
+    private func temperatureBarColors(minC: Double, maxC: Double) -> [Color] {
+        if maxC <= -8.0 {
+            return [.indigo, .blue, .cyan]
+        }
+        if maxC <= 0.0 {
+            return [.blue, .cyan, .mint]
+        }
+        if minC < 0.0 {
+            return [.cyan, .mint, .yellow, .orange]
+        }
+        return [.mint, .yellow, .orange]
     }
 
     private func modelComparisonSection(models: [ModelBreakdown]) -> some View {

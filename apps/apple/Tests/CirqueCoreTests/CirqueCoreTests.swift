@@ -7,7 +7,12 @@ struct CirqueCoreTests {
     @Test("Decodes bundled resorts.json fixture")
     func decodesResortsFixture() throws {
         let resorts = try CirqueFixtures.loadResorts()
-        #expect(resorts.count == 14)
+        #expect(resorts.count >= 32)
+
+        let slugs = Set(resorts.map(\.slug))
+        for expectedSlug in ["alta", "whistler-blackcomb", "zermatt", "niseko", "portillo", "remarkables"] {
+            #expect(slugs.contains(expectedSlug))
+        }
 
         let alta = resorts.first { $0.slug == "alta" }
         #expect(alta != nil)
