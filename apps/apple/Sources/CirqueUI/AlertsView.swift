@@ -11,82 +11,14 @@ public struct AlertsView: View {
     }
 
     public var body: some View {
-        List {
-            Section("Triggered Alerts") {
-                if store.alertMatches.isEmpty {
-                    Text("No active forecasts currently exceed your alert thresholds.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(store.alertMatches) { match in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Label(match.resortName, systemImage: "snowflake")
-                                    .font(.headline)
-                                    .foregroundStyle(.cyan)
-                                Spacer()
-                                Text(store.formatSnow(match.snow24hCm))
-                                    .font(.subheadline.weight(.bold))
-                            }
-                            Text(match.headline)
-                                .font(.subheadline)
-                            Text("\(match.band.title) band • Powder Score \(String(format: "%.1f", match.powderScore)) • \(match.bestWindow)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                triggeredAlertsCard
+                alertRulesCard
+                notificationsCard
             }
-
-            Section("Alert Rules") {
-                ForEach(store.alertRules) { rule in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(ruleResortLabel(rule))
-                                .font(.subheadline.weight(.semibold))
-                            Text("\(rule.preferredBand.title) • ≥ \(store.formatSnow(rule.minSnow24hCm)) / 24h • Score ≥ \(String(format: "%.1f", rule.minPowderScore))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Toggle(
-                            "",
-                            isOn: Binding(
-                                get: { rule.isEnabled },
-                                set: { _ in store.toggleAlertRule(rule.id) }
-                            )
-                        )
-                        .labelsHidden()
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            store.removeAlertRule(rule.id)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-
-            Section("Notifications") {
-                Button {
-                    Task {
-                        notificationAuthorized = await store.requestNotificationAuthorization()
-                    }
-                } label: {
-                    Label(
-                        notificationAuthorized ? "Local Powder Notifications Enabled" : "Enable Local Powder Notifications",
-                        systemImage: notificationAuthorized ? "checkmark.circle.fill" : "bell.badge"
-                    )
-                }
-            }
+            .padding()
         }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #else
-        .listStyle(.inset)
-        #endif
         .navigationTitle("Powder Alerts")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -103,6 +35,114 @@ public struct AlertsView: View {
         .sheet(isPresented: $showingAddRule) {
             AddAlertRuleSheet(store: store)
         }
+    }
+
+    private var triggeredAlertsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Triggered Alerts", systemImage: "bell.badge.fill")
+                .font(.headline)
+
+            if store.alertMatches.isEmpty {
+                Text("No active forecasts currently exceed your alert thresholds.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(store.alertMatches) { match in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label(match.resortName, systemImage: "snowflake")
+                                .font(.headline)
+                                .foregroundStyle(.cyan)
+                            Spacer()
+                            Text(store.formatSnow(match.snow24hCm))
+                                .font(.subheadline.weight(.bold))
+                        }
+                        Text(match.headline)
+                            .font(.subheadline)
+                        Text("\(match.band.title) band • Powder Score \(String(format: "%.1f", match.powderScore)) • \(match.bestWindow)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private var alertRulesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Alert Rules", systemImage: "slider.horizontal.3")
+                .font(.headline)
+
+            if store.alertRules.isEmpty {
+                Text("No alert rules configured. Tap + to create one.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(store.alertRules) { rule in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(ruleResortLabel(rule))
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(rule.preferredBand.title) • ≥ \(store.formatSnow(rule.minSnow24hCm)) / 24h • Score ≥ \(String(format: "%.1f", rule.minPowderScore))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { rule.isEnabled },
+                                set: { _ in store.toggleAlertRule(rule.id) }
+                            )
+                        )
+                        .labelsHidden()
+
+                        Button(role: .destructive) {
+                            store.removeAlertRule(rule.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.subheadline)
+                                .foregroundStyle(.red.opacity(0.85))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Delete \(ruleResortLabel(rule)) Rule")
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private var notificationsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Notifications", systemImage: "bell.and.waves.left.and.right")
+                .font(.headline)
+
+            Button {
+                Task {
+                    notificationAuthorized = await store.requestNotificationAuthorization()
+                }
+            } label: {
+                Label(
+                    notificationAuthorized ? "Local Powder Notifications Enabled" : "Enable Local Powder Notifications",
+                    systemImage: notificationAuthorized ? "checkmark.circle.fill" : "bell.badge"
+                )
+            }
+            .cirqueGlassButtonStyle(prominent: !notificationAuthorized)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func ruleResortLabel(_ rule: PowderAlertRule) -> String {

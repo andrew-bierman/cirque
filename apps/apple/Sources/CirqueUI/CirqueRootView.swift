@@ -181,6 +181,7 @@ public struct CirqueRootView: View {
             .badge(store.alertMatches.count)
             .tag(CirqueSection.alerts)
         }
+        .cirqueLiquidTabBar()
     }
     #endif
 

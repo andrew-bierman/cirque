@@ -158,7 +158,7 @@ public struct ResortDetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 12)
     }
 
     private func weatherAlertsBanner(alerts: [WeatherAlert]) -> some View {
@@ -335,7 +335,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(18)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 20)
     }
 
     private func snowStatCard(title: String, range: SnowRange, highlight: Bool) -> some View {
@@ -465,21 +465,44 @@ public struct ResortDetailView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-        }
+        .cirqueGlassCard(cornerRadius: 16)
     }
 
     private func elevationPicker(resort: Resort?, forecast: ForecastResponse) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Elevation Band", selection: $store.selectedBand) {
-                ForEach(ElevationBandKey.allCases) { key in
-                    Text(key.title).tag(key)
+            CirqueGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(ElevationBandKey.allCases) { key in
+                        let isSelected = store.selectedBand == key
+                        let bandElevationM = resort?.bands[key]?.elevationM ?? forecast.bands[key].elevationM
+                        Button {
+                            withAnimation(.snappy) {
+                                store.selectedBand = key
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(key.title)
+                                    .font(.subheadline.weight(isSelected ? .bold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Text(store.formatElevation(bandElevationM))
+                                    .font(.caption2)
+                                    .foregroundStyle(isSelected ? Color.primary.opacity(0.85) : .secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 10)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .cirqueGlassCapsule(tint: isSelected ? .cyan : nil, interactive: true)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
                 }
             }
-            .pickerStyle(.segmented)
 
             let bandMeta = resort?.bands[store.selectedBand]
             let bandLabel = bandMeta?.label ?? store.selectedBand.title
@@ -568,7 +591,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func tempChillChart(points: [AtmosphericChartPoint], unitLabel: String) -> some View {
@@ -887,7 +910,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func atmosphericPoints(for band: BandForecast) -> [AtmosphericChartPoint] {
@@ -976,7 +999,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func hourlyStripSection(band: BandForecast) -> some View {
@@ -1011,7 +1034,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func dailyForecastSection(band: BandForecast) -> some View {
@@ -1076,7 +1099,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func temperatureRangeBar(day: DailySummary, overallMin: Double, span: Double) -> some View {
@@ -1156,7 +1179,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func snotelObservationsSection(observations: ObservationsResponse?) -> some View {
@@ -1201,7 +1224,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func mountainReportSection(
@@ -1247,7 +1270,7 @@ public struct ResortDetailView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func provenanceFooter(provenance: Provenance) -> some View {

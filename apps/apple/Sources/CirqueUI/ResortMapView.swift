@@ -132,25 +132,29 @@ public struct ResortMapView: View {
     private var presetPickerBar: some View {
         VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(MapCameraPreset.allCases) { option in
-                        Button {
-                            preset = option
-                        } label: {
-                            Text(option.rawValue)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    preset == option ? Color.accentColor : Color.primary.opacity(0.08),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(preset == option ? .white : .primary)
+                CirqueGlassGroup(spacing: 6) {
+                    HStack(spacing: 6) {
+                        ForEach(MapCameraPreset.allCases) { option in
+                            let isSelected = preset == option
+                            Button {
+                                withAnimation(.snappy) {
+                                    preset = option
+                                }
+                            } label: {
+                                Text(option.rawValue)
+                                    .font(.caption.weight(isSelected ? .bold : .semibold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .cirqueGlassCapsule(tint: isSelected ? .cyan : nil, interactive: true)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 12)
             }
 
             HStack(spacing: 10) {
@@ -167,9 +171,12 @@ public struct ResortMapView: View {
                 legendPill
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .cirqueGlassCard(cornerRadius: 16)
+            .padding(.horizontal, 12)
         }
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 
     private var legendPill: some View {
@@ -225,9 +232,9 @@ public struct ResortMapView: View {
             Text(pin.resort.name)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .cirqueGlassCapsule(interactive: true)
         }
         .scaleEffect(isSelected ? 1.08 : 1.0)
     }

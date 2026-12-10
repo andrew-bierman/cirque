@@ -151,7 +151,7 @@ public struct CompareView: View {
             .foregroundStyle(.secondary)
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 18, interactive: true)
     }
 
     private func metricColumn(title: String, value: String, range: String) -> some View {

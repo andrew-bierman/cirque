@@ -44,6 +44,23 @@
   --cirque-powder: #2563eb;
   --cirque-amber: #d97706;
   --cirque-rose: #dc2626;
+  --cirque-glass-bg: rgba(255, 255, 255, 0.72);
+  --cirque-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.06) 40%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  --cirque-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.05),
+    0 14px 34px -18px rgba(15, 23, 42, 0.16);
+  --cirque-glass-pill-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 20px -12px rgba(15, 23, 42, 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -64,6 +81,23 @@
     --cirque-powder: #60a5fa;
     --cirque-amber: #fbbf24;
     --cirque-rose: #f87171;
+    --cirque-glass-bg: rgba(18, 28, 43, 0.66);
+    --cirque-glass-sheen: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.01) 42%,
+      rgba(255, 255, 255, 0) 100%
+    );
+    --cirque-glass-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+      0 2px 6px rgba(0, 0, 0, 0.28),
+      0 16px 36px -18px rgba(0, 0, 0, 0.52);
+    --cirque-glass-pill-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+      0 1px 4px rgba(0, 0, 0, 0.24),
+      0 8px 22px -12px rgba(0, 0, 0, 0.44);
   }
 }
 
@@ -85,6 +119,23 @@
   --cirque-powder: #60a5fa;
   --cirque-amber: #fbbf24;
   --cirque-rose: #f87171;
+  --cirque-glass-bg: rgba(18, 28, 43, 0.66);
+  --cirque-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.01) 42%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  --cirque-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    0 16px 36px -18px rgba(0, 0, 0, 0.52);
+  --cirque-glass-pill-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 1px 4px rgba(0, 0, 0, 0.24),
+    0 8px 22px -12px rgba(0, 0, 0, 0.44);
 }
 
 :root.light,
@@ -120,44 +171,37 @@
 }
 
 @layer components {
-  .cirque-glass {
-    background-color: color-mix(
-      in srgb,
-      var(--cirque-surface) 78%,
-      transparent
-    );
+  .cirque-glass,
+  .cirque-liquid-card,
+  .cirque-glass-pill {
+    background-color: var(--cirque-glass-bg);
+    background-image: var(--cirque-glass-sheen);
+    background-clip: padding-box;
     border: 1px solid var(--cirque-border);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+  }
+
+  .cirque-glass {
     border-radius: 1.25rem;
-    backdrop-filter: blur(24px) saturate(165%);
-    -webkit-backdrop-filter: blur(24px) saturate(165%);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.72),
-      0 1px 3px rgba(15, 23, 42, 0.05),
-      0 14px 34px -18px rgba(15, 23, 42, 0.14);
+    box-shadow: var(--cirque-glass-shadow);
   }
-}
 
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not([data-theme="light"]) .cirque-glass {
-    background-color: color-mix(
-      in srgb,
-      var(--cirque-surface) 72%,
-      transparent
-    );
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.1),
-      0 2px 6px rgba(0, 0, 0, 0.28),
-      0 16px 36px -18px rgba(0, 0, 0, 0.48);
+  .cirque-liquid-card {
+    border-radius: 1rem;
+    box-shadow: var(--cirque-glass-shadow);
   }
-}
 
-:root.dark .cirque-glass,
-:root[data-theme="dark"] .cirque-glass {
-  background-color: color-mix(in srgb, var(--cirque-surface) 72%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 2px 6px rgba(0, 0, 0, 0.28),
-    0 16px 36px -18px rgba(0, 0, 0, 0.48);
+  .cirque-glass-pill {
+    border-radius: 9999px;
+    box-shadow: var(--cirque-glass-pill-shadow);
+  }
+
+  /* Prevent double-blur artifacts if a liquid card is nested inside another */
+  .cirque-liquid-card .cirque-liquid-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* Soft atmospheric alpine sky backdrops */
