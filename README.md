@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/cirque-icon.png" width="128" alt="Cirque" />
+</p>
+
 # Cirque
 
 [![Cirque CI](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml)

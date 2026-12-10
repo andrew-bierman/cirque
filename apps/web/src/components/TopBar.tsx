@@ -8,7 +8,7 @@ import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { Resort, SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, MapPin, Moon, MountainSnow, Search, Star, Sun, X } from "lucide-react";
+import { Loader2, MapPin, Moon, Search, Star, Sun, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 export type AppTab = "forecast" | "map" | "compare" | "accuracy";
@@ -149,9 +149,11 @@ export function TopBar({
               onClick={() => onChangeTab("forecast")}
               className="flex items-center gap-2.5 text-left cursor-pointer"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-glacier-soft text-glacier shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
-                <MountainSnow className="h-5 w-5" aria-hidden="true" />
-              </div>
+              <img
+                src="/cirque-icon.png"
+                alt="Cirque"
+                className="h-9 w-9 rounded-[10px] shadow-xs ring-1 ring-black/10 dark:ring-white/15"
+              />
               <div>
                 <span className="text-base font-semibold tracking-tight text-ink">Cirque</span>
                 <span className="ml-2 hidden text-xs text-ink-muted sm:inline">
