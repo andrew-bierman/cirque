@@ -1,39 +1,47 @@
-import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
+import {
+  RESORTS_CATALOG,
+  type SavedMountain,
+  type SearchLocationResult,
+  type UserStateV1,
+  createDefaultUserState,
+  dedupeSavedMountains,
+  getSavedMountainKey,
+  migrateUserState,
+  parseImportedUserState,
+  serializeUserState,
+} from "@cirque/contracts";
 import { atom } from "jotai";
-import { atomWithStorage, createJSONStorage } from "jotai/utils";
+import { atomWithStorage } from "jotai/utils";
 import type { ThemeMode } from "./theme";
 import type { UnitSystem } from "./units";
 
-export type SavedMountain =
-  | {
-      kind: "curated";
-      slug: string;
-      name: string;
-      region: string;
-      country: string;
-    }
-  | {
-      kind: "point";
-      id: string;
-      name: string;
-      latitude: number;
-      longitude: number;
-      elevationM: number;
-      region?: string;
-      country?: string;
-      timezone?: string;
-    };
+export type { SavedMountain, UserStateV1 };
+export { parseImportedUserState, serializeUserState };
 
-interface SyncStringStorage {
+export const USER_STATE_STORAGE_KEY = "cirque.user-state";
+
+export const LEGACY_USER_STATE_KEYS = {
+  savedMountains: "cirque.saved-mountains",
+  unit: "cirque.unit-system",
+  theme: "cirque.theme",
+  selectedResort: "cirque.selected-resort",
+} as const;
+
+export interface SyncStringStorage {
   getItem: (key: string) => string | null;
   setItem: (key: string, newValue: string) => void;
   removeItem: (key: string) => void;
 }
 
-interface SyncValueStorage<Value> {
-  getItem: (key: string, initialValue: Value) => Value;
-  setItem: (key: string, newValue: Value) => void;
+export interface UserStateStorageAdapter {
+  getItem: (key: string, initialValue: UserStateV1) => UserStateV1;
+  setItem: (key: string, newValue: UserStateV1) => void;
   removeItem: (key: string) => void;
+  subscribe?: (
+    key: string,
+    callback: (value: UserStateV1) => void,
+    initialValue: UserStateV1,
+  ) => () => void;
 }
 
 function getSafeLocalStorage(): Storage | null {
@@ -83,73 +91,110 @@ function getSafeStringStorage(): SyncStringStorage {
   };
 }
 
-function isSavedMountain(value: unknown): value is SavedMountain {
-  if (typeof value !== "object" || value === null) {
-    return false;
+function parseLegacyJsonOrString(raw: string | null): unknown {
+  if (raw === null) {
+    return undefined;
   }
-  const candidate = value as Record<string, unknown>;
-  if (candidate.kind === "curated") {
-    return (
-      typeof candidate.slug === "string" &&
-      typeof candidate.name === "string" &&
-      typeof candidate.region === "string" &&
-      typeof candidate.country === "string"
-    );
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
   }
-  if (candidate.kind === "point") {
-    return (
-      typeof candidate.id === "string" &&
-      typeof candidate.name === "string" &&
-      typeof candidate.latitude === "number" &&
-      typeof candidate.longitude === "number" &&
-      typeof candidate.elevationM === "number"
-    );
-  }
-  return false;
 }
 
-const jsonSavedMountainsStorage = createJSONStorage<SavedMountain[]>(getSafeStringStorage);
-
-const savedMountainsStorage: SyncValueStorage<SavedMountain[]> = {
-  getItem(key: string, initialValue: SavedMountain[]): SavedMountain[] {
-    const parsed = jsonSavedMountainsStorage.getItem(key, initialValue);
-    return Array.isArray(parsed) ? parsed.filter(isSavedMountain) : initialValue;
-  },
-  setItem(key: string, newValue: SavedMountain[]): void {
-    jsonSavedMountainsStorage.setItem(key, newValue);
-  },
-  removeItem(key: string): void {
-    jsonSavedMountainsStorage.removeItem(key);
-  },
-  ...(jsonSavedMountainsStorage.subscribe
-    ? { subscribe: jsonSavedMountainsStorage.subscribe }
-    : {}),
-};
-
-function createValidatedStringStorage<T extends string>(
-  validate: (raw: string) => T | null,
-): SyncValueStorage<T> {
+function readLegacySnapshot(
+  storage: SyncStringStorage,
+  defaultResortSlug: string,
+) {
   return {
-    getItem(key: string, initialValue: T): T {
-      const raw = getSafeStringStorage().getItem(key);
-      if (raw === null) {
+    savedMountains: parseLegacyJsonOrString(
+      storage.getItem(LEGACY_USER_STATE_KEYS.savedMountains),
+    ),
+    unit: parseLegacyJsonOrString(storage.getItem(LEGACY_USER_STATE_KEYS.unit)),
+    theme: parseLegacyJsonOrString(storage.getItem(LEGACY_USER_STATE_KEYS.theme)),
+    selectedResortSlug: parseLegacyJsonOrString(
+      storage.getItem(LEGACY_USER_STATE_KEYS.selectedResort),
+    ),
+    defaultResortSlug,
+  };
+}
+
+/**
+ * Creates a versioned, Zod-validated storage adapter for `UserStateV1`.
+ * Defaults to browser `localStorage`, and accepts any synchronous storage
+ * implementation for tests or future sync backends.
+ */
+export function createUserStateStorage(
+  getStorage: () => SyncStringStorage = getSafeStringStorage,
+  defaultResortSlug = RESORTS_CATALOG[0]?.slug ?? "alta",
+): UserStateStorageAdapter {
+  return {
+    getItem(key: string, initialValue: UserStateV1): UserStateV1 {
+      const storage = getStorage();
+      const rawEnvelope = storage.getItem(key);
+      if (rawEnvelope !== null) {
+        try {
+          const parsed = JSON.parse(rawEnvelope) as unknown;
+          const migrated = migrateUserState(parsed, { defaultResortSlug });
+          if (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            (parsed as Record<string, unknown>).schemaVersion !== migrated.schemaVersion
+          ) {
+            storage.setItem(key, serializeUserState(migrated));
+          }
+          return migrated;
+        } catch {
+          return initialValue;
+        }
+      }
+
+      const legacy = readLegacySnapshot(storage, defaultResortSlug);
+      const hasLegacyData =
+        legacy.savedMountains !== undefined ||
+        legacy.unit !== undefined ||
+        legacy.theme !== undefined ||
+        legacy.selectedResortSlug !== undefined;
+
+      if (!hasLegacyData) {
         return initialValue;
       }
-      try {
-        const parsed = raw.startsWith('"') ? (JSON.parse(raw) as unknown) : raw;
-        if (typeof parsed === "string") {
-          return validate(parsed) ?? initialValue;
-        }
-      } catch {
-        // Ignore malformed legacy values.
-      }
-      return initialValue;
+
+      const migrated = migrateUserState(null, legacy);
+      storage.setItem(key, serializeUserState(migrated));
+      return migrated;
     },
-    setItem(key: string, newValue: T): void {
-      getSafeStringStorage().setItem(key, newValue);
+    setItem(key: string, newValue: UserStateV1): void {
+      const storage = getStorage();
+      const validated = migrateUserState(newValue, { defaultResortSlug });
+      storage.setItem(key, serializeUserState(validated));
     },
     removeItem(key: string): void {
-      getSafeStringStorage().removeItem(key);
+      getStorage().removeItem(key);
+    },
+    subscribe(
+      key: string,
+      callback: (value: UserStateV1) => void,
+      initialValue: UserStateV1,
+    ): () => void {
+      if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+        return () => {};
+      }
+      const handler = (event: StorageEvent) => {
+        if (event.key !== key) {
+          return;
+        }
+        if (event.newValue === null) {
+          callback(initialValue);
+          return;
+        }
+        const parsed = parseImportedUserState(event.newValue, { defaultResortSlug });
+        if (parsed) {
+          callback(parsed);
+        }
+      };
+      window.addEventListener("storage", handler);
+      return () => window.removeEventListener("storage", handler);
     },
   };
 }
@@ -163,9 +208,7 @@ export function createSavedPointId(
 
 /** Returns a collision-free identifier across curated resorts and custom points. */
 export function getSavedMountainId(mountain: SavedMountain): string {
-  return mountain.kind === "curated"
-    ? `curated:${mountain.slug}`
-    : `point:${mountain.id}`;
+  return getSavedMountainKey(mountain);
 }
 
 /** Checks whether a curated resort or custom point is saved locally. */
@@ -173,8 +216,8 @@ export function isMountainSaved(
   saved: SavedMountain[],
   target: SavedMountain,
 ): boolean {
-  const targetId = getSavedMountainId(target);
-  return saved.some((item) => getSavedMountainId(item) === targetId);
+  const targetId = getSavedMountainKey(target);
+  return saved.some((item) => getSavedMountainKey(item) === targetId);
 }
 
 /** Adds or removes a mountain from a saved list without mutating the input array. */
@@ -182,46 +225,100 @@ export function toggleSavedMountainList(
   saved: SavedMountain[],
   target: SavedMountain,
 ): SavedMountain[] {
-  const targetId = getSavedMountainId(target);
-  if (saved.some((item) => getSavedMountainId(item) === targetId)) {
-    return saved.filter((item) => getSavedMountainId(item) !== targetId);
+  const targetId = getSavedMountainKey(target);
+  if (saved.some((item) => getSavedMountainKey(item) === targetId)) {
+    return saved.filter((item) => getSavedMountainKey(item) !== targetId);
   }
-  return [...saved, target];
+  const withTimestamp: SavedMountain = target.savedAt
+    ? target
+    : { ...target, savedAt: new Date().toISOString() };
+  return dedupeSavedMountains([...saved, withTimestamp]);
 }
 
-export const savedMountainsAtom = atomWithStorage<SavedMountain[]>(
-  "cirque.saved-mountains",
-  [],
-  savedMountainsStorage,
+const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
+
+export const userStateAtom = atomWithStorage<UserStateV1>(
+  USER_STATE_STORAGE_KEY,
+  createDefaultUserState(DEFAULT_RESORT_SLUG),
+  createUserStateStorage(getSafeStringStorage, DEFAULT_RESORT_SLUG),
   { getOnInit: true },
 );
 
-export const unitAtom = atomWithStorage<UnitSystem>(
-  "cirque.unit-system",
-  "imperial",
-  createValidatedStringStorage<UnitSystem>((raw) =>
-    raw === "imperial" || raw === "metric" ? raw : null,
-  ),
-  { getOnInit: true },
+type SetStateAction<Value> = Value | ((prev: Value) => Value);
+
+function resolveNextValue<Value>(
+  action: SetStateAction<Value>,
+  prev: Value,
+): Value {
+  return typeof action === "function"
+    ? (action as (prev: Value) => Value)(prev)
+    : action;
+}
+
+export const savedMountainsAtom = atom(
+  (get) => get(userStateAtom).savedMountains,
+  (get, set, action: SetStateAction<SavedMountain[]>) => {
+    const current = get(userStateAtom);
+    const next = dedupeSavedMountains(
+      resolveNextValue(action, current.savedMountains),
+    );
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      savedMountains: next,
+    });
+  },
 );
 
-export const themeAtom = atomWithStorage<ThemeMode>(
-  "cirque.theme",
-  "light",
-  createValidatedStringStorage<ThemeMode>((raw) =>
-    raw === "light" || raw === "dark" ? raw : null,
-  ),
-  { getOnInit: true },
+export const unitAtom = atom(
+  (get) => get(userStateAtom).preferences.unit,
+  (get, set, action: SetStateAction<UnitSystem>) => {
+    const current = get(userStateAtom);
+    const next = resolveNextValue(action, current.preferences.unit);
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...current.preferences,
+        unit: next,
+      },
+    });
+  },
 );
 
-export const selectedResortAtom = atomWithStorage<string>(
-  "cirque.selected-resort",
-  RESORTS_CATALOG[0]?.slug ?? "alta",
-  createValidatedStringStorage<string>((raw) => {
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }),
-  { getOnInit: true },
+export const themeAtom = atom(
+  (get) => get(userStateAtom).preferences.theme,
+  (get, set, action: SetStateAction<ThemeMode>) => {
+    const current = get(userStateAtom);
+    const next = resolveNextValue(action, current.preferences.theme);
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...current.preferences,
+        theme: next,
+      },
+    });
+  },
+);
+
+export const selectedResortAtom = atom(
+  (get) => get(userStateAtom).preferences.selectedResortSlug,
+  (get, set, action: SetStateAction<string>) => {
+    const current = get(userStateAtom);
+    const next = resolveNextValue(action, current.preferences.selectedResortSlug).trim();
+    if (!next) {
+      return;
+    }
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...current.preferences,
+        selectedResortSlug: next,
+      },
+    });
+  },
 );
 
 export const toggleSavedMountainAtom = atom(

@@ -16,8 +16,11 @@ import { loadFavorites } from "../src/lib/preferences";
 import { getContinentForResort } from "../src/lib/regions";
 import { validateCirqueSearch } from "../src/lib/search-params";
 import {
+  LEGACY_USER_STATE_KEYS,
   type SavedMountain,
+  USER_STATE_STORAGE_KEY,
   createSavedPointId,
+  createUserStateStorage,
   getSavedMountainId,
   isMountainSaved,
   savedMountainsAtom,
@@ -26,6 +29,7 @@ import {
   toggleSavedMountainAtom,
   toggleSavedMountainList,
   unitAtom,
+  userStateAtom,
 } from "../src/lib/store";
 import { applyThemeToDocument, loadThemePreference, saveThemePreference } from "../src/lib/theme";
 import {
@@ -469,8 +473,64 @@ describe("Jotai local store & saved mountains", () => {
 
     const jotaiStore = createStore();
     jotaiStore.set(toggleSavedMountainAtom, customPoint);
-    expect(jotaiStore.get(savedMountainsAtom)).toEqual([customPoint]);
+    expect(jotaiStore.get(savedMountainsAtom)).toHaveLength(1);
+    expect(jotaiStore.get(savedMountainsAtom)[0]).toMatchObject(customPoint);
+    expect(typeof jotaiStore.get(savedMountainsAtom)[0]?.savedAt).toBe("string");
     jotaiStore.set(toggleSavedMountainAtom, customPoint);
     expect(jotaiStore.get(savedMountainsAtom)).toEqual([]);
+  });
+
+  test("createUserStateStorage migrates legacy keys into versioned cirque.user-state and updates timestamps", () => {
+    const map = new Map<string, string>([
+      [LEGACY_USER_STATE_KEYS.unit, "metric"],
+      [LEGACY_USER_STATE_KEYS.theme, "dark"],
+      [LEGACY_USER_STATE_KEYS.selectedResort, "chamonix"],
+      [
+        LEGACY_USER_STATE_KEYS.savedMountains,
+        JSON.stringify([
+          {
+            kind: "curated",
+            slug: "chamonix",
+            name: "Chamonix-Mont-Blanc",
+            region: "French Alps",
+            country: "FR",
+          },
+        ]),
+      ],
+    ]);
+    const fakeStorage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+    };
+
+    const adapter = createUserStateStorage(() => fakeStorage, "alta");
+    const fallbackState = {
+      schemaVersion: 1 as const,
+      updatedAt: "2026-12-10T00:00:00Z",
+      preferences: { unit: "imperial" as const, theme: "light" as const, selectedResortSlug: "alta" },
+      savedMountains: [],
+    };
+
+    const migrated = adapter.getItem(USER_STATE_STORAGE_KEY, fallbackState);
+    expect(migrated.schemaVersion).toBe(1);
+    expect(migrated.preferences).toEqual({
+      unit: "metric",
+      theme: "dark",
+      selectedResortSlug: "chamonix",
+    });
+    expect(migrated.savedMountains).toHaveLength(1);
+    expect(map.has(USER_STATE_STORAGE_KEY)).toBe(true);
+
+    const jotaiStore = createStore();
+    const beforeUpdatedAt = jotaiStore.get(userStateAtom).updatedAt;
+    jotaiStore.set(unitAtom, "metric");
+    expect(jotaiStore.get(unitAtom)).toBe("metric");
+    expect(jotaiStore.get(userStateAtom).schemaVersion).toBe(1);
+    expect(jotaiStore.get(userStateAtom).updatedAt >= beforeUpdatedAt).toBe(true);
   });
 });
