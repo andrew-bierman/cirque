@@ -44,7 +44,7 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "ECMWF IFS",
     provider: "ECMWF",
     resolutionKm: 9.0,
-    baseWeight: 0.28,
+    baseWeight: 0.25,
   },
   {
     openMeteoId: "ncep_hrrr_conus",
@@ -52,7 +52,7 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "NOAA HRRR",
     provider: "NOAA",
     resolutionKm: 3.0,
-    baseWeight: 0.28,
+    baseWeight: 0.29,
   },
   {
     openMeteoId: "ncep_nbm_conus",
@@ -60,7 +60,7 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "NOAA NBM",
     provider: "NOAA",
     resolutionKm: 2.5,
-    baseWeight: 0.2,
+    baseWeight: 0.28,
   },
   {
     openMeteoId: "gem_seamless",
@@ -92,7 +92,7 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "DWD ICON",
     provider: "DWD",
     resolutionKm: 7.0,
-    baseWeight: 0.2,
+    baseWeight: 0.25,
   },
   {
     openMeteoId: "gfs_seamless",
@@ -100,11 +100,43 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "NOAA GFS",
     provider: "NOAA",
     resolutionKm: 13.0,
-    baseWeight: 0.13,
+    baseWeight: 0.21,
   },
 ];
 
 const MODEL_SPECS_BY_ID = new Map(MODEL_SPECS.map((m) => [m.openMeteoId, m]));
+
+/**
+ * Horizon-bucket consensus weights synced from slr-rf-lgbm-v2 / biasBlend training.
+ */
+const HORIZON_MODEL_WEIGHTS: Record<"short" | "mid" | "extended", Record<string, number>> = {
+  short: {
+    ecmwf_ifs: 0.1659,
+    noaa_hrrr: 0.2027,
+    noaa_nbm: 0.2075,
+    dwd_icon: 0.1573,
+    noaa_gfs: 0.1286,
+  },
+  mid: {
+    ecmwf_ifs: 0.1512,
+    noaa_hrrr: 0.1998,
+    noaa_nbm: 0.1732,
+    dwd_icon: 0.1714,
+    noaa_gfs: 0.1579,
+  },
+  extended: {
+    ecmwf_ifs: 0.1677,
+    noaa_hrrr: 0.195,
+    noaa_nbm: 0.2006,
+    dwd_icon: 0.1747,
+    noaa_gfs: 0.1266,
+  },
+};
+
+function getHorizonModelWeight(modelId: string, fallbackWeight: number, horizonHours: number): number {
+  const bucket = horizonHours <= 24 ? "short" : horizonHours <= 48 ? "mid" : "extended";
+  return HORIZON_MODEL_WEIGHTS[bucket][modelId] ?? fallbackWeight;
+}
 
 interface OpenMeteoPayload {
   elevation?: number;
@@ -447,7 +479,8 @@ function buildBandForecast(params: {
     for (const model of models) {
       const out = computeModelHourForBand(model, i, gridElevM, band);
       if (!out) continue;
-      outputs.push({ modelId: model.spec.modelId, weight: model.spec.baseWeight, out });
+      const weight = getHorizonModelWeight(model.spec.modelId, model.spec.baseWeight, i + 1);
+      outputs.push({ modelId: model.spec.modelId, weight, out });
 
       const totals = perModelTotals.get(model.spec.modelId);
       if (totals) {

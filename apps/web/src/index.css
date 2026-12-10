@@ -160,7 +160,7 @@
     0 16px 36px -18px rgba(0, 0, 0, 0.48);
 }
 
-/* Soft Apple Weather-inspired atmospheric alpine sky backdrops */
+/* Soft atmospheric alpine sky backdrops */
 .alpine-sky-powder {
   background-image:
     radial-gradient(
@@ -289,7 +289,7 @@
     linear-gradient(180deg, rgba(15, 27, 51, 0.65) 0%, rgba(9, 13, 22, 0) 480px);
 }
 
-/* Subtle horizontal scrollbar for Apple-style hourly strip */
+/* Subtle horizontal scrollbar for hourly forecast strip */
 .cirque-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--cirque-border-strong) transparent;

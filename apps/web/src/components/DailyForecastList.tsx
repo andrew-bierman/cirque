@@ -34,7 +34,7 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
         </div>
         <CardDescription>
           Free 15-day extended snowfall, overnight vs daytime splits, confidence scores, and
-          Apple-style temperature &amp; snow ranges
+          daily temperature &amp; snow ranges
         </CardDescription>
       </CardHeader>
       <CardContent className="px-0 pb-2">

@@ -16,6 +16,8 @@ from cirque_engine.ml.bias_blend import (
     BiasBlendConfig,
     apply_precip_bias_correction,
     blend_model_precip,
+    calibrate_snow_on_validation,
+    calibrate_snow_quantiles,
     fit_bias_blend_config,
 )
 from cirque_engine.ml.features import StormFeatureInput, extract_feature_matrix
@@ -341,6 +343,21 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
     return records
 
 
+def adjusted_feature_input(features: StormFeatureInput, precip_mm: float) -> StormFeatureInput:
+    """Return a StormFeatureInput with consensus bias-corrected precipitation."""
+    return StormFeatureInput(
+        temp_c=features.temp_c,
+        rh_pct=features.rh_pct,
+        wind_kph=features.wind_kph,
+        precip_mm=precip_mm,
+        lapse_rate=features.lapse_rate,
+        elevation_m=features.elevation_m,
+        aspect_deg=features.aspect_deg,
+        slope_deg=features.slope_deg,
+        temp_500hpa_proxy=features.temp_500hpa_proxy,
+    )
+
+
 def train_pipeline(
     data_csv: Path | str | None = None,
     weights_out: Path | str | None = None,
@@ -371,18 +388,54 @@ def train_pipeline(
 
     slr_model = SlrEnsembleModel().fit(X_train, y_train_slr)
 
-    # Fit bias correction strictly on train + val (never on test holdout!)
-    bias_source = split.train + split.val
-    model_ids = sorted(bias_source[0].model_precips_mm.keys())
-    model_precips = {
-        mid: np.array([r.model_precips_mm[mid] for r in bias_source], dtype=np.float64)
+    # Tune SLR blend weights strictly on chronological validation split (never test!)
+    val_features = [r.features for r in split.val]
+    val_slr_true = np.array([r.observed_slr for r in split.val], dtype=np.float64)
+    slr_model.tune_blend_weights(val_features, val_slr_true)
+
+    # Fit precip bias & horizon stacking on train, then calibrate snow & uncertainty on val
+    model_ids = sorted(split.train[0].model_precips_mm.keys())
+    train_model_precips = {
+        mid: np.array([r.model_precips_mm[mid] for r in split.train], dtype=np.float64)
         for mid in model_ids
     }
-    obs_precip = np.array([r.observed_precip_mm for r in bias_source], dtype=np.float64)
-    bias_config = fit_bias_blend_config(model_precips=model_precips, observed_precip_mm=obs_precip)
+    train_obs_precip = np.array([r.observed_precip_mm for r in split.train], dtype=np.float64)
+    train_horizons = np.array([r.horizon_hours for r in split.train], dtype=np.float64)
+    bias_config = fit_bias_blend_config(
+        model_precips=train_model_precips,
+        observed_precip_mm=train_obs_precip,
+        horizons=train_horizons,
+    )
 
-    val_slr_pred = slr_model.predict_batch([r.features for r in split.val])
-    val_slr_true = np.array([r.observed_slr for r in split.val], dtype=np.float64)
+    val_p50_list: list[float] = []
+    val_std_list: list[float] = []
+    val_slr_list: list[float] = []
+    for rec in split.val:
+        _, p50_mm, _, weights = blend_model_precip(
+            rec.model_precips_mm,
+            bias_config,
+            horizon_hours=float(rec.horizon_hours),
+        )
+        corr_vals = {
+            mid: apply_precip_bias_correction(mid, raw_p, bias_config)
+            for mid, raw_p in rec.model_precips_mm.items()
+        }
+        var = sum(weights[mid] * (corr_vals[mid] - p50_mm) ** 2 for mid in weights)
+        val_p50_list.append(p50_mm)
+        val_std_list.append(float(np.sqrt(max(0.0, var))))
+        val_slr_list.append(slr_model.predict_sample(adjusted_feature_input(rec.features, p50_mm)))
+
+    bias_config = calibrate_snow_on_validation(
+        config=bias_config,
+        val_p50_mm=np.array(val_p50_list, dtype=np.float64),
+        val_inter_model_std_mm=np.array(val_std_list, dtype=np.float64),
+        val_slr=np.array(val_slr_list, dtype=np.float64),
+        val_horizons_h=np.array([r.horizon_hours for r in split.val], dtype=np.float64),
+        obs_snow_cm=np.array([r.observed_snow_cm for r in split.val], dtype=np.float64),
+        val_obs_slr=val_slr_true,
+    )
+
+    val_slr_pred = slr_model.predict_batch(val_features)
     val_slr_mae = mae(val_slr_true, val_slr_pred)
 
     test_slr_pred = slr_model.predict_batch([r.features for r in split.test])
@@ -392,25 +445,24 @@ def train_pipeline(
     test_snow_preds: list[float] = []
     test_snow_true: list[float] = []
     for rec, pred_slr in zip(split.test, test_slr_pred, strict=True):
-        _, p50_mm, _, _ = blend_model_precip(
+        p10_mm, p50_mm, p90_mm, _ = blend_model_precip(
             rec.model_precips_mm,
             bias_config,
             horizon_hours=float(rec.horizon_hours),
         )
-        # Re-run SLR using consensus bias-corrected precip
-        adj_feat = StormFeatureInput(
-            temp_c=rec.features.temp_c,
-            rh_pct=rec.features.rh_pct,
-            wind_kph=rec.features.wind_kph,
-            precip_mm=p50_mm,
-            lapse_rate=rec.features.lapse_rate,
-            elevation_m=rec.features.elevation_m,
-            aspect_deg=rec.features.aspect_deg,
-            slope_deg=rec.features.slope_deg,
-            temp_500hpa_proxy=rec.features.temp_500hpa_proxy,
+        refined_slr = (
+            slr_model.predict_sample(adjusted_feature_input(rec.features, p50_mm))
+            if p50_mm > 0
+            else float(pred_slr)
         )
-        refined_slr = slr_model.predict_sample(adj_feat) if p50_mm > 0 else float(pred_slr)
-        test_snow_preds.append((p50_mm * refined_slr) / 10.0)
+        _, snow_p50, _ = calibrate_snow_quantiles(
+            p10_mm=p10_mm,
+            p50_mm=p50_mm,
+            p90_mm=p90_mm,
+            slr=refined_slr,
+            config=bias_config,
+        )
+        test_snow_preds.append(snow_p50)
         test_snow_true.append(rec.observed_snow_cm)
 
     y_true_arr = np.array(test_snow_true, dtype=np.float64)

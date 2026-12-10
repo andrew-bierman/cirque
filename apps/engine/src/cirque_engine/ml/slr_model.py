@@ -8,12 +8,14 @@ meteorological features and falling back to the Kuchera physics baseline.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from lightgbm import LGBMRegressor
+from scipy.optimize import minimize
 from sklearn.ensemble import RandomForestRegressor
 
 from cirque_engine.ml.features import FEATURE_NAMES, StormFeatureInput, extract_feature_matrix
@@ -92,7 +94,7 @@ def _eval_forest(trees: list[list[dict[str, Any]]], x: np.ndarray, reduce: str) 
 class SlrEnsembleModel:
     """Random Forest + LightGBM SLR ensemble with portable JSON tree weights."""
 
-    version: str = "slr-rf-lgbm-v1"
+    version: str = "slr-rf-lgbm-v2"
     rf_weight: float = 0.45
     lgbm_weight: float = 0.55
     physics_blend_weight: float = 0.15
@@ -110,34 +112,38 @@ class SlrEnsembleModel:
         X: np.ndarray,
         y: np.ndarray,
         random_state: int = 42,
-        n_estimators_rf: int = 20,
+        n_estimators_rf: int = 40,
         max_depth_rf: int = 6,
-        n_estimators_lgbm: int = 28,
-        max_depth_lgbm: int = 4,
+        n_estimators_lgbm: int = 45,
+        max_depth_lgbm: int = 3,
     ) -> SlrEnsembleModel:
-        """Fit Random Forest and LightGBM regressors and serialize trees to portable JSON."""
+        """Fit Random Forest and L1-regularized LightGBM regressors and serialize trees."""
         if X.shape[0] < 10:
             raise ValueError("Need at least 10 training samples to fit SlrEnsembleModel")
 
         rf = RandomForestRegressor(
             n_estimators=n_estimators_rf,
             max_depth=max_depth_rf,
-            min_samples_leaf=4,
+            min_samples_leaf=8,
             random_state=random_state,
             n_jobs=1,
         )
         rf.fit(X, y)
 
         lgbm = LGBMRegressor(
+            objective="regression_l1",
             n_estimators=n_estimators_lgbm,
             max_depth=max_depth_lgbm,
-            num_leaves=15,
-            learning_rate=0.09,
-            min_child_samples=8,
+            num_leaves=min(6, max(4, 2**max_depth_lgbm - 1)),
+            learning_rate=0.05,
+            min_child_samples=15,
+            reg_alpha=1.0,
+            reg_lambda=3.0,
             subsample=0.85,
-            colsample_bytree=0.9,
+            colsample_bytree=0.85,
             random_state=random_state,
             n_jobs=1,
+            deterministic=True,
             verbose=-1,
         )
         lgbm.fit(X, y)
@@ -152,6 +158,75 @@ class SlrEnsembleModel:
             flat: list[dict[str, Any]] = []
             _export_lgbm_node(tree_info["tree_structure"], flat)
             self.lgbm_trees.append(flat)
+        return self
+
+    def tune_blend_weights(
+        self,
+        val_samples: Sequence[StormFeatureInput],
+        val_y: np.ndarray,
+    ) -> SlrEnsembleModel:
+        """Optimize (rf_weight, lgbm_weight, physics_blend_weight) strictly on validation split."""
+        if not self.is_trained or len(val_samples) < 10:
+            return self
+
+        y_true = np.asarray(val_y, dtype=np.float64)
+        X_val = extract_feature_matrix(val_samples)
+        rf_preds = np.array(
+            [_eval_forest(self.rf_trees, X_val[i], reduce="mean") for i in range(X_val.shape[0])],
+            dtype=np.float64,
+        )
+        lgbm_preds = np.array(
+            [_eval_forest(self.lgbm_trees, X_val[i], reduce="sum") for i in range(X_val.shape[0])],
+            dtype=np.float64,
+        )
+        physics = np.array(
+            [
+                kuchera_slr(
+                    temp_c=s.temp_c,
+                    rh_pct=s.rh_pct,
+                    wind_kph=s.wind_kph,
+                    temp_500hpa_proxy_c=s.temp_500hpa_proxy,
+                )
+                for s in val_samples
+            ],
+            dtype=np.float64,
+        )
+
+        def _val_mae(rf_w: float, phys_w: float) -> float:
+            ml = np.clip(rf_w * rf_preds + (1.0 - rf_w) * lgbm_preds, 0.0, 26.0)
+            blended = np.clip((1.0 - phys_w) * ml + phys_w * physics, 0.0, 25.0)
+            blended = np.where(physics <= 0.0, 0.0, blended)
+            return float(np.mean(np.abs(blended - y_true)))
+
+        best_rf_w = self.rf_weight
+        best_phys_w = self.physics_blend_weight
+        best_loss = _val_mae(best_rf_w, best_phys_w)
+
+        for rf_w in np.linspace(0.0, 1.0, 41):
+            for phys_w in np.linspace(0.0, 0.50, 21):
+                loss = _val_mae(float(rf_w), float(phys_w))
+                if loss < best_loss - 1e-9:
+                    best_loss = loss
+                    best_rf_w = float(rf_w)
+                    best_phys_w = float(phys_w)
+
+        res = minimize(
+            lambda params: _val_mae(float(params[0]), float(params[1])),
+            x0=np.array([best_rf_w, best_phys_w], dtype=np.float64),
+            method="SLSQP",
+            bounds=[(0.0, 1.0), (0.0, 0.50)],
+        )
+        if res.success:
+            cand_rf = float(np.clip(res.x[0], 0.0, 1.0))
+            cand_phys = float(np.clip(res.x[1], 0.0, 0.50))
+            cand_loss = _val_mae(cand_rf, cand_phys)
+            if cand_loss < best_loss - 1e-9:
+                best_rf_w = cand_rf
+                best_phys_w = cand_phys
+
+        self.rf_weight = round(best_rf_w, 4)
+        self.lgbm_weight = round(1.0 - self.rf_weight, 4)
+        self.physics_blend_weight = round(best_phys_w, 4)
         return self
 
     def predict_raw_ml(self, X: np.ndarray) -> np.ndarray:
@@ -183,8 +258,8 @@ class SlrEnsembleModel:
         blended = (1.0 - self.physics_blend_weight) * ml_pred + self.physics_blend_weight * physics
         return round(max(0.0, min(25.0, blended)), 2)
 
-    def predict_batch(self, samples: list[StormFeatureInput]) -> np.ndarray:
-        """Predict SLR for a list of StormFeatureInput records."""
+    def predict_batch(self, samples: Sequence[StormFeatureInput]) -> np.ndarray:
+        """Predict SLR for a sequence of StormFeatureInput records."""
         if not samples:
             return np.empty(0, dtype=np.float64)
 

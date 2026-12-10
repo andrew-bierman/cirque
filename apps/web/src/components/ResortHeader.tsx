@@ -175,7 +175,7 @@ export function ResortHeader({
           </div>
         </div>
 
-        {/* Crisp iOS-style Base / Mid / Summit Pill Segmented Control */}
+        {/* Base / Mid / Summit Pill Segmented Control */}
         <fieldset
           aria-label="Elevation band"
           className="m-0 inline-grid grid-cols-3 rounded-full border border-border/80 bg-surface-subtle/85 p-1 backdrop-blur-md shadow-2xs"
@@ -212,7 +212,7 @@ export function ResortHeader({
         </fieldset>
       </div>
 
-      {/* Apple Weather Hero + Storm Briefing */}
+      {/* Forecast Hero + Storm Briefing */}
       <div className="grid gap-4 lg:grid-cols-12">
         <Card className="rounded-3xl lg:col-span-7">
           <CardContent className="space-y-6 pt-6">
@@ -346,7 +346,7 @@ export function ResortHeader({
         </Card>
       </div>
 
-      {/* 4-Tile Apple Weather Bento Grid */}
+      {/* 4-Tile Forecast Metrics Bento Grid */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="rounded-2xl">
           <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">

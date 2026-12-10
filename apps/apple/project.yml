@@ -14,8 +14,10 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: "$(DEVELOPMENT_TEAM)"
+    CODE_SIGN_STYLE: Automatic
 
 targets:
   Cirque:
@@ -26,6 +28,8 @@ targets:
       macOS: "15.0"
     sources:
       - path: Sources/CirqueApp
+        excludes:
+          - Cirque.entitlements
     dependencies:
       - package: CirquePackage
         product: CirqueCore
@@ -37,6 +41,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app
         INFOPLIST_KEY_CFBundleDisplayName: Cirque
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Cirque uses your location to highlight nearby ski resorts on the snow map."
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Sources/CirqueApp/Cirque.entitlements
         GENERATE_INFOPLIST_FILE: YES
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -49,6 +57,8 @@ targets:
       macOS: "15.0"
     sources:
       - path: Sources/CirqueWidgets
+        excludes:
+          - CirqueWidgets.entitlements
     dependencies:
       - package: CirquePackage
         product: CirqueCore
@@ -59,5 +69,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app.widgets
         INFOPLIST_KEY_CFBundleDisplayName: Cirque Snow Widgets
         INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        CODE_SIGN_ENTITLEMENTS: Sources/CirqueWidgets/CirqueWidgets.entitlements
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
+
+schemes:
+  Cirque:
+    build:
+      targets:
+        Cirque: all
+        CirqueWidgets: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

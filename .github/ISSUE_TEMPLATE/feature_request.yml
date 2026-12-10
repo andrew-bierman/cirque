@@ -1,0 +1,46 @@
+name: Feature Request
+description: Suggest an improvement, new capability, or resort catalog addition
+title: "✨ "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement to Cirque! Note that Cirque's core forecasting stack relies exclusively on free, publicly accessible meteorological data.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Cirque does this apply to?
+      options:
+        - Web App (apps/web)
+        - Edge API (apps/api)
+        - Python ML Engine (apps/engine)
+        - Native Apple App (apps/apple)
+        - Resort Catalog / Forecasting Coverage
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve, or what mountain forecasting workflow would it improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, UI, API contract, or data source you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, references, public station IDs, or mockups (optional).

@@ -25,11 +25,13 @@ from cirque_engine.ingest.nws import NwsClient
 from cirque_engine.ingest.open_meteo import OpenMeteoClient, is_in_conus, read_openmeteo_om_s3
 from cirque_engine.ingest.snotel import SnotelClient
 from cirque_engine.ml.bias_blend import (
+    BiasBlendConfig,
     blend_model_precip,
     calibrate_snow_quantiles,
     default_bias_blend_config,
+    fit_bias_blend_config,
 )
-from cirque_engine.ml.features import StormFeatureInput, extract_feature_matrix
+from cirque_engine.ml.features import FEATURE_NAMES, StormFeatureInput, extract_feature_matrix
 from cirque_engine.ml.slr_model import SlrEnsembleModel
 from cirque_engine.ml.train import (
     chronological_split,
@@ -100,6 +102,57 @@ def test_bias_blend_and_quantile_ordering() -> None:
 
     s10, s50, s90 = calibrate_snow_quantiles(p10_mm, p50_mm, p90_mm, slr=14.0)
     assert 0.0 <= s10 <= s50 <= s90
+
+
+def test_rich_physics_features_and_slr_val_tuning() -> None:
+    assert len(FEATURE_NAMES) == 16
+    assert FEATURE_NAMES[11:] == (
+        "wet_bulb_c",
+        "dgz_proximity",
+        "wind_compaction",
+        "dewpoint_depression_c",
+        "kuchera_prior",
+    )
+
+    records = generate_wasatch_benchmark_dataset(seasons=(2021, 2022, 2023), events_per_season=40)
+    split = chronological_split(records, train_frac=0.6, val_frac=0.2)
+    X_train = extract_feature_matrix([r.features for r in split.train])
+    assert X_train.shape == (len(split.train), 16)
+    y_train = np.array([r.observed_slr for r in split.train], dtype=np.float64)
+
+    model = SlrEnsembleModel().fit(X_train, y_train)
+    assert model.version == "slr-rf-lgbm-v2"
+    val_y = np.array([r.observed_slr for r in split.val], dtype=np.float64)
+    model.tune_blend_weights([r.features for r in split.val], val_y)
+    assert model.rf_weight + model.lgbm_weight == pytest.approx(1.0, abs=1e-3)
+    assert 0.0 <= model.physics_blend_weight <= 0.50
+
+
+def test_horizon_stacking_and_bias_config_backcompat() -> None:
+    records = generate_wasatch_benchmark_dataset(seasons=(2022, 2023), events_per_season=80)
+    mids = ("ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs")
+    precips = {m: np.array([r.model_precips_mm[m] for r in records]) for m in mids}
+    obs_p = np.array([r.observed_precip_mm for r in records])
+    horizons = np.array([r.horizon_hours for r in records])
+
+    cfg = fit_bias_blend_config(precips, obs_p, horizons=horizons)
+    assert set(cfg.horizon_weights.keys()) == {"short", "mid", "extended"}
+    for bucket_w in cfg.horizon_weights.values():
+        assert all(w >= 0.0 for w in bucket_w.values())
+        assert sum(bucket_w.values()) == pytest.approx(1.0, abs=1e-4)
+
+    # Roundtrip v2 config
+    reloaded = BiasBlendConfig.from_dict(cfg.to_dict())
+    assert set(reloaded.horizon_weights.keys()) == {"short", "mid", "extended"}
+
+    # Legacy v1 config without horizonWeights or snowCalibration still loads cleanly
+    legacy_dict = cfg.to_dict()
+    legacy_dict.pop("horizonWeights", None)
+    legacy_dict.pop("snowCalibration", None)
+    legacy_cfg = BiasBlendConfig.from_dict(legacy_dict)
+    assert legacy_cfg.horizon_weights == {}
+    assert legacy_cfg.snow_calibration_scale == 1.0
+    assert legacy_cfg.snow_calibration_offset == 0.0
 
 
 def test_train_pipeline_and_chronological_backtest(tmp_path: Path) -> None:

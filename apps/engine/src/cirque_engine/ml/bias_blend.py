@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from scipy.optimize import minimize
+from scipy.stats import norm
+from sklearn.linear_model import HuberRegressor
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +29,10 @@ class BiasBlendConfig:
     quantile_z90: float = 1.2816
     spread_scale: float = 1.05
     min_rel_uncertainty: float = 0.22
+    horizon_weights: dict[str, dict[str, float]] = field(default_factory=dict)
+    snow_calibration_scale: float = 1.0
+    snow_calibration_offset: float = 0.0
+    slr_rel_uncertainty: float = 0.12
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +50,15 @@ class BiasBlendConfig:
                 }
                 for mid, p in self.models.items()
             },
+            "horizonWeights": {
+                bucket: {mid: round(float(w), 5) for mid, w in weights.items()}
+                for bucket, weights in self.horizon_weights.items()
+            },
+            "snowCalibration": {
+                "scale": round(float(self.snow_calibration_scale), 5),
+                "offsetCm": round(float(self.snow_calibration_offset), 5),
+                "slrRelUncertainty": round(float(self.slr_rel_uncertainty), 5),
+            },
         }
 
     @classmethod
@@ -56,12 +72,23 @@ class BiasBlendConfig:
                 base_weight=float(m.get("baseWeight", 0.15)),
                 rmse_mm=float(m.get("rmseMm", 2.5)),
             )
+        raw_hw = data.get("horizonWeights") or {}
+        horizon_weights: dict[str, dict[str, float]] = {
+            str(bucket): {str(mid): float(w) for mid, w in weights.items()}
+            for bucket, weights in raw_hw.items()
+            if isinstance(weights, dict)
+        }
+        snow_cal = data.get("snowCalibration") or {}
         return cls(
             models=models,
             quantile_z10=float(data.get("quantileZ10", -1.2816)),
             quantile_z90=float(data.get("quantileZ90", 1.2816)),
             spread_scale=float(data.get("spreadScale", 1.05)),
             min_rel_uncertainty=float(data.get("minRelUncertainty", 0.22)),
+            horizon_weights=horizon_weights,
+            snow_calibration_scale=float(snow_cal.get("scale", 1.0)),
+            snow_calibration_offset=float(snow_cal.get("offsetCm", 0.0)),
+            slr_rel_uncertainty=float(snow_cal.get("slrRelUncertainty", 0.12)),
         )
 
 
@@ -70,89 +97,281 @@ def default_bias_blend_config() -> BiasBlendConfig:
     return BiasBlendConfig(
         models={
             "ecmwf_ifs": ModelBiasParams(
-                "ecmwf_ifs", scale=1.06, offset_mm=0.05, base_weight=0.30, rmse_mm=2.1
+                "ecmwf_ifs", scale=1.06, offset_mm=0.0, base_weight=0.30, rmse_mm=2.1
             ),
             "noaa_hrrr": ModelBiasParams(
-                "noaa_hrrr", scale=1.02, offset_mm=0.02, base_weight=0.28, rmse_mm=2.0
+                "noaa_hrrr", scale=1.02, offset_mm=0.0, base_weight=0.28, rmse_mm=2.0
             ),
             "noaa_nbm": ModelBiasParams(
-                "noaa_nbm", scale=1.03, offset_mm=0.02, base_weight=0.20, rmse_mm=2.2
+                "noaa_nbm", scale=1.03, offset_mm=0.0, base_weight=0.20, rmse_mm=2.2
             ),
             "ecmwf_aifs": ModelBiasParams(
-                "ecmwf_aifs", scale=1.07, offset_mm=0.04, base_weight=0.10, rmse_mm=2.5
+                "ecmwf_aifs", scale=1.07, offset_mm=0.0, base_weight=0.10, rmse_mm=2.5
             ),
             "noaa_gfs": ModelBiasParams(
-                "noaa_gfs", scale=1.12, offset_mm=0.08, base_weight=0.08, rmse_mm=2.9
+                "noaa_gfs", scale=1.12, offset_mm=0.0, base_weight=0.08, rmse_mm=2.9
             ),
             "dwd_icon": ModelBiasParams(
-                "dwd_icon", scale=1.05, offset_mm=0.04, base_weight=0.04, rmse_mm=2.6
+                "dwd_icon", scale=1.05, offset_mm=0.0, base_weight=0.04, rmse_mm=2.6
             ),
         }
     )
 
 
+def _horizon_bucket(horizon_hours: float) -> str:
+    if horizon_hours <= 24.0:
+        return "short"
+    if horizon_hours <= 48.0:
+        return "mid"
+    return "extended"
+
+
+def _solve_constrained_stacking(
+    corr_matrix: np.ndarray,
+    y_true: np.ndarray,
+    prior_weights: np.ndarray,
+    l2_reg: float = 2.0,
+) -> np.ndarray:
+    """Fit non-negative Ridge-regularized simplex weights toward inverse-RMSE priors."""
+    n_models = corr_matrix.shape[1]
+    if n_models == 0:
+        return np.empty(0, dtype=np.float64)
+    if n_models == 1:
+        return np.array([1.0], dtype=np.float64)
+
+    y_var = max(1.0, float(np.var(y_true)))
+
+    def _loss(w: np.ndarray) -> float:
+        resid = corr_matrix @ w - y_true
+        return float(np.mean(resid**2) / y_var + l2_reg * np.sum((w - prior_weights) ** 2))
+
+    res = minimize(
+        _loss,
+        x0=prior_weights.copy(),
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * n_models,
+        constraints=[{"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)}],
+    )
+    if not res.success or not np.all(np.isfinite(res.x)):
+        return prior_weights.copy()
+    weights = np.maximum(0.0, res.x)
+    total = float(np.sum(weights))
+    return weights / total if total > 1e-9 else prior_weights.copy()
+
+
 def fit_bias_blend_config(
     model_precips: dict[str, np.ndarray],
     observed_precip_mm: np.ndarray,
+    horizons: np.ndarray | None = None,
+    l2_reg: float = 1.0,
 ) -> BiasBlendConfig:
-    """Learn per-model Ridge precipitation bias correction and inverse-RMSE skill weights."""
+    """Learn per-model bias correction and Ridge-regularized stacking weights (global + horizon)."""
+    model_ids = sorted(model_precips.keys())
     params: dict[str, ModelBiasParams] = {}
     inv_var: dict[str, float] = {}
-    corrected_preds: list[np.ndarray] = []
+    corrected_by_model: dict[str, np.ndarray] = {}
 
-    for model_id, pred in model_precips.items():
-        mask = np.isfinite(pred) & np.isfinite(observed_precip_mm)
+    obs_clean = np.maximum(0.0, np.asarray(observed_precip_mm, dtype=np.float64))
+    joint_mask = np.isfinite(obs_clean)
+    for mid in model_ids:
+        joint_mask &= np.isfinite(model_precips[mid])
+
+    for mid in model_ids:
+        pred = np.asarray(model_precips[mid], dtype=np.float64)
+        mask = np.isfinite(pred) & np.isfinite(obs_clean)
         x = np.maximum(0.0, pred[mask])
-        y = np.maximum(0.0, observed_precip_mm[mask])
+        y = obs_clean[mask]
         if len(y) < 10:
-            params[model_id] = ModelBiasParams(model_id, 1.0, 0.0, 0.15, 2.5)
-            inv_var[model_id] = 1.0 / (2.5**2)
+            params[mid] = ModelBiasParams(mid, 1.0, 0.0, 0.15, 2.5)
+            inv_var[mid] = 1.0 / (2.5**2)
+            corrected_by_model[mid] = np.maximum(0.0, pred)
             continue
 
-        # Mean-preserving multiplicative bias correction avoids regression-dilution underprediction
-        # when NWP forecasts contain lead-time noise; shrink toward 1.0 for small sample counts.
+        # Shrunk multiplicative bias correction preserves scale invariance across hourly & 24h runs
+        # while capping amplification of NWP lead-time noise.
         n = float(len(y))
         shrink = n / (n + 15.0)
         raw_ratio = float(np.sum(y) / max(1e-6, np.sum(x)))
-        scale = float(np.clip(shrink * raw_ratio + (1.0 - shrink) * 1.0, 0.75, 1.35))
+        scale = float(np.clip(shrink * raw_ratio + (1.0 - shrink) * 1.0, 0.75, 1.30))
         offset = 0.0
 
         corr = np.where(x <= 0.02, 0.0, np.maximum(0.0, scale * x + offset))
-        rmse = float(np.sqrt(np.mean((corr - y) ** 2)))
-        rmse = max(0.4, rmse)
-        inv_var[model_id] = 1.0 / (rmse**2)
-        params[model_id] = ModelBiasParams(
-            model_id=model_id,
+        rmse = max(0.4, float(np.sqrt(np.mean((corr - y) ** 2))))
+        inv_var[mid] = 1.0 / (rmse**2)
+        params[mid] = ModelBiasParams(
+            model_id=mid,
             scale=scale,
             offset_mm=offset,
-            base_weight=0.0,  # filled after normalization
+            base_weight=0.0,
             rmse_mm=rmse,
         )
-        corrected_preds.append(corr)
+        corrected_by_model[mid] = np.where(
+            np.maximum(0.0, pred) <= 0.02,
+            0.0,
+            np.maximum(0.0, scale * np.maximum(0.0, pred) + offset),
+        )
 
     total_inv_var = sum(inv_var.values()) or 1.0
+    prior_vec = np.array([inv_var[mid] / total_inv_var for mid in model_ids], dtype=np.float64)
+
+    valid_idx = np.where(joint_mask)[0]
+    if len(valid_idx) >= 10 and model_ids:
+        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+        y_valid = obs_clean[valid_idx]
+        global_weights = _solve_constrained_stacking(
+            corr_matrix, y_valid, prior_vec, l2_reg=l2_reg
+        )
+    else:
+        global_weights = prior_vec
+
     normalized: dict[str, ModelBiasParams] = {}
-    for mid, p in params.items():
-        w = inv_var[mid] / total_inv_var
+    for mid, w in zip(model_ids, global_weights, strict=True):
+        p = params[mid]
         normalized[mid] = ModelBiasParams(
             model_id=p.model_id,
             scale=p.scale,
             offset_mm=p.offset_mm,
-            base_weight=w,
+            base_weight=float(w),
             rmse_mm=p.rmse_mm,
         )
 
-    spread_scale = 1.05
-    if corrected_preds:
-        stacked = np.vstack(corrected_preds)
-        ensemble_mean = np.mean(stacked, axis=0)
-        ensemble_std = np.maximum(0.3, np.std(stacked, axis=0))
-        residuals = np.abs(observed_precip_mm[: ensemble_mean.shape[0]] - ensemble_mean)
-        # Calibrate spread_scale so ~80% of residuals fall within +/- 1.28 * spread_scale * std
-        empirical_q80 = float(np.quantile(residuals / ensemble_std, 0.80))
-        spread_scale = float(np.clip(empirical_q80 / 1.2816, 0.75, 1.85))
+    horizon_weights: dict[str, dict[str, float]] = {}
+    if horizons is not None and len(valid_idx) >= 25 and model_ids:
+        h_arr = np.asarray(horizons, dtype=np.float64)[valid_idx]
+        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+        y_valid = obs_clean[valid_idx]
+        bucket_masks = {
+            "short": h_arr <= 24.0,
+            "mid": (h_arr > 24.0) & (h_arr <= 48.0),
+            "extended": h_arr > 48.0,
+        }
+        for bucket, b_mask in bucket_masks.items():
+            if int(np.sum(b_mask)) >= 25:
+                y_b = y_valid[b_mask]
+                c_b = corr_matrix[b_mask]
+                b_inv_var = np.array(
+                    [
+                        1.0 / max(0.4, float(np.sqrt(np.mean((c_b[:, j] - y_b) ** 2)))) ** 2
+                        for j in range(len(model_ids))
+                    ],
+                    dtype=np.float64,
+                )
+                b_prior = b_inv_var / (float(np.sum(b_inv_var)) or 1.0)
+                # Blend bucket prior with global weights for stability
+                prior_b = 0.5 * b_prior + 0.5 * global_weights
+                w_b = _solve_constrained_stacking(c_b, y_b, prior_b, l2_reg=l2_reg)
+                horizon_weights[bucket] = {
+                    mid: float(w) for mid, w in zip(model_ids, w_b, strict=True)
+                }
 
-    return BiasBlendConfig(models=normalized, spread_scale=round(spread_scale, 4))
+    spread_scale = 1.05
+    if len(valid_idx) >= 10 and model_ids:
+        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+        ensemble_mean = corr_matrix @ global_weights
+        ensemble_std = np.maximum(0.3, np.std(corr_matrix, axis=1))
+        residuals = np.abs(obs_clean[valid_idx] - ensemble_mean)
+        empirical_q80 = float(np.quantile(residuals / ensemble_std, 0.80))
+        spread_scale = float(np.clip(empirical_q80 / 1.2816, 0.75, 2.5))
+
+    return BiasBlendConfig(
+        models=normalized,
+        spread_scale=round(spread_scale, 4),
+        horizon_weights=horizon_weights,
+    )
+
+
+def calibrate_snow_on_validation(
+    config: BiasBlendConfig,
+    val_p50_mm: np.ndarray,
+    val_inter_model_std_mm: np.ndarray,
+    val_slr: np.ndarray,
+    val_horizons_h: np.ndarray,
+    obs_snow_cm: np.ndarray,
+    val_obs_slr: np.ndarray | None = None,
+) -> BiasBlendConfig:
+    """Fit Huber-shrunk snow calibration and empirical uncertainty strictly on validation split."""
+    n = len(obs_snow_cm)
+    if n < 15:
+        return config
+
+    raw_snow = (val_p50_mm * val_slr) / 10.0
+    if float(np.std(raw_snow)) > 1e-3:
+        hub = HuberRegressor(alpha=5.0, max_iter=300).fit(raw_snow.reshape(-1, 1), obs_snow_cm)
+        shrink = float(n) / float(n + 30.0)
+        cal_scale = float(np.clip(shrink * float(hub.coef_[0]) + (1.0 - shrink) * 1.0, 0.85, 1.25))
+        mean_off = float(np.mean(obs_snow_cm - cal_scale * raw_snow))
+        cal_offset = float(
+            np.clip(0.5 * (shrink * float(hub.intercept_)) + 0.5 * mean_off, -0.5, 2.94)
+        )
+    else:
+        cal_scale = 1.0
+        cal_offset = 0.0
+
+    cal_snow = np.maximum(0.0, cal_scale * raw_snow + cal_offset)
+    h_inf = 1.0 + 0.12 * np.minimum(5.0, np.maximum(0.0, val_horizons_h / 24.0 - 1.0))
+
+    # Calibrate SLR relative uncertainty empirically from validation SLR residuals
+    if val_obs_slr is not None and len(val_obs_slr) == n:
+        pos_mask = val_obs_slr > 1.0
+        if np.any(pos_mask):
+            rel_slr_err = np.abs(val_slr[pos_mask] - val_obs_slr[pos_mask]) / val_obs_slr[pos_mask]
+            slr_rel_unc = float(np.clip(0.45 * float(np.median(rel_slr_err)), 0.10, 0.18))
+        else:
+            slr_rel_unc = config.slr_rel_uncertainty
+    else:
+        slr_rel_unc = config.slr_rel_uncertainty
+
+    # Calibrate spread_scale & min_rel_uncertainty on validation Brier + quantile CRPS
+    obs_event = (obs_snow_cm >= 15.0).astype(np.float64)
+    best_obj = float("inf")
+    best_spread = config.spread_scale
+    best_min_rel = config.min_rel_uncertainty
+    for sp_sc in (1.0, 1.4, 1.8, 2.2, 2.6, 3.0):
+        for min_rel in (0.20, 0.26, 0.32, 0.38, 0.44):
+            sig_mm = np.maximum(val_p50_mm * min_rel, val_inter_model_std_mm * sp_sc * h_inf)
+            p10_mm = np.maximum(0.0, val_p50_mm - 1.2816 * sig_mm)
+            p90_mm = np.maximum(val_p50_mm, val_p50_mm + 1.2816 * sig_mm)
+            s10 = np.maximum(
+                0.0, cal_scale * ((p10_mm * val_slr * (1.0 - slr_rel_unc)) / 10.0) + cal_offset
+            )
+            s90 = np.maximum(
+                cal_snow,
+                cal_scale * ((p90_mm * val_slr * (1.0 + slr_rel_unc)) / 10.0) + cal_offset,
+            )
+            s10 = np.minimum(s10, cal_snow)
+            sig_snow = np.maximum(0.8, (s90 - s10) / 2.5631)
+            probs = 1.0 - norm.cdf((15.0 - cal_snow) / sig_snow)
+            brier = float(np.mean((probs - obs_event) ** 2))
+            # Pinball quantile CRPS over {0.1, 0.5, 0.9}
+            e10, e50, e90 = obs_snow_cm - s10, obs_snow_cm - cal_snow, obs_snow_cm - s90
+            crps = float(
+                np.mean(
+                    (
+                        2.0 * np.maximum(0.1 * e10, -0.9 * e10)
+                        + 2.0 * np.maximum(0.5 * e50, -0.5 * e50)
+                        + 2.0 * np.maximum(0.9 * e90, -0.1 * e90)
+                    )
+                    / 3.0
+                )
+            )
+            prior_pen = 2e-4 * ((sp_sc - 1.05) ** 2 + (min_rel - 0.22) ** 2)
+            obj = brier + 0.005 * crps + prior_pen
+            if obj < best_obj:
+                best_obj = obj
+                best_spread = sp_sc
+                best_min_rel = min_rel
+
+    return BiasBlendConfig(
+        models=config.models,
+        quantile_z10=config.quantile_z10,
+        quantile_z90=config.quantile_z90,
+        spread_scale=round(best_spread, 4),
+        min_rel_uncertainty=round(best_min_rel, 4),
+        horizon_weights=config.horizon_weights,
+        snow_calibration_scale=round(cal_scale, 5),
+        snow_calibration_offset=round(cal_offset, 5),
+        slr_rel_uncertainty=round(slr_rel_unc, 4),
+    )
 
 
 def apply_precip_bias_correction(
@@ -174,24 +393,27 @@ def blend_model_precip(
     config: BiasBlendConfig,
     horizon_hours: float = 24.0,
 ) -> tuple[float, float, float, dict[str, float]]:
-    """Compute skill-weighted consensus precipitation (p10, p50, p90) and normalized weights."""
+    """Compute horizon-aware skill-weighted consensus precip (p10, p50, p90) and weights."""
     if not model_precips_mm:
         return 0.0, 0.0, 0.0, {}
+
+    bucket = _horizon_bucket(horizon_hours)
+    bucket_weights = config.horizon_weights.get(bucket)
 
     raw_weights: dict[str, float] = {}
     corrected: dict[str, float] = {}
     for mid, raw_p in model_precips_mm.items():
         corrected[mid] = apply_precip_bias_correction(mid, raw_p, config)
-        base_w = config.models[mid].base_weight if mid in config.models else 0.1
-        # Short-range regional models (HRRR/NBM) decay in weight after 36h.
-        if mid == "noaa_hrrr" and horizon_hours > 36.0:
-            base_w *= 0.25
-        elif mid == "noaa_nbm" and horizon_hours > 72.0:
-            base_w *= 0.65
-        raw_weights[mid] = max(0.01, base_w)
+        fallback_w = config.models[mid].base_weight if mid in config.models else 0.1
+        base_w = bucket_weights.get(mid, fallback_w) if bucket_weights else fallback_w
+        raw_weights[mid] = max(0.0, base_w)
 
     total_w = sum(raw_weights.values())
-    weights = {mid: w / total_w for mid, w in raw_weights.items()}
+    if total_w <= 1e-9:
+        uniform = 1.0 / len(model_precips_mm)
+        weights = {mid: uniform for mid in model_precips_mm}
+    else:
+        weights = {mid: w / total_w for mid, w in raw_weights.items()}
 
     p50 = sum(weights[mid] * corrected[mid] for mid in weights)
     if p50 <= 0.02:
@@ -215,13 +437,26 @@ def calibrate_snow_quantiles(
     p50_mm: float,
     p90_mm: float,
     slr: float,
-    slr_rel_uncertainty: float = 0.12,
+    slr_rel_uncertainty: float | None = None,
+    config: BiasBlendConfig | None = None,
 ) -> tuple[float, float, float]:
     """Propagate precipitation and SLR uncertainty into calibrated snow p10/p50/p90 (cm)."""
     if p50_mm <= 0.0 or slr <= 0.0:
         return 0.0, 0.0, 0.0
 
-    snow_p50 = (p50_mm * slr) / 10.0
-    snow_p10 = max(0.0, (p10_mm * slr * (1.0 - slr_rel_uncertainty)) / 10.0)
-    snow_p90 = max(snow_p50, (p90_mm * slr * (1.0 + slr_rel_uncertainty)) / 10.0)
+    rel_unc = (
+        slr_rel_uncertainty
+        if slr_rel_uncertainty is not None
+        else (config.slr_rel_uncertainty if config is not None else 0.12)
+    )
+    cal_scale = config.snow_calibration_scale if config is not None else 1.0
+    cal_offset = config.snow_calibration_offset if config is not None else 0.0
+
+    raw_p50 = (p50_mm * slr) / 10.0
+    raw_p10 = max(0.0, (p10_mm * slr * (1.0 - rel_unc)) / 10.0)
+    raw_p90 = max(raw_p50, (p90_mm * slr * (1.0 + rel_unc)) / 10.0)
+
+    snow_p50 = max(0.0, cal_scale * raw_p50 + cal_offset)
+    snow_p10 = max(0.0, min(snow_p50, cal_scale * raw_p10 + cal_offset))
+    snow_p90 = max(snow_p50, cal_scale * raw_p90 + cal_offset)
     return round(snow_p10, 2), round(snow_p50, 2), round(snow_p90, 2)
