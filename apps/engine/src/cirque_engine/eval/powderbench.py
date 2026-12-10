@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.stats import norm
+
+if TYPE_CHECKING:
+    from cirque_engine.schemas import ForecastResponse
 
 from cirque_engine.eval.metrics import (
     bias_error,
@@ -170,3 +176,35 @@ def build_powderbench_scorecard(
             ),
         ],
     )
+
+
+def export_powderbench_jsonl(
+    forecasts: list[ForecastResponse],
+    output_path: Path,
+    model_id: str = "cirque_ml_v1",
+) -> int:
+    """Write PowderBench-compatible JSONL forecast submission rows for live scoring."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    issued_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    lines: list[str] = []
+    for fc in forecasts:
+        mid = fc.bands.mid
+        for idx, day in enumerate(mid.daily[:7]):
+            row = {
+                "model": model_id,
+                "issued_at": issued_at,
+                "resort_slug": fc.resort_slug,
+                "resort_name": fc.resort_name,
+                "elevation_m": mid.elevation_m,
+                "valid_date": day.date,
+                "horizon_hours": (idx + 1) * 24,
+                "snow_p10_cm": day.snow.p10_cm,
+                "snow_p50_cm": day.snow.p50_cm,
+                "snow_p90_cm": day.snow.p90_cm,
+                "precip_mm": day.precip_mm,
+                "avg_slr": day.avg_slr,
+                "ml_model_version": fc.provenance.ml_model_version,
+            }
+            lines.append(json.dumps(row))
+    output_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return len(lines)

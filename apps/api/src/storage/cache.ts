@@ -1,11 +1,14 @@
 import {
   type AccuracyScorecard,
   AccuracyScorecardSchema,
+  type AlertsResponse,
+  AlertsResponseSchema,
   type ForecastResponse,
   ForecastResponseSchema,
   type ObservationsResponse,
   ObservationsResponseSchema,
 } from "@cirque/contracts";
+import type { z } from "zod";
 import accuracyFixture from "../../../../packages/contracts/fixtures/accuracy-scorecard.json";
 import type { Env } from "../types";
 
@@ -21,9 +24,11 @@ interface StoredEnvelope<T> {
 
 const FORECAST_TTL_MS = 90 * 60 * 1000;
 const OBSERVATIONS_TTL_MS = 15 * 60 * 1000;
+const ALERTS_TTL_MS = 15 * 60 * 1000;
 
 const memoryForecastCache = new Map<string, MemoryEntry<ForecastResponse>>();
 const memoryObservationsCache = new Map<string, MemoryEntry<ObservationsResponse>>();
+const memoryAlertsCache = new Map<string, MemoryEntry<AlertsResponse>>();
 
 function getDefaultCacheApi(): Cache | null {
   try {
@@ -34,13 +39,14 @@ function getDefaultCacheApi(): Cache | null {
   }
 }
 
-function buildCacheUrl(kind: "forecast" | "observations", slug: string): string {
+function buildCacheUrl(kind: "forecast" | "observations" | "alerts", slug: string): string {
   return `https://cache.cirque.internal/v1/${kind}/${encodeURIComponent(slug)}`;
 }
 
 export function clearInMemoryCaches(): void {
   memoryForecastCache.clear();
   memoryObservationsCache.clear();
+  memoryAlertsCache.clear();
 }
 
 export async function getCachedForecast(env: Env, slug: string): Promise<ForecastResponse | null> {
@@ -186,20 +192,25 @@ export async function recordForecastRun(env: Env, forecast: ForecastResponse): P
   }
 }
 
-export async function getCachedObservations(
-  env: Env,
-  slug: string,
-): Promise<ObservationsResponse | null> {
+async function getCachedResource<T>(params: {
+  env: Env;
+  kind: "observations" | "alerts";
+  slug: string;
+  ttlMs: number;
+  schema: z.ZodType<T>;
+  memoryMap: Map<string, MemoryEntry<T>>;
+}): Promise<T | null> {
+  const { env, kind, slug, ttlMs, schema, memoryMap } = params;
   const now = Date.now();
-  const r2Key = `observations/${slug}.json`;
+  const r2Key = `${kind}/${slug}.json`;
 
   if (env.FORECAST_BUCKET) {
     try {
       const obj = await env.FORECAST_BUCKET.get(r2Key);
       if (obj) {
         const envelope = (await obj.json()) as StoredEnvelope<unknown>;
-        if (envelope && now - envelope.storedAt < OBSERVATIONS_TTL_MS) {
-          const parsed = ObservationsResponseSchema.safeParse(envelope.data);
+        if (envelope && now - envelope.storedAt < ttlMs) {
+          const parsed = schema.safeParse(envelope.data);
           if (parsed.success) return parsed.data;
         }
       }
@@ -211,9 +222,9 @@ export async function getCachedObservations(
   const cacheApi = getDefaultCacheApi();
   if (cacheApi) {
     try {
-      const match = await cacheApi.match(buildCacheUrl("observations", slug));
+      const match = await cacheApi.match(buildCacheUrl(kind, slug));
       if (match) {
-        const parsed = ObservationsResponseSchema.safeParse(await match.json());
+        const parsed = schema.safeParse(await match.json());
         if (parsed.success) return parsed.data;
       }
     } catch {
@@ -221,33 +232,39 @@ export async function getCachedObservations(
     }
   }
 
-  const mem = memoryObservationsCache.get(slug);
+  const mem = memoryMap.get(slug);
   if (mem && mem.expiresAt > now) {
     return mem.value;
   }
   if (mem) {
-    memoryObservationsCache.delete(slug);
+    memoryMap.delete(slug);
   }
   return null;
 }
 
-export async function putCachedObservations(
-  env: Env,
-  slug: string,
-  obs: ObservationsResponse,
-): Promise<void> {
+async function putCachedResource<T>(params: {
+  env: Env;
+  kind: "observations" | "alerts";
+  slug: string;
+  ttlMs: number;
+  value: T;
+  memoryMap: Map<string, MemoryEntry<T>>;
+}): Promise<void> {
+  const { env, kind, slug, ttlMs, value, memoryMap } = params;
   const now = Date.now();
-  memoryObservationsCache.set(slug, {
-    value: obs,
-    expiresAt: now + OBSERVATIONS_TTL_MS,
+  memoryMap.set(slug, {
+    value,
+    expiresAt: now + ttlMs,
   });
 
   if (env.FORECAST_BUCKET) {
     try {
       await env.FORECAST_BUCKET.put(
-        `observations/${slug}.json`,
-        JSON.stringify({ storedAt: now, data: obs }),
-        { httpMetadata: { contentType: "application/json" } },
+        `${kind}/${slug}.json`,
+        JSON.stringify({ storedAt: now, data: value }),
+        {
+          httpMetadata: { contentType: "application/json" },
+        },
       );
     } catch {
       // Best-effort
@@ -258,11 +275,11 @@ export async function putCachedObservations(
   if (cacheApi) {
     try {
       await cacheApi.put(
-        buildCacheUrl("observations", slug),
-        new Response(JSON.stringify(obs), {
+        buildCacheUrl(kind, slug),
+        new Response(JSON.stringify(value), {
           headers: {
             "content-type": "application/json",
-            "cache-control": `public, max-age=${Math.floor(OBSERVATIONS_TTL_MS / 1000)}`,
+            "cache-control": `public, max-age=${Math.floor(ttlMs / 1000)}`,
           },
         }),
       );
@@ -270,6 +287,61 @@ export async function putCachedObservations(
       // Best-effort
     }
   }
+}
+
+export async function getCachedObservations(
+  env: Env,
+  slug: string,
+): Promise<ObservationsResponse | null> {
+  return getCachedResource({
+    env,
+    kind: "observations",
+    slug,
+    ttlMs: OBSERVATIONS_TTL_MS,
+    schema: ObservationsResponseSchema,
+    memoryMap: memoryObservationsCache,
+  });
+}
+
+export async function putCachedObservations(
+  env: Env,
+  slug: string,
+  obs: ObservationsResponse,
+): Promise<void> {
+  return putCachedResource({
+    env,
+    kind: "observations",
+    slug,
+    ttlMs: OBSERVATIONS_TTL_MS,
+    value: obs,
+    memoryMap: memoryObservationsCache,
+  });
+}
+
+export async function getCachedAlerts(env: Env, slug: string): Promise<AlertsResponse | null> {
+  return getCachedResource({
+    env,
+    kind: "alerts",
+    slug,
+    ttlMs: ALERTS_TTL_MS,
+    schema: AlertsResponseSchema,
+    memoryMap: memoryAlertsCache,
+  });
+}
+
+export async function putCachedAlerts(
+  env: Env,
+  slug: string,
+  alerts: AlertsResponse,
+): Promise<void> {
+  return putCachedResource({
+    env,
+    kind: "alerts",
+    slug,
+    ttlMs: ALERTS_TTL_MS,
+    value: alerts,
+    memoryMap: memoryAlertsCache,
+  });
 }
 
 export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import {
   AccuracyScorecardSchema,
+  AlertsResponseSchema,
   CompareResortItemSchema,
   ForecastResponseSchema,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
   ResortSchema,
+  SearchLocationResultSchema,
 } from "@cirque/contracts";
 import { z } from "zod";
 import { createApp } from "../src/app";
@@ -147,15 +149,26 @@ function buildMockSnotelPayload() {
   ];
 }
 
-function createMockFetcher(options?: { failOpenMeteo?: boolean; failSnotel?: boolean }): {
+function createMockFetcher(options?: {
+  failOpenMeteo?: boolean;
+  failSnotel?: boolean;
+  failGeocoding?: boolean;
+  failNws?: boolean;
+}): {
   fetchFn: FetcherLike;
   openMeteoCalls: () => number;
   snotelCalls: () => number;
+  geocodingCalls: () => number;
+  nwsCalls: () => number;
+  lastNwsHeaders: () => HeadersInit | undefined;
 } {
   let omCalls = 0;
   let snCalls = 0;
+  let geoCalls = 0;
+  let alertCalls = 0;
+  let capturedNwsHeaders: HeadersInit | undefined;
 
-  const fetchFn: FetcherLike = async (input) => {
+  const fetchFn: FetcherLike = async (input, init) => {
     const urlStr =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
@@ -173,6 +186,91 @@ function createMockFetcher(options?: { failOpenMeteo?: boolean; failSnotel?: boo
           status: 200,
           headers: { "content-type": "application/json" },
         },
+      );
+    }
+
+    if (urlStr.startsWith("https://geocoding-api.open-meteo.com/")) {
+      geoCalls++;
+      if (options?.failGeocoding) {
+        return new Response("Upstream error", { status: 502 });
+      }
+      const u = new URL(urlStr);
+      const name = (u.searchParams.get("name") ?? "").toLowerCase();
+      if (name.includes("alta")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              // Duplicate right near curated Alta Ski Area (40.5885, -111.638) -> should be deduped
+              {
+                name: "Alta",
+                latitude: 40.589,
+                longitude: -111.638,
+                elevation: 2610,
+                country_code: "US",
+                country: "United States",
+                admin1: "Utah",
+                timezone: "America/Denver",
+              },
+              // Distinct Alta in Norway -> should be kept with isCurated: false
+              {
+                name: "Alta",
+                latitude: 69.9689,
+                longitude: 23.2717,
+                country_code: "NO",
+                country: "Norway",
+                admin1: "Finnmark",
+                timezone: "Europe/Oslo",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              name: "Silverton",
+              latitude: 37.8119,
+              longitude: -107.6645,
+              elevation: 2837,
+              country_code: "US",
+              country: "United States",
+              admin1: "Colorado",
+              timezone: "America/Denver",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+
+    if (urlStr.startsWith("https://api.weather.gov/alerts/active")) {
+      alertCalls++;
+      capturedNwsHeaders = init?.headers;
+      if (options?.failNws) {
+        return new Response("Service unavailable", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          features: [
+            {
+              id: "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.test-1",
+              properties: {
+                id: "urn:oid:2.49.0.1.840.0.test-1",
+                event: "Winter Storm Warning",
+                severity: "Severe",
+                headline: "Winter Storm Warning issued for Wasatch Mountains",
+                description:
+                  "Heavy snow expected above 7000 feet. Total snow accumulations 14 to 24 inches.",
+                onset: "2026-12-10T06:00:00-07:00",
+                expires: "2026-12-11T12:00:00-07:00",
+                senderName: "NWS Salt Lake City UT",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/geo+json" } },
       );
     }
 
@@ -194,6 +292,9 @@ function createMockFetcher(options?: { failOpenMeteo?: boolean; failSnotel?: boo
     fetchFn,
     openMeteoCalls: () => omCalls,
     snotelCalls: () => snCalls,
+    geocodingCalls: () => geoCalls,
+    nwsCalls: () => alertCalls,
+    lastNwsHeaders: () => capturedNwsHeaders,
   };
 }
 
@@ -413,5 +514,149 @@ describe("@cirque/api routes", () => {
     const hitForecast = ForecastResponseSchema.parse(await r2HitRes.json());
     expect(hitForecast.provenance.cacheStatus).toBe("hit");
     expect(mock.openMeteoCalls()).toBe(callsBefore);
+  });
+
+  it("GET /v1/resorts/search combines curated matches with Open-Meteo Geocoding and deduplicates", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const altaRes = await app.request("/v1/resorts/search?q=alta");
+    expect(altaRes.status).toBe(200);
+    const altaResults = z.array(SearchLocationResultSchema).parse(await altaRes.json());
+    expect(altaResults.length).toBe(2);
+    expect(altaResults[0]?.isCurated).toBe(true);
+    expect(altaResults[0]?.slug).toBe("alta");
+    expect(altaResults[0]?.elevationM).toBe(2945);
+    expect(altaResults[1]?.isCurated).toBe(false);
+    expect(altaResults[1]?.country).toBe("NO");
+    expect(altaResults[1]?.elevationM).toBe(1800);
+
+    // Short query (< 2 chars) skips external geocoding
+    const callsBeforeShort = mock.geocodingCalls();
+    const shortRes = await app.request("/v1/resorts/search?q=a");
+    expect(shortRes.status).toBe(200);
+    const shortResults = z.array(SearchLocationResultSchema).parse(await shortRes.json());
+    expect(shortResults.length).toBeGreaterThan(0);
+    expect(mock.geocodingCalls()).toBe(callsBeforeShort);
+
+    // Empty query returns empty array
+    const emptyRes = await app.request("/v1/resorts/search?q=");
+    expect(emptyRes.status).toBe(200);
+    expect(await emptyRes.json()).toEqual([]);
+
+    // Non-curated query returns Open-Meteo Geocoding location
+    const silvertonRes = await app.request("/v1/resorts/search?q=Silverton");
+    expect(silvertonRes.status).toBe(200);
+    const silvertonResults = z.array(SearchLocationResultSchema).parse(await silvertonRes.json());
+    expect(silvertonResults.some((r) => !r.isCurated && r.name === "Silverton")).toBe(true);
+
+    // Geocoding failure gracefully falls back to curated matches
+    const failMock = createMockFetcher({ failGeocoding: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const failRes = await appFail.request("/v1/resorts/search?q=alta");
+    expect(failRes.status).toBe(200);
+    const failResults = z.array(SearchLocationResultSchema).parse(await failRes.json());
+    expect(failResults.length).toBe(1);
+    expect(failResults[0]?.slug).toBe("alta");
+  });
+
+  it("GET /v1/forecast/point synthesizes a Resort and returns full multi-model ForecastResponse", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const res = await app.request(
+      "/v1/forecast/point?lat=40.592&lon=-111.644&name=Mt%20Superior&elevationM=3360&timezone=America/Denver",
+    );
+    expect(res.status).toBe(200);
+    const forecast = ForecastResponseSchema.parse(await res.json());
+
+    expect(forecast.resortSlug).toBe("point-40.59--111.64");
+    expect(forecast.resortName).toBe("Mt Superior");
+    expect(forecast.timezone).toBe("America/Denver");
+    expect(forecast.bands.base.elevationM).toBe(2960);
+    expect(forecast.bands.mid.elevationM).toBe(3360);
+    expect(forecast.bands.summit.elevationM).toBe(3810);
+    expect(forecast.models.length).toBe(5);
+    expect(forecast.briefing.headline).toContain("Mt Superior Mid");
+    expect(forecast.bands.summit.currentTempC).toBeLessThan(forecast.bands.mid.currentTempC);
+    expect(forecast.bands.mid.currentTempC).toBeLessThan(forecast.bands.base.currentTempC);
+
+    // Optional params default cleanly
+    const defaultRes = await app.request("/v1/forecast/point?lat=46.50&lon=7.90");
+    expect(defaultRes.status).toBe(200);
+    const defaultForecast = ForecastResponseSchema.parse(await defaultRes.json());
+    expect(defaultForecast.resortSlug).toBe("point-46.50-7.90");
+    expect(defaultForecast.resortName).toBe("Custom Peak");
+    expect(defaultForecast.timezone).toBe("auto");
+    expect(defaultForecast.bands.base.elevationM).toBe(2000);
+    expect(defaultForecast.bands.mid.elevationM).toBe(2400);
+    expect(defaultForecast.bands.summit.elevationM).toBe(2850);
+    expect(defaultForecast.models.length).toBe(3);
+
+    // Invalid coordinates return 400
+    const badLat = await app.request("/v1/forecast/point?lat=95&lon=-111");
+    expect(badLat.status).toBe(400);
+    const missingLon = await app.request("/v1/forecast/point?lat=40.5");
+    expect(missingLon.status).toBe(400);
+  });
+
+  it("GET /v1/resorts/:slug/alerts fetches and caches US NWS alerts and handles non-US/errors", async () => {
+    const r2Store = new Map<string, string>();
+    const mockBucket = {
+      get: async (key: string) => {
+        const val = r2Store.get(key);
+        if (!val) return null;
+        return { json: async () => JSON.parse(val) };
+      },
+      put: async (key: string, value: string) => {
+        r2Store.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const mock = createMockFetcher();
+    const env: Env = { FORECAST_BUCKET: mockBucket };
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const res1 = await app.request("/v1/resorts/alta/alerts", {}, env);
+    expect(res1.status).toBe(200);
+    const alerts1 = AlertsResponseSchema.parse(await res1.json());
+    expect(alerts1.resortSlug).toBe("alta");
+    expect(alerts1.alerts.length).toBe(1);
+    expect(alerts1.alerts[0]?.event).toBe("Winter Storm Warning");
+    expect(alerts1.alerts[0]?.severity).toBe("severe");
+    expect(alerts1.alerts[0]?.source).toBe("NWS Salt Lake City UT");
+    expect(mock.nwsCalls()).toBe(1);
+    expect((mock.lastNwsHeaders() as Record<string, string>)["User-Agent"]).toBe(
+      "CirqueWeather/0.1 (open-source)",
+    );
+    expect(r2Store.has("alerts/alta.json")).toBe(true);
+
+    // Second call hits cache (prove R2 cache works after clearing in-memory cache)
+    clearInMemoryCaches();
+    const res2 = await app.request("/v1/resorts/alta/alerts", {}, env);
+    expect(res2.status).toBe(200);
+    const alerts2 = AlertsResponseSchema.parse(await res2.json());
+    expect(alerts2.alerts.length).toBe(1);
+    expect(mock.nwsCalls()).toBe(1);
+
+    // Non-US resort skips NWS and returns empty alerts
+    const chamRes = await app.request("/v1/resorts/chamonix/alerts", {}, env);
+    expect(chamRes.status).toBe(200);
+    const chamAlerts = AlertsResponseSchema.parse(await chamRes.json());
+    expect(chamAlerts.alerts).toEqual([]);
+    expect(mock.nwsCalls()).toBe(1);
+
+    // Unknown resort returns 404
+    const notFoundRes = await app.request("/v1/resorts/unknown-resort/alerts", {}, env);
+    expect(notFoundRes.status).toBe(404);
+
+    // Upstream NWS failure returns empty alerts gracefully without caching failure
+    clearInMemoryCaches();
+    const failMock = createMockFetcher({ failNws: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const failRes = await appFail.request("/v1/resorts/snowbird/alerts");
+    expect(failRes.status).toBe(200);
+    const failAlerts = AlertsResponseSchema.parse(await failRes.json());
+    expect(failAlerts.alerts).toEqual([]);
   });
 });

@@ -1,16 +1,21 @@
 import {
   type AccuracyScorecard,
+  type AlertsResponse,
   type CompareResortItem,
   type ForecastResponse,
   type ObservationsResponse,
   RESORTS_CATALOG,
   type Resort,
+  type SearchLocationResult,
 } from "@cirque/contracts";
 import {
   getFixtureAccuracy,
+  getFixtureAlerts,
   getFixtureCompare,
   getFixtureForecast,
   getFixtureObservations,
+  getFixturePointForecast,
+  getFixtureSearchLocations,
 } from "./fixtures";
 
 export class ApiError extends Error {
@@ -165,4 +170,56 @@ export async function fetchAccuracy(
     ...options,
     fallback: () => getFixtureAccuracy(),
   });
+}
+
+export async function searchLocations(
+  query: string,
+  options?: FetchClientOptions,
+): Promise<SearchLocationResult[]> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const result = await requestJson<SearchLocationResult[] | { results: SearchLocationResult[] }>(
+    `/v1/resorts/search?q=${encodeURIComponent(trimmed)}`,
+    {
+      ...options,
+      fallback: () => getFixtureSearchLocations(trimmed),
+    },
+  );
+  return Array.isArray(result.data) ? result.data : (result.data.results ?? []);
+}
+
+export async function fetchPointForecast(
+  loc: SearchLocationResult,
+  options?: FetchClientOptions,
+): Promise<ForecastResponse> {
+  const params = new URLSearchParams({
+    lat: String(loc.latitude),
+    lon: String(loc.longitude),
+    elevationM: String(Math.round(loc.elevationM)),
+    name: loc.name,
+    region: loc.region,
+    country: loc.country,
+    timezone: loc.timezone,
+  });
+  const result = await requestJson<ForecastResponse>(`/v1/forecast/point?${params.toString()}`, {
+    ...options,
+    fallback: () => getFixturePointForecast(loc),
+  });
+  return result.data;
+}
+
+export async function fetchAlerts(
+  slug: string,
+  options?: FetchClientOptions,
+): Promise<AlertsResponse> {
+  const result = await requestJson<AlertsResponse>(
+    `/v1/resorts/${encodeURIComponent(slug)}/alerts`,
+    {
+      ...options,
+      fallback: () => getFixtureAlerts(slug),
+    },
+  );
+  return result.data;
 }

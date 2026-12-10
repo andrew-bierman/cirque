@@ -1,4 +1,4 @@
-"""Typer CLI entrypoint for cirque-engine (`forecast`, `train`, `evaluate`, `publish`)."""
+"""Typer CLI entrypoint for cirque-engine (`forecast`, `fetch-history`, `train`, `evaluate`)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ import httpx
 import typer
 
 from cirque_engine.eval.backtest import run_chronological_backtest
+from cirque_engine.eval.powderbench import export_powderbench_jsonl
 from cirque_engine.forecast import generate_resort_forecast
+from cirque_engine.ingest.historical import (
+    default_real_csv_path,
+    fetch_and_write_historical_storms,
+)
 from cirque_engine.ml.train import default_weights_path, train_pipeline
 from cirque_engine.resorts import get_resort, list_resorts
 from cirque_engine.schemas import ForecastResponse
@@ -20,6 +25,22 @@ app = typer.Typer(
     help="Cirque ML & physics mountain snow forecasting engine.",
     no_args_is_help=True,
 )
+
+
+def _resolve_training_csv(real: bool, csv_path: Path | None) -> Path | None:
+    if csv_path is not None:
+        if not csv_path.exists():
+            raise typer.BadParameter(f"CSV file not found: {csv_path}")
+        return csv_path
+    if real:
+        real_path = default_real_csv_path()
+        if not real_path.exists():
+            raise typer.BadParameter(
+                f"Real historical CSV not found at {real_path}. "
+                "Run 'cirque-engine fetch-history' first or pass --csv <path>."
+            )
+        return real_path
+    return None
 
 
 @app.command()
@@ -43,17 +64,73 @@ def forecast(
         typer.echo(payload)
 
 
+@app.command("fetch-history")
+def fetch_history(
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Destination CSV path (defaults to ~/.cache/cirque/data/wasatch_real_storms.csv).",
+    ),
+    start_season: int = typer.Option(
+        2020,
+        "--start-season",
+        help="First cool-season end-year (2020 = Nov 2019 - Apr 2020).",
+    ),
+    end_season: int = typer.Option(
+        2025,
+        "--end-season",
+        help="Last cool-season end-year (2025 = Nov 2024 - Apr 2025).",
+    ),
+) -> None:
+    """Fetch multi-season Wasatch SNOTEL + Open-Meteo ERA5 archive storm history to CSV."""
+    if start_season > end_season:
+        raise typer.BadParameter("--start-season must be <= --end-season")
+    target_path = output or default_real_csv_path()
+    written_path, count = asyncio.run(
+        fetch_and_write_historical_storms(
+            output_path=target_path,
+            start_season=start_season,
+            end_season=end_season,
+        )
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "outputPath": str(written_path),
+                "stormRows": count,
+                "startSeason": start_season,
+                "endSeason": end_season,
+            },
+            indent=2,
+        )
+    )
+
+
 @app.command()
 def train(
-    data_csv: Path | None = typer.Option(
-        None, "--data-csv", help="Optional Alta-Collins/SNOTEL CSV for chronological training."
+    csv_path: Path | None = typer.Option(
+        None,
+        "--csv",
+        "--data-csv",
+        help="Optional Alta-Collins/SNOTEL CSV for chronological training.",
+    ),
+    real: bool = typer.Option(
+        False,
+        "--real",
+        help="Train on cached real Wasatch SNOTEL + ERA5 storm CSV.",
     ),
     weights_out: Path | None = typer.Option(
         None, "--weights-out", "-o", help="Destination path for exported model_weights.json."
     ),
 ) -> None:
     """Train SLR & bias-blend models with strict chronological splits and export JSON weights."""
-    res = train_pipeline(data_csv=data_csv, weights_out=weights_out or default_weights_path())
+    resolved_csv = _resolve_training_csv(real=real, csv_path=csv_path)
+    res = train_pipeline(
+        data_csv=resolved_csv,
+        real_csv=resolved_csv if real else None,
+        weights_out=weights_out or default_weights_path(),
+    )
     typer.echo(
         json.dumps(
             {
@@ -74,8 +151,16 @@ def train(
 
 @app.command()
 def evaluate(
-    data_csv: Path | None = typer.Option(
-        None, "--data-csv", help="Optional historical storm CSV for backtest."
+    csv_path: Path | None = typer.Option(
+        None,
+        "--csv",
+        "--data-csv",
+        help="Optional historical storm CSV for backtest.",
+    ),
+    real: bool = typer.Option(
+        False,
+        "--real",
+        help="Evaluate on cached real Wasatch SNOTEL + ERA5 storm CSV.",
     ),
     weights_out: Path | None = typer.Option(
         None, "--weights-out", help="Path to export/update model_weights.json during backtest."
@@ -85,14 +170,16 @@ def evaluate(
     ),
 ) -> None:
     """Run chronological backtest & PowderBench verification and output AccuracyScorecard JSON."""
-    scorecard = run_chronological_backtest(data_csv=data_csv, weights_out=weights_out)
-    payload = scorecard.model_dump_json(by_alias=True, indent=2)
+    resolved_csv = _resolve_training_csv(real=real, csv_path=csv_path)
+    scorecard = run_chronological_backtest(
+        csv_path=resolved_csv,
+        weights_out=weights_out,
+        output_path=output,
+    )
     if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(payload, encoding="utf-8")
         typer.echo(f"Wrote AccuracyScorecard -> {output}")
     else:
-        typer.echo(payload)
+        typer.echo(scorecard.model_dump_json(by_alias=True, indent=2))
 
 
 @app.command()
@@ -143,6 +230,31 @@ def publish(
     typer.echo(
         f"Published {len(forecasts)} resort forecasts and accuracy-scorecard.json to {out_dir}"
     )
+
+
+@app.command("export-powderbench")
+def export_powderbench(
+    output: Path = typer.Option(
+        Path("artifacts/powderbench-submission.jsonl"),
+        "--output",
+        "-o",
+        help="Output JSONL path for PowderBench live forecast submission.",
+    ),
+    offline: bool = typer.Option(False, "--offline", help="Use offline NWP fallback."),
+    weights: Path | None = typer.Option(None, "--weights", help="Path to model_weights.json."),
+) -> None:
+    """Export live multi-day resort forecasts in PowderBench-compatible JSONL format."""
+    resorts = list_resorts()
+
+    async def _run() -> list[ForecastResponse]:
+        return [
+            await generate_resort_forecast(r, offline=offline, weights_path=weights)
+            for r in resorts
+        ]
+
+    forecasts = asyncio.run(_run())
+    count = export_powderbench_jsonl(forecasts, output_path=output)
+    typer.echo(f"Exported {count} PowderBench forecast rows -> {output}")
 
 
 if __name__ == "__main__":

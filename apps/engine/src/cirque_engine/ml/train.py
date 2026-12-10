@@ -60,6 +60,10 @@ class TrainResult:
     test_snow_bias_cm: float
 
 
+REAL_VAL_START = datetime(2023, 10, 1, tzinfo=UTC)
+REAL_TEST_START = datetime(2024, 10, 1, tzinfo=UTC)
+
+
 def default_weights_path() -> Path:
     return Path(__file__).resolve().parents[3] / "artifacts" / "model_weights.json"
 
@@ -68,12 +72,29 @@ def chronological_split(
     records: list[StormRecord],
     train_frac: float = 0.60,
     val_frac: float = 0.15,
+    val_start: datetime | None = None,
+    test_start: datetime | None = None,
 ) -> ChronologicalSplit:
-    """Split records strictly by chronological timestamp with zero future leakage."""
+    """Split records strictly by chronological timestamp with zero future leakage.
+
+    When ``val_start`` and ``test_start`` are provided and yield non-empty seasonal
+    partitions (with at least 10 training samples), split strictly at those boundaries;
+    otherwise fall back to the ``train_frac`` / ``val_frac`` chronological split.
+    """
     if len(records) < 20:
         raise ValueError("Need at least 20 storm records for chronological splitting")
 
     ordered = sorted(records, key=lambda r: r.timestamp)
+
+    if val_start is not None and test_start is not None:
+        train_s = [r for r in ordered if r.timestamp < val_start]
+        val_s = [r for r in ordered if val_start <= r.timestamp < test_start]
+        test_s = [r for r in ordered if r.timestamp >= test_start]
+        if len(train_s) >= 10 and val_s and test_s:
+            assert train_s[-1].timestamp < val_s[0].timestamp, "Train/val temporal leakage detected"
+            assert val_s[-1].timestamp < test_s[0].timestamp, "Val/test temporal leakage detected"
+            return ChronologicalSplit(train=train_s, val=val_s, test=test_s)
+
     n = len(ordered)
     i_train = max(1, int(n * train_frac))
     i_val = max(i_train + 1, int(n * (train_frac + val_frac)))
@@ -247,41 +268,74 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
             precip = float(row["precip_mm"])
+            obs_precip = (
+                float(row["observed_precip_mm"]) if row.get("observed_precip_mm") else precip
+            )
             obs_slr = float(row["observed_slr"])
-            obs_snow = float(row.get("observed_snow_cm", (precip * obs_slr) / 10.0))
+            obs_snow = (
+                float(row["observed_snow_cm"])
+                if row.get("observed_snow_cm")
+                else (obs_precip * obs_slr) / 10.0
+            )
             feat = StormFeatureInput(
                 temp_c=float(row["temp_c"]),
-                rh_pct=float(row.get("rh_pct", 85.0)),
-                wind_kph=float(row.get("wind_kph", 20.0)),
+                rh_pct=float(row["rh_pct"]) if row.get("rh_pct") else 85.0,
+                wind_kph=float(row["wind_kph"]) if row.get("wind_kph") else 20.0,
                 precip_mm=precip,
-                lapse_rate=float(row.get("lapse_rate", 6.1)),
-                elevation_m=float(row.get("elevation_m", 2945.0)),
-                aspect_deg=float(row.get("aspect_deg", 340.0)),
-                slope_deg=float(row.get("slope_deg", 24.0)),
+                lapse_rate=float(row["lapse_rate"]) if row.get("lapse_rate") else 6.1,
+                elevation_m=float(row["elevation_m"]) if row.get("elevation_m") else 2945.0,
+                aspect_deg=float(row["aspect_deg"]) if row.get("aspect_deg") else 340.0,
+                slope_deg=float(row["slope_deg"]) if row.get("slope_deg") else 24.0,
                 temp_500hpa_proxy=(
                     float(row["temp_500hpa_proxy"]) if row.get("temp_500hpa_proxy") else None
                 ),
             )
-            model_precips = {
-                "ecmwf_ifs": float(row.get("ecmwf_ifs_precip_mm", precip * 0.92)),
-                "noaa_hrrr": float(row.get("noaa_hrrr_precip_mm", precip * 0.96)),
-                "noaa_nbm": float(row.get("noaa_nbm_precip_mm", precip * 0.94)),
-                "noaa_gfs": float(row.get("noaa_gfs_precip_mm", precip * 0.86)),
+            model_precips: dict[str, float] = {
+                "ecmwf_ifs": (
+                    float(row["ecmwf_ifs_precip_mm"])
+                    if row.get("ecmwf_ifs_precip_mm")
+                    else precip * 0.92
+                ),
+                "noaa_hrrr": (
+                    float(row["noaa_hrrr_precip_mm"])
+                    if row.get("noaa_hrrr_precip_mm")
+                    else precip * 0.96
+                ),
+                "noaa_nbm": (
+                    float(row["noaa_nbm_precip_mm"])
+                    if row.get("noaa_nbm_precip_mm")
+                    else precip * 0.94
+                ),
+                "noaa_gfs": (
+                    float(row["noaa_gfs_precip_mm"])
+                    if row.get("noaa_gfs_precip_mm")
+                    else precip * 0.86
+                ),
             }
-            model_slrs = {k: 11.5 for k in model_precips}
+            for extra_mid in ("ecmwf_aifs", "dwd_icon"):
+                col = f"{extra_mid}_precip_mm"
+                if row.get(col):
+                    model_precips[extra_mid] = float(row[col])
+            model_slrs = {
+                mid: float(row[f"{mid}_slr"]) if row.get(f"{mid}_slr") else 11.5
+                for mid in model_precips
+            }
+            default_season = ts.year + 1 if ts.month >= 11 else ts.year
             records.append(
                 StormRecord(
                     timestamp=ts,
-                    season=int(row.get("season", ts.year)),
-                    resort_slug=row.get("resort_slug", "alta"),
-                    horizon_hours=int(row.get("horizon_hours", 24)),
+                    season=int(row["season"]) if row.get("season") else default_season,
+                    resort_slug=row.get("resort_slug") or "alta",
+                    horizon_hours=int(row["horizon_hours"]) if row.get("horizon_hours") else 24,
                     features=feat,
                     observed_slr=obs_slr,
-                    observed_precip_mm=precip,
+                    observed_precip_mm=obs_precip,
                     observed_snow_cm=obs_snow,
                     model_precips_mm=model_precips,
                     model_slrs=model_slrs,
-                    nws_snow_cm=float(row.get("nws_snow_cm", obs_snow * 0.9)),
+                    nws_snow_cm=(
+                        float(row["nws_snow_cm"]) if row.get("nws_snow_cm") else obs_snow * 0.9
+                    ),
                 )
             )
     return records
@@ -290,14 +344,27 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
 def train_pipeline(
     data_csv: Path | str | None = None,
     weights_out: Path | str | None = None,
+    real_csv: Path | str | None = None,
 ) -> TrainResult:
     """Run chronological train/val/test pipeline and export lightweight JSON weights."""
-    records = (
-        load_storm_csv(data_csv)
-        if data_csv is not None
-        else generate_wasatch_benchmark_dataset()
-    )
-    split = chronological_split(records)
+    real_path = Path(real_csv) if real_csv is not None else None
+    if real_path is not None and real_path.exists():
+        csv_source: Path | str | None = real_path
+    else:
+        csv_source = data_csv
+
+    if csv_source is not None:
+        records = load_storm_csv(csv_source)
+        split = chronological_split(
+            records,
+            train_frac=0.60,
+            val_frac=0.15,
+            val_start=REAL_VAL_START,
+            test_start=REAL_TEST_START,
+        )
+    else:
+        records = generate_wasatch_benchmark_dataset()
+        split = chronological_split(records, train_frac=0.60, val_frac=0.15)
 
     X_train = extract_feature_matrix([r.features for r in split.train])
     y_train_slr = np.array([r.observed_slr for r in split.train], dtype=np.float64)
@@ -384,3 +451,12 @@ def train_pipeline(
         test_snow_rmse_cm=rmse(y_true_arr, y_pred_arr),
         test_snow_bias_cm=bias_error(y_true_arr, y_pred_arr),
     )
+
+
+def train_and_export(
+    data_csv: Path | str | None = None,
+    weights_out: Path | str | None = None,
+    real_csv: Path | str | None = None,
+) -> TrainResult:
+    """Train SLR and bias-blend models chronologically and export model_weights.json."""
+    return train_pipeline(data_csv=data_csv, weights_out=weights_out, real_csv=real_csv)

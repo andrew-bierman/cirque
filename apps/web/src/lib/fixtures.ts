@@ -1,5 +1,6 @@
 import {
   type AccuracyScorecard,
+  type AlertsResponse,
   type BandForecast,
   type CompareResortItem,
   type DailySummary,
@@ -10,7 +11,9 @@ import {
   type ObservationsResponse,
   RESORTS_CATALOG,
   type Resort,
+  type SearchLocationResult,
   type SnowQuality,
+  type WeatherAlert,
   getResortBySlug,
 } from "@cirque/contracts";
 
@@ -673,5 +676,271 @@ export function getFixtureAccuracy(): AccuracyScorecard {
       "LightGBM SLR corrector reduces fixed 10:1 over/under-forecast bias during cold Little Cottonwood lake-enhanced events.",
       "Brier Score evaluated on >= 15 cm (6 in) 24-hour powder day threshold against USDA SNOTEL SWE + depth sensors.",
     ],
+  };
+}
+
+const GLOBAL_PEAK_FIXTURES: SearchLocationResult[] = [
+  {
+    name: "Zermatt — Matterhorn Glacier Paradise",
+    region: "Valais",
+    country: "CH",
+    latitude: 45.9383,
+    longitude: 7.7294,
+    elevationM: 2950,
+    timezone: "Europe/Zurich",
+    isCurated: false,
+  },
+  {
+    name: "Verbier — Mont Fort",
+    region: "Valais",
+    country: "CH",
+    latitude: 46.0961,
+    longitude: 7.2286,
+    elevationM: 2450,
+    timezone: "Europe/Zurich",
+    isCurated: false,
+  },
+  {
+    name: "Val d'Isère — Solaise",
+    region: "Savoie",
+    country: "FR",
+    latitude: 45.448,
+    longitude: 6.98,
+    elevationM: 2550,
+    timezone: "Europe/Paris",
+    isCurated: false,
+  },
+  {
+    name: "Telluride",
+    region: "San Juan Mountains, CO",
+    country: "US",
+    latitude: 37.9375,
+    longitude: -107.8123,
+    elevationM: 3210,
+    timezone: "America/Denver",
+    isCurated: false,
+  },
+  {
+    name: "Aspen Snowmass",
+    region: "Elk Mountains, CO",
+    country: "US",
+    latitude: 39.2084,
+    longitude: -106.949,
+    elevationM: 3120,
+    timezone: "America/Denver",
+    isCurated: false,
+  },
+  {
+    name: "Mammoth Mountain",
+    region: "Eastern Sierra, CA",
+    country: "US",
+    latitude: 37.6308,
+    longitude: -119.0326,
+    elevationM: 2920,
+    timezone: "America/Los_Angeles",
+    isCurated: false,
+  },
+  {
+    name: "Big Sky — Lone Peak",
+    region: "Madison Range, MT",
+    country: "US",
+    latitude: 45.2846,
+    longitude: -111.4012,
+    elevationM: 2790,
+    timezone: "America/Denver",
+    isCurated: false,
+  },
+  {
+    name: "Hakuba Valley — Happo-One",
+    region: "Nagano",
+    country: "JP",
+    latitude: 36.7024,
+    longitude: 137.8323,
+    elevationM: 1650,
+    timezone: "Asia/Tokyo",
+    isCurated: false,
+  },
+  {
+    name: "Banff Sunshine Village",
+    region: "Canadian Rockies, AB",
+    country: "CA",
+    latitude: 51.0797,
+    longitude: -115.7769,
+    elevationM: 2210,
+    timezone: "America/Edmonton",
+    isCurated: false,
+  },
+  {
+    name: "Mt. Bachelor",
+    region: "Cascades, OR",
+    country: "US",
+    latitude: 43.9792,
+    longitude: -121.6886,
+    elevationM: 2350,
+    timezone: "America/Los_Angeles",
+    isCurated: false,
+  },
+];
+
+export function getFixtureSearchLocations(query: string): SearchLocationResult[] {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [];
+  }
+
+  const curated: SearchLocationResult[] = RESORTS_CATALOG.map((r) => ({
+    slug: r.slug,
+    name: r.name,
+    region: r.region,
+    country: r.country,
+    latitude: r.latitude,
+    longitude: r.longitude,
+    elevationM: r.bands.mid.elevationM,
+    timezone: r.timezone,
+    isCurated: true,
+  }));
+
+  return [...curated, ...GLOBAL_PEAK_FIXTURES].filter((loc) =>
+    `${loc.name} ${loc.region} ${loc.country} ${loc.slug ?? ""}`.toLowerCase().includes(q),
+  );
+}
+
+function slugifyName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "point"
+  );
+}
+
+export function pointLocationToResort(loc: SearchLocationResult): Resort {
+  const midM = Math.max(400, Math.round(loc.elevationM));
+  const baseM = Math.max(100, midM - 420);
+  const summitM = midM + 460;
+  const toFt = (m: number) => Math.round(m * 3.28084);
+
+  return {
+    slug: loc.slug ?? slugifyName(loc.name),
+    name: loc.name,
+    region: loc.region,
+    country: loc.country,
+    timezone: loc.timezone,
+    latitude: loc.latitude,
+    longitude: loc.longitude,
+    primaryAspect: "Alpine",
+    featured: false,
+    bands: {
+      base: {
+        key: "base",
+        label: "Lower Slope",
+        elevationM: baseM,
+        elevationFt: toFt(baseM),
+      },
+      mid: {
+        key: "mid",
+        label: "Mid-Mountain",
+        elevationM: midM,
+        elevationFt: toFt(midM),
+      },
+      summit: {
+        key: "summit",
+        label: "Upper Peak",
+        elevationM: summitM,
+        elevationFt: toFt(summitM),
+      },
+    },
+    stations: [],
+  };
+}
+
+export function getFixturePointForecast(loc: SearchLocationResult): ForecastResponse {
+  if (loc.isCurated && loc.slug) {
+    return getFixtureForecast(loc.slug);
+  }
+  const syntheticResort = pointLocationToResort(loc);
+  const profile = getProfile(syntheticResort.slug);
+
+  return {
+    resortSlug: syntheticResort.slug,
+    resortName: loc.name,
+    region: `${loc.region}${loc.country ? `, ${loc.country}` : ""}`,
+    timezone: loc.timezone,
+    briefing: {
+      headline: `On-demand point forecast for ${loc.name}: ${profile.headline}`,
+      powderDayAlert: profile.powderScore >= 8.0,
+      bestWindow: profile.bestWindow,
+      snowQualityNote: profile.snowQualityNote,
+      windHoldRisk: profile.windHoldRisk,
+      modelAgreementPct: profile.agreementPct,
+    },
+    bands: {
+      base: buildBandForecast(syntheticResort, "base", profile),
+      mid: buildBandForecast(syntheticResort, "mid", profile),
+      summit: buildBandForecast(syntheticResort, "summit", profile),
+    },
+    models: buildModels(profile),
+    provenance: {
+      generatedAt: "2026-12-10T04:45:00Z",
+      engineVersion: "cirque-engine/0.1.0",
+      mlModelVersion: "slr-lgbm-v1.2 + bias-rf-v1.1",
+      modelsUsed: ["ecmwf_ifs", "noaa_gfs"],
+      dataSources: ["Open-Meteo Point Grid"],
+      cacheStatus: "fallback",
+    },
+  };
+}
+
+const FIXTURE_ALERTS_BY_SLUG: Record<string, WeatherAlert[]> = {
+  alta: [
+    {
+      id: "nws-slc-winter-storm-1",
+      event: "Winter Storm Warning",
+      severity: "severe",
+      headline:
+        "Winter Storm Warning in effect for Wasatch Mountains above 7,500 ft until Thu 11:00 AM MST",
+      description:
+        "Heavy orographic snow expected in Little Cottonwood Canyon. Total snow accumulations of 12 to 20 inches, with locally higher amounts up to 24 inches at upper elevations. Wind gusts up to 45 mph over exposed ridgelines may create blowing snow and reduced visibility.",
+      startsAt: "2026-12-10T04:00:00Z",
+      expiresAt: "2026-12-11T18:00:00Z",
+      source: "NOAA NWS Salt Lake City",
+    },
+  ],
+  snowbird: [
+    {
+      id: "nws-slc-winter-storm-1",
+      event: "Winter Storm Warning",
+      severity: "severe",
+      headline:
+        "Winter Storm Warning in effect for Wasatch Mountains above 7,500 ft until Thu 11:00 AM MST",
+      description:
+        "Heavy snow and blowing snow across Little Cottonwood Canyon. Expect rapid accumulation overnight with peak snowfall rates near 2 inches per hour and gusty southwest-to-northwest ridge winds.",
+      startsAt: "2026-12-10T04:00:00Z",
+      expiresAt: "2026-12-11T18:00:00Z",
+      source: "NOAA NWS Salt Lake City",
+    },
+  ],
+  "jackson-hole": [
+    {
+      id: "nws-riw-wind-advisory-1",
+      event: "High Wind Advisory",
+      severity: "moderate",
+      headline: "High Wind Advisory for Teton Range ridgetops through Thu morning",
+      description:
+        "Southwest winds 25 to 35 mph with gusts up to 55 mph across Rendezvous Mountain and upper bowls. Expect wind-drifted snow on leeward east-facing aspects.",
+      startsAt: "2026-12-10T03:00:00Z",
+      expiresAt: "2026-12-11T14:00:00Z",
+      source: "NOAA NWS Riverton",
+    },
+  ],
+};
+
+export function getFixtureAlerts(slug: string): AlertsResponse {
+  const resort = getResortBySlug(slug) ?? RESORTS_CATALOG[0];
+  return {
+    resortSlug: resort.slug,
+    resortName: resort.name,
+    alerts: FIXTURE_ALERTS_BY_SLUG[slug] ?? [],
+    updatedAt: "2026-12-10T04:45:00Z",
   };
 }

@@ -1,0 +1,29 @@
+name: Cirque Weekly Verification
+
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+jobs:
+  verify-engine:
+    name: Weekly Engine Backtest & Verification
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run pytest
+        run: uv run pytest
+
+      - name: Run PowderBench evaluation
+        run: uv run cirque-engine evaluate

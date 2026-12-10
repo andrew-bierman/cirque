@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct ResortDetailView: View {
     @Bindable private var store: ResortStore
+    @State private var alertsExpanded = false
 
     public init(store: ResortStore) {
         self.store = store
@@ -19,8 +20,16 @@ public struct ResortDetailView: View {
                         offlineBanner
                     }
 
+                    if !store.alerts.isEmpty {
+                        weatherAlertsBanner(alerts: store.alerts)
+                    }
+
                     heroHeader(forecast: forecast, band: band)
-                    elevationPicker(resort: store.selectedResort, forecast: forecast)
+                    mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
+                    elevationPicker(
+                        resort: store.activePointLocation == nil ? store.selectedResort : nil,
+                        forecast: forecast
+                    )
                     snowfallChartSection(band: band)
                     hourlyStripSection(band: band)
                     dailyForecastSection(band: band)
@@ -39,7 +48,7 @@ public struct ResortDetailView: View {
             .padding()
         }
         .background(alpineBackground.ignoresSafeArea())
-        .navigationTitle(store.selectedResort?.name ?? "Cirque Forecast")
+        .navigationTitle(store.activeDisplayName)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -48,7 +57,7 @@ public struct ResortDetailView: View {
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                if let resort = store.selectedResort {
+                if store.activePointLocation == nil, let resort = store.selectedResort {
                     Button {
                         store.toggleFavorite(resort.slug)
                     } label: {
@@ -97,6 +106,99 @@ public struct ResortDetailView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func weatherAlertsBanner(alerts: [WeatherAlert]) -> some View {
+        let primary = alerts[0]
+        let tint = alertColor(primary.severity)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    alertsExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(tint)
+                        .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(primary.event)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(primary.severity.displayName)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(tint.opacity(0.2), in: Capsule())
+                                .foregroundStyle(tint)
+                            if alerts.count > 1 {
+                                Text("+\(alerts.count - 1) more")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Text(primary.headline)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(alertsExpanded ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: alertsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if alertsExpanded {
+                Divider()
+                ForEach(alerts) { alert in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(alert.event)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(alertColor(alert.severity))
+                            Spacer()
+                            Text(alert.source)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if !alert.description.isEmpty {
+                            Text(alert.description)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if alert.id != alerts.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(tint.opacity(0.35), lineWidth: 1)
+        }
+    }
+
+    private func alertColor(_ severity: AlertSeverity) -> Color {
+        switch severity {
+        case .extreme, .severe: .red
+        case .moderate: .orange
+        case .minor, .unknown: .yellow
+        }
     }
 
     private func heroHeader(forecast: ForecastResponse, band: BandForecast) -> some View {
@@ -195,6 +297,20 @@ public struct ResortDetailView: View {
                     Text(bandMeta.label)
                         .font(.caption.weight(.semibold))
                     Text("• \(store.formatElevation(bandMeta.elevationM))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(forecast.briefing.snowQualityNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                let bandForecast = forecast.bands[store.selectedBand]
+                HStack {
+                    Text(store.selectedBand.title)
+                        .font(.caption.weight(.semibold))
+                    Text("• \(store.formatElevation(bandForecast.elevationM))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -415,6 +531,52 @@ public struct ResortDetailView: View {
                 Text("No nearby telemetry stations linked for this resort.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func mountainReportSection(
+        forecast: ForecastResponse,
+        band: BandForecast,
+        observations: ObservationsResponse?
+    ) -> some View {
+        let base = forecast.bands.base
+        let summit = forecast.bands.summit
+        let extendedDays = Array(band.daily.dropFirst(2).prefix(5))
+        let extendedSnowCm = extendedDays.reduce(0.0) { $0 + $1.snow.p50Cm }
+        let primaryStation = observations?.stations.first
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Mountain Weather Report", systemImage: "doc.text.magnifyingglass")
+                    .font(.headline)
+                Spacer()
+                Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% Consensus")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "Short-Term (0–48h): Expect \(store.formatSnowRange(band.snow48h)) at \(store.formatElevation(band.elevationM)) (\(store.formatSnow(base.snow48h.p50Cm)) base to \(store.formatSnow(summit.snow48h.p50Cm)) summit). Best window: \(forecast.briefing.bestWindow). \(forecast.briefing.snowQualityNote)"
+                )
+                .font(.caption)
+
+                Text(
+                    "Extended (Days 3–7): \(store.formatSnow(extendedSnowCm)) additional forecasted accumulation across the extended window."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                if let station = primaryStation {
+                    Text(
+                        "Snowpack: \(station.stationName) reports \(store.formatSnow(station.snowDepthCm, decimals: 0)) depth (\(Int(station.sweMm.rounded())) mm SWE) and \(store.formatSnow(station.snow24hCm)) in the last 24h."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(16)
