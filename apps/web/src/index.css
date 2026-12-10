@@ -311,3 +311,7 @@
 .leaflet-control-attribution a {
   color: var(--cirque-glacier);
 }
+
+.cirque-basemap-dark {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
+}
