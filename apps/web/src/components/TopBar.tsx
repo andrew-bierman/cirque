@@ -186,7 +186,7 @@ export function TopBar({
               <img
                 src="/cirque-icon.png"
                 alt="Cirque"
-                className="h-8 w-8 rounded-[9px] shadow-xs ring-1 ring-black/10 dark:ring-white/15 sm:h-9 sm:w-9 sm:rounded-[10px]"
+                className="h-9 w-9 rounded-[10px] shadow-xs ring-1 ring-black/15 dark:ring-white/20 sm:h-10 sm:w-10 sm:rounded-[11px]"
               />
               <div>
                 <span className="text-base font-semibold tracking-tight text-ink">
