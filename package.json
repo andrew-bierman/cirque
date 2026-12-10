@@ -10,6 +10,7 @@
     "dev:portless": "portless run --name cirque-api bun --cwd apps/api dev & portless run --name cirque-web bun --cwd apps/web dev",
     "build": "turbo run build",
     "test": "turbo run test",
+    "test:workers": "bun --cwd apps/api test:workers",
     "test:e2e": "bun --cwd apps/web test:e2e",
     "typecheck": "turbo run typecheck",
     "lint": "bun lint",
