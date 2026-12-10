@@ -8,7 +8,7 @@ import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { Resort, SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, MapPin, Moon, Search, Star, Sun, X } from "lucide-react";
+import { Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 export type AppTab = "forecast" | "map" | "compare" | "accuracy";
@@ -19,8 +19,8 @@ export interface TopBarProps {
   onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
   pointLocationName?: string;
-  favorites: string[];
-  onToggleFavorite: (slug: string) => void;
+  favorites?: string[];
+  onToggleFavorite?: (slug: string) => void;
   unit: UnitSystem;
   onToggleUnit: () => void;
   theme: ThemeMode;
@@ -38,8 +38,6 @@ export function TopBar({
   onSelectResort,
   onSelectLocation,
   pointLocationName,
-  favorites,
-  onToggleFavorite,
   unit,
   onToggleUnit,
   theme,
@@ -48,20 +46,34 @@ export function TopBar({
   onChangeTab,
   isOfflinePreview,
 }: TopBarProps) {
-  const wasatchResorts = resorts.filter((r) => r.region === "Utah Wasatch");
+  const backcountryPeaks = resorts.filter((r) =>
+    r.region.toLowerCase().includes("backcountry"),
+  );
+  const backcountrySlugs = new Set(backcountryPeaks.map((r) => r.slug));
+  const wasatchResorts = resorts.filter(
+    (r) => !backcountrySlugs.has(r.slug) && r.region === "Utah Wasatch",
+  );
   const northAmericaResorts = resorts.filter(
     (r) =>
-      r.region !== "Utah Wasatch" && (r.country === "US" || r.country === "CA"),
+      !backcountrySlugs.has(r.slug) &&
+      r.region !== "Utah Wasatch" &&
+      (r.country === "US" || r.country === "CA"),
   );
-  const europeResorts = resorts.filter((r) =>
-    ["FR", "AT", "CH", "IT", "SE"].includes(r.country),
+  const europeResorts = resorts.filter(
+    (r) =>
+      !backcountrySlugs.has(r.slug) &&
+      ["FR", "AT", "CH", "IT", "SE"].includes(r.country),
   );
-  const japanResorts = resorts.filter((r) => r.country === "JP");
-  const southernHemisphereResorts = resorts.filter((r) =>
-    ["CL", "NZ", "AU"].includes(r.country),
+  const japanResorts = resorts.filter(
+    (r) => !backcountrySlugs.has(r.slug) && r.country === "JP",
+  );
+  const southernHemisphereResorts = resorts.filter(
+    (r) =>
+      !backcountrySlugs.has(r.slug) && ["CL", "NZ", "AU"].includes(r.country),
   );
   const categorizedSlugs = new Set(
     [
+      ...backcountryPeaks,
       ...wasatchResorts,
       ...northAmericaResorts,
       ...europeResorts,
@@ -70,7 +82,6 @@ export function TopBar({
     ].map((r) => r.slug),
   );
   const otherResorts = resorts.filter((r) => !categorizedSlugs.has(r.slug));
-  const isFav = !pointLocationName && favorites.includes(selectedSlug);
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -376,43 +387,44 @@ export function TopBar({
               <optgroup label="Utah Wasatch">
                 {wasatchResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {favorites.includes(r.slug) ? `★ ${r.name}` : r.name}
+                    {r.name}
                   </option>
                 ))}
               </optgroup>
+              {backcountryPeaks.length > 0 && (
+                <optgroup label="Backcountry & Alpine Peaks">
+                  {backcountryPeaks.map((r) => (
+                    <option key={r.slug} value={r.slug}>
+                      {r.name} ({r.country})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               <optgroup label="North America">
                 {northAmericaResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {favorites.includes(r.slug)
-                      ? `★ ${r.name} (${r.country})`
-                      : `${r.name} (${r.country})`}
+                    {r.name} ({r.country})
                   </option>
                 ))}
               </optgroup>
               <optgroup label="Europe">
                 {europeResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {favorites.includes(r.slug)
-                      ? `★ ${r.name} (${r.country})`
-                      : `${r.name} (${r.country})`}
+                    {r.name} ({r.country})
                   </option>
                 ))}
               </optgroup>
               <optgroup label="Japan">
                 {japanResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {favorites.includes(r.slug)
-                      ? `★ ${r.name} (${r.country})`
-                      : `${r.name} (${r.country})`}
+                    {r.name} ({r.country})
                   </option>
                 ))}
               </optgroup>
               <optgroup label="Southern Hemisphere">
                 {southernHemisphereResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {favorites.includes(r.slug)
-                      ? `★ ${r.name} (${r.country})`
-                      : `${r.name} (${r.country})`}
+                    {r.name} ({r.country})
                   </option>
                 ))}
               </optgroup>
@@ -420,42 +432,12 @@ export function TopBar({
                 <optgroup label="Other">
                   {otherResorts.map((r) => (
                     <option key={r.slug} value={r.slug}>
-                      {favorites.includes(r.slug)
-                        ? `★ ${r.name} (${r.country})`
-                        : `${r.name} (${r.country})`}
+                      {r.name} ({r.country})
                     </option>
                   ))}
                 </optgroup>
               )}
             </Select>
-
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={Boolean(pointLocationName)}
-              aria-label={
-                isFav
-                  ? "Remove resort from favorites"
-                  : "Add resort to favorites"
-              }
-              aria-pressed={isFav}
-              onClick={() => onToggleFavorite(selectedSlug)}
-              title={
-                pointLocationName
-                  ? "Favorites are available for curated resorts"
-                  : isFav
-                    ? "Remove from favorites"
-                    : "Save to favorites"
-              }
-              className="rounded-full border-border/80 bg-surface-subtle/75 hover:bg-surface"
-            >
-              <Star
-                className={cn(
-                  "h-4 w-4 transition-colors",
-                  isFav ? "fill-amber text-amber" : "text-ink-muted",
-                )}
-              />
-            </Button>
           </div>
 
           <Tabs

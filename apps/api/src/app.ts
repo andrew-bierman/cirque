@@ -11,6 +11,37 @@ import { createResortsRouter } from "./routes/resorts";
 import { createSearchRouter } from "./routes/search";
 import type { AppBindings, RuntimeDeps } from "./types";
 
+const RATE_WINDOW_MS = 60_000;
+const DYNAMIC_LIMIT = 60;
+const GENERAL_LIMIT = 180;
+
+interface RateEntry {
+  count: number;
+  resetAt: number;
+}
+
+const rateBuckets = new Map<string, RateEntry>();
+
+function checkRateLimit(key: string, limit: number, now: number): { allowed: boolean; remaining: number } {
+  if (rateBuckets.size > 4096) {
+    for (const [k, entry] of rateBuckets) {
+      if (entry.resetAt <= now) rateBuckets.delete(k);
+    }
+  }
+
+  const existing = rateBuckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return { allowed: true, remaining: limit - 1 };
+  }
+
+  existing.count += 1;
+  if (existing.count > limit) {
+    return { allowed: false, remaining: 0 };
+  }
+  return { allowed: true, remaining: limit - existing.count };
+}
+
 export function createApp(deps?: RuntimeDeps): Hono<AppBindings> {
   const app = new Hono<AppBindings>();
 
@@ -22,6 +53,28 @@ export function createApp(deps?: RuntimeDeps): Hono<AppBindings> {
       allowHeaders: ["Content-Type", "Authorization"],
     }),
   );
+
+  app.use("/v1/*", async (c, next) => {
+    const clientIp = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+    if (!clientIp) {
+      return next();
+    }
+
+    const path = c.req.path;
+    const isDynamic = path.startsWith("/v1/forecast/point") || path.startsWith("/v1/resorts/search");
+    const limit = isDynamic ? DYNAMIC_LIMIT : GENERAL_LIMIT;
+    const bucketKey = `${clientIp}:${isDynamic ? "dyn" : "gen"}`;
+    const result = checkRateLimit(bucketKey, limit, Date.now());
+
+    c.header("X-RateLimit-Limit", String(limit));
+    c.header("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Rate limit exceeded. Try again in 60 seconds." }, 429);
+    }
+
+    return next();
+  });
 
   app.get("/", (c) =>
     c.json({

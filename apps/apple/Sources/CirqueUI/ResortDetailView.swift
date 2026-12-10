@@ -72,17 +72,6 @@ public struct ResortDetailView: View {
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                if store.activePointLocation == nil, let resort = store.selectedResort {
-                    Button {
-                        store.toggleFavorite(resort.slug)
-                    } label: {
-                        Image(systemName: store.isFavorite(resort.slug) ? "star.fill" : "star")
-                            .foregroundStyle(store.isFavorite(resort.slug) ? .yellow : .secondary)
-                    }
-                    .accessibilityLabel("Toggle Favorite")
-                }
-            }
-            ToolbarItem(placement: .automatic) {
                 Button {
                     Task { await store.refreshCurrentResort() }
                 } label: {

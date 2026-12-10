@@ -68,7 +68,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="alpine">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              {scorecard.powderBenchCompatible ? "PowderBench Compatible" : "Custom Verification"}
+              {scorecard.powderBenchCompatible ? "Historical SNOTEL Verification" : "Custom Verification"}
             </Badge>
             <span className="text-xs text-ink-secondary tabular-nums">
               {scorecard.evaluationPeriod}

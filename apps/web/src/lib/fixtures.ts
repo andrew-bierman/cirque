@@ -584,7 +584,7 @@ export function getFixtureCompare(): CompareResortItem[] {
 
 export function getFixtureAccuracy(): AccuracyScorecard {
   return {
-    benchmarkName: "PowderBench v1 — Utah Wasatch Out-of-Sample",
+    benchmarkName: "Cirque Wasatch Historical Verification",
     powderBenchCompatible: true,
     evaluationPeriod: "2021–2025 Winters (Strict Chronological Holdout)",
     referenceStation: "Atwater (LCC) 1308:UT:SNTL & Snowbird 766:UT:SNTL",

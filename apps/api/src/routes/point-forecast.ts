@@ -50,8 +50,11 @@ export function createPointForecastRouter(deps?: RuntimeDeps): Hono<AppBindings>
     const midElevM = Math.round(elevationM);
     const summitElevM = Math.round(elevationM + 450);
 
+    const snappedLat = Math.round(lat * 50) / 50;
+    const snappedLon = Math.round(lon * 50) / 50;
+
     const syntheticResort = ResortSchema.parse({
-      slug: `point-${lat.toFixed(2)}-${lon.toFixed(2)}`,
+      slug: `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}`,
       name,
       region: "Custom Point",
       country: isWithinConus(lat, lon) ? "US" : "INTL",

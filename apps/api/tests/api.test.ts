@@ -333,8 +333,8 @@ describe("@cirque/api routes", () => {
     const wasatchRes = await app.request("/v1/resorts?region=Wasatch");
     expect(wasatchRes.status).toBe(200);
     const wasatchData = z.array(ResortSchema).parse(await wasatchRes.json());
-    expect(wasatchData.length).toBe(8);
-    expect(wasatchData.every((r) => r.region === "Utah Wasatch")).toBe(true);
+    expect(wasatchData.length).toBe(9);
+    expect(wasatchData.every((r) => r.region.toLowerCase().includes("wasatch"))).toBe(true);
   });
 
   it("GET /v1/resorts/:slug/forecast returns physics-downscaled multi-model ForecastResponse and caches hits", async () => {
@@ -572,7 +572,7 @@ describe("@cirque/api routes", () => {
     expect(res.status).toBe(200);
     const forecast = ForecastResponseSchema.parse(await res.json());
 
-    expect(forecast.resortSlug).toBe("point-40.59--111.64");
+    expect(forecast.resortSlug).toBe("point-40.60--111.64");
     expect(forecast.resortName).toBe("Mt Superior");
     expect(forecast.timezone).toBe("America/Denver");
     expect(forecast.bands.base.elevationM).toBe(2960);
@@ -760,9 +760,9 @@ describe("@cirque/api routes", () => {
     }
   });
 
-  it("GET /v1/resorts supports ?continent= filtering across the 32-resort catalog", async () => {
+  it("GET /v1/resorts supports ?continent= filtering across the 40-resort catalog", async () => {
     const app = createApp();
-    expect(RESORTS_CATALOG.length).toBe(32);
+    expect(RESORTS_CATALOG.length).toBe(40);
 
     const expectations: Array<{
       continent: string;
@@ -771,23 +771,23 @@ describe("@cirque/api routes", () => {
     }> = [
       {
         continent: "wasatch",
-        expectedCount: 8,
-        check: (resorts) => resorts.every((r) => r.region === "Utah Wasatch"),
+        expectedCount: 9,
+        check: (resorts) => resorts.every((r) => r.region.toLowerCase().includes("wasatch")),
       },
       {
         continent: "north-america",
-        expectedCount: 19,
+        expectedCount: 25,
         check: (resorts) => resorts.every((r) => r.country === "US" || r.country === "CA"),
       },
       {
         continent: "europe",
-        expectedCount: 7,
+        expectedCount: 8,
         check: (resorts) =>
           resorts.every((r) => ["FR", "CH", "AT", "IT", "SE"].includes(r.country)),
       },
       {
         continent: "japan",
-        expectedCount: 3,
+        expectedCount: 4,
         check: (resorts) => resorts.every((r) => r.country === "JP"),
       },
       {
@@ -820,5 +820,27 @@ describe("@cirque/api routes", () => {
     const unknownRes = await app.request("/v1/resorts?continent=antarctica");
     expect(unknownRes.status).toBe(200);
     expect(await unknownRes.json()).toEqual([]);
+  });
+
+  it("enforces per-IP rate limiting on dynamic endpoints and snaps point coordinates", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const snapRes = await app.request(
+      "/v1/forecast/point?lat=40.5881&lon=-111.6371&name=Mt%20Superior",
+    );
+    expect(snapRes.status).toBe(200);
+    const snapped = ForecastResponseSchema.parse(await snapRes.json());
+    // Snapped to 0.02° grid
+    expect(snapped.resortSlug).toBe("point-40.58--111.64");
+
+    const headers = { "cf-connecting-ip": "203.0.113.42" };
+    for (let i = 0; i < 60; i++) {
+      const ok = await app.request("/v1/resorts/search?q=alta", { headers });
+      expect(ok.status).toBe(200);
+    }
+    const limited = await app.request("/v1/resorts/search?q=alta", { headers });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("60");
   });
 });

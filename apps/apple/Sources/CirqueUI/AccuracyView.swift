@@ -43,7 +43,7 @@ public struct AccuracyView: View {
                     .font(.headline)
                 Spacer()
                 if scorecard.powderBenchCompatible {
-                    Label("PowderBench", systemImage: "checkmark.seal.fill")
+                    Label("SNOTEL Verified", systemImage: "checkmark.seal.fill")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
