@@ -1,0 +1,112 @@
+"""Async NOAA api.weather.gov client for US NWS point forecast baselines."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from cirque_engine.schemas import Resort
+
+NWS_API_BASE = "https://api.weather.gov"
+DEFAULT_USER_AGENT = "(cirque-engine/0.1.0, weather@cirque.local)"
+
+
+@dataclass(frozen=True, slots=True)
+class NwsHourlyPoint:
+    time: str
+    temp_c: float
+    wind_kph: float
+    precip_prob_pct: float
+    short_forecast: str
+
+
+def _f_to_c(val: float) -> float:
+    return (val - 32.0) * 5.0 / 9.0
+
+
+def _parse_wind_kph(wind_speed_str: str) -> float:
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", wind_speed_str)]
+    if not nums:
+        return 0.0
+    mph = sum(nums) / len(nums)
+    return round(mph * 1.60934, 1)
+
+
+class NwsClient:
+    """Async client for NOAA api.weather.gov hourly point baselines."""
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient | None = None,
+        base_url: str = NWS_API_BASE,
+        user_agent: str = DEFAULT_USER_AGENT,
+        timeout_s: float = 20.0,
+    ) -> None:
+        self._external_client = client
+        self._base_url = base_url.rstrip("/")
+        self._headers = {
+            "User-Agent": user_agent,
+            "Accept": "application/geo+json",
+        }
+        self._timeout_s = timeout_s
+
+    async def resolve_grid_hourly_url(self, resort: Resort) -> str | None:
+        if resort.country != "US":
+            return None
+        if resort.nws_grid_id:
+            return f"{self._base_url}/gridpoints/{resort.nws_grid_id}/forecast/hourly"
+
+        owns_client = self._external_client is None
+        client = self._external_client or httpx.AsyncClient(
+            timeout=self._timeout_s, headers=self._headers
+        )
+        try:
+            url = f"{self._base_url}/points/{resort.latitude:.4f},{resort.longitude:.4f}"
+            resp = await client.get(url, headers=self._headers)
+            resp.raise_for_status()
+            props: dict[str, Any] = resp.json().get("properties", {})
+            hourly_url = props.get("forecastHourly")
+            return str(hourly_url) if hourly_url else None
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def fetch_hourly_baseline(self, resort: Resort) -> list[NwsHourlyPoint]:
+        if resort.country != "US":
+            return []
+        hourly_url = await self.resolve_grid_hourly_url(resort)
+        if not hourly_url:
+            return []
+
+        owns_client = self._external_client is None
+        client = self._external_client or httpx.AsyncClient(
+            timeout=self._timeout_s, headers=self._headers
+        )
+        try:
+            resp = await client.get(hourly_url, headers=self._headers)
+            resp.raise_for_status()
+            periods = resp.json().get("properties", {}).get("periods", [])
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        points: list[NwsHourlyPoint] = []
+        for p in periods:
+            raw_temp = float(p.get("temperature", 32.0))
+            unit = str(p.get("temperatureUnit", "F")).upper()
+            temp_c = _f_to_c(raw_temp) if unit == "F" else raw_temp
+            prob_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
+            prob_pct = float(prob_val) if prob_val is not None else 0.0
+            points.append(
+                NwsHourlyPoint(
+                    time=str(p.get("startTime", "")),
+                    temp_c=round(temp_c, 2),
+                    wind_kph=_parse_wind_kph(str(p.get("windSpeed", "0 mph"))),
+                    precip_prob_pct=max(0.0, min(100.0, prob_pct)),
+                    short_forecast=str(p.get("shortForecast", "")),
+                )
+            )
+        return points
