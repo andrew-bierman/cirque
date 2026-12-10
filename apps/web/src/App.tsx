@@ -37,8 +37,11 @@ import {
   saveThemePreference,
 } from "@/lib/theme";
 import { type UnitSystem, loadUnitSystem, saveUnitSystem } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import {
+  type BandForecast,
   type ElevationBandKey,
+  type ForecastResponse,
   RESORTS_CATALOG,
   type Resort,
   type SearchLocationResult,
@@ -47,6 +50,23 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+
+function getAtmosphericSkyClass(
+  activeTab: AppTab,
+  forecast: ForecastResponse | undefined,
+  band: BandForecast | undefined,
+): string {
+  if (activeTab !== "forecast" || !forecast || !band) {
+    return "alpine-sky-clear";
+  }
+  if (forecast.briefing.powderDayAlert || band.snow24h.p50Cm >= 15 || band.powderScore >= 8.5) {
+    return "alpine-sky-powder";
+  }
+  if (band.snow24h.p50Cm >= 2 || forecast.briefing.windHoldRisk !== "low") {
+    return "alpine-sky-storm";
+  }
+  return "alpine-sky-clear";
+}
 
 function ForecastSkeleton() {
   return (
@@ -241,8 +261,15 @@ export function App() {
 
   const activeBandForecast = forecast?.bands[selectedBand];
 
+  const skyClass = getAtmosphericSkyClass(activeTab, forecast, activeBandForecast);
+
   return (
-    <div className="min-h-screen bg-canvas text-ink">
+    <div
+      className={cn(
+        "min-h-screen bg-canvas text-ink transition-[background-image] duration-500",
+        skyClass,
+      )}
+    >
       <TopBar
         resorts={resorts}
         selectedSlug={activeResort.slug}

@@ -168,7 +168,7 @@ async def test_mocked_ingest_clients_and_om_helper() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(om_handler)) as om_http:
         om = OpenMeteoClient(client=om_http)
         runs = await om.fetch_multi_model(40.5885, -111.638, timezone="America/Denver")
-        assert len(runs) == 6
+        assert len(runs) == 5
         assert runs[0].hourly[1].precip_mm == 2.0
 
     # Mock SNOTEL AWDB

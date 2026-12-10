@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite --port 5173",
     "dev:portless": "portless run --name cirque-web vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "bun check && vite build",
+    "typecheck": "bun check",
     "test": "bun test"
   },
   "dependencies": {

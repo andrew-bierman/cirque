@@ -15,7 +15,7 @@ from cirque_engine.ingest.open_meteo import (
     OpenMeteoClient,
     OpenMeteoHourlyPoint,
     OpenMeteoModelRun,
-    models_for_location,
+    select_models_for_resort,
 )
 from cirque_engine.ingest.snotel import SnotelClient
 from cirque_engine.ml.bias_blend import (
@@ -64,14 +64,14 @@ def load_ml_artifacts(
     return SlrEnsembleModel(), default_bias_blend_config()
 
 
-def build_offline_model_runs(resort: Resort, hours: int = 168) -> list[OpenMeteoModelRun]:
+def build_offline_model_runs(resort: Resort, hours: int = 360) -> list[OpenMeteoModelRun]:
     """Deterministic fallback NWP runs when offline or upstream APIs are unavailable."""
     tz = ZoneInfo(resort.timezone)
     start = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
     init_ts = datetime.now(UTC).replace(minute=0, second=0, microsecond=0).isoformat().replace(
         "+00:00", "Z"
     )
-    specs = models_for_location(resort.latitude, resort.longitude)
+    specs = select_models_for_resort(resort.latitude, resort.longitude, country=resort.country)
     runs: list[OpenMeteoModelRun] = []
 
     for m_idx, spec in enumerate(specs):
@@ -368,8 +368,9 @@ async def generate_resort_forecast(
                 latitude=resort.latitude,
                 longitude=resort.longitude,
                 timezone=resort.timezone,
-                forecast_days=7,
+                forecast_days=15,
                 elevation_m=resort.bands.base.elevation_m,
+                country=resort.country,
             )
         except Exception:
             runs = []

@@ -82,7 +82,65 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         provider="DWD",
         resolution_km=11.0,
     ),
+    "gem_seamless": ModelSpec(
+        open_meteo_id="gem_seamless",
+        model_id="msc_gem",
+        display_name="MSC GEM",
+        provider="MSC",
+        resolution_km=2.5,
+    ),
+    "icon_eu": ModelSpec(
+        open_meteo_id="icon_eu",
+        model_id="dwd_icon_eu",
+        display_name="DWD ICON-EU",
+        provider="DWD",
+        resolution_km=7.0,
+    ),
+    "meteofrance_seamless": ModelSpec(
+        open_meteo_id="meteofrance_seamless",
+        model_id="meteofrance_arome",
+        display_name="Météo-France AROME",
+        provider="Météo-France",
+        resolution_km=2.5,
+    ),
+    "jma_seamless": ModelSpec(
+        open_meteo_id="jma_seamless",
+        model_id="jma_msm",
+        display_name="JMA MSM",
+        provider="JMA",
+        resolution_km=5.0,
+    ),
 }
+
+MODEL_SPECS: dict[str, ModelSpec] = MODEL_CATALOG
+
+EUROPE_COUNTRIES: frozenset[str] = frozenset(
+    {"FR", "CH", "AT", "IT", "NO", "SE", "DE", "AD", "ES", "FI", "GB"}
+)
+
+_CONUS_MODEL_IDS = ("ecmwf_ifs025", "ecmwf_aifs025", "hrrr_conus", "nbm_conus", "gfs_seamless")
+_CANADA_MODEL_IDS = (
+    "ecmwf_ifs025",
+    "ecmwf_aifs025",
+    "gem_seamless",
+    "gfs_seamless",
+    "icon_seamless",
+)
+_EUROPE_MODEL_IDS = (
+    "ecmwf_ifs025",
+    "ecmwf_aifs025",
+    "icon_eu",
+    "meteofrance_seamless",
+    "gfs_seamless",
+)
+_JAPAN_MODEL_IDS = (
+    "ecmwf_ifs025",
+    "ecmwf_aifs025",
+    "jma_seamless",
+    "gfs_seamless",
+    "icon_seamless",
+)
+_ROW_MODEL_IDS = ("ecmwf_ifs025", "ecmwf_aifs025", "icon_seamless", "gfs_seamless")
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,10 +178,27 @@ def is_in_conus(latitude: float, longitude: float) -> bool:
     return 24.0 <= latitude <= 50.0 and -125.5 <= longitude <= -66.5
 
 
-def models_for_location(latitude: float, longitude: float) -> list[ModelSpec]:
-    """Select applicable Open-Meteo NWP models for a resort's coordinates."""
-    conus = is_in_conus(latitude, longitude)
-    return [spec for spec in MODEL_CATALOG.values() if conus or not spec.conus_only]
+def select_models_for_resort(lat: float, lon: float, country: str = "") -> list[ModelSpec]:
+    """Select regional high-resolution and global Open-Meteo NWP models for a resort."""
+    norm_country = country.strip().upper()
+    if norm_country == "US":
+        model_ids = _CONUS_MODEL_IDS
+    elif norm_country == "CA":
+        model_ids = _CANADA_MODEL_IDS
+    elif norm_country in EUROPE_COUNTRIES:
+        model_ids = _EUROPE_MODEL_IDS
+    elif norm_country == "JP":
+        model_ids = _JAPAN_MODEL_IDS
+    elif not norm_country and is_in_conus(lat, lon):
+        model_ids = _CONUS_MODEL_IDS
+    else:
+        model_ids = _ROW_MODEL_IDS
+    return [MODEL_CATALOG[mid] for mid in model_ids]
+
+
+def models_for_location(latitude: float, longitude: float, country: str = "") -> list[ModelSpec]:
+    """Select applicable Open-Meteo NWP models for a resort's coordinates and country."""
+    return select_models_for_resort(latitude, longitude, country=country)
 
 
 def _val_at(series: dict[str, Any], key: str, idx: int, default: float | None) -> float | None:
@@ -213,7 +288,7 @@ class OpenMeteoClient:
         longitude: float,
         spec: ModelSpec,
         timezone: str = "UTC",
-        forecast_days: int = 7,
+        forecast_days: int = 15,
         elevation_m: float | None = None,
     ) -> OpenMeteoModelRun:
         params: dict[str, Any] = {
@@ -254,11 +329,12 @@ class OpenMeteoClient:
         latitude: float,
         longitude: float,
         timezone: str = "UTC",
-        forecast_days: int = 7,
+        forecast_days: int = 15,
         elevation_m: float | None = None,
+        country: str = "",
     ) -> list[OpenMeteoModelRun]:
-        """Fetch all applicable NWP models for the given coordinates."""
-        specs = models_for_location(latitude, longitude)
+        """Fetch all applicable NWP models for the given coordinates and country."""
+        specs = select_models_for_resort(latitude, longitude, country=country)
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=self._timeout_s)
         runs: list[OpenMeteoModelRun] = []

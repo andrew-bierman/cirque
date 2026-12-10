@@ -23,5 +23,4 @@ export interface OpenMeteoModelSpec {
   provider: string;
   resolutionKm: number;
   baseWeight: number;
-  usOnly?: boolean;
 }
