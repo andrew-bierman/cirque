@@ -35,7 +35,7 @@ targets:
         product: CirqueCore
       - package: CirquePackage
         product: CirqueUI
-      - target: CirqueWidgets
+      - target: CirqueWidgets_${platform}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app
@@ -74,11 +74,24 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
 
 schemes:
-  Cirque:
+  Cirque_iOS:
     build:
       targets:
-        Cirque: all
-        CirqueWidgets: all
+        Cirque_iOS: all
+        CirqueWidgets_iOS: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  Cirque_macOS:
+    build:
+      targets:
+        Cirque_macOS: all
+        CirqueWidgets_macOS: all
     run:
       config: Debug
     profile:

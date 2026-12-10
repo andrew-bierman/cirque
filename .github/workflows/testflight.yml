@@ -71,7 +71,7 @@ jobs:
         run: |
           xcodebuild archive \
             -project apps/apple/Cirque.xcodeproj \
-            -scheme Cirque \
+            -scheme Cirque_iOS \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Cirque-iOS.xcarchive" \
@@ -100,7 +100,7 @@ jobs:
         run: |
           xcodebuild archive \
             -project apps/apple/Cirque.xcodeproj \
-            -scheme Cirque \
+            -scheme Cirque_macOS \
             -configuration Release \
             -destination 'generic/platform=macOS' \
             -archivePath "$RUNNER_TEMP/Cirque-macOS.xcarchive" \
