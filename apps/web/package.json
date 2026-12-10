@@ -8,7 +8,7 @@
     "dev:portless": "portless run --name cirque-web vite",
     "build": "bun check && vite build",
     "typecheck": "bun check",
-    "test": "bun test",
+    "test": "bun test tests",
     "test:e2e": "playwright test"
   },
   "dependencies": {
