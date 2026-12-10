@@ -1,34 +1,80 @@
 # Cirque
 
-Free, open-source, Apple-grade mountain weather forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and bias correction, and PowderBench-compatible verification.
+[![Cirque CI](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
+[![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
+
+**Cirque** is a free, open-source, Apple-grade mountain weather forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent [PowderBench](https://github.com/andrewnakas/powderbench)-compatible verification.
 
 - **Live Web App:** https://cirque-web.abbierman101.workers.dev
 - **Live Edge API:** https://cirque-api.abbierman101.workers.dev/v1/health
-- **License:** MIT
+
+---
+
+## Features
+
+- **Free 15-Day Extended Snow Forecasts:** Full 14–15 day hourly & daily outlooks across Base, Mid-Mountain, and Summit elevation bands — no subscriptions or paywalls.
+- **Global Coverage (32 Curated Resorts + Any Peak Worldwide):** Pre-configured across 5 macro-regions (**Utah Wasatch**, **North America**, **Europe**, **Japan**, **Southern Hemisphere**) plus on-the-fly `/v1/forecast/point` forecasts via Open-Meteo Geocoding.
+- **Regional High-Resolution NWP Routing:**
+  - **CONUS (US):** ECMWF IFS, NOAA HRRR (3 km), NOAA NBM (2.5 km), NOAA GFS
+  - **Canada:** ECMWF IFS, MSC GEM Regional (2.5 km), NOAA GFS, DWD ICON
+  - **Europe:** ECMWF IFS, DWD ICON, Météo-France AROME/ARPEGE (2.5 km), NOAA GFS
+  - **Japan:** ECMWF IFS, JMA MSM/GSM (5 km), NOAA GFS, DWD ICON
+  - **Southern Hemisphere:** ECMWF IFS, DWD ICON, NOAA GFS
+- **Predictive Mountain Weather Reports & Radar Maps:** Structured Short-Term (0–48h), Extended (Days 3–7+), and SNOTEL/NWS Advisory briefings alongside interactive Leaflet/RainViewer nowcast radar maps (Web) and native SwiftUI `MapKit` snow-pin maps (iOS/macOS).
+- **Zero Paid Weather APIs:** Powered exclusively by free public meteorological sources (Open-Meteo / AWS Open Data, USDA NRCS SNOTEL AWDB, NOAA `api.weather.gov`, RainViewer).
+
+---
+
+## Real Historical Verification (2024–2025 Wasatch SNOTEL Holdout)
+
+Trained chronologically on **2019–2023** and validated on **2023–2024** real USDA NRCS SNOTEL + Open-Meteo ERA5 storm observations (`1,380` total storm rows), then evaluated strictly out-of-sample on **205 unseen 2024–2025 storms**:
+
+| Model | MAE (cm) | RMSE (cm) | Bias (cm) | SLR MAE | Brier (15 cm) | Skill vs Raw |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque Consensus ML v1** | **5.71** | **7.90** | **-0.47** | **3.42** | **0.1653** | **+0.067** |
+| NOAA HRRR (3 km) | 6.05 | 8.24 | -2.43 | 3.73 | 0.1938 | +0.028 |
+| NOAA NBM Blend | 6.34 | 8.62 | -2.64 | 3.70 | 0.2216 | -0.018 |
+| ECMWF IFS (9 km) | 6.35 | 8.67 | -3.58 | 3.71 | 0.2288 | -0.023 |
+| NOAA GFS (13 km) | 6.89 | 9.65 | -4.79 | 3.60 | 0.2421 | -0.140 |
+
+---
 
 ## Architecture
 
-Cirque is a polyglot **Turborepo + Bun workspaces + `portless`** monorepo anchored by a single strict JSON contract:
+```mermaid
+flowchart LR
+  Sources["Open-Meteo NWP + SNOTEL + NWS"] --> Engine["apps/engine (Python + uv ML)"]
+  Sources --> API["apps/api (Cloudflare Workers + Hono + D1 + R2)"]
+  Contracts["packages/contracts (Zod + Golden Fixtures)"] --> Engine
+  Contracts --> API
+  Contracts --> Web["apps/web (Bun + React 19 + Tailwind v4)"]
+  Contracts --> Apple["apps/apple (Swift 6 + SwiftUI + MapKit)"]
+  API --> Web
+  API --> Apple
+```
 
-- `packages/contracts` — Canonical Zod schemas, TypeScript types, 14 curated resorts (Utah Wasatch proving ground + Global showcase), and golden JSON fixtures.
-- `apps/engine` — Python 3.12+ (`uv`) forecasting & ML engine:
-  - **Free data ingestion:** Open-Meteo multi-model (`ecmwf_ifs025`, `ecmwf_aifs025`, `hrrr_conus`, `nbm_conus`, `gfs_seamless`, `icon_seamless`), AWS Open Data `s3://openmeteo` `.om` reader helper, USDA NRCS SNOTEL AWDB REST API, and NOAA `api.weather.gov`.
-  - **Physics & ML:** Moist/dry lapse-rate downscaling (`base`/`mid`/`summit`), Stull wet-bulb snow line, Kuchera SLR baseline, clean-room Random Forest + LightGBM SLR & precipitation bias-correction models (`Pletcher et al. 2024` / `Veals et al. 2025`), calibrated `p10/p50/p90` uncertainty ranges, and chronological seasonal backtesting (`PowderBench`-compatible).
-  - **Colab GPU workflows:** `apps/engine/colab/earth2studio_downscale.py` (NVIDIA Earth2Studio AIFS + CorrDiff/StormCast) and `apps/engine/colab/alta_collins_deep_train.ipynb`.
-- `apps/api` — Cloudflare Workers (`Hono`) + D1 (`cirque-db`) + R2 (`cirque-forecasts`) + Cron (`0 */3 * * *`) edge API serving `/v1/resorts`, `/v1/resorts/:slug/forecast`, `/v1/resorts/:slug/observations`, `/v1/compare`, and `/v1/accuracy`.
-- `apps/web` — Bun + Vite 6 + React 19 + Tailwind CSS v4 + shadcn/ui + TanStack Query + Recharts web app deployed via Cloudflare Workers Static Assets.
-- `apps/apple` — Swift 6 + SwiftUI multiplatform (`iOS 18`, `iPadOS 18`, `macOS 15`) package (`CirqueCore`, `CirqueUI`, `CirqueApp`, `CirqueWidgets`, `CirqueCoreTests`) + XcodeGen `project.yml`.
+| Package | Stack | Purpose |
+|---|---|---|
+| [`packages/contracts`](packages/contracts) | TypeScript, Zod | Canonical forecast, resort, observation, alert, search, and accuracy schemas + golden fixtures |
+| [`apps/engine`](apps/engine) | Python 3.12+, `uv`, LightGBM, scikit-learn | Ingestion, physics downscaling, SLR/bias ML training, PowderBench eval, Colab GPU scripts |
+| [`apps/api`](apps/api) | Cloudflare Workers, Hono, D1, R2 | Edge API (`/v1/resorts`, `/v1/forecast/point`, `/v1/resorts/search`, `/v1/accuracy`, Cron) |
+| [`apps/web`](apps/web) | Bun, Vite 6, React 19, Tailwind v4, Recharts, Leaflet | Apple Weather-inspired responsive web app & live accuracy dashboard |
+| [`apps/apple`](apps/apple) | Swift 6, SwiftUI, Swift Charts, MapKit, WidgetKit | Native iOS 18, iPadOS 18, and macOS 15 app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) |
+
+---
 
 ## Quickstart
 
-### TypeScript / Web / API
+### TypeScript / Web / API (Bun Canary + Turborepo + `portless`)
 ```sh
 bun install
 bun run dev:portless   # cirque-api.localhost + cirque-web.localhost
-bun run lint
-bun run typecheck
-bun run test
-bun run build
+bun run lint           # Native bun lint (~8ms)
+bun run typecheck      # Native bun check (~200ms)
+bun run test           # bun test across workspaces
+bun run build          # Production build
 ```
 
 ### Python ML & Forecast Engine
@@ -36,17 +82,25 @@ bun run build
 cd apps/engine
 uv sync
 uv run pytest
-uv run cirque-engine train
-uv run cirque-engine evaluate
+uv run cirque-engine fetch-history
+uv run cirque-engine train --real
+uv run cirque-engine evaluate --real
 uv run cirque-engine forecast alta
 ```
 
-### Native Apple (macOS / iOS / iPadOS)
+### Native Apple (macOS 15 / iOS 18 / iPadOS 18)
 ```sh
 cd apps/apple
 swift test
 swift build
-# Or generate the full Xcode project (including WidgetKit extension):
-xcodegen generate
-open Cirque.xcodeproj
+# Generate full Xcode project (including WidgetKit extension):
+xcodegen generate && open Cirque.xcodeproj
 ```
+
+---
+
+## Contributing & License
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports follow [SECURITY.md](SECURITY.md).
+
+Licensed under the [MIT License](LICENSE).
