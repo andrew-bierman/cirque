@@ -593,13 +593,13 @@ export function MapView({
   }, [activeRadarFrame]);
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             Predictive Snow &amp; Radar Map
           </h1>
-          <p className="text-sm text-ink-muted">
+          <p className="text-xs text-ink-muted sm:text-sm">
             Forecasted snowfall halos, live + nowcast radar, and mountain pins
           </p>
         </div>
@@ -692,7 +692,7 @@ export function MapView({
           </div>
         </div>
 
-        <div className="relative h-[520px] w-full">
+        <div className="relative h-[420px] w-full sm:h-[520px]">
           <div
             ref={containerRef}
             className="h-full w-full"

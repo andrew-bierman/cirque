@@ -1,13 +1,12 @@
 import { AccuracyDashboard } from "@/components/AccuracyDashboard";
 import { AlertsBanner } from "@/components/AlertsBanner";
-import { AtmosphericChart } from "@/components/AtmosphericChart";
 import { CompareView } from "@/components/CompareView";
 import { DailyForecastList } from "@/components/DailyForecastList";
-import { ElevationProfileChart } from "@/components/ElevationProfileChart";
 import { HourlyStrip } from "@/components/HourlyStrip";
 import { MapView } from "@/components/MapView";
 import { ModelComparison } from "@/components/ModelComparison";
 import { MountainReportCard } from "@/components/MountainReportCard";
+import { MountainTelemetrySection } from "@/components/MountainTelemetrySection";
 import { ResortHeader } from "@/components/ResortHeader";
 import { SnowfallChart } from "@/components/SnowfallChart";
 import { SnowpackCard } from "@/components/SnowpackCard";
@@ -26,12 +25,7 @@ import {
   fetchResorts,
 } from "@/lib/api";
 import { pointLocationToResort } from "@/lib/fixtures";
-import {
-  loadFavorites,
-  loadSelectedResort,
-  saveFavorites,
-  saveSelectedResort,
-} from "@/lib/preferences";
+import { loadSelectedResort, saveSelectedResort } from "@/lib/preferences";
 import {
   type ThemeMode,
   applyThemeToDocument,
@@ -50,6 +44,7 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -72,32 +67,48 @@ function getAtmosphericSkyClass(
 
 function ForecastSkeleton() {
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-2">
-          <Skeleton className="h-4 w-48" />
-          <Skeleton className="h-10 w-72" />
+    <div className="space-y-8 sm:space-y-10">
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="space-y-2">
+            <Skeleton className="h-10 w-72" />
+            <Skeleton className="h-4 w-56" />
+          </div>
+          <Skeleton className="h-12 w-72 rounded-full" />
         </div>
-        <Skeleton className="h-12 w-72 rounded-2xl" />
+        <Skeleton className="h-72 w-full rounded-3xl" />
       </div>
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Skeleton className="h-44 lg:col-span-7" />
-        <Skeleton className="h-44 lg:col-span-5" />
+      <div className="space-y-4">
+        <Skeleton className="h-36 w-full" />
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Skeleton className="h-80 lg:col-span-7" />
+          <Skeleton className="h-80 lg:col-span-5" />
+        </div>
       </div>
-      <Skeleton className="h-72 w-full" />
-      <Skeleton className="h-44 w-full" />
+      <Skeleton className="h-80 w-full" />
     </div>
   );
 }
 
 export function App() {
-  const [selectedSlug, setSelectedSlug] = useState<string>(() => loadSelectedResort());
+  const search = useSearch({ from: "/" });
+  const navigate = useNavigate({ from: "/" });
+
+  const [storedSlug, setStoredSlug] = useState<string>(() => loadSelectedResort());
   const [pointLocation, setPointLocation] = useState<SearchLocationResult | null>(null);
-  const [selectedBand, setSelectedBand] = useState<ElevationBandKey>("mid");
-  const [activeTab, setActiveTab] = useState<AppTab>("forecast");
   const [unit, setUnit] = useState<UnitSystem>(() => loadUnitSystem());
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
-  const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
+
+  const selectedSlug = search.resort ?? storedSlug;
+  const activeTab: AppTab = search.tab ?? "forecast";
+  const selectedBand: ElevationBandKey = search.band ?? "mid";
+
+  useEffect(() => {
+    if (search.resort) {
+      setPointLocation(null);
+      setStoredSlug(search.resort);
+    }
+  }, [search.resort]);
 
   useEffect(() => {
     saveUnitSystem(unit);
@@ -111,10 +122,6 @@ export function App() {
   useEffect(() => {
     saveSelectedResort(selectedSlug);
   }, [selectedSlug]);
-
-  useEffect(() => {
-    saveFavorites(favorites);
-  }, [favorites]);
 
   const resortsQuery = useQuery({
     queryKey: ["resorts"],
@@ -194,26 +201,58 @@ export function App() {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   };
 
-  const handleToggleFavorite = (slug: string) => {
-    setFavorites((prev) =>
-      prev.includes(slug) ? prev.filter((item) => item !== slug) : [...prev, slug],
-    );
-  };
-
   const handleSelectResort = (slug: string) => {
     setPointLocation(null);
-    setSelectedSlug(slug);
-    setActiveTab("forecast");
+    setStoredSlug(slug);
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        resort: slug,
+        tab: "forecast",
+      }),
+    });
   };
 
   const handleSelectLocation = (loc: SearchLocationResult) => {
     if (loc.isCurated && loc.slug) {
+      const curatedSlug = loc.slug;
       setPointLocation(null);
-      setSelectedSlug(loc.slug);
+      setStoredSlug(curatedSlug);
+      void navigate({
+        search: (prev) => ({
+          ...prev,
+          resort: curatedSlug,
+          tab: "forecast",
+        }),
+      });
     } else {
       setPointLocation(loc);
+      void navigate({
+        search: (prev) => ({
+          ...prev,
+          resort: undefined,
+          tab: "forecast",
+        }),
+      });
     }
-    setActiveTab("forecast");
+  };
+
+  const handleChangeTab = (tab: AppTab) => {
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        tab,
+      }),
+    });
+  };
+
+  const handleSelectBand = (band: ElevationBandKey) => {
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        band,
+      }),
+    });
   };
 
   const forecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
@@ -278,18 +317,16 @@ export function App() {
         onSelectResort={handleSelectResort}
         onSelectLocation={handleSelectLocation}
         pointLocationName={pointLocation?.name}
-        favorites={favorites}
-        onToggleFavorite={handleToggleFavorite}
         unit={unit}
         onToggleUnit={handleToggleUnit}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         activeTab={activeTab}
-        onChangeTab={setActiveTab}
+        onChangeTab={handleChangeTab}
         isOfflinePreview={isOfflinePreview}
       />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {activeTab === "forecast" &&
           (forecastIsError ? (
             <Card className="border-rose/30">
@@ -330,76 +367,96 @@ export function App() {
           ) : forecastIsPending || !forecast || !activeBandForecast ? (
             <ForecastSkeleton />
           ) : (
-            <div className="space-y-6">
-              {pointLocation ? (
-                <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 text-ink">
-                    <Badge variant="glacier">
-                      <MapPin className="h-3 w-3" aria-hidden="true" />
-                      Global Point Forecast
-                    </Badge>
-                    <span className="text-ink-secondary tabular-nums">
-                      {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
-                    </span>
+            <div className="space-y-8 sm:space-y-10">
+              {/* Section 1: Hero */}
+              <div className="space-y-4">
+                {pointLocation ? (
+                  <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-ink">
+                      <Badge variant="glacier">
+                        <MapPin className="h-3 w-3" aria-hidden="true" />
+                        Global Point Forecast
+                      </Badge>
+                      <span className="text-ink-secondary tabular-nums">
+                        {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
+                      </span>
+                    </div>
+                    <Button variant="ghost" size="sm" onClick={() => setPointLocation(null)}>
+                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      Return to {activeResort.name}
+                    </Button>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setPointLocation(null)}>
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    Return to {activeResort.name}
-                  </Button>
-                </div>
-              ) : (
-                <AlertsBanner
-                  alerts={alertsQuery.data?.alerts ?? []}
-                  timezone={forecast.timezone}
-                />
-              )}
-
-              <ResortHeader
-                resort={displayResort}
-                forecast={forecast}
-                selectedBand={selectedBand}
-                onSelectBand={setSelectedBand}
-                unit={unit}
-              />
-
-              <MountainReportCard
-                forecast={forecast}
-                selectedBand={selectedBand}
-                unit={unit}
-                observations={pointLocation ? undefined : observationsQuery.data?.data?.stations}
-                alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
-              />
-
-              <SnowfallChart band={activeBandForecast} timezone={forecast.timezone} unit={unit} />
-
-              <AtmosphericChart band={activeBandForecast} timezone={forecast.timezone} unit={unit} />
-
-              <HourlyStrip
-                hourly={activeBandForecast.hourly}
-                timezone={forecast.timezone}
-                unit={unit}
-              />
-
-              <ElevationProfileChart
-                forecast={forecast}
-                selectedBand={selectedBand}
-                unit={unit}
-              />
-
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="lg:col-span-7">
-                  <ModelComparison models={forecast.models} unit={unit} />
-                </div>
-                <div className="lg:col-span-5">
-                  <SnowpackCard
-                    observations={pointLocation ? undefined : observationsQuery.data?.data}
-                    isLoading={!pointLocation && observationsQuery.isPending}
-                    unit={unit}
+                ) : (
+                  <AlertsBanner
+                    alerts={alertsQuery.data?.alerts ?? []}
+                    timezone={forecast.timezone}
                   />
-                </div>
+                )}
+
+                <ResortHeader
+                  resort={displayResort}
+                  forecast={forecast}
+                  selectedBand={selectedBand}
+                  onSelectBand={handleSelectBand}
+                  unit={unit}
+                />
               </div>
 
-              <DailyForecastList daily={activeBandForecast.daily} unit={unit} />
+              {/* Section 2: Forecast Timeline Bento */}
+              <section aria-label="Forecast timeline" className="space-y-4 sm:space-y-5">
+                <HourlyStrip
+                  hourly={activeBandForecast.hourly}
+                  timezone={forecast.timezone}
+                  unit={unit}
+                />
+
+                <div className="grid items-stretch gap-5 lg:grid-cols-12">
+                  <div className="min-w-0 lg:col-span-7">
+                    <SnowfallChart
+                      band={activeBandForecast}
+                      timezone={forecast.timezone}
+                      unit={unit}
+                    />
+                  </div>
+                  <div className="min-w-0 lg:col-span-5">
+                    <DailyForecastList daily={activeBandForecast.daily} unit={unit} />
+                  </div>
+                </div>
+              </section>
+
+              {/* Section 3: Mountain Telemetry — Progressive Disclosure */}
+              <section aria-label="Mountain telemetry">
+                <MountainTelemetrySection
+                  forecast={forecast}
+                  band={activeBandForecast}
+                  selectedBand={selectedBand}
+                  unit={unit}
+                />
+              </section>
+
+              {/* Section 4: Storm Briefing & Verification Context */}
+              <section aria-label="Storm briefing and verification" className="space-y-4 sm:space-y-5">
+                <MountainReportCard
+                  forecast={forecast}
+                  selectedBand={selectedBand}
+                  unit={unit}
+                  observations={pointLocation ? undefined : observationsQuery.data?.data?.stations}
+                  alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
+                />
+
+                <div className="grid items-stretch gap-5 lg:grid-cols-12">
+                  <div className="min-w-0 lg:col-span-7">
+                    <ModelComparison models={forecast.models} unit={unit} />
+                  </div>
+                  <div className="min-w-0 lg:col-span-5">
+                    <SnowpackCard
+                      observations={pointLocation ? undefined : observationsQuery.data?.data}
+                      isLoading={!pointLocation && observationsQuery.isPending}
+                      unit={unit}
+                    />
+                  </div>
+                </div>
+              </section>
 
               <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-ink-muted">
                 <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
@@ -464,10 +521,8 @@ export function App() {
               items={compareQuery.data?.data ?? []}
               isLoading={compareQuery.isPending}
               unit={unit}
-              favorites={favorites}
               selectedSlug={activeResort.slug}
               onSelectResort={handleSelectResort}
-              onToggleFavorite={handleToggleFavorite}
             />
           ))}
 

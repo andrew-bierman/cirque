@@ -1,5 +1,5 @@
-import { Hono } from "hono";
-import { cors } from "hono/cors";
+import { cors } from "@elysiajs/cors";
+import { Elysia, status } from "elysia";
 import { createAccuracyRouter } from "./routes/accuracy";
 import { createAlertsRouter } from "./routes/alerts";
 import { createCompareRouter } from "./routes/compare";
@@ -8,8 +8,9 @@ import { createHealthRouter } from "./routes/health";
 import { createObservationsRouter } from "./routes/observations";
 import { createPointForecastRouter } from "./routes/point-forecast";
 import { createResortsRouter } from "./routes/resorts";
+import { type ExecutionContextLike, runWithRequestRuntime } from "./routes/runtime";
 import { createSearchRouter } from "./routes/search";
-import type { AppBindings, RuntimeDeps } from "./types";
+import type { Env, RuntimeDeps } from "./types";
 
 const RATE_WINDOW_MS = 60_000;
 const DYNAMIC_LIMIT = 60;
@@ -22,7 +23,11 @@ interface RateEntry {
 
 const rateBuckets = new Map<string, RateEntry>();
 
-function checkRateLimit(key: string, limit: number, now: number): { allowed: boolean; remaining: number } {
+function checkRateLimit(
+  key: string,
+  limit: number,
+  now: number,
+): { allowed: boolean; remaining: number } {
   if (rateBuckets.size > 4096) {
     for (const [k, entry] of rateBuckets) {
       if (entry.resetAt <= now) rateBuckets.delete(k);
@@ -42,75 +47,111 @@ function checkRateLimit(key: string, limit: number, now: number): { allowed: boo
   return { allowed: true, remaining: limit - existing.count };
 }
 
-export function createApp(deps?: RuntimeDeps): Hono<AppBindings> {
-  const app = new Hono<AppBindings>();
+export function createElysiaApp(deps?: RuntimeDeps) {
+  return (
+    new Elysia({ aot: false })
+      .use(
+        cors({
+          aot: false,
+          origin: "*",
+          methods: ["GET", "OPTIONS"],
+          allowedHeaders: ["Content-Type", "Authorization"],
+        }),
+      )
+      .onBeforeHandle({ as: "global" }, ({ path, request, set }) => {
+        if (!path.startsWith("/v1/")) return;
 
-  app.use(
-    "/v1/*",
-    cors({
-      origin: "*",
-      allowMethods: ["GET", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization"],
-    }),
+        const clientIp =
+          request.headers.get("cf-connecting-ip") ??
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+        if (!clientIp) {
+          return;
+        }
+
+        const isDynamic =
+          path.startsWith("/v1/forecast/point") || path.startsWith("/v1/resorts/search");
+        const limit = isDynamic ? DYNAMIC_LIMIT : GENERAL_LIMIT;
+        const bucketKey = `${clientIp}:${isDynamic ? "dyn" : "gen"}`;
+        const result = checkRateLimit(bucketKey, limit, Date.now());
+
+        set.headers["X-RateLimit-Limit"] = String(limit);
+        set.headers["X-RateLimit-Remaining"] = String(result.remaining);
+        if (!result.allowed) {
+          set.headers["Retry-After"] = "60";
+          return status(429, { error: "Rate limit exceeded. Try again in 60 seconds." });
+        }
+      })
+      .onError(({ code, error, path }) => {
+        if (code === "NOT_FOUND") {
+          return status(404, { error: "Not found", path });
+        }
+        console.error("Unhandled API error:", error);
+        return status(500, { error: "Internal server error" });
+      })
+      .get("/", () => ({
+        service: "cirque-api",
+        docs: "/v1/health",
+        endpoints: [
+          "/v1/health",
+          "/v1/resorts",
+          "/v1/resorts/search",
+          "/v1/resorts/:slug/forecast",
+          "/v1/resorts/:slug/observations",
+          "/v1/resorts/:slug/alerts",
+          "/v1/forecast/point",
+          "/v1/compare",
+          "/v1/accuracy",
+        ],
+      }))
+      .use(createHealthRouter())
+      // Mount /v1/resorts/search before /:slug routes so "search" is never matched as a slug
+      .use(createSearchRouter(deps))
+      .use(createResortsRouter())
+      .use(createForecastRouter(deps))
+      .use(createObservationsRouter(deps))
+      .use(createAlertsRouter(deps))
+      .use(createPointForecastRouter(deps))
+      .use(createCompareRouter(deps))
+      .use(createAccuracyRouter())
   );
+}
 
-  app.use("/v1/*", async (c, next) => {
-    const clientIp = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-    if (!clientIp) {
-      return next();
-    }
+export type CirqueApiApp = ReturnType<typeof createElysiaApp>;
 
-    const path = c.req.path;
-    const isDynamic = path.startsWith("/v1/forecast/point") || path.startsWith("/v1/resorts/search");
-    const limit = isDynamic ? DYNAMIC_LIMIT : GENERAL_LIMIT;
-    const bucketKey = `${clientIp}:${isDynamic ? "dyn" : "gen"}`;
-    const result = checkRateLimit(bucketKey, limit, Date.now());
+export interface CirqueWorkerApp {
+  fetch(request: Request, env?: Env, executionCtx?: ExecutionContextLike): Promise<Response>;
+  request(input: string | Request, init?: RequestInit, env?: Env): Promise<Response>;
+}
 
-    c.header("X-RateLimit-Limit", String(limit));
-    c.header("X-RateLimit-Remaining", String(result.remaining));
-    if (!result.allowed) {
-      c.header("Retry-After", "60");
-      return c.json({ error: "Rate limit exceeded. Try again in 60 seconds." }, 429);
-    }
+export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
+  const elysia = createElysiaApp(deps);
 
-    return next();
-  });
+  async function fetch(
+    request: Request,
+    env: Env = {},
+    executionCtx?: ExecutionContextLike,
+  ): Promise<Response> {
+    return runWithRequestRuntime({ env, executionCtx }, () => elysia.handle(request));
+  }
 
-  app.get("/", (c) =>
-    c.json({
-      service: "cirque-api",
-      docs: "/v1/health",
-      endpoints: [
-        "/v1/health",
-        "/v1/resorts",
-        "/v1/resorts/search",
-        "/v1/resorts/:slug/forecast",
-        "/v1/resorts/:slug/observations",
-        "/v1/resorts/:slug/alerts",
-        "/v1/forecast/point",
-        "/v1/compare",
-        "/v1/accuracy",
-      ],
-    }),
-  );
+  async function request(
+    input: string | Request,
+    init?: RequestInit,
+    env: Env = {},
+  ): Promise<Response> {
+    const req =
+      input instanceof Request
+        ? init
+          ? new Request(input, init)
+          : input
+        : new Request(
+            input.startsWith("http://") || input.startsWith("https://")
+              ? input
+              : `http://localhost${input.startsWith("/") ? input : `/${input}`}`,
+            init,
+          );
+    return fetch(req, env);
+  }
 
-  app.route("/v1/health", createHealthRouter());
-  // Mount /v1/resorts/search before /:slug routes so "search" is never matched as a slug
-  app.route("/v1/resorts", createSearchRouter(deps));
-  app.route("/v1/resorts", createResortsRouter());
-  app.route("/v1/resorts", createForecastRouter(deps));
-  app.route("/v1/resorts", createObservationsRouter(deps));
-  app.route("/v1/resorts", createAlertsRouter(deps));
-  app.route("/v1/forecast", createPointForecastRouter(deps));
-  app.route("/v1/compare", createCompareRouter(deps));
-  app.route("/v1/accuracy", createAccuracyRouter());
-
-  app.notFound((c) => c.json({ error: "Not found", path: c.req.path }, 404));
-
-  app.onError((err, c) => {
-    console.error("Unhandled API error:", err);
-    return c.json({ error: "Internal server error" }, 500);
-  });
-
-  return app;
+  return { fetch, request };
 }

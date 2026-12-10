@@ -1,43 +1,48 @@
 import { RESORTS_CATALOG, type Resort, getResortBySlug } from "@cirque/contracts";
-import { Hono } from "hono";
+import { Elysia, status, t } from "elysia";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
-import type { AppBindings, RuntimeDeps } from "../types";
+import type { RuntimeDeps } from "../types";
+import { getRequestRuntime } from "./runtime";
 
-export function createCompareRouter(deps?: RuntimeDeps): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
+export function createCompareRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/compare", aot: false }).get(
+    "/",
+    async ({ query }) => {
+      const { env } = getRequestRuntime();
+      const slugsParam = query.slugs?.trim();
+      const refresh = query.refresh === "true" || query.refresh === true;
 
-  router.get("/", async (c) => {
-    const slugsParam = c.req.query("slugs")?.trim();
-    const refresh = c.req.query("refresh") === "true";
-
-    let resorts: Resort[];
-    if (slugsParam) {
-      const requested = slugsParam
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const unique = Array.from(new Set(requested));
-      resorts = unique.map((slug) => getResortBySlug(slug)).filter((r): r is Resort => Boolean(r));
-      if (resorts.length === 0) {
-        return c.json({ error: "No matching resorts found for slugs", slugs: unique }, 404);
+      let resorts: Resort[];
+      if (slugsParam) {
+        const requested = slugsParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const unique = Array.from(new Set(requested));
+        resorts = unique.map((slug) => getResortBySlug(slug)).filter((r): r is Resort => Boolean(r));
+        if (resorts.length === 0) {
+          return status(404, { error: "No matching resorts found for slugs", slugs: unique });
+        }
+      } else {
+        resorts = RESORTS_CATALOG.filter((r) => r.featured);
       }
-    } else {
-      resorts = RESORTS_CATALOG.filter((r) => r.featured);
-    }
 
-    const items = await Promise.all(
-      resorts.map(async (resort) => {
-        const forecast = await getOrFetchForecast(resort, c.env ?? {}, {
-          refresh,
-          fetchFn: deps?.fetchFn,
-        });
-        return forecastToCompareItem(forecast, resort);
+      return Promise.all(
+        resorts.map(async (resort) => {
+          const forecast = await getOrFetchForecast(resort, env, {
+            refresh,
+            fetchFn: deps?.fetchFn,
+          });
+          return forecastToCompareItem(forecast, resort);
+        }),
+      );
+    },
+    {
+      query: t.Object({
+        slugs: t.Optional(t.String()),
+        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
-    );
-
-    return c.json(items);
-  });
-
-  return router;
+    },
+  );
 }

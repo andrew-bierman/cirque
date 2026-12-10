@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type UnitSystem,
@@ -14,49 +15,187 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
-import { ArrowDownUp, Star } from "lucide-react";
+import { type SortingState, flexRender } from "@tanstack/react-table";
+import {
+  type LegacyColumnDef,
+  getCoreRowModel,
+  getSortedRowModel,
+  legacyCreateColumnHelper,
+  useLegacyTable,
+} from "@tanstack/react-table/legacy";
+import { ArrowDownUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export interface CompareViewProps {
   items: CompareResortItem[];
   isLoading: boolean;
   unit: UnitSystem;
-  favorites: string[];
   selectedSlug: string;
   onSelectResort: (slug: string) => void;
-  onToggleFavorite: (slug: string) => void;
 }
 
-type SortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
-type RegionFilter = "all" | "wasatch" | "global" | "favorites";
+type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
+type RegionFilter = "all" | "wasatch" | "global";
+
+const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
+
+const RIGHT_ALIGNED_COLUMNS = new Set([
+  "snow24h",
+  "snow48h",
+  "snow7d",
+  "avgSlr24h",
+  "currentTempC",
+  "powderScore",
+]);
+
+function getColumnHeaderPadding(columnId: string): string {
+  if (columnId === "name") return "py-3 pr-2 pl-6";
+  if (columnId === "powderScore") return "py-3 pr-6 pl-3 text-right";
+  if (RIGHT_ALIGNED_COLUMNS.has(columnId)) return "px-3 py-3 text-right";
+  return "px-3 py-3";
+}
+
+function getColumnCellPadding(columnId: string): string {
+  if (columnId === "name") return "py-3.5 pr-2 pl-6";
+  if (columnId === "powderScore") return "py-3.5 pr-6 pl-3 text-right tabular-nums";
+  if (RIGHT_ALIGNED_COLUMNS.has(columnId)) return "px-3 py-3.5 text-right tabular-nums";
+  return "px-3 py-3.5";
+}
 
 export function CompareView({
   items,
   isLoading,
   unit,
-  favorites,
   selectedSlug,
   onSelectResort,
-  onToggleFavorite,
 }: CompareViewProps) {
-  const [sortBy, setSortBy] = useState<SortKey>("powderScore");
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: "powderScore", desc: true },
+  ]);
   const [regionFilter, setRegionFilter] = useState<RegionFilter>("all");
 
-  const sortedItems = useMemo(() => {
-    const filtered = items.filter((item) => {
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
       if (regionFilter === "wasatch") return item.region === "Utah Wasatch";
       if (regionFilter === "global") return item.region !== "Utah Wasatch";
-      if (regionFilter === "favorites") return favorites.includes(item.slug);
       return true;
     });
+  }, [items, regionFilter]);
 
-    return [...filtered].sort((a, b) => {
-      if (sortBy === "snow24h") return b.snow24h.p50Cm - a.snow24h.p50Cm;
-      if (sortBy === "snow48h") return b.snow48h.p50Cm - a.snow48h.p50Cm;
-      if (sortBy === "snow7d") return b.snow7d.p50Cm - a.snow7d.p50Cm;
-      return b.powderScore - a.powderScore;
-    });
-  }, [favorites, items, regionFilter, sortBy]);
+  const columns = useMemo(
+    () =>
+      [
+        columnHelper.accessor("name", {
+          id: "name",
+          header: "Mountain",
+          cell: ({ row }) => {
+            const item = row.original;
+            return (
+              <div>
+                <p className="font-semibold text-ink">{item.name}</p>
+                <p className="text-xs text-ink-secondary tabular-nums">
+                  {item.region} • Mid {formatElevation(item.midElevationM, unit)}
+                </p>
+              </div>
+            );
+          },
+        }),
+      columnHelper.accessor((row) => row.snow24h.p50Cm, {
+        id: "snow24h",
+        header: "24h",
+        sortDescFirst: true,
+        cell: ({ row }) => (
+          <>
+            <p className="font-semibold text-ink">
+              {formatSnow(row.original.snow24h.p50Cm, unit)}
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {formatSnowInterval(row.original.snow24h, unit)}
+            </p>
+          </>
+        ),
+      }),
+      columnHelper.accessor((row) => row.snow48h.p50Cm, {
+        id: "snow48h",
+        header: "48h",
+        sortDescFirst: true,
+        cell: ({ row }) => (
+          <>
+            <p className="font-semibold text-ink">
+              {formatSnow(row.original.snow48h.p50Cm, unit)}
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {formatSnowInterval(row.original.snow48h, unit)}
+            </p>
+          </>
+        ),
+      }),
+      columnHelper.accessor((row) => row.snow7d.p50Cm, {
+        id: "snow7d",
+        header: "7d",
+        sortDescFirst: true,
+        cell: ({ row }) => (
+          <>
+            <p className="font-semibold text-ink">
+              {formatSnow(row.original.snow7d.p50Cm, unit)}
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {formatSnowInterval(row.original.snow7d, unit)}
+            </p>
+          </>
+        ),
+      }),
+      columnHelper.accessor("snowQuality", {
+        id: "snowQuality",
+        header: "Quality",
+        cell: ({ row }) => <SnowQualityBadge quality={row.original.snowQuality} compact />,
+      }),
+      columnHelper.accessor("avgSlr24h", {
+        id: "avgSlr24h",
+        header: "SLR",
+        sortDescFirst: true,
+        cell: ({ row }) => (
+          <span className="text-xs font-medium text-ink">
+            {formatSlr(row.original.avgSlr24h)}
+          </span>
+        ),
+      }),
+      columnHelper.accessor("currentTempC", {
+        id: "currentTempC",
+        header: "Mid Temp",
+        cell: ({ row }) => (
+          <span className="text-xs font-medium text-ink">
+            {formatTemp(row.original.currentTempC, unit)}
+          </span>
+        ),
+      }),
+      columnHelper.accessor("powderScore", {
+        id: "powderScore",
+        header: "Powder Score",
+        sortDescFirst: true,
+        cell: ({ row }) => (
+          <Badge
+            variant={row.original.powderScore >= 8 ? "glacier" : "secondary"}
+            className="tabular-nums"
+          >
+            {row.original.powderScore.toFixed(1)}
+          </Badge>
+        ),
+      }),
+    ] as LegacyColumnDef<CompareResortItem>[],
+    [unit],
+  );
+
+  const table = useLegacyTable({
+    data: filteredItems,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+
+  const activeQuickSort = sorting[0]?.id as QuickSortKey | undefined;
 
   if (isLoading) {
     return (
@@ -74,14 +213,16 @@ export function CompareView({
     );
   }
 
+  const rows = table.getRowModel().rows;
+
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             Powder Chase Comparison
           </h1>
-          <p className="text-sm text-ink-muted">
+          <p className="text-xs text-ink-muted sm:text-sm">
             Mid-mountain consensus snowfall, crystal density, and wind-hold risk across Utah Wasatch
             &amp; Global mountains
           </p>
@@ -107,22 +248,16 @@ export function CompareView({
             >
               Global
             </TabsTrigger>
-            <TabsTrigger
-              value="favorites"
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
-            >
-              Favorites
-            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
           <div>
             <CardTitle>Ranked Resorts</CardTitle>
             <CardDescription>
-              Click any mountain to open its full elevation-banded forecast
+              Click any column header to sort, or select a mountain to open its forecast
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -141,8 +276,8 @@ export function CompareView({
               <Button
                 key={key}
                 size="sm"
-                variant={sortBy === key ? "primary" : "secondary"}
-                onClick={() => setSortBy(key)}
+                variant={activeQuickSort === key ? "primary" : "secondary"}
+                onClick={() => setSorting([{ id: key, desc: true }])}
                 className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
               >
                 {label}
@@ -155,31 +290,49 @@ export function CompareView({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[780px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary uppercase tracking-wider">
-                  <th className="py-3 pr-2 pl-6">Mountain</th>
-                  <th className="px-3 py-3 text-right">24h</th>
-                  <th className="px-3 py-3 text-right">48h</th>
-                  <th className="px-3 py-3 text-right">7d</th>
-                  <th className="px-3 py-3">Quality</th>
-                  <th className="px-3 py-3 text-right">SLR</th>
-                  <th className="px-3 py-3 text-right">Mid Temp</th>
-                  <th className="px-3 py-3 text-right pr-6">Powder Score</th>
-                </tr>
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <tr
+                    key={headerGroup.id}
+                    className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary"
+                  >
+                    {headerGroup.headers.map((header) => {
+                      const isRight = RIGHT_ALIGNED_COLUMNS.has(header.column.id);
+                      return (
+                        <th
+                          key={header.id}
+                          scope="col"
+                          aria-sort={getAriaSort(header.column.getIsSorted())}
+                          className={getColumnHeaderPadding(header.column.id)}
+                        >
+                          <SortableHeaderButton
+                            header={header}
+                            align={isRight ? "right" : "left"}
+                          >
+                            {flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                          </SortableHeaderButton>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                ))}
               </thead>
               <tbody className="divide-y divide-border">
-                {sortedItems.length === 0 ? (
+                {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-6 py-10 text-center text-sm text-ink-muted">
-                      No favorite resorts selected yet. Star a resort to track it here.
+                    <td colSpan={columns.length} className="px-6 py-10 text-center text-sm text-ink-muted">
+                      No resorts match the selected region filter.
                     </td>
                   </tr>
                 ) : (
-                  sortedItems.map((item) => {
-                    const isFav = favorites.includes(item.slug);
+                  rows.map((row) => {
+                    const item = row.original;
                     const isSelected = item.slug === selectedSlug;
                     return (
                       <tr
-                        key={item.slug}
+                        key={row.id}
                         tabIndex={0}
                         onClick={() => onSelectResort(item.slug)}
                         onKeyDown={(e) => {
@@ -193,70 +346,17 @@ export function CompareView({
                           isSelected && "bg-glacier-soft/35",
                         )}
                       >
-                        <td className="py-3.5 pr-2 pl-6">
-                          <div className="flex items-center gap-2.5">
-                            <button
-                              type="button"
-                              aria-label={
-                                isFav ? `Unfavorite ${item.name}` : `Favorite ${item.name}`
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleFavorite(item.slug);
-                              }}
-                              className="cursor-pointer rounded-lg p-1 text-ink-muted transition-colors hover:bg-surface-subtle hover:text-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
-                            >
-                              <Star className={cn("h-4 w-4", isFav && "fill-amber text-amber")} />
-                            </button>
-                            <div>
-                              <p className="font-semibold text-ink">{item.name}</p>
-                              <p className="text-xs text-ink-secondary tabular-nums">
-                                {item.region} • Mid {formatElevation(item.midElevationM, unit)}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-right tabular-nums">
-                          <p className="font-semibold text-ink">
-                            {formatSnow(item.snow24h.p50Cm, unit)}
-                          </p>
-                          <p className="text-[11px] text-ink-secondary">
-                            {formatSnowInterval(item.snow24h, unit)}
-                          </p>
-                        </td>
-                        <td className="px-3 py-3.5 text-right tabular-nums">
-                          <p className="font-semibold text-ink">
-                            {formatSnow(item.snow48h.p50Cm, unit)}
-                          </p>
-                          <p className="text-[11px] text-ink-secondary">
-                            {formatSnowInterval(item.snow48h, unit)}
-                          </p>
-                        </td>
-                        <td className="px-3 py-3.5 text-right tabular-nums">
-                          <p className="font-semibold text-ink">
-                            {formatSnow(item.snow7d.p50Cm, unit)}
-                          </p>
-                          <p className="text-[11px] text-ink-secondary">
-                            {formatSnowInterval(item.snow7d, unit)}
-                          </p>
-                        </td>
-                        <td className="px-3 py-3.5">
-                          <SnowQualityBadge quality={item.snowQuality} compact />
-                        </td>
-                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink tabular-nums">
-                          {formatSlr(item.avgSlr24h)}
-                        </td>
-                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink tabular-nums">
-                          {formatTemp(item.currentTempC, unit)}
-                        </td>
-                        <td className="py-3.5 pr-6 pl-3 text-right tabular-nums">
-                          <Badge
-                            variant={item.powderScore >= 8 ? "glacier" : "secondary"}
-                            className="tabular-nums"
+                        {row.getVisibleCells().map((cell) => (
+                          <td
+                            key={cell.id}
+                            className={getColumnCellPadding(cell.column.id)}
                           >
-                            {item.powderScore.toFixed(1)}
-                          </Badge>
-                        </td>
+                            {flexRender(
+                              cell.column.columnDef.cell,
+                              cell.getContext(),
+                            )}
+                          </td>
+                        ))}
                       </tr>
                     );
                   })

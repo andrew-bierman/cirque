@@ -7,9 +7,10 @@ import {
   WeatherAlertSchema,
   getResortBySlug,
 } from "@cirque/contracts";
-import { Hono } from "hono";
+import { Elysia, status, t } from "elysia";
 import { getCachedAlerts, putCachedAlerts } from "../storage/cache";
-import type { AppBindings, RuntimeDeps } from "../types";
+import type { RuntimeDeps } from "../types";
+import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active";
 const NWS_USER_AGENT = "CirqueWeather/0.1 (open-source)";
@@ -100,80 +101,82 @@ function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string): Weat
 /**
  * Creates the resort weather alerts router (`GET /v1/resorts/:slug/alerts`).
  */
-export function createAlertsRouter(deps?: RuntimeDeps): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
-
-  router.get("/:slug/alerts", async (c) => {
-    const slug = c.req.param("slug");
-    const resort = getResortBySlug(slug);
-    if (!resort) {
-      return c.json({ error: "Resort not found", slug }, 404);
-    }
-
-    const nowIso = new Date().toISOString();
-    const emptyResponse = (): AlertsResponse =>
-      AlertsResponseSchema.parse({
-        resortSlug: resort.slug,
-        resortName: resort.name,
-        alerts: [],
-        updatedAt: nowIso,
-      });
-
-    if (resort.country !== "US") {
-      return c.json(emptyResponse());
-    }
-
-    const env = c.env ?? {};
-    const refresh = c.req.query("refresh") === "true";
-    if (!refresh) {
-      const cached = await getCachedAlerts(env, resort.slug);
-      if (cached) {
-        return c.json(cached);
-      }
-    }
-
-    const fetchFn = deps?.fetchFn ?? fetch;
-    const url = `${NWS_ALERTS_URL}?point=${resort.latitude},${resort.longitude}`;
-
-    try {
-      const response = await fetchFn(url, {
-        headers: {
-          "User-Agent": NWS_USER_AGENT,
-          Accept: "application/geo+json, application/json",
-        },
-        signal: AbortSignal.timeout(NWS_TIMEOUT_MS),
-      });
-
-      if (!response.ok) {
-        return c.json(emptyResponse());
+export function createAlertsRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
+    "/:slug/alerts",
+    async ({ params, query }) => {
+      const resort = getResortBySlug(params.slug);
+      if (!resort) {
+        return status(404, { error: "Resort not found", slug: params.slug });
       }
 
-      const payload = (await response.json()) as NwsAlertsPayload;
-      const features = Array.isArray(payload?.features) ? payload.features : [];
-      const alertsResponse = AlertsResponseSchema.parse({
-        resortSlug: resort.slug,
-        resortName: resort.name,
-        alerts: mapNwsFeatures(features, nowIso),
-        updatedAt: nowIso,
-      });
+      const nowIso = new Date().toISOString();
+      const emptyResponse = (): AlertsResponse =>
+        AlertsResponseSchema.parse({
+          resortSlug: resort.slug,
+          resortName: resort.name,
+          alerts: [],
+          updatedAt: nowIso,
+        });
 
-      const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
+      if (resort.country !== "US") {
+        return emptyResponse();
+      }
+
+      const { env } = getRequestRuntime();
+      const refresh = query.refresh === "true" || query.refresh === true;
+      if (!refresh) {
+        const cached = await getCachedAlerts(env, resort.slug);
+        if (cached) {
+          return cached;
+        }
+      }
+
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const url = `${NWS_ALERTS_URL}?point=${resort.latitude},${resort.longitude}`;
+
       try {
-        const ctx = c.executionCtx;
-        if (ctx && typeof ctx.waitUntil === "function") {
-          ctx.waitUntil(persistTask);
+        const response = await fetchFn(url, {
+          headers: {
+            "User-Agent": NWS_USER_AGENT,
+            Accept: "application/geo+json, application/json",
+          },
+          signal: AbortSignal.timeout(NWS_TIMEOUT_MS),
+        });
+
+        if (!response.ok) {
+          return emptyResponse();
+        }
+
+        const payload = (await response.json()) as NwsAlertsPayload;
+        const features = Array.isArray(payload?.features) ? payload.features : [];
+        const alertsResponse = AlertsResponseSchema.parse({
+          resortSlug: resort.slug,
+          resortName: resort.name,
+          alerts: mapNwsFeatures(features, nowIso),
+          updatedAt: nowIso,
+        });
+
+        const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
+        const waitUntil = getWaitUntil();
+        if (waitUntil) {
+          waitUntil(persistTask);
         } else {
           await persistTask;
         }
+
+        return alertsResponse;
       } catch {
-        await persistTask;
+        return emptyResponse();
       }
-
-      return c.json(alertsResponse);
-    } catch {
-      return c.json(emptyResponse());
-    }
-  });
-
-  return router;
+    },
+    {
+      params: t.Object({
+        slug: t.String(),
+      }),
+      query: t.Object({
+        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+      }),
+    },
+  );
 }

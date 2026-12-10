@@ -94,13 +94,12 @@ export function SnowfallChart({ band, timezone, unit }: SnowfallChartProps) {
   }, [band.daily, band.hourly, timezone, unit, windowMode]);
 
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle>Snowfall &amp; Snow-Line Trajectory</CardTitle>
           <CardDescription>
-            Expected p50 accumulation ({snowLabel}) with calibrated p10–p90 envelope and snow line (
-            {elevLabel})
+            Expected p50 ({snowLabel}) with calibrated p10–p90 envelope and snow line ({elevLabel})
           </CardDescription>
         </div>
 
@@ -112,8 +111,8 @@ export function SnowfallChart({ band, timezone, unit }: SnowfallChartProps) {
         </Tabs>
       </CardHeader>
 
-      <CardContent>
-        <div className="h-[290px] w-full">
+      <CardContent className="flex flex-1 flex-col justify-between">
+        <div className="min-h-[290px] w-full flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
               <defs>

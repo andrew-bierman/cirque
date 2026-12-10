@@ -16,6 +16,8 @@ build/
 .swiftpm/
 *.xcodeproj/
 DerivedData/
+playwright-report/
+test-results/
 
 # Environment & secrets
 .env

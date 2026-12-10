@@ -1,7 +1,6 @@
 import { RESORTS_CATALOG, type Resort, ResortSchema } from "@cirque/contracts";
-import { Hono } from "hono";
+import { Elysia, t } from "elysia";
 import { EUROPEAN_COUNTRIES } from "../pipeline/forecast";
-import type { AppBindings } from "../types";
 
 const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
@@ -13,31 +12,37 @@ const CONTINENT_FILTERS: Record<string, (resort: Resort) => boolean> = {
   "southern-hemisphere": (r) => r.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(r.country),
 };
 
-export function createResortsRouter(): Hono<AppBindings> {
-  const router = new Hono<AppBindings>();
+export function createResortsRouter() {
+  return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
+    "/",
+    ({ query }) => {
+      const regionFilter = query.region?.trim().toLowerCase();
+      const continentFilter = query.continent?.trim().toLowerCase();
+      const featuredParam = query.featured;
 
-  router.get("/", (c) => {
-    const regionFilter = c.req.query("region")?.trim().toLowerCase();
-    const continentFilter = c.req.query("continent")?.trim().toLowerCase();
-    const featuredParam = c.req.query("featured");
+      let results = RESORTS_CATALOG;
 
-    let results = RESORTS_CATALOG;
+      if (regionFilter) {
+        results = results.filter((r) => r.region.toLowerCase().includes(regionFilter));
+      }
 
-    if (regionFilter) {
-      results = results.filter((r) => r.region.toLowerCase().includes(regionFilter));
-    }
+      if (continentFilter) {
+        const predicate = CONTINENT_FILTERS[continentFilter];
+        results = predicate ? results.filter(predicate) : [];
+      }
 
-    if (continentFilter) {
-      const predicate = CONTINENT_FILTERS[continentFilter];
-      results = predicate ? results.filter(predicate) : [];
-    }
+      if (featuredParam === "true" || featuredParam === true) {
+        results = results.filter((r) => r.featured);
+      }
 
-    if (featuredParam === "true") {
-      results = results.filter((r) => r.featured);
-    }
-
-    return c.json(results.map((r) => ResortSchema.parse(r)));
-  });
-
-  return router;
+      return results.map((r) => ResortSchema.parse(r));
+    },
+    {
+      query: t.Object({
+        region: t.Optional(t.String()),
+        continent: t.Optional(t.String()),
+        featured: t.Optional(t.Union([t.String(), t.Boolean()])),
+      }),
+    },
+  );
 }

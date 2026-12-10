@@ -27,6 +27,7 @@ export interface ElevationProfileChartProps {
   forecast: ForecastResponse;
   selectedBand: ElevationBandKey;
   unit: UnitSystem;
+  embedded?: boolean;
 }
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
@@ -203,6 +204,7 @@ export function ElevationProfileChart({
   forecast,
   selectedBand,
   unit,
+  embedded = false,
 }: ElevationProfileChartProps) {
   const activeBand = forecast.bands[selectedBand];
   const snowLabel = snowUnitLabel(unit);
@@ -245,6 +247,188 @@ export function ElevationProfileChart({
     return { densityData: points, totalSweMm: sweSum };
   }, [activeBand.hourly, forecast.timezone, unit]);
 
+  const content = (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <div>
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ink">Band Accumulation ({snowLabel})</h3>
+          <span className="text-xs text-ink-muted tabular-nums">
+            Active: {BAND_LABELS[selectedBand]} (
+            {formatElevation(activeBand.elevationM, unit, activeBand.elevationFt)})
+          </span>
+        </div>
+
+        <div className="h-[248px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
+              <CartesianGrid
+                stroke="var(--cirque-border)"
+                strokeDasharray="3 3"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="bandKey"
+                axisLine={false}
+                tickLine={false}
+                interval={0}
+                height={36}
+                tick={(tickProps) => (
+                  <BandAxisTick
+                    x={tickProps.x}
+                    y={tickProps.y}
+                    payload={tickProps.payload}
+                    bands={bandData}
+                    selectedBand={selectedBand}
+                  />
+                )}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                axisLine={false}
+                tickLine={false}
+                unit={unit === "imperial" ? '"' : " cm"}
+              />
+              <Tooltip
+                cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
+                content={<BandAccumulationTooltip unit={unit} />}
+              />
+              <Bar
+                dataKey="snow24h"
+                name="24h"
+                fill="var(--cirque-glacier)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="snow48h"
+                name="48h"
+                fill="var(--cirque-powder)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="snow7d"
+                name="7d"
+                fill="var(--cirque-alpine)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+                isAnimationActive={false}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+            24h p50
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
+            48h p50
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
+            7d p50
+          </span>
+        </div>
+      </div>
+
+      <div className="border-t border-border/60 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ink">48h Snow-to-Liquid Ratio &amp; SWE</h3>
+          <span className="text-xs text-ink-muted tabular-nums">
+            24h Avg {formatSlr(activeBand.avgSlr24h)} • Total {formatSwe(totalSweMm, unit)}
+          </span>
+        </div>
+
+        <div className="h-[248px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={densityData}
+              margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
+            >
+              <CartesianGrid
+                stroke="var(--cirque-border)"
+                strokeDasharray="3 3"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                axisLine={false}
+                tickLine={false}
+                minTickGap={26}
+              />
+              <YAxis
+                yAxisId="swe"
+                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                axisLine={false}
+                tickLine={false}
+                width={56}
+                tickFormatter={(v: number) => {
+                  if (unit === "imperial") {
+                    if (v === 0) return "0 in";
+                    return `${Number(v.toFixed(v < 0.05 ? 3 : 2))} in`;
+                  }
+                  return `${Number(v.toFixed(v < 2 ? 1 : 0))} mm`;
+                }}
+              />
+              <YAxis
+                yAxisId="slr"
+                orientation="right"
+                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                axisLine={false}
+                tickLine={false}
+                width={42}
+                domain={[0, (dataMax: number) => Math.max(20, Math.ceil(dataMax + 2))]}
+                tickFormatter={(v: number) => `${Math.round(v)}:1`}
+              />
+              <Tooltip content={<DensityTooltip unit={unit} />} />
+              <Bar
+                yAxisId="swe"
+                dataKey="precip"
+                fill="var(--cirque-glacier)"
+                fillOpacity={0.78}
+                radius={[3, 3, 0, 0]}
+                maxBarSize={14}
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="slr"
+                type="monotone"
+                dataKey="slr"
+                stroke="var(--cirque-amber)"
+                strokeWidth={2}
+                dot={false}
+                activeDot={{ r: 4 }}
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-glacier/80" />
+            Hourly SWE ({sweUnit})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 bg-amber" />
+            Crystal ratio (SLR)
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -255,185 +439,7 @@ export function ElevationProfileChart({
         </CardDescription>
       </CardHeader>
 
-      <CardContent>
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div>
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Band Accumulation ({snowLabel})</h3>
-              <span className="text-xs text-ink-muted tabular-nums">
-                Active: {BAND_LABELS[selectedBand]} (
-                {formatElevation(activeBand.elevationM, unit, activeBand.elevationFt)})
-              </span>
-            </div>
-
-            <div className="h-[248px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
-                  <CartesianGrid
-                    stroke="var(--cirque-border)"
-                    strokeDasharray="3 3"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="bandKey"
-                    axisLine={false}
-                    tickLine={false}
-                    interval={0}
-                    height={36}
-                    tick={(tickProps) => (
-                      <BandAxisTick
-                        x={tickProps.x}
-                        y={tickProps.y}
-                        payload={tickProps.payload}
-                        bands={bandData}
-                        selectedBand={selectedBand}
-                      />
-                    )}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                    axisLine={false}
-                    tickLine={false}
-                    unit={unit === "imperial" ? '"' : " cm"}
-                  />
-                  <Tooltip
-                    cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
-                    content={<BandAccumulationTooltip unit={unit} />}
-                  />
-                  <Bar
-                    dataKey="snow24h"
-                    name="24h"
-                    fill="var(--cirque-glacier)"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={22}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    dataKey="snow48h"
-                    name="48h"
-                    fill="var(--cirque-powder)"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={22}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    dataKey="snow7d"
-                    name="7d"
-                    fill="var(--cirque-alpine)"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={22}
-                    isAnimationActive={false}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-slate-200/70 pt-3 text-xs text-ink-muted dark:border-white/10">
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
-                24h p50
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
-                48h p50
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
-                7d p50
-              </span>
-            </div>
-          </div>
-
-          <div className="border-t border-slate-200/70 pt-5 dark:border-white/10 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">
-                48h Snow-to-Liquid Ratio &amp; SWE
-              </h3>
-              <span className="text-xs text-ink-muted tabular-nums">
-                24h Avg {formatSlr(activeBand.avgSlr24h)} • Total {formatSwe(totalSweMm, unit)}
-              </span>
-            </div>
-
-            <div className="h-[248px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  data={densityData}
-                  margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
-                >
-                  <CartesianGrid
-                    stroke="var(--cirque-border)"
-                    strokeDasharray="3 3"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                    axisLine={false}
-                    tickLine={false}
-                    minTickGap={26}
-                  />
-                  <YAxis
-                    yAxisId="swe"
-                    tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={56}
-                    tickFormatter={(v: number) => {
-                      if (unit === "imperial") {
-                        if (v === 0) return "0 in";
-                        return `${Number(v.toFixed(v < 0.05 ? 3 : 2))} in`;
-                      }
-                      return `${Number(v.toFixed(v < 2 ? 1 : 0))} mm`;
-                    }}
-                  />
-                  <YAxis
-                    yAxisId="slr"
-                    orientation="right"
-                    tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={42}
-                    domain={[0, (dataMax: number) => Math.max(20, Math.ceil(dataMax + 2))]}
-                    tickFormatter={(v: number) => `${Math.round(v)}:1`}
-                  />
-                  <Tooltip content={<DensityTooltip unit={unit} />} />
-                  <Bar
-                    yAxisId="swe"
-                    dataKey="precip"
-                    fill="var(--cirque-glacier)"
-                    fillOpacity={0.78}
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={14}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    yAxisId="slr"
-                    type="monotone"
-                    dataKey="slr"
-                    stroke="var(--cirque-amber)"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    connectNulls={false}
-                    isAnimationActive={false}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-slate-200/70 pt-3 text-xs text-ink-muted dark:border-white/10">
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-glacier/80" />
-                Hourly SWE ({sweUnit})
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-0.5 w-4 bg-amber" />
-                Crystal ratio (SLR)
-              </span>
-            </div>
-          </div>
-        </div>
-      </CardContent>
+      <CardContent>{content}</CardContent>
     </Card>
   );
 }
