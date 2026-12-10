@@ -1,0 +1,6 @@
+steps:
+  - launch: com.biermancollective.cirque.app
+  - await: { visible: { text: Alta Ski Area } }
+  - tap: { text: Accuracy }
+  - wait: 1500
+  - snapshot: store-05-accuracy

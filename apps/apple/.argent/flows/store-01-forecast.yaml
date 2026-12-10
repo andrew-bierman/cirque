@@ -1,0 +1,5 @@
+steps:
+  - launch: com.biermancollective.cirque.app
+  - await: { visible: { text: Alta Ski Area } }
+  - wait: 1500
+  - snapshot: store-01-forecast
