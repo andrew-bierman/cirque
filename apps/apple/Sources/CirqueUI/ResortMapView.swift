@@ -4,6 +4,10 @@ import SwiftUI
 
 public enum MapCameraPreset: String, CaseIterable, Identifiable, Sendable {
     case wasatch = "Wasatch"
+    case northAmerica = "N. America"
+    case europe = "Europe"
+    case japan = "Japan"
+    case southernHemisphere = "S. Hemisphere"
     case global = "Global"
 
     public var id: String { rawValue }
@@ -126,28 +130,44 @@ public struct ResortMapView: View {
     }
 
     private var presetPickerBar: some View {
-        HStack(spacing: 10) {
-            Picker("Camera Region", selection: $preset) {
-                ForEach(MapCameraPreset.allCases) { option in
-                    Text(option.rawValue).tag(option)
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(MapCameraPreset.allCases) { option in
+                        Button {
+                            preset = option
+                        } label: {
+                            Text(option.rawValue)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    preset == option ? Color.accentColor : Color.primary.opacity(0.08),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(preset == option ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 12)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
 
-            Picker("Forecast Horizon", selection: $horizon) {
-                ForEach(MapSnowHorizon.allCases) { option in
-                    Text(option.rawValue).tag(option)
+            HStack(spacing: 10) {
+                Picker("Forecast Horizon", selection: $horizon) {
+                    ForEach(MapSnowHorizon.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 180)
+
+                Spacer()
+
+                legendPill
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 160)
-
-            Spacer()
-
-            legendPill
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.ultraThinMaterial)
     }
@@ -238,8 +258,41 @@ public struct ResortMapView: View {
                     span: MKCoordinateSpan(latitudeDelta: 1.05, longitudeDelta: 0.75)
                 )
             )
+        case .northAmerica:
+            .region(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: 44.5, longitude: -98.5),
+                    span: MKCoordinateSpan(latitudeDelta: 26.0, longitudeDelta: 56.0)
+                )
+            )
+        case .europe:
+            .region(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: 53.5, longitude: 10.0),
+                    span: MKCoordinateSpan(latitudeDelta: 22.0, longitudeDelta: 16.0)
+                )
+            )
+        case .japan:
+            .region(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: 40.0, longitude: 140.0),
+                    span: MKCoordinateSpan(latitudeDelta: 9.5, longitudeDelta: 8.5)
+                )
+            )
+        case .southernHemisphere:
+            .region(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: -36.5, longitude: -135.0),
+                    span: MKCoordinateSpan(latitudeDelta: 42.0, longitudeDelta: 165.0)
+                )
+            )
         case .global:
-            .automatic
+            .region(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: 22.0, longitude: 10.0),
+                    span: MKCoordinateSpan(latitudeDelta: 130.0, longitudeDelta: 340.0)
+                )
+            )
         }
     }
 }

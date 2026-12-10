@@ -49,7 +49,22 @@ export function TopBar({
   isOfflinePreview,
 }: TopBarProps) {
   const wasatchResorts = resorts.filter((r) => r.region === "Utah Wasatch");
-  const globalResorts = resorts.filter((r) => r.region !== "Utah Wasatch");
+  const northAmericaResorts = resorts.filter(
+    (r) => r.region !== "Utah Wasatch" && (r.country === "US" || r.country === "CA"),
+  );
+  const europeResorts = resorts.filter((r) => ["FR", "AT", "CH", "IT", "SE"].includes(r.country));
+  const japanResorts = resorts.filter((r) => r.country === "JP");
+  const southernHemisphereResorts = resorts.filter((r) => ["CL", "NZ", "AU"].includes(r.country));
+  const categorizedSlugs = new Set(
+    [
+      ...wasatchResorts,
+      ...northAmericaResorts,
+      ...europeResorts,
+      ...japanResorts,
+      ...southernHemisphereResorts,
+    ].map((r) => r.slug),
+  );
+  const otherResorts = resorts.filter((r) => !categorizedSlugs.has(r.slug));
   const isFav = !pointLocationName && favorites.includes(selectedSlug);
 
   const [searchInput, setSearchInput] = useState("");
@@ -125,7 +140,7 @@ export function TopBar({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-surface/85 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-border/60 bg-surface/80 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
       <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -134,7 +149,7 @@ export function TopBar({
               onClick={() => onChangeTab("forecast")}
               className="flex items-center gap-2.5 text-left cursor-pointer"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-glacier-soft text-glacier">
+              <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-glacier-soft text-glacier shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
                 <MountainSnow className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
@@ -156,10 +171,10 @@ export function TopBar({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Global Mountain Search */}
-            <div ref={searchContainerRef} className="relative w-full sm:w-64">
+            {/* Spotlight-style Global Mountain Search */}
+            <div ref={searchContainerRef} className="relative w-full sm:w-72">
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
                 aria-hidden="true"
               />
               <input
@@ -175,7 +190,7 @@ export function TopBar({
                   setHighlightIndex(-1);
                 }}
                 onKeyDown={handleSearchKeyDown}
-                className="h-9 w-full rounded-xl border border-border-strong bg-surface pr-8 pl-8 text-xs font-medium text-ink placeholder:text-ink-muted focus:border-glacier focus:outline-2 focus:outline-offset-0 focus:outline-glacier/30"
+                className="h-9 w-full rounded-full border border-border/80 bg-surface-subtle/85 pr-8 pl-9 text-xs font-medium text-ink shadow-2xs backdrop-blur-md placeholder:text-ink-muted transition-all focus:border-glacier/60 focus:bg-surface focus:ring-4 focus:ring-glacier/15 focus:outline-none"
               />
               {searchInput && (
                 <button
@@ -187,14 +202,14 @@ export function TopBar({
                     setHighlightIndex(-1);
                     searchInputRef.current?.focus();
                   }}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-0.5 text-ink-muted hover:text-ink cursor-pointer"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-0.5 text-ink-muted hover:text-ink cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
 
               {showPopover && (
-                <div className="absolute right-0 left-0 z-50 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-border-strong bg-surface-elevated p-1.5 shadow-lg">
+                <div className="cirque-glass absolute right-0 left-0 z-50 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-border-strong bg-surface-elevated/95 p-1.5 shadow-xl">
                   {searchInput.trim() !== debouncedQuery || searchQuery.isFetching ? (
                     <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
                       <Loader2
@@ -224,7 +239,7 @@ export function TopBar({
                             "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
                             idx === highlightIndex
                               ? "bg-glacier-soft text-ink"
-                              : "hover:bg-surface-subtle",
+                              : "hover:bg-surface-subtle/80",
                           )}
                         >
                           <div className="flex min-w-0 items-start gap-2">
@@ -263,7 +278,7 @@ export function TopBar({
               size="md"
               onClick={onToggleUnit}
               aria-label="Toggle imperial or metric units"
-              className="min-w-[82px] tabular-nums"
+              className="min-w-[82px] rounded-full border-border/80 bg-surface-subtle/75 tabular-nums hover:bg-surface"
             >
               {unit === "imperial" ? "°F / in" : "°C / cm"}
             </Button>
@@ -274,6 +289,7 @@ export function TopBar({
               onClick={onToggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="rounded-full border-border/80 bg-surface-subtle/75 hover:bg-surface"
             >
               {theme === "dark" ? (
                 <Sun className="h-4 w-4 text-amber" aria-hidden="true" />
@@ -296,7 +312,8 @@ export function TopBar({
                   onChangeTab("forecast");
                 }
               }}
-              wrapperClassName="min-w-[215px]"
+              wrapperClassName="min-w-[230px]"
+              className="rounded-full border-border/80 bg-surface-subtle/80 pr-9 pl-3.5 hover:bg-surface"
             >
               {pointLocationName && (
                 <option value={POINT_SENTINEL} disabled>
@@ -310,8 +327,8 @@ export function TopBar({
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Global">
-                {globalResorts.map((r) => (
+              <optgroup label="North America">
+                {northAmericaResorts.map((r) => (
                   <option key={r.slug} value={r.slug}>
                     {favorites.includes(r.slug)
                       ? `★ ${r.name} (${r.country})`
@@ -319,6 +336,44 @@ export function TopBar({
                   </option>
                 ))}
               </optgroup>
+              <optgroup label="Europe">
+                {europeResorts.map((r) => (
+                  <option key={r.slug} value={r.slug}>
+                    {favorites.includes(r.slug)
+                      ? `★ ${r.name} (${r.country})`
+                      : `${r.name} (${r.country})`}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Japan">
+                {japanResorts.map((r) => (
+                  <option key={r.slug} value={r.slug}>
+                    {favorites.includes(r.slug)
+                      ? `★ ${r.name} (${r.country})`
+                      : `${r.name} (${r.country})`}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Southern Hemisphere">
+                {southernHemisphereResorts.map((r) => (
+                  <option key={r.slug} value={r.slug}>
+                    {favorites.includes(r.slug)
+                      ? `★ ${r.name} (${r.country})`
+                      : `${r.name} (${r.country})`}
+                  </option>
+                ))}
+              </optgroup>
+              {otherResorts.length > 0 && (
+                <optgroup label="Other">
+                  {otherResorts.map((r) => (
+                    <option key={r.slug} value={r.slug}>
+                      {favorites.includes(r.slug)
+                        ? `★ ${r.name} (${r.country})`
+                        : `${r.name} (${r.country})`}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </Select>
 
             <Button
@@ -335,6 +390,7 @@ export function TopBar({
                     ? "Remove from favorites"
                     : "Save to favorites"
               }
+              className="rounded-full border-border/80 bg-surface-subtle/75 hover:bg-surface"
             >
               <Star
                 className={cn(
@@ -346,11 +402,19 @@ export function TopBar({
           </div>
 
           <Tabs value={activeTab} onValueChange={(v) => onChangeTab(v as AppTab)}>
-            <TabsList>
-              <TabsTrigger value="forecast">Forecast</TabsTrigger>
-              <TabsTrigger value="map">Map</TabsTrigger>
-              <TabsTrigger value="compare">Compare</TabsTrigger>
-              <TabsTrigger value="accuracy">Accuracy</TabsTrigger>
+            <TabsList className="rounded-full border border-border/70 bg-surface-subtle/80 p-1">
+              <TabsTrigger value="forecast" className="rounded-full px-3.5 py-1.5">
+                Forecast
+              </TabsTrigger>
+              <TabsTrigger value="map" className="rounded-full px-3.5 py-1.5">
+                Map
+              </TabsTrigger>
+              <TabsTrigger value="compare" className="rounded-full px-3.5 py-1.5">
+                Compare
+              </TabsTrigger>
+              <TabsTrigger value="accuracy" className="rounded-full px-3.5 py-1.5">
+                Accuracy
+              </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>

@@ -13,7 +13,7 @@ import {
 
 describe("@cirque/contracts", () => {
   it("validates all curated Wasatch and global resorts", () => {
-    expect(RESORTS_CATALOG.length).toBeGreaterThanOrEqual(14);
+    expect(RESORTS_CATALOG.length).toBeGreaterThanOrEqual(32);
     for (const resort of RESORTS_CATALOG) {
       const parsed = ResortSchema.safeParse(resort);
       expect(parsed.success).toBe(true);

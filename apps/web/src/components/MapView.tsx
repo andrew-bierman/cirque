@@ -24,7 +24,13 @@ export interface MapViewProps {
 }
 
 type SnowWindow = "24h" | "48h" | "7d";
-type RegionPreset = "all" | "wasatch" | "north-america" | "europe" | "japan";
+type RegionPreset =
+  | "all"
+  | "wasatch"
+  | "north-america"
+  | "europe"
+  | "japan"
+  | "southern-hemisphere";
 
 interface RainViewerFrame {
   time: number;
@@ -80,9 +86,12 @@ function matchesPreset(resort: ResortPinDatum, preset: RegionPreset): boolean {
     return resort.item.country === "US" || resort.item.country === "CA";
   }
   if (preset === "europe") {
-    return ["FR", "AT", "CH", "IT"].includes(resort.item.country);
+    return ["FR", "AT", "CH", "IT", "SE"].includes(resort.item.country);
   }
-  return resort.item.country === "JP";
+  if (preset === "japan") {
+    return resort.item.country === "JP";
+  }
+  return ["CL", "NZ", "AU"].includes(resort.item.country) || resort.latitude < 0;
 }
 
 interface RadarTimelineFrame {
@@ -461,6 +470,7 @@ export function MapView({
                 ["north-america", "North America"],
                 ["europe", "Europe"],
                 ["japan", "Japan"],
+                ["southern-hemisphere", "South America & Oceania"],
                 ["all", "Global"],
               ] as const
             ).map(([key, label]) => (

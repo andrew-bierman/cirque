@@ -35,6 +35,8 @@ import {
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_TIMEOUT_MS = 6000;
 
+export const EUROPEAN_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "DE", "AD", "ES"]);
+
 export const MODEL_SPECS: OpenMeteoModelSpec[] = [
   {
     openMeteoId: "ecmwf_ifs025",
@@ -51,7 +53,6 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     provider: "NOAA",
     resolutionKm: 3.0,
     baseWeight: 0.28,
-    usOnly: true,
   },
   {
     openMeteoId: "ncep_nbm_conus",
@@ -60,7 +61,30 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     provider: "NOAA",
     resolutionKm: 2.5,
     baseWeight: 0.2,
-    usOnly: true,
+  },
+  {
+    openMeteoId: "gem_seamless",
+    modelId: "msc_gem",
+    displayName: "GEM Regional",
+    provider: "MSC",
+    resolutionKm: 2.5,
+    baseWeight: 0.28,
+  },
+  {
+    openMeteoId: "meteofrance_seamless",
+    modelId: "meteofrance_arome",
+    displayName: "Météo-France AROME/ARPEGE",
+    provider: "Météo-France",
+    resolutionKm: 2.5,
+    baseWeight: 0.28,
+  },
+  {
+    openMeteoId: "jma_seamless",
+    modelId: "jma_msm",
+    displayName: "JMA GSM/MSM",
+    provider: "JMA",
+    resolutionKm: 5.0,
+    baseWeight: 0.28,
   },
   {
     openMeteoId: "icon_seamless",
@@ -68,7 +92,7 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     displayName: "DWD ICON",
     provider: "DWD",
     resolutionKm: 7.0,
-    baseWeight: 0.11,
+    baseWeight: 0.2,
   },
   {
     openMeteoId: "gfs_seamless",
@@ -79,6 +103,8 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     baseWeight: 0.13,
   },
 ];
+
+const MODEL_SPECS_BY_ID = new Map(MODEL_SPECS.map((m) => [m.openMeteoId, m]));
 
 interface OpenMeteoPayload {
   elevation?: number;
@@ -116,9 +142,32 @@ interface BandHourModelOutput {
   snowFraction: number;
 }
 
+function isWithinConus(lat: number, lon: number): boolean {
+  return lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66;
+}
+
+function resolveModelIdsForResort(resort: Resort): string[] {
+  const country = resort.country.toUpperCase();
+  if (country === "US" && isWithinConus(resort.latitude, resort.longitude)) {
+    return ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"];
+  }
+  if (country === "CA") {
+    return ["ecmwf_ifs025", "gem_seamless", "gfs_seamless", "icon_seamless"];
+  }
+  if (EUROPEAN_COUNTRIES.has(country)) {
+    return ["ecmwf_ifs025", "icon_seamless", "meteofrance_seamless", "gfs_seamless"];
+  }
+  if (country === "JP") {
+    return ["ecmwf_ifs025", "jma_seamless", "gfs_seamless", "icon_seamless"];
+  }
+  return ["ecmwf_ifs025", "icon_seamless", "gfs_seamless"];
+}
+
 export function selectModelsForResort(resort: Resort): OpenMeteoModelSpec[] {
-  const isUs = resort.country === "US";
-  const selected = MODEL_SPECS.filter((m) => isUs || !m.usOnly);
+  const modelIds = resolveModelIdsForResort(resort);
+  const selected = modelIds
+    .map((id) => MODEL_SPECS_BY_ID.get(id))
+    .filter((spec): spec is OpenMeteoModelSpec => spec !== undefined);
   const total = selected.reduce((sum, m) => sum + m.baseWeight, 0);
   return selected.map((m) => ({
     ...m,
@@ -550,7 +599,7 @@ function buildBandForecast(params: {
     snowQuality,
   });
 
-  // Group hourly points by calendar date for 7-day summary
+  // Group hourly points by calendar date for up to 15-day extended summary
   const byDate = new Map<string, HourlyPoint[]>();
   for (const pt of hourly) {
     const dateKey = pt.time.slice(0, 10);
@@ -561,7 +610,7 @@ function buildBandForecast(params: {
   const daily: DailySummary[] = [];
   let dayIdx = 0;
   for (const [date, pts] of byDate.entries()) {
-    if (daily.length >= 7) break;
+    if (daily.length >= 15) break;
     daily.push(buildDailySummary(date, pts, modelAgreementPct, dayIdx));
     dayIdx++;
   }
@@ -910,7 +959,7 @@ export async function generateResortForecast(
     ].join(","),
   );
   url.searchParams.set("models", candidateModels.map((m) => m.openMeteoId).join(","));
-  url.searchParams.set("forecast_days", "7");
+  url.searchParams.set("forecast_days", "15");
   url.searchParams.set("timezone", resort.timezone);
   url.searchParams.set("wind_speed_unit", "kmh");
   url.searchParams.set("precipitation_unit", "mm");
@@ -934,7 +983,7 @@ export async function generateResortForecast(
 
     const stringTimes = rawTimes.map((t) => String(t));
     const anchorIdx = findAnchorHourIndex(stringTimes, now);
-    const times = stringTimes.slice(anchorIdx, anchorIdx + 168);
+    const times = stringTimes.slice(anchorIdx, anchorIdx + 360);
 
     const parsedModels: RawModelSeries[] = [];
     for (const spec of candidateModels) {
@@ -943,7 +992,7 @@ export async function generateResortForecast(
         "temperature_2m",
         spec.openMeteoId,
         stringTimes.length,
-      ).slice(anchorIdx, anchorIdx + 168);
+      ).slice(anchorIdx, anchorIdx + 360);
       if (!hasAnyFiniteValue(tempC)) continue;
 
       parsedModels.push({
@@ -954,55 +1003,55 @@ export async function generateResortForecast(
           "relative_humidity_2m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         precipMm: getNumericSeries(
           hourly,
           "precipitation",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         precipProbPct: getNumericSeries(
           hourly,
           "precipitation_probability",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         cloudCoverPct: getNumericSeries(
           hourly,
           "cloud_cover",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         visibilityM: getNumericSeries(
           hourly,
           "visibility",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         windKph: getNumericSeries(
           hourly,
           "wind_speed_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         windGustKph: getNumericSeries(
           hourly,
           "wind_gusts_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         windDirDeg: getNumericSeries(
           hourly,
           "wind_direction_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
         freezingLevelM: getNumericSeries(
           hourly,
           "freezing_level_height",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 168),
+        ).slice(anchorIdx, anchorIdx + 360),
       });
     }
 
