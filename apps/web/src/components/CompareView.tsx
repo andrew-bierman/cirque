@@ -89,10 +89,30 @@ export function CompareView({
 
         <Tabs value={regionFilter} onValueChange={(v) => setRegionFilter(v as RegionFilter)}>
           <TabsList>
-            <TabsTrigger value="all">All ({items.length})</TabsTrigger>
-            <TabsTrigger value="wasatch">Wasatch</TabsTrigger>
-            <TabsTrigger value="global">Global</TabsTrigger>
-            <TabsTrigger value="favorites">Favorites</TabsTrigger>
+            <TabsTrigger
+              value="all"
+              className="tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+            >
+              All ({items.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="wasatch"
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+            >
+              Wasatch
+            </TabsTrigger>
+            <TabsTrigger
+              value="global"
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+            >
+              Global
+            </TabsTrigger>
+            <TabsTrigger
+              value="favorites"
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+            >
+              Favorites
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -123,6 +143,7 @@ export function CompareView({
                 size="sm"
                 variant={sortBy === key ? "primary" : "secondary"}
                 onClick={() => setSortBy(key)}
+                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
               >
                 {label}
               </Button>
@@ -134,7 +155,7 @@ export function CompareView({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[780px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-muted uppercase tracking-wider">
+                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary uppercase tracking-wider">
                   <th className="py-3 pr-2 pl-6">Mountain</th>
                   <th className="px-3 py-3 text-right">24h</th>
                   <th className="px-3 py-3 text-right">48h</th>
@@ -168,7 +189,7 @@ export function CompareView({
                           }
                         }}
                         className={cn(
-                          "cursor-pointer transition-colors hover:bg-surface-subtle/60 focus-visible:outline-2 focus-visible:outline-glacier",
+                          "cursor-pointer transition-colors hover:bg-surface-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-glacier",
                           isSelected && "bg-glacier-soft/35",
                         )}
                       >
@@ -183,13 +204,13 @@ export function CompareView({
                                 e.stopPropagation();
                                 onToggleFavorite(item.slug);
                               }}
-                              className="rounded-lg p-1 text-ink-muted hover:bg-surface-subtle hover:text-amber cursor-pointer"
+                              className="cursor-pointer rounded-lg p-1 text-ink-muted transition-colors hover:bg-surface-subtle hover:text-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
                             >
                               <Star className={cn("h-4 w-4", isFav && "fill-amber text-amber")} />
                             </button>
                             <div>
                               <p className="font-semibold text-ink">{item.name}</p>
-                              <p className="text-xs text-ink-muted">
+                              <p className="text-xs text-ink-secondary tabular-nums">
                                 {item.region} • Mid {formatElevation(item.midElevationM, unit)}
                               </p>
                             </div>
@@ -199,7 +220,7 @@ export function CompareView({
                           <p className="font-semibold text-ink">
                             {formatSnow(item.snow24h.p50Cm, unit)}
                           </p>
-                          <p className="text-[11px] text-ink-muted">
+                          <p className="text-[11px] text-ink-secondary">
                             {formatSnowInterval(item.snow24h, unit)}
                           </p>
                         </td>
@@ -207,7 +228,7 @@ export function CompareView({
                           <p className="font-semibold text-ink">
                             {formatSnow(item.snow48h.p50Cm, unit)}
                           </p>
-                          <p className="text-[11px] text-ink-muted">
+                          <p className="text-[11px] text-ink-secondary">
                             {formatSnowInterval(item.snow48h, unit)}
                           </p>
                         </td>
@@ -215,21 +236,24 @@ export function CompareView({
                           <p className="font-semibold text-ink">
                             {formatSnow(item.snow7d.p50Cm, unit)}
                           </p>
-                          <p className="text-[11px] text-ink-muted">
+                          <p className="text-[11px] text-ink-secondary">
                             {formatSnowInterval(item.snow7d, unit)}
                           </p>
                         </td>
                         <td className="px-3 py-3.5">
                           <SnowQualityBadge quality={item.snowQuality} compact />
                         </td>
-                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink-secondary tabular-nums">
+                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink tabular-nums">
                           {formatSlr(item.avgSlr24h)}
                         </td>
-                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink-secondary tabular-nums">
+                        <td className="px-3 py-3.5 text-right text-xs font-medium text-ink tabular-nums">
                           {formatTemp(item.currentTempC, unit)}
                         </td>
                         <td className="py-3.5 pr-6 pl-3 text-right tabular-nums">
-                          <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
+                          <Badge
+                            variant={item.powderScore >= 8 ? "glacier" : "secondary"}
+                            className="tabular-nums"
+                          >
                             {item.powderScore.toFixed(1)}
                           </Badge>
                         </td>

@@ -40,18 +40,22 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
         <span className="text-xs text-ink-muted">{timezone.replace("_", " ")}</span>
       </CardHeader>
       <CardContent className="pt-2">
-        <div className="cirque-scroll flex gap-2.5 overflow-x-auto pb-2">
+        <div className="cirque-scroll flex gap-2.5 overflow-x-auto px-2 pb-2 [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]">
           {slice.map((point, idx) => {
             const intensity = Math.min(1, point.snowfallCm / maxSnow);
             const hasSnow = point.snowfallCm >= 0.08;
+            const isSnowyHour = point.snowfallCm >= 0.3;
             return (
               <div
                 key={point.time}
                 className={cn(
                   "flex min-w-[84px] shrink-0 flex-col items-center justify-between gap-2.5 rounded-xl border px-3 py-3 text-center transition-colors",
-                  idx === 0
-                    ? "border-glacier/35 bg-glacier-soft/50"
-                    : "border-border bg-surface-subtle/50",
+                  isSnowyHour
+                    ? "border-glacier/30 bg-glacier-soft/70"
+                    : idx === 0
+                      ? "border-glacier/35 bg-glacier-soft/50"
+                      : "border-border bg-surface-subtle/50",
+                  idx === 0 && isSnowyHour && "ring-1 ring-glacier/25",
                 )}
               >
                 <span className="text-xs font-medium text-ink-secondary">
@@ -86,7 +90,7 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
                       ? `G ${formatWind(point.windGustKph, unit).replace(/ (mph|kph)/, "")}`
                       : "Steady"}
                   </span>
-                  <span className="text-[10px] text-ink-muted/80">SLR {formatSlr(point.slr)}</span>
+                  <span className="text-[11px] text-ink-muted">SLR {formatSlr(point.slr)}</span>
                 </div>
               </div>
             );

@@ -107,7 +107,7 @@ export function SnowfallChart({ band, timezone, unit }: SnowfallChartProps) {
         <Tabs value={windowMode} onValueChange={(v) => setWindowMode(v as ChartWindow)}>
           <TabsList>
             <TabsTrigger value="hourly">36h Hourly</TabsTrigger>
-            <TabsTrigger value="daily">10d Daily</TabsTrigger>
+            <TabsTrigger value="daily">{band.daily.length}d Daily</TabsTrigger>
           </TabsList>
         </Tabs>
       </CardHeader>

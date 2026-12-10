@@ -9,10 +9,23 @@ import {
   formatSnowInterval,
   formatTemp,
   formatWind,
+  getSnowQualityMeta,
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { BandForecast, ElevationBandKey, ForecastResponse, Resort } from "@cirque/contracts";
-import { Compass, Layers, Mountain, Snowflake, Sparkles, Wind } from "lucide-react";
+import type {
+  BandForecast,
+  ElevationBandKey,
+  ForecastResponse,
+  Resort,
+} from "@cirque/contracts";
+import {
+  Compass,
+  Layers,
+  Mountain,
+  Snowflake,
+  Sparkles,
+  Wind,
+} from "lucide-react";
 
 export interface ResortHeaderProps {
   resort: Resort;
@@ -30,6 +43,43 @@ const WIND_RISK_VARIANT = {
   high: "rose",
 } as const;
 
+export function formatBriefingHeadline(
+  bandForecast: BandForecast,
+  bandLabel: string,
+  unit: UnitSystem,
+): string {
+  const qualityText =
+    bandForecast.snowQuality === "dry"
+      ? "snow"
+      : getSnowQualityMeta(bandForecast.snowQuality).label.toLowerCase();
+  return bandForecast.snow24h.p50Cm >= 2
+    ? `${formatSnow(bandForecast.snow24h.p50Cm, unit)} of ${qualityText} targeting ${bandLabel} over the next 24h.`
+    : `Dry alpine conditions at ${bandLabel} with ${formatSnow(bandForecast.snow7d.p50Cm, unit)} in the 7-day outlook.`;
+}
+
+export function formatBriefingSnowQualityNote(
+  bandForecast: BandForecast,
+  snowLineM: number,
+  windHoldRisk: ForecastResponse["briefing"]["windHoldRisk"],
+  unit: UnitSystem,
+  options?: { includeSnowLine?: boolean },
+): string {
+  const qualityLabel =
+    bandForecast.snowQuality === "dry"
+      ? "snow"
+      : getSnowQualityMeta(bandForecast.snowQuality).label.toLowerCase();
+  const slrPrefix =
+    bandForecast.avgSlr24h >= 8
+      ? `${formatSlr(bandForecast.avgSlr24h)} SLR ${qualityLabel}`
+      : bandForecast.snowQuality === "dry"
+        ? "Settled pack with dry surface snow"
+        : `Settled ${qualityLabel} surface`;
+  if (options?.includeSnowLine === false) {
+    return `${slrPrefix} with ${windHoldRisk} ridge wind hold risk.`;
+  }
+  return `${slrPrefix}; snow line near ${formatElevation(snowLineM, unit)} with ${windHoldRisk} ridge wind hold risk.`;
+}
+
 export function ResortHeader({
   resort,
   forecast,
@@ -42,7 +92,10 @@ export function ResortHeader({
   const today = bandForecast.daily[0];
   const currentHour = bandForecast.hourly[0];
 
-  const snowLineM = currentHour?.snowLineM ?? today?.snowLineMinM ?? forecast.bands.base.elevationM;
+  const snowLineM =
+    currentHour?.snowLineM ??
+    today?.snowLineMinM ??
+    forecast.bands.base.elevationM;
   const freezingLevelM = currentHour?.freezingLevelM;
   const snowLineContext =
     snowLineM <= forecast.bands.base.elevationM
@@ -95,7 +148,12 @@ export function ResortHeader({
             <span className="text-ink-muted/40">•</span>
             <span className="text-xs text-ink-muted tabular-nums">
               {activeBandMeta.label} (
-              {formatElevation(bandForecast.elevationM, unit, bandForecast.elevationFt)})
+              {formatElevation(
+                bandForecast.elevationM,
+                unit,
+                bandForecast.elevationFt,
+              )}
+              )
             </span>
           </div>
 
@@ -110,7 +168,10 @@ export function ResortHeader({
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               Powder Score {bandForecast.powderScore.toFixed(1)} / 10
             </Badge>
-            <SnowQualityBadge quality={bandForecast.snowQuality} className="px-3 py-1" />
+            <SnowQualityBadge
+              quality={bandForecast.snowQuality}
+              className="px-3 py-1"
+            />
           </div>
         </div>
 
@@ -135,9 +196,15 @@ export function ResortHeader({
                     : "text-ink-muted hover:text-ink",
                 )}
               >
-                <span className="text-xs font-semibold capitalize">{bandKey}</span>
+                <span className="text-xs font-semibold capitalize">
+                  {bandKey}
+                </span>
                 <span className="text-[11px] text-ink-muted tabular-nums">
-                  {formatElevation(bandInfo.elevationM, unit, bandInfo.elevationFt)}
+                  {formatElevation(
+                    bandInfo.elevationM,
+                    unit,
+                    bandInfo.elevationFt,
+                  )}
                 </span>
               </button>
             );
@@ -157,7 +224,11 @@ export function ResortHeader({
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-ink">
                     {activeBandMeta.label} •{" "}
-                    {formatElevation(bandForecast.elevationM, unit, bandForecast.elevationFt)}
+                    {formatElevation(
+                      bandForecast.elevationM,
+                      unit,
+                      bandForecast.elevationFt,
+                    )}
                   </p>
                   {today && (
                     <p className="text-xs text-ink-muted tabular-nums">
@@ -225,7 +296,10 @@ export function ResortHeader({
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                  <Layers className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+                  <Layers
+                    className="h-3.5 w-3.5 text-glacier"
+                    aria-hidden="true"
+                  />
                   Storm Briefing
                 </span>
                 {forecast.briefing.powderDayAlert && (
@@ -233,20 +307,33 @@ export function ResortHeader({
                 )}
               </div>
               <p className="text-base font-medium leading-snug text-ink">
-                {forecast.briefing.headline}
+                {formatBriefingHeadline(
+                  bandForecast,
+                  activeBandMeta.label,
+                  unit,
+                )}
               </p>
               <p className="text-xs leading-relaxed text-ink-muted">
-                {forecast.briefing.snowQualityNote}
+                {formatBriefingSnowQualityNote(
+                  bandForecast,
+                  snowLineM,
+                  forecast.briefing.windHoldRisk,
+                  unit,
+                )}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
               <div className="text-ink-secondary">
                 <span className="text-ink-muted">Peak window: </span>
-                <span className="font-medium text-ink">{forecast.briefing.bestWindow}</span>
+                <span className="font-medium text-ink">
+                  {forecast.briefing.bestWindow}
+                </span>
               </div>
               <div className="flex items-center gap-2">
-                <Badge variant={WIND_RISK_VARIANT[forecast.briefing.windHoldRisk]}>
+                <Badge
+                  variant={WIND_RISK_VARIANT[forecast.briefing.windHoldRisk]}
+                >
                   <Wind className="h-3 w-3" aria-hidden="true" />
                   Wind hold: {forecast.briefing.windHoldRisk}
                 </Badge>
@@ -264,7 +351,10 @@ export function ResortHeader({
         <Card className="rounded-2xl">
           <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-              <Mountain className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+              <Mountain
+                className="h-3.5 w-3.5 text-glacier"
+                aria-hidden="true"
+              />
               <span>Snow Line</span>
             </div>
             <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
@@ -294,7 +384,9 @@ export function ResortHeader({
               <p className="text-ink-secondary tabular-nums">
                 Gusts up to {formatWind(maxGustKph, unit)}
               </p>
-              <p className="capitalize">Hold risk: {forecast.briefing.windHoldRisk}</p>
+              <p className="capitalize">
+                Hold risk: {forecast.briefing.windHoldRisk}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -302,7 +394,10 @@ export function ResortHeader({
         <Card className="rounded-2xl">
           <CardContent className="flex h-full flex-col justify-between gap-2.5 pt-4 pb-4">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-              <Snowflake className="h-3.5 w-3.5 text-powder" aria-hidden="true" />
+              <Snowflake
+                className="h-3.5 w-3.5 text-powder"
+                aria-hidden="true"
+              />
               <span>SLR &amp; Snow Quality</span>
             </div>
             <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
@@ -323,13 +418,17 @@ export function ResortHeader({
             </div>
             <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
               {bandForecast.powderScore.toFixed(1)}
-              <span className="ml-1 text-sm font-normal text-ink-muted">/ 10</span>
+              <span className="ml-1 text-sm font-normal text-ink-muted">
+                / 10
+              </span>
             </p>
             <div className="space-y-1.5">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
-                  style={{ width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%` }}
+                  style={{
+                    width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%`,
+                  }}
                 />
               </div>
               <p className="text-xs text-ink-secondary tabular-nums">
