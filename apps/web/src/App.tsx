@@ -436,6 +436,8 @@ export function App() {
               unit={unit}
               theme={theme}
               selectedSlug={activeResort.slug}
+              activePointLocation={pointLocation}
+              activeForecast={forecast}
               onSelectResort={handleSelectResort}
             />
           ))}

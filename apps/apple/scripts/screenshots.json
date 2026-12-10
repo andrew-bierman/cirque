@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Cirque",
+    "bundle_id": "com.biermancollective.cirque.app",
+    "scheme": "Cirque_iOS"
+  },
+  "background": {
+    "gradient": [
+      "#0B1524",
+      "#0E2A47",
+      "#164E63"
+    ]
+  },
+  "targets": {
+    "iphone-6-9": {
+      "label": "iPhone 6.9\" Display",
+      "width": 1320,
+      "height": 2868,
+      "corner_radius": 88,
+      "bezel_width": 16,
+      "device_family": "iphone"
+    },
+    "ipad-13": {
+      "label": "iPad 13\" Display",
+      "width": 2064,
+      "height": 2752,
+      "corner_radius": 64,
+      "bezel_width": 18,
+      "device_family": "ipad"
+    },
+    "macos": {
+      "label": "Mac Desktop",
+      "width": 2880,
+      "height": 1800,
+      "corner_radius": 32,
+      "bezel_width": 12,
+      "device_family": "mac"
+    }
+  },
+  "slides": [
+    {
+      "id": "forecast",
+      "filename": "01-forecast.png",
+      "title": "Elevation-Band Snow Forecasts",
+      "subtitle": "Base, mid, and summit powder totals calibrated for alpine terrain.",
+      "accent": "#38BDF8"
+    },
+    {
+      "id": "charts",
+      "filename": "02-charts.png",
+      "title": "48-Hour Alpine & Wind Charts",
+      "subtitle": "Track snowfall bursts, freezing levels, and ridgeline wind hour by hour.",
+      "accent": "#22D3EE"
+    },
+    {
+      "id": "map",
+      "filename": "03-map.png",
+      "title": "Interactive Powder & Radar Map",
+      "subtitle": "Spot incoming storm totals across the Wasatch, Rockies, Alps, and Japan.",
+      "accent": "#60A5FA"
+    },
+    {
+      "id": "compare",
+      "filename": "04-compare.png",
+      "title": "Compare Resorts Side by Side",
+      "subtitle": "Rank mountains by 24h, 48h, and 7-day snowfall plus real-time powder score.",
+      "accent": "#818CF8"
+    },
+    {
+      "id": "accuracy",
+      "filename": "05-accuracy.png",
+      "title": "Transparent SNOTEL Accuracy",
+      "subtitle": "Verify forecast skill head-to-head against live mountain telemetry.",
+      "accent": "#34D399"
+    }
+  ]
+}
