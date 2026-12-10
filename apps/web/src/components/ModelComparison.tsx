@@ -1,10 +1,19 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type UnitSystem, formatSnow } from "@/lib/units";
+import { type UnitSystem, cmToIn, formatSnow, snowUnitLabel } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelBreakdown } from "@cirque/contracts";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 export interface ModelComparisonProps {
   models: ModelBreakdown[];
@@ -13,15 +22,89 @@ export interface ModelComparisonProps {
 
 type HorizonKey = "24h" | "48h" | "7d";
 
+interface ModelChartDatum {
+  shortName: string;
+  displayName: string;
+  provider: string;
+  snow24h: number;
+  snow48h: number;
+  raw24hCm: number;
+  raw48hCm: number;
+}
+
+interface ModelTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: ModelChartDatum }>;
+  unit: UnitSystem;
+}
+
+function roundMetric(n: number, decimals = 1): number {
+  const factor = 10 ** decimals;
+  return Math.round(n * factor) / factor;
+}
+
+function shortenModelName(model: ModelBreakdown): string {
+  if (model.modelId.includes("cirque")) {
+    return "Cirque ML";
+  }
+  return model.displayName.replace(/^NOAA\s+/i, "");
+}
+
 function getHorizonValue(model: ModelBreakdown, horizon: HorizonKey): number {
   if (horizon === "24h") return model.snow24hCm;
   if (horizon === "48h") return model.snow48hCm;
   return model.snow7dCm;
 }
 
+function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
+  const datum = payload?.[0]?.payload;
+  if (!active || !datum) {
+    return null;
+  }
+
+  return (
+    <div className="rounded-xl border border-border-strong bg-surface-elevated px-3 py-2.5 text-xs text-ink shadow-lg tabular-nums">
+      <p className="font-semibold text-ink">{datum.displayName}</p>
+      <p className="mb-1.5 text-[11px] text-ink-muted">{datum.provider}</p>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+            <span className="h-2 w-2 rounded-xs bg-glacier" />
+            24h Snow
+          </span>
+          <span className="font-semibold text-ink">{formatSnow(datum.raw24hCm, unit)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+            <span className="h-2 w-2 rounded-xs bg-powder" />
+            48h Snow
+          </span>
+          <span className="font-semibold text-ink">{formatSnow(datum.raw48hCm, unit)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ModelComparison({ models, unit }: ModelComparisonProps) {
   const [horizon, setHorizon] = useState<HorizonKey>("48h");
   const maxVal = Math.max(1, ...models.map((m) => getHorizonValue(m, horizon)));
+  const snowLabel = snowUnitLabel(unit);
+
+  const chartData: ModelChartDatum[] = useMemo(() => {
+    const convertSnow = (cm: number) =>
+      roundMetric(unit === "imperial" ? cmToIn(cm) : cm, unit === "imperial" ? 1 : 0);
+
+    return models.map((model) => ({
+      shortName: shortenModelName(model),
+      displayName: model.displayName,
+      provider: model.provider,
+      snow24h: convertSnow(model.snow24hCm),
+      snow48h: convertSnow(model.snow48hCm),
+      raw24hCm: model.snow24hCm,
+      raw48hCm: model.snow48hCm,
+    }));
+  }, [models, unit]);
 
   return (
     <Card>
@@ -42,7 +125,68 @@ export function ModelComparison({ models, unit }: ModelComparisonProps) {
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="space-y-3">
+        <div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <span>24h vs. 48h model spread ({snowLabel})</span>
+            <div className="flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+                24h
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
+                48h
+              </span>
+            </div>
+          </div>
+
+          <div className="h-[196px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+                <CartesianGrid
+                  stroke="var(--cirque-border)"
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="shortName"
+                  tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={0}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+                  axisLine={false}
+                  tickLine={false}
+                  unit={unit === "imperial" ? '"' : " cm"}
+                />
+                <Tooltip
+                  cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
+                  content={<ModelSpreadTooltip unit={unit} />}
+                />
+                <Bar
+                  dataKey="snow24h"
+                  name="24h"
+                  fill="var(--cirque-glacier)"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={20}
+                  isAnimationActive={false}
+                />
+                <Bar
+                  dataKey="snow48h"
+                  name="48h"
+                  fill="var(--cirque-powder)"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={20}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="space-y-3 border-t border-slate-200/70 pt-4 dark:border-white/10">
           {models.map((model) => {
             const isConsensus = model.modelId.includes("cirque");
             const valCm = getHorizonValue(model, horizon);

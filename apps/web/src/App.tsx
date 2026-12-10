@@ -1,7 +1,9 @@
 import { AccuracyDashboard } from "@/components/AccuracyDashboard";
 import { AlertsBanner } from "@/components/AlertsBanner";
+import { AtmosphericChart } from "@/components/AtmosphericChart";
 import { CompareView } from "@/components/CompareView";
 import { DailyForecastList } from "@/components/DailyForecastList";
+import { ElevationProfileChart } from "@/components/ElevationProfileChart";
 import { HourlyStrip } from "@/components/HourlyStrip";
 import { MapView } from "@/components/MapView";
 import { ModelComparison } from "@/components/ModelComparison";
@@ -370,9 +372,17 @@ export function App() {
 
               <SnowfallChart band={activeBandForecast} timezone={forecast.timezone} unit={unit} />
 
+              <AtmosphericChart band={activeBandForecast} timezone={forecast.timezone} unit={unit} />
+
               <HourlyStrip
                 hourly={activeBandForecast.hourly}
                 timezone={forecast.timezone}
+                unit={unit}
+              />
+
+              <ElevationProfileChart
+                forecast={forecast}
+                selectedBand={selectedBand}
                 unit={unit}
               />
 
