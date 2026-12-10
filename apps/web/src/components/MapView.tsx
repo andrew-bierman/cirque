@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatSnow } from "@/lib/units";
@@ -51,10 +50,9 @@ interface ResortPinDatum {
   longitude: number;
 }
 
-const CARTO_ATTRIBUTION = "&copy; OpenStreetMap contributors &copy; CARTO";
-const CARTO_VOYAGER_URL =
-  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-const CARTO_DARK_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const TOPO_ATTRIBUTION = "&copy; OpenStreetMap contributors, &copy; OpenTopoMap (CC-BY-SA)";
+const TOPO_URL = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png";
+const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json";
 
 function escapeHtml(raw: string): string {
@@ -193,7 +191,7 @@ export function MapView({
       const bounds = L.latLngBounds(
         subset.map((p) => [p.latitude, p.longitude] as [number, number]),
       );
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: preset === "wasatch" ? 10 : 6 });
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: preset === "wasatch" ? 11 : 6 });
     },
     [pins],
   );
@@ -218,8 +216,17 @@ export function MapView({
       map.invalidateSize();
     }, 60);
 
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            map.invalidateSize();
+          })
+        : null;
+    resizeObserver?.observe(el);
+
     return () => {
       window.clearTimeout(timer);
+      resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
       basemapLayerRef.current = null;
@@ -229,7 +236,7 @@ export function MapView({
     };
   }, []);
 
-  // Update Carto basemap when theme changes
+  // Update free alpine basemap when theme changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -238,12 +245,18 @@ export function MapView({
       map.removeLayer(basemapLayerRef.current);
     }
 
-    const tileUrl = theme === "dark" ? CARTO_DARK_URL : CARTO_VOYAGER_URL;
-    const layer = L.tileLayer(tileUrl, {
-      attribution: CARTO_ATTRIBUTION,
-      subdomains: "abcd",
-      maxZoom: 19,
-    });
+    const layer =
+      theme === "dark"
+        ? L.tileLayer(OSM_URL, {
+            attribution: "&copy; OpenStreetMap contributors",
+            maxZoom: 19,
+            className: "cirque-basemap-dark",
+          })
+        : L.tileLayer(TOPO_URL, {
+            attribution: TOPO_ATTRIBUTION,
+            subdomains: "abc",
+            maxZoom: 17,
+          });
     layer.addTo(map);
     layer.bringToBack();
     basemapLayerRef.current = layer;
@@ -392,17 +405,6 @@ export function MapView({
     }
   }, [activeRadarFrame]);
 
-  if (isLoading && pins.length === 0) {
-    return (
-      <Card>
-        <CardContent className="space-y-4 pt-6">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-[520px] w-full rounded-xl" />
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
     <section className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -509,6 +511,11 @@ export function MapView({
             className="h-full w-full"
             aria-label="Interactive resort snow map"
           />
+          {isLoading && pins.length === 0 && (
+            <div className="pointer-events-none absolute top-3 left-1/2 z-[1000] -translate-x-1/2 rounded-full border border-border bg-surface/85 px-3.5 py-1.5 text-xs font-medium text-ink shadow-sm backdrop-blur-md">
+              Loading resort snow pins…
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 text-xs text-ink-muted">
