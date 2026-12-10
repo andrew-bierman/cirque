@@ -1,0 +1,459 @@
+import Charts
+import CirqueCore
+import SwiftUI
+
+public struct ResortDetailView: View {
+    @Bindable private var store: ResortStore
+
+    public init(store: ResortStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let forecast = store.currentForecast {
+                    let band = forecast.bands[store.selectedBand]
+
+                    if store.usingOfflineFallback {
+                        offlineBanner
+                    }
+
+                    heroHeader(forecast: forecast, band: band)
+                    elevationPicker(resort: store.selectedResort, forecast: forecast)
+                    snowfallChartSection(band: band)
+                    hourlyStripSection(band: band)
+                    dailyForecastSection(band: band)
+                    modelComparisonSection(models: forecast.models)
+                    snotelObservationsSection(observations: store.currentObservations)
+                    provenanceFooter(provenance: forecast.provenance)
+                } else {
+                    ContentUnavailableView(
+                        "No Forecast Available",
+                        systemImage: "cloud.snow",
+                        description: Text("Pull to refresh or check your connection to Cirque API.")
+                    )
+                    .padding(.top, 48)
+                }
+            }
+            .padding()
+        }
+        .background(alpineBackground.ignoresSafeArea())
+        .navigationTitle(store.selectedResort?.name ?? "Cirque Forecast")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .refreshable {
+            await store.refreshCurrentResort()
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                if let resort = store.selectedResort {
+                    Button {
+                        store.toggleFavorite(resort.slug)
+                    } label: {
+                        Image(systemName: store.isFavorite(resort.slug) ? "star.fill" : "star")
+                            .foregroundStyle(store.isFavorite(resort.slug) ? .yellow : .secondary)
+                    }
+                    .accessibilityLabel("Toggle Favorite")
+                }
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    Task { await store.refreshCurrentResort() }
+                } label: {
+                    if store.isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .accessibilityLabel("Refresh Forecast")
+            }
+        }
+    }
+
+    private var alpineBackground: some View {
+        LinearGradient(
+            colors: [
+                Color.cyan.opacity(0.12),
+                Color.indigo.opacity(0.06),
+                Color.clear
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private var offlineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "icloud.slash")
+                .foregroundStyle(.orange)
+            Text("Offline preview — showing bundled Wasatch & Cirque reference data.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func heroHeader(forecast: ForecastResponse, band: BandForecast) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(forecast.region.uppercased())
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(forecast.resortName)
+                        .font(.title.bold())
+                    Text("\(store.formatElevation(band.elevationM)) • \(band.snowQuality.displayName)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 6) {
+                    if forecast.briefing.powderDayAlert {
+                        Label("Powder Alert", systemImage: "snowflake")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.cyan.opacity(0.2), in: Capsule())
+                            .foregroundStyle(.cyan)
+                    }
+                    Text(String(format: "Score %.1f/10", band.powderScore))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+            }
+
+            Text(forecast.briefing.headline)
+                .font(.headline)
+
+            HStack(spacing: 12) {
+                snowStatCard(title: "24h", range: band.snow24h, highlight: true)
+                snowStatCard(title: "48h", range: band.snow48h, highlight: false)
+                snowStatCard(title: "7d", range: band.snow7d, highlight: false)
+            }
+
+            HStack(spacing: 16) {
+                Label(store.formatTemp(band.currentTempC), systemImage: "thermometer.snowflake")
+                Label(store.formatWind(band.currentWindKph), systemImage: "wind")
+                Label(String(format: "%.1f:1 SLR", band.avgSlr24h), systemImage: "sparkles")
+                Spacer()
+                Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% agree")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption.weight(.medium))
+
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                    .foregroundStyle(.cyan)
+                Text("Best window: \(forecast.briefing.bestWindow)")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Text("Wind hold: \(forecast.briefing.windHoldRisk.displayName)")
+                    .font(.caption)
+                    .foregroundStyle(windHoldColor(forecast.briefing.windHoldRisk))
+            }
+        }
+        .padding(18)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func snowStatCard(title: String, range: SnowRange, highlight: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(store.formatSnow(range.p50Cm))
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .foregroundStyle(highlight ? Color.cyan : Color.primary)
+            Text("p10–p90: \(store.formatSnowRange(range))")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.primary.opacity(highlight ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func elevationPicker(resort: Resort?, forecast: ForecastResponse) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Elevation Band", selection: $store.selectedBand) {
+                ForEach(ElevationBandKey.allCases) { key in
+                    Text(key.title).tag(key)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if let bandMeta = resort?.bands[store.selectedBand] {
+                HStack {
+                    Text(bandMeta.label)
+                        .font(.caption.weight(.semibold))
+                    Text("• \(store.formatElevation(bandMeta.elevationM))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(forecast.briefing.snowQualityNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private struct DailyChartPoint: Identifiable {
+        let id: String
+        let label: String
+        let p10: Double
+        let p50: Double
+        let p90: Double
+    }
+
+    private func snowfallChartSection(band: BandForecast) -> some View {
+        let unitLabel = CirqueUnits.snowUnitLabel(store.unitSystem)
+        let points = band.daily.map { day in
+            DailyChartPoint(
+                id: day.id,
+                label: "\(day.dayName) \(day.date.suffix(2))",
+                p10: CirqueUnits.snowValue(day.snow.p10Cm, unit: store.unitSystem),
+                p50: CirqueUnits.snowValue(day.snow.p50Cm, unit: store.unitSystem),
+                p90: CirqueUnits.snowValue(day.snow.p90Cm, unit: store.unitSystem)
+            )
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Forecast Snowfall & Confidence Band", systemImage: "chart.bar.fill")
+                    .font(.headline)
+                Spacer()
+                Text("p50 + p10–p90 (\(unitLabel))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if points.isEmpty {
+                Text("No daily chart points available.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Chart(points) { point in
+                    AreaMark(
+                        x: .value("Day", point.label),
+                        yStart: .value("Low", point.p10),
+                        yEnd: .value("High", point.p90)
+                    )
+                    .foregroundStyle(Color.cyan.opacity(0.22))
+
+                    BarMark(
+                        x: .value("Day", point.label),
+                        y: .value("Snow", point.p50)
+                    )
+                    .foregroundStyle(Color.cyan.gradient)
+                    .cornerRadius(6)
+                }
+                .chartYAxisLabel(unitLabel)
+                .frame(height: 190)
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func hourlyStripSection(band: BandForecast) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Hourly Progression", systemImage: "clock.fill")
+                .font(.headline)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(band.hourly) { hour in
+                        VStack(spacing: 6) {
+                            Text(formattedHour(hour))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Image(systemName: snowSymbol(for: hour))
+                                .font(.title3)
+                                .foregroundStyle(.cyan)
+                            Text(store.formatSnow(hour.snowfallCm))
+                                .font(.subheadline.weight(.bold))
+                            Text(store.formatTemp(hour.tempC))
+                                .font(.caption)
+                            Text(String(format: "%.0f:1", hour.slr))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 72)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 6)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func dailyForecastSection(band: BandForecast) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Daily Outlook", systemImage: "calendar")
+                .font(.headline)
+
+            ForEach(band.daily) { day in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(day.dayName)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 44, alignment: .leading)
+                        Text(day.snowQuality.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(store.formatTemp(day.tempMinC)) / \(store.formatTemp(day.tempMaxC))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(store.formatSnowRange(day.snow))
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.cyan)
+                            .frame(minWidth: 70, alignment: .trailing)
+                    }
+                    Text(day.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                if day.id != band.daily.last?.id {
+                    Divider()
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func modelComparisonSection(models: [ModelBreakdown]) -> some View {
+        let maxSnow = max(models.map(\.snow48hCm).max() ?? 1.0, 1.0)
+        return VStack(alignment: .leading, spacing: 12) {
+            Label("Multi-Model Ensemble (48h)", systemImage: "square.stack.3d.up.fill")
+                .font(.headline)
+
+            ForEach(models) { model in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(model.displayName)
+                            .font(.subheadline.weight(.semibold))
+                        Text("(\(String(format: "%.1f", model.resolutionKm)) km)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Wt \(Int((model.weight * 100).rounded()))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(store.formatSnow(model.snow48hCm))
+                            .font(.subheadline.weight(.bold))
+                    }
+
+                    GeometryReader { geo in
+                        let ratio = min(1.0, max(0.05, model.snow48hCm / maxSnow))
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.08))
+                            Capsule()
+                                .fill(Color.indigo.gradient)
+                                .frame(width: geo.size.width * ratio)
+                        }
+                    }
+                    .frame(height: 8)
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func snotelObservationsSection(observations: ObservationsResponse?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Live SNOTEL & Mountain Stations", systemImage: "sensor.tag.radiowaves.forward.fill")
+                .font(.headline)
+
+            if let observations, !observations.stations.isEmpty {
+                ForEach(observations.stations) { station in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(station.stationName)
+                                .font(.subheadline.weight(.semibold))
+                            Text(station.network)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.16), in: Capsule())
+                            Spacer()
+                            Text(store.formatElevation(station.elevationM))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 16) {
+                            Label("Depth \(store.formatSnow(station.snowDepthCm, decimals: 0))", systemImage: "ruler")
+                            Label("24h \(store.formatSnow(station.snow24hCm))", systemImage: "snowflake")
+                            Label("SWE \(Int(station.sweMm.rounded())) mm", systemImage: "drop.fill")
+                            Spacer()
+                            Text(store.formatTemp(station.tempC))
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            } else {
+                Text("No nearby telemetry stations linked for this resort.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func provenanceFooter(provenance: Provenance) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Cirque Engine \(provenance.engineVersion) • ML \(provenance.mlModelVersion) • Cache: \(provenance.cacheStatus.rawValue)")
+            Text("Sources: \(provenance.dataSources.joined(separator: ", "))")
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+    }
+
+    private func formattedHour(_ hour: HourlyPoint) -> String {
+        if let date = hour.parsedDate {
+            return date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+        }
+        return String(hour.time.dropFirst(11).prefix(5))
+    }
+
+    private func snowSymbol(for hour: HourlyPoint) -> String {
+        if hour.snowfallCm >= 2.0 {
+            return "cloud.snow.fill"
+        }
+        if hour.windKph >= 35.0 {
+            return "wind"
+        }
+        return "cloud.fill"
+    }
+
+    private func windHoldColor(_ risk: WindHoldRisk) -> Color {
+        switch risk {
+        case .low: .green
+        case .moderate: .orange
+        case .high: .red
+        }
+    }
+}

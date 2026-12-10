@@ -1,0 +1,103 @@
+import Foundation
+
+public enum CirqueAPIError: Error, Sendable, LocalizedError {
+    case invalidURL(String)
+    case httpStatus(Int, String)
+    case invalidResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidURL(let path):
+            "Invalid Cirque API URL for path: \(path)"
+        case .httpStatus(let code, let body):
+            "Cirque API returned HTTP \(code)\(body.isEmpty ? "" : ": \(body)")"
+        case .invalidResponse:
+            "Unexpected non-HTTP response from Cirque API"
+        }
+    }
+}
+
+public actor CirqueAPIClient {
+    public static var defaultBaseURL: URL {
+        if let env = ProcessInfo.processInfo.environment["CIRQUE_API_URL"],
+           let url = URL(string: env) {
+            return url
+        }
+        return URL(string: "https://cirque-api.abbierman101.workers.dev")!
+    }
+
+    public let baseURL: URL
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    public init(baseURL: URL = CirqueAPIClient.defaultBaseURL, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.session = session
+        self.decoder = JSONDecoder()
+    }
+
+    public func fetchResorts() async throws -> [Resort] {
+        let data = try await getData(path: "v1/resorts")
+        if let direct = try? decoder.decode([Resort].self, from: data) {
+            return direct
+        }
+        struct Envelope: Decodable {
+            let resorts: [Resort]
+        }
+        return try decoder.decode(Envelope.self, from: data).resorts
+    }
+
+    public func fetchForecast(slug: String) async throws -> ForecastResponse {
+        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/forecast")
+        return try decoder.decode(ForecastResponse.self, from: data)
+    }
+
+    public func fetchObservations(slug: String) async throws -> ObservationsResponse {
+        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/observations")
+        return try decoder.decode(ObservationsResponse.self, from: data)
+    }
+
+    public func fetchCompare() async throws -> [CompareResortItem] {
+        let data = try await getData(path: "v1/compare")
+        if let direct = try? decoder.decode([CompareResortItem].self, from: data) {
+            return direct
+        }
+        struct ResortsEnvelope: Decodable {
+            let resorts: [CompareResortItem]
+        }
+        if let wrapped = try? decoder.decode(ResortsEnvelope.self, from: data) {
+            return wrapped.resorts
+        }
+        struct ItemsEnvelope: Decodable {
+            let items: [CompareResortItem]
+        }
+        return try decoder.decode(ItemsEnvelope.self, from: data).items
+    }
+
+    public func fetchAccuracy() async throws -> AccuracyScorecard {
+        let data = try await getData(path: "v1/accuracy")
+        return try decoder.decode(AccuracyScorecard.self, from: data)
+    }
+
+    private func getData(path: String) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+            throw CirqueAPIError.invalidURL(path)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw CirqueAPIError.invalidResponse
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let snippet = String(data: data.prefix(256), encoding: .utf8) ?? ""
+            throw CirqueAPIError.httpStatus(http.statusCode, snippet)
+        }
+        return data
+    }
+}

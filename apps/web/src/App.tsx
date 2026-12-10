@@ -1,0 +1,282 @@
+import { AccuracyDashboard } from "@/components/AccuracyDashboard";
+import { CompareView } from "@/components/CompareView";
+import { DailyForecastList } from "@/components/DailyForecastList";
+import { HourlyStrip } from "@/components/HourlyStrip";
+import { ModelComparison } from "@/components/ModelComparison";
+import { ResortHeader } from "@/components/ResortHeader";
+import { SnowfallChart } from "@/components/SnowfallChart";
+import { SnowpackCard } from "@/components/SnowpackCard";
+import { type AppTab, TopBar } from "@/components/TopBar";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  fetchAccuracy,
+  fetchCompare,
+  fetchForecast,
+  fetchObservations,
+  fetchResorts,
+} from "@/lib/api";
+import {
+  loadFavorites,
+  loadSelectedResort,
+  saveFavorites,
+  saveSelectedResort,
+} from "@/lib/preferences";
+import { type UnitSystem, loadUnitSystem, saveUnitSystem } from "@/lib/units";
+import { type ElevationBandKey, RESORTS_CATALOG, getResortBySlug } from "@cirque/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { AlertCircle, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+function ForecastSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-48" />
+          <Skeleton className="h-10 w-72" />
+        </div>
+        <Skeleton className="h-12 w-72 rounded-2xl" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-12">
+        <Skeleton className="h-44 lg:col-span-7" />
+        <Skeleton className="h-44 lg:col-span-5" />
+      </div>
+      <Skeleton className="h-72 w-full" />
+      <Skeleton className="h-44 w-full" />
+    </div>
+  );
+}
+
+export function App() {
+  const [selectedSlug, setSelectedSlug] = useState<string>(() => loadSelectedResort());
+  const [selectedBand, setSelectedBand] = useState<ElevationBandKey>("mid");
+  const [activeTab, setActiveTab] = useState<AppTab>("forecast");
+  const [unit, setUnit] = useState<UnitSystem>(() => loadUnitSystem());
+  const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
+
+  useEffect(() => {
+    saveUnitSystem(unit);
+  }, [unit]);
+
+  useEffect(() => {
+    saveSelectedResort(selectedSlug);
+  }, [selectedSlug]);
+
+  useEffect(() => {
+    saveFavorites(favorites);
+  }, [favorites]);
+
+  const resortsQuery = useQuery({
+    queryKey: ["resorts"],
+    queryFn: ({ signal }) => fetchResorts({ signal }),
+    staleTime: 1000 * 60 * 30,
+  });
+
+  const resorts = resortsQuery.data?.data ?? RESORTS_CATALOG;
+
+  const activeResort = useMemo(() => {
+    return (
+      resorts.find((r) => r.slug === selectedSlug) ??
+      getResortBySlug(selectedSlug) ??
+      resorts[0] ??
+      RESORTS_CATALOG[0]
+    );
+  }, [resorts, selectedSlug]);
+
+  const forecastQuery = useQuery({
+    queryKey: ["forecast", activeResort.slug],
+    queryFn: ({ signal }) => fetchForecast(activeResort.slug, { signal }),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const observationsQuery = useQuery({
+    queryKey: ["observations", activeResort.slug],
+    queryFn: ({ signal }) => fetchObservations(activeResort.slug, { signal }),
+    enabled: activeTab === "forecast",
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const compareQuery = useQuery({
+    queryKey: ["compare"],
+    queryFn: ({ signal }) => fetchCompare({ signal }),
+    enabled: activeTab === "compare",
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const accuracyQuery = useQuery({
+    queryKey: ["accuracy", activeResort.region],
+    queryFn: ({ signal }) => fetchAccuracy(undefined, { signal }),
+    enabled: activeTab === "accuracy",
+    staleTime: 1000 * 60 * 30,
+  });
+
+  const handleToggleUnit = () => {
+    setUnit((prev) => (prev === "imperial" ? "metric" : "imperial"));
+  };
+
+  const handleToggleFavorite = (slug: string) => {
+    setFavorites((prev) =>
+      prev.includes(slug) ? prev.filter((item) => item !== slug) : [...prev, slug],
+    );
+  };
+
+  const handleSelectResort = (slug: string) => {
+    setSelectedSlug(slug);
+    setActiveTab("forecast");
+  };
+
+  const isOfflinePreview = Boolean(
+    forecastQuery.data?.fromFallback ||
+      compareQuery.data?.fromFallback ||
+      accuracyQuery.data?.fromFallback ||
+      resortsQuery.data?.fromFallback,
+  );
+
+  const forecast = forecastQuery.data?.data;
+  const activeBandForecast = forecast?.bands[selectedBand];
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink">
+      <TopBar
+        resorts={resorts}
+        selectedSlug={activeResort.slug}
+        onSelectResort={setSelectedSlug}
+        favorites={favorites}
+        onToggleFavorite={handleToggleFavorite}
+        unit={unit}
+        onToggleUnit={handleToggleUnit}
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        isOfflinePreview={isOfflinePreview}
+      />
+
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        {activeTab === "forecast" &&
+          (forecastQuery.isError ? (
+            <Card className="border-rose/30">
+              <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      Unable to load forecast for {activeResort.name}
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      {forecastQuery.error instanceof Error
+                        ? forecastQuery.error.message
+                        : "Unexpected API error"}
+                    </p>
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => forecastQuery.refetch()}>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
+              </CardContent>
+            </Card>
+          ) : forecastQuery.isPending || !forecast || !activeBandForecast ? (
+            <ForecastSkeleton />
+          ) : (
+            <div className="space-y-6">
+              <ResortHeader
+                resort={activeResort}
+                forecast={forecast}
+                selectedBand={selectedBand}
+                onSelectBand={setSelectedBand}
+                unit={unit}
+              />
+
+              <SnowfallChart band={activeBandForecast} timezone={forecast.timezone} unit={unit} />
+
+              <HourlyStrip
+                hourly={activeBandForecast.hourly}
+                timezone={forecast.timezone}
+                unit={unit}
+              />
+
+              <div className="grid gap-6 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <ModelComparison models={forecast.models} unit={unit} />
+                </div>
+                <div className="lg:col-span-5">
+                  <SnowpackCard
+                    observations={observationsQuery.data?.data}
+                    isLoading={observationsQuery.isPending}
+                    unit={unit}
+                  />
+                </div>
+              </div>
+
+              <DailyForecastList daily={activeBandForecast.daily} unit={unit} />
+
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-ink-muted">
+                <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
+                <span className="tabular-nums">
+                  {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion} •{" "}
+                  cache: {forecast.provenance.cacheStatus}
+                </span>
+              </footer>
+            </div>
+          ))}
+
+        {activeTab === "compare" &&
+          (compareQuery.isError ? (
+            <Card className="border-rose/30">
+              <CardContent className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
+                  <AlertCircle className="h-5 w-5 text-rose" aria-hidden="true" />
+                  <p className="text-sm text-ink">
+                    {compareQuery.error instanceof Error
+                      ? compareQuery.error.message
+                      : "Failed to load resort comparison"}
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => compareQuery.refetch()}>
+                  Retry
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <CompareView
+              items={compareQuery.data?.data ?? []}
+              isLoading={compareQuery.isPending}
+              unit={unit}
+              favorites={favorites}
+              selectedSlug={activeResort.slug}
+              onSelectResort={handleSelectResort}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          ))}
+
+        {activeTab === "accuracy" &&
+          (accuracyQuery.isError ? (
+            <Card className="border-rose/30">
+              <CardContent className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
+                  <AlertCircle className="h-5 w-5 text-rose" aria-hidden="true" />
+                  <p className="text-sm text-ink">
+                    {accuracyQuery.error instanceof Error
+                      ? accuracyQuery.error.message
+                      : "Failed to load accuracy scorecard"}
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => accuracyQuery.refetch()}>
+                  Retry
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <AccuracyDashboard
+              scorecard={accuracyQuery.data?.data}
+              isLoading={accuracyQuery.isPending}
+              unit={unit}
+            />
+          ))}
+      </main>
+    </div>
+  );
+}
+
+export default App;

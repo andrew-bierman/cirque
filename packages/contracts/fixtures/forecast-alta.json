@@ -198,7 +198,7 @@
       "displayName": "NOAA HRRR",
       "provider": "NOAA",
       "resolutionKm": 3.0,
-      "weight": 0.30,
+      "weight": 0.3,
       "snow24hCm": 19.2,
       "snow48hCm": 29.4,
       "snow7dCm": 29.4,

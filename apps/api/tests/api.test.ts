@@ -1,0 +1,417 @@
+import { beforeEach, describe, expect, it } from "bun:test";
+import {
+  AccuracyScorecardSchema,
+  CompareResortItemSchema,
+  ForecastResponseSchema,
+  ObservationsResponseSchema,
+  RESORTS_CATALOG,
+  ResortSchema,
+} from "@cirque/contracts";
+import { z } from "zod";
+import { createApp } from "../src/app";
+import { refreshFeaturedResorts } from "../src/index";
+import type { FetcherLike } from "../src/pipeline/fetch-types";
+import { clearInMemoryCaches } from "../src/storage/cache";
+import type { Env } from "../src/types";
+
+function buildMockOpenMeteoResponse(options?: { includeUsModels?: boolean; hours?: number }) {
+  const totalHours = options?.hours ?? 168;
+  const includeUs = options?.includeUsModels ?? true;
+  const baseTime = new Date("2026-12-10T00:00:00Z").getTime();
+  const time: string[] = [];
+
+  for (let h = 0; h < totalHours; h++) {
+    const dt = new Date(baseTime + h * 3600 * 1000);
+    time.push(dt.toISOString().slice(0, 16));
+  }
+
+  const models = includeUs
+    ? ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "icon_seamless", "gfs_seamless"]
+    : ["ecmwf_ifs025", "icon_seamless", "gfs_seamless"];
+
+  const hourly: Record<string, unknown> = { time };
+
+  models.forEach((modelId, mIdx) => {
+    const temp: Array<number | null> = [];
+    const rh: Array<number | null> = [];
+    const apparent: Array<number | null> = [];
+    const precip: Array<number | null> = [];
+    const snowfall: Array<number | null> = [];
+    const prob: Array<number | null> = [];
+    const cloud: Array<number | null> = [];
+    const vis: Array<number | null> = [];
+    const wind: Array<number | null> = [];
+    const gust: Array<number | null> = [];
+    const dir: Array<number | null> = [];
+    const fzl: Array<number | null> = [];
+
+    for (let h = 0; h < totalHours; h++) {
+      // Simulate HRRR stopping after 48 hours
+      if (modelId === "ncep_hrrr_conus" && h >= 48) {
+        temp.push(null);
+        rh.push(null);
+        apparent.push(null);
+        precip.push(null);
+        snowfall.push(null);
+        prob.push(null);
+        cloud.push(null);
+        vis.push(null);
+        wind.push(null);
+        gust.push(null);
+        dir.push(null);
+        fzl.push(null);
+        continue;
+      }
+
+      const stormPeak = h >= 4 && h < 20 ? 1.8 : h >= 30 && h < 42 ? 1.1 : 0.0;
+      temp.push(-8.5 + (mIdx - 1) * 0.4 + Math.sin(h / 6) * 1.2);
+      rh.push(86);
+      apparent.push(-14.0);
+      precip.push(stormPeak * (1 + mIdx * 0.08));
+      snowfall.push(stormPeak * 1.4);
+      prob.push(stormPeak > 0 ? 90 : 20);
+      cloud.push(stormPeak > 0 ? 96 : 30);
+      vis.push(stormPeak > 0 ? 750 : 18000);
+      wind.push(20 + mIdx * 1.5);
+      gust.push(34 + mIdx * 2.0);
+      dir.push(300);
+      fzl.push(1750);
+    }
+
+    hourly[`temperature_2m_${modelId}`] = temp;
+    hourly[`relative_humidity_2m_${modelId}`] = rh;
+    hourly[`apparent_temperature_${modelId}`] = apparent;
+    hourly[`precipitation_${modelId}`] = precip;
+    hourly[`snowfall_${modelId}`] = snowfall;
+    hourly[`precipitation_probability_${modelId}`] = prob;
+    hourly[`cloud_cover_${modelId}`] = cloud;
+    hourly[`visibility_${modelId}`] = vis;
+    hourly[`wind_speed_10m_${modelId}`] = wind;
+    hourly[`wind_gusts_10m_${modelId}`] = gust;
+    hourly[`wind_direction_10m_${modelId}`] = dir;
+    hourly[`freezing_level_height_${modelId}`] = fzl;
+  });
+
+  return {
+    elevation: 2680,
+    hourly,
+  };
+}
+
+function buildMockSnotelPayload() {
+  const snwdValues = Array.from({ length: 75 }, (_, i) => ({
+    date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
+    value: i < 50 ? 40.0 : i < 74 ? 43.0 : 47.0,
+  }));
+  const wteqValues = Array.from({ length: 75 }, (_, i) => ({
+    date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
+    value: i < 50 ? 10.0 : 11.2,
+  }));
+  const tobsValues = [{ date: "2026-12-10 04:00", value: 18.0 }];
+
+  return [
+    {
+      stationTriplet: "1308:UT:SNTL",
+      data: [
+        {
+          stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
+          values: snwdValues,
+        },
+        {
+          stationElement: { elementCode: "WTEQ", storedUnitCode: "in" },
+          values: wteqValues,
+        },
+        {
+          stationElement: { elementCode: "TOBS", storedUnitCode: "degF" },
+          values: tobsValues,
+        },
+      ],
+    },
+    {
+      stationTriplet: "766:UT:SNTL",
+      data: [
+        {
+          stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
+          values: snwdValues.map((v) => ({ ...v, value: v.value + 4 })),
+        },
+        {
+          stationElement: { elementCode: "WTEQ", storedUnitCode: "in" },
+          values: wteqValues.map((v) => ({ ...v, value: v.value + 1 })),
+        },
+        {
+          stationElement: { elementCode: "TOBS", storedUnitCode: "degF" },
+          values: [{ date: "2026-12-10 04:00", value: 14.0 }],
+        },
+      ],
+    },
+  ];
+}
+
+function createMockFetcher(options?: { failOpenMeteo?: boolean; failSnotel?: boolean }): {
+  fetchFn: FetcherLike;
+  openMeteoCalls: () => number;
+  snotelCalls: () => number;
+} {
+  let omCalls = 0;
+  let snCalls = 0;
+
+  const fetchFn: FetcherLike = async (input) => {
+    const urlStr =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (urlStr.startsWith("https://api.open-meteo.com/")) {
+      omCalls++;
+      if (options?.failOpenMeteo) {
+        return new Response(JSON.stringify({ error: true, reason: "Rate limit" }), { status: 429 });
+      }
+      const u = new URL(urlStr);
+      const models = u.searchParams.get("models") ?? "";
+      const includeUs = models.includes("ncep_hrrr_conus");
+      return new Response(
+        JSON.stringify(buildMockOpenMeteoResponse({ includeUsModels: includeUs })),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    }
+
+    if (urlStr.startsWith("https://wcc.sc.egov.usda.gov/")) {
+      snCalls++;
+      if (options?.failSnotel) {
+        return new Response("Upstream timeout", { status: 503 });
+      }
+      return new Response(JSON.stringify(buildMockSnotelPayload()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  };
+
+  return {
+    fetchFn,
+    openMeteoCalls: () => omCalls,
+    snotelCalls: () => snCalls,
+  };
+}
+
+describe("@cirque/api routes", () => {
+  beforeEach(() => {
+    clearInMemoryCaches();
+  });
+
+  it("GET /v1/health returns status, version, timestamp, and bindings", async () => {
+    const app = createApp();
+    const res = await app.request("/v1/health");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      version: string;
+      timestamp: string;
+      dataSources: string[];
+      bindings: { d1: boolean; r2: boolean; cacheApi: boolean };
+    };
+    expect(body.status).toBe("ok");
+    expect(body.version).toBe("0.1.0");
+    expect(Number.isNaN(Date.parse(body.timestamp))).toBe(false);
+    expect(body.dataSources.length).toBeGreaterThan(0);
+    expect(body.bindings.d1).toBe(false);
+    expect(body.bindings.r2).toBe(false);
+  });
+
+  it("GET /v1/resorts returns catalog and supports ?region= filter", async () => {
+    const app = createApp();
+    const allRes = await app.request("/v1/resorts");
+    expect(allRes.status).toBe(200);
+    const allData = z.array(ResortSchema).parse(await allRes.json());
+    expect(allData.length).toBe(RESORTS_CATALOG.length);
+
+    const wasatchRes = await app.request("/v1/resorts?region=Wasatch");
+    expect(wasatchRes.status).toBe(200);
+    const wasatchData = z.array(ResortSchema).parse(await wasatchRes.json());
+    expect(wasatchData.length).toBe(8);
+    expect(wasatchData.every((r) => r.region === "Utah Wasatch")).toBe(true);
+  });
+
+  it("GET /v1/resorts/:slug/forecast returns physics-downscaled multi-model ForecastResponse and caches hits", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const res1 = await app.request("/v1/resorts/alta/forecast");
+    expect(res1.status).toBe(200);
+    const forecast1 = ForecastResponseSchema.parse(await res1.json());
+
+    expect(forecast1.resortSlug).toBe("alta");
+    expect(forecast1.provenance.cacheStatus).toBe("live");
+    expect(forecast1.models.length).toBe(5);
+    expect(forecast1.bands.mid.hourly.length).toBeGreaterThan(24);
+    expect(forecast1.bands.mid.daily.length).toBe(7);
+
+    // Elevation lapse-rate downscaling: summit is colder than mid, mid is colder than base
+    expect(forecast1.bands.summit.currentTempC).toBeLessThan(forecast1.bands.mid.currentTempC);
+    expect(forecast1.bands.mid.currentTempC).toBeLessThan(forecast1.bands.base.currentTempC);
+
+    // Wet-bulb snow line <= freezing level
+    const firstHour = forecast1.bands.mid.hourly[0];
+    expect(firstHour).toBeDefined();
+    if (firstHour) {
+      expect(firstHour.snowLineM).toBeLessThanOrEqual(firstHour.freezingLevelM);
+    }
+
+    // HRRR stops at 48h so 7d equals 48h
+    const hrrr = forecast1.models.find((m) => m.modelId === "noaa_hrrr");
+    expect(hrrr).toBeDefined();
+    if (hrrr) {
+      expect(hrrr.snow7dCm).toBe(hrrr.snow48hCm);
+    }
+
+    // Second request hits cache
+    const res2 = await app.request("/v1/resorts/alta/forecast");
+    expect(res2.status).toBe(200);
+    const forecast2 = ForecastResponseSchema.parse(await res2.json());
+    expect(forecast2.provenance.cacheStatus).toBe("hit");
+    expect(mock.openMeteoCalls()).toBe(1);
+
+    // ?refresh=true bypasses cache
+    const res3 = await app.request("/v1/resorts/alta/forecast?refresh=true");
+    expect(res3.status).toBe(200);
+    const forecast3 = ForecastResponseSchema.parse(await res3.json());
+    expect(forecast3.provenance.cacheStatus).toBe("live");
+    expect(mock.openMeteoCalls()).toBe(2);
+  });
+
+  it("GET /v1/resorts/:slug/forecast handles non-US resorts, 404s, and upstream fallback", async () => {
+    const okMock = createMockFetcher();
+    const appOk = createApp({ fetchFn: okMock.fetchFn });
+
+    const chamRes = await appOk.request("/v1/resorts/chamonix/forecast");
+    expect(chamRes.status).toBe(200);
+    const chamForecast = ForecastResponseSchema.parse(await chamRes.json());
+    expect(chamForecast.models.length).toBe(3);
+    expect(chamForecast.models.some((m) => m.modelId === "noaa_hrrr")).toBe(false);
+
+    const missingRes = await appOk.request("/v1/resorts/does-not-exist/forecast");
+    expect(missingRes.status).toBe(404);
+
+    // Upstream 429 triggers deterministic fallback
+    clearInMemoryCaches();
+    const failMock = createMockFetcher({ failOpenMeteo: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const fallbackRes = await appFail.request("/v1/resorts/alta/forecast");
+    expect(fallbackRes.status).toBe(200);
+    const fallbackForecast = ForecastResponseSchema.parse(await fallbackRes.json());
+    expect(fallbackForecast.provenance.cacheStatus).toBe("fallback");
+    expect(fallbackForecast.bands.mid.daily.length).toBe(7);
+  });
+
+  it("GET /v1/resorts/:slug/observations returns live SNOTEL data and handles non-SNOTEL/fallback", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const altaRes = await app.request("/v1/resorts/alta/observations");
+    expect(altaRes.status).toBe(200);
+    const altaObs = ObservationsResponseSchema.parse(await altaRes.json());
+    expect(altaObs.resortSlug).toBe("alta");
+    expect(altaObs.stations.length).toBe(2);
+    expect(altaObs.stations[0]?.snowDepthCm).toBeCloseTo(47 * 2.54, 1);
+    expect(altaObs.stations[0]?.sweMm).toBeCloseTo(11.2 * 25.4, 1);
+    expect(altaObs.stations[0]?.tempC).toBeCloseTo(((18 - 32) * 5) / 9, 1);
+
+    // Non-US resort without SNOTEL stations returns empty station array without calling AWDB
+    const chamRes = await app.request("/v1/resorts/chamonix/observations");
+    expect(chamRes.status).toBe(200);
+    const chamObs = ObservationsResponseSchema.parse(await chamRes.json());
+    expect(chamObs.stations).toEqual([]);
+    expect(mock.snotelCalls()).toBe(1);
+
+    // SNOTEL upstream failure gracefully falls back
+    clearInMemoryCaches();
+    const failMock = createMockFetcher({ failSnotel: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const fallbackObsRes = await appFail.request("/v1/resorts/snowbird/observations");
+    expect(fallbackObsRes.status).toBe(200);
+    const fallbackObs = ObservationsResponseSchema.parse(await fallbackObsRes.json());
+    expect(fallbackObs.stations.length).toBe(1);
+
+    const notFoundRes = await app.request("/v1/resorts/unknown-peak/observations");
+    expect(notFoundRes.status).toBe(404);
+  });
+
+  it("GET /v1/compare supports featured resorts and ?slugs= filtering", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const slugsRes = await app.request("/v1/compare?slugs=alta,chamonix");
+    expect(slugsRes.status).toBe(200);
+    const slugItems = z.array(CompareResortItemSchema).parse(await slugsRes.json());
+    expect(slugItems.map((i) => i.slug)).toEqual(["alta", "chamonix"]);
+
+    const featuredRes = await app.request("/v1/compare");
+    expect(featuredRes.status).toBe(200);
+    const featuredItems = z.array(CompareResortItemSchema).parse(await featuredRes.json());
+    expect(featuredItems.length).toBe(RESORTS_CATALOG.filter((r) => r.featured).length);
+
+    const invalidRes = await app.request("/v1/compare?slugs=nope");
+    expect(invalidRes.status).toBe(404);
+  });
+
+  it("GET /v1/accuracy returns AccuracyScorecard from fixture or D1 snapshot", async () => {
+    const app = createApp();
+    const res = await app.request("/v1/accuracy");
+    expect(res.status).toBe(200);
+    const scorecard = AccuracyScorecardSchema.parse(await res.json());
+    expect(scorecard.powderBenchCompatible).toBe(true);
+    expect(scorecard.models.length).toBeGreaterThan(0);
+
+    // Verify D1 verification_snapshots takes precedence when bound
+    const customScorecard = {
+      ...scorecard,
+      benchmarkName: "Cirque D1 Live Snapshot",
+    };
+    const mockDb = {
+      prepare: () => ({
+        first: async () => ({ scorecard_json: JSON.stringify(customScorecard) }),
+      }),
+    } as unknown as D1Database;
+
+    const env: Env = { DB: mockDb };
+    const d1Res = await app.request("/v1/accuracy", {}, env);
+    expect(d1Res.status).toBe(200);
+    const d1Body = AccuracyScorecardSchema.parse(await d1Res.json());
+    expect(d1Body.benchmarkName).toBe("Cirque D1 Live Snapshot");
+  });
+
+  it("supports R2 bucket caching and scheduled featured resort refresh", async () => {
+    const r2Store = new Map<string, string>();
+    const mockBucket = {
+      get: async (key: string) => {
+        const val = r2Store.get(key);
+        if (!val) return null;
+        return { json: async () => JSON.parse(val) };
+      },
+      put: async (key: string, value: string) => {
+        r2Store.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const mock = createMockFetcher();
+    const env: Env = { FORECAST_BUCKET: mockBucket };
+
+    const result = await refreshFeaturedResorts(env, { fetchFn: mock.fetchFn });
+    expect(result.failed).toEqual([]);
+    expect(result.refreshed.length).toBe(RESORTS_CATALOG.filter((r) => r.featured).length);
+    expect(r2Store.has("forecasts/alta.json")).toBe(true);
+
+    // Clear in-memory cache so we prove R2 serves the cached hit
+    clearInMemoryCaches();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const callsBefore = mock.openMeteoCalls();
+    const r2HitRes = await app.request("/v1/resorts/alta/forecast", {}, env);
+    expect(r2HitRes.status).toBe(200);
+    const hitForecast = ForecastResponseSchema.parse(await r2HitRes.json());
+    expect(hitForecast.provenance.cacheStatus).toBe("hit");
+    expect(mock.openMeteoCalls()).toBe(callsBefore);
+  });
+});

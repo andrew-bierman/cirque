@@ -1,0 +1,63 @@
+name: Cirque
+options:
+  bundleIdPrefix: com.cirque.weather
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+
+packages:
+  CirquePackage:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Cirque:
+    type: application
+    platform: [iOS, macOS]
+    deploymentTarget:
+      iOS: "18.0"
+      macOS: "15.0"
+    sources:
+      - path: Sources/CirqueApp
+    dependencies:
+      - package: CirquePackage
+        product: CirqueCore
+      - package: CirquePackage
+        product: CirqueUI
+      - target: CirqueWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app
+        INFOPLIST_KEY_CFBundleDisplayName: Cirque
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
+        GENERATE_INFOPLIST_FILE: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  CirqueWidgets:
+    type: app-extension
+    platform: [iOS, macOS]
+    deploymentTarget:
+      iOS: "18.0"
+      macOS: "15.0"
+    sources:
+      - path: Sources/CirqueWidgets
+    dependencies:
+      - package: CirquePackage
+        product: CirqueCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cirque.weather.app.widgets
+        INFOPLIST_KEY_CFBundleDisplayName: Cirque Snow Widgets
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"

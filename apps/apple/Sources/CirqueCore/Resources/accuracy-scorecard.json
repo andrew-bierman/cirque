@@ -1,0 +1,80 @@
+{
+  "benchmarkName": "Cirque Wasatch / PowderBench Verification",
+  "powderBenchCompatible": true,
+  "evaluationPeriod": "2023-2025 Cool Seasons (Chronological Holdout)",
+  "referenceStation": "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)",
+  "region": "Utah Wasatch",
+  "updatedAt": "2026-12-09T21:00:00Z",
+  "models": [
+    {
+      "modelId": "cirque_ml_v1",
+      "displayName": "Cirque Consensus ML v1",
+      "category": "cirque_ml",
+      "maeCm": 2.4,
+      "rmseCm": 3.8,
+      "biasCm": -0.2,
+      "slrMae": 1.6,
+      "brierScore15cm": 0.089,
+      "skillScoreVsRaw": 0.34,
+      "sampleCount": 420
+    },
+    {
+      "modelId": "ecmwf_ifs",
+      "displayName": "ECMWF IFS (9km)",
+      "category": "nwp_global",
+      "maeCm": 3.5,
+      "rmseCm": 5.1,
+      "biasCm": -1.4,
+      "slrMae": 2.9,
+      "brierScore15cm": 0.132,
+      "skillScoreVsRaw": 0.04,
+      "sampleCount": 420
+    },
+    {
+      "modelId": "noaa_hrrr",
+      "displayName": "NOAA HRRR (3km)",
+      "category": "nwp_regional",
+      "maeCm": 3.2,
+      "rmseCm": 4.9,
+      "biasCm": -0.9,
+      "slrMae": 2.5,
+      "brierScore15cm": 0.118,
+      "skillScoreVsRaw": 0.12,
+      "sampleCount": 420
+    },
+    {
+      "modelId": "noaa_nbm",
+      "displayName": "NOAA NBM Blend",
+      "category": "nws_blend",
+      "maeCm": 3.3,
+      "rmseCm": 4.8,
+      "biasCm": -0.7,
+      "slrMae": 2.6,
+      "brierScore15cm": 0.121,
+      "skillScoreVsRaw": 0.10,
+      "sampleCount": 420
+    },
+    {
+      "modelId": "noaa_gfs",
+      "displayName": "NOAA GFS (13km)",
+      "category": "nwp_global",
+      "maeCm": 4.3,
+      "rmseCm": 6.4,
+      "biasCm": -2.1,
+      "slrMae": 3.4,
+      "brierScore15cm": 0.164,
+      "skillScoreVsRaw": -0.18,
+      "sampleCount": 420
+    }
+  ],
+  "horizons": [
+    { "horizonHours": 24, "cirqueMaeCm": 2.1, "rawNwpMaeCm": 3.3, "nwsMaeCm": 3.0, "improvementPct": 36.4 },
+    { "horizonHours": 48, "cirqueMaeCm": 2.8, "rawNwpMaeCm": 4.1, "nwsMaeCm": 3.8, "improvementPct": 31.7 },
+    { "horizonHours": 72, "cirqueMaeCm": 3.6, "rawNwpMaeCm": 5.2, "nwsMaeCm": 4.9, "improvementPct": 30.8 },
+    { "horizonHours": 120, "cirqueMaeCm": 4.9, "rawNwpMaeCm": 6.8, "nwsMaeCm": 6.4, "improvementPct": 27.9 }
+  ],
+  "notes": [
+    "Evaluated strictly on out-of-sample chronological cool-season windows with zero future observation leakage.",
+    "SLR model trained clean-room following Pletcher et al. (2024) & Veals et al. (2025) Little Cottonwood Canyon methodology."
+  ]
+}

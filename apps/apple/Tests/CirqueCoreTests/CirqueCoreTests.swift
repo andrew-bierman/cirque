@@ -1,0 +1,111 @@
+import CirqueCore
+import Testing
+
+@Suite("CirqueCore Contract & Engine Tests")
+struct CirqueCoreTests {
+    @Test("Decodes bundled resorts.json fixture")
+    func decodesResortsFixture() throws {
+        let resorts = try CirqueFixtures.loadResorts()
+        #expect(resorts.count == 14)
+
+        let alta = resorts.first { $0.slug == "alta" }
+        #expect(alta != nil)
+        #expect(alta?.name == "Alta Ski Area")
+        #expect(alta?.region == "Utah Wasatch")
+        #expect(alta?.featured == true)
+        #expect(alta?.bands.mid.elevationM == 2945)
+        #expect(alta?.bands.summit.label == "Mt. Baldy")
+        #expect(alta?.stations.count == 2)
+        #expect(alta?.stations.first?.network == .snotel)
+    }
+
+    @Test("Decodes bundled forecast-alta.json fixture")
+    func decodesAltaForecastFixture() throws {
+        let forecast = try CirqueFixtures.loadAltaForecast()
+        #expect(forecast.resortSlug == "alta")
+        #expect(forecast.briefing.powderDayAlert == true)
+        #expect(forecast.briefing.windHoldRisk == .low)
+        #expect(forecast.briefing.modelAgreementPct == 86)
+
+        #expect(forecast.bands.base.snow24h.p50Cm == 13.5)
+        #expect(forecast.bands.mid.snow24h.p50Cm == 18.2)
+        #expect(forecast.bands.summit.snow24h.p50Cm == 21.8)
+        #expect(forecast.bands.mid.snowQuality == .blower)
+        #expect(forecast.bands.mid.powderScore == 9.1)
+
+        #expect(forecast.bands.mid.hourly.count == 1)
+        #expect(forecast.bands.mid.daily.count == 1)
+        #expect(forecast.models.count == 4)
+        #expect(forecast.provenance.cacheStatus == .live)
+    }
+
+    @Test("Decodes bundled accuracy-scorecard.json fixture")
+    func decodesAccuracyScorecardFixture() throws {
+        let scorecard = try CirqueFixtures.loadAccuracyScorecard()
+        #expect(scorecard.powderBenchCompatible == true)
+        #expect(scorecard.models.count == 5)
+        #expect(scorecard.horizons.count == 4)
+
+        let cirqueML = scorecard.models.first { $0.modelId == "cirque_ml_v1" }
+        #expect(cirqueML?.category == .cirqueML)
+        #expect(cirqueML?.maeCm == 2.4)
+        #expect(cirqueML?.skillScoreVsRaw == 0.34)
+        #expect(scorecard.horizons.first?.horizonHours == 24)
+        #expect(scorecard.horizons.first?.improvementPct == 36.4)
+    }
+
+    @Test("PowderAlertEngine triggers when thresholds are met")
+    func powderAlertTriggers() throws {
+        let forecast = try CirqueFixtures.loadAltaForecast()
+        let rule = PowderAlertRule(
+            resortSlug: "alta",
+            preferredBand: .mid,
+            minSnow24hCm: 15.0,
+            minPowderScore: 8.5,
+            isEnabled: true
+        )
+
+        let matches = PowderAlertEngine.evaluate(forecast: forecast, rules: [rule])
+        #expect(matches.count == 1)
+        #expect(matches.first?.resortSlug == "alta")
+        #expect(matches.first?.band == .mid)
+        #expect(matches.first?.snow24hCm == 18.2)
+    }
+
+    @Test("PowderAlertEngine filters by threshold, band, resort, and enabled state")
+    func powderAlertFilters() throws {
+        let forecast = try CirqueFixtures.loadAltaForecast()
+
+        let tooHighSnow = PowderAlertRule(resortSlug: "alta", preferredBand: .base, minSnow24hCm: 15.0, minPowderScore: 7.0)
+        let tooHighScore = PowderAlertRule(resortSlug: "alta", preferredBand: .mid, minSnow24hCm: 10.0, minPowderScore: 9.5)
+        let wrongResort = PowderAlertRule(resortSlug: "snowbird", preferredBand: .mid, minSnow24hCm: 5.0, minPowderScore: 5.0)
+        let disabled = PowderAlertRule(resortSlug: nil, preferredBand: .summit, minSnow24hCm: 5.0, minPowderScore: 5.0, isEnabled: false)
+        let wildcardMatch = PowderAlertRule(resortSlug: nil, preferredBand: .summit, minSnow24hCm: 20.0, minPowderScore: 8.5, isEnabled: true)
+
+        let matches = PowderAlertEngine.evaluate(
+            forecast: forecast,
+            rules: [tooHighSnow, tooHighScore, wrongResort, disabled, wildcardMatch]
+        )
+        #expect(matches.count == 1)
+        #expect(matches.first?.band == .summit)
+    }
+
+    @Test("CirqueUnits converts and formats imperial and metric values")
+    func unitConversionsAndFormatting() {
+        #expect(abs(CirqueUnits.cmToInches(25.4) - 10.0) < 0.001)
+        #expect(abs(CirqueUnits.inchesToCm(10.0) - 25.4) < 0.001)
+        #expect(abs(CirqueUnits.celsiusToFahrenheit(0.0) - 32.0) < 0.001)
+        #expect(abs(CirqueUnits.celsiusToFahrenheit(-10.0) - 14.0) < 0.001)
+        #expect(abs(CirqueUnits.kphToMph(100.0) - 62.1371) < 0.01)
+        #expect(abs(CirqueUnits.metersToFeet(1000.0) - 3280.84) < 0.1)
+
+        #expect(CirqueUnits.formatSnow(18.2, unit: .metric) == "18.2 cm")
+        #expect(CirqueUnits.formatSnow(25.4, unit: .imperial) == "10.0\"")
+        #expect(CirqueUnits.formatTemp(-8.6, unit: .metric) == "-9°C")
+        #expect(CirqueUnits.formatTemp(0.0, unit: .imperial) == "32°F")
+
+        let range = SnowRange(p10Cm: 12.7, p50Cm: 18.2, p90Cm: 25.4)
+        #expect(CirqueUnits.formatSnowRange(range, unit: .metric) == "13–25 cm")
+        #expect(CirqueUnits.formatSnowRange(range, unit: .imperial) == "5–10\"")
+    }
+}

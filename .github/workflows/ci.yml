@@ -1,0 +1,70 @@
+name: Cirque CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python-engine:
+    name: Python ML Engine
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/engine
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run pytest
+        run: uv run pytest
+
+      - name: Run ruff lint
+        run: uv run ruff check src tests
+
+  ts-api-and-web:
+    name: TypeScript API & Web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
+        run: bun run test
+
+      - name: Build
+        run: bun run build
+
+  apple-swiftui:
+    name: Apple SwiftUI (macOS 15)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Run Swift tests
+        run: swift test --package-path apps/apple
+
+      - name: Build Swift package
+        run: swift build --package-path apps/apple

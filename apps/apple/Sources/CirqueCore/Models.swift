@@ -1,0 +1,863 @@
+import Foundation
+
+// MARK: - Resorts & Elevation Bands
+
+public enum ElevationBandKey: String, Codable, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
+    case base
+    case mid
+    case summit
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .base: "Base"
+        case .mid: "Mid"
+        case .summit: "Summit"
+        }
+    }
+}
+
+public struct ElevationBand: Codable, Sendable, Equatable, Hashable {
+    public let key: ElevationBandKey
+    public let label: String
+    public let elevationM: Double
+    public let elevationFt: Double
+    public let aspectDeg: Double?
+    public let slopeDeg: Double?
+
+    public init(
+        key: ElevationBandKey,
+        label: String,
+        elevationM: Double,
+        elevationFt: Double,
+        aspectDeg: Double? = nil,
+        slopeDeg: Double? = nil
+    ) {
+        self.key = key
+        self.label = label
+        self.elevationM = elevationM
+        self.elevationFt = elevationFt
+        self.aspectDeg = aspectDeg
+        self.slopeDeg = slopeDeg
+    }
+}
+
+public enum StationNetwork: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case snotel = "SNOTEL"
+    case mesowest = "MESOWEST"
+    case ghcn = "GHCN"
+    case slf = "SLF"
+    case other = "OTHER"
+}
+
+public struct StationRef: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let network: StationNetwork
+    public let stationId: String
+    public let name: String
+    public let elevationM: Double
+    public let latitude: Double
+    public let longitude: Double
+
+    public var id: String { stationId }
+
+    public init(
+        network: StationNetwork,
+        stationId: String,
+        name: String,
+        elevationM: Double,
+        latitude: Double,
+        longitude: Double
+    ) {
+        self.network = network
+        self.stationId = stationId
+        self.name = name
+        self.elevationM = elevationM
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+}
+
+public struct ResortBands: Codable, Sendable, Equatable, Hashable {
+    public let base: ElevationBand
+    public let mid: ElevationBand
+    public let summit: ElevationBand
+
+    public init(base: ElevationBand, mid: ElevationBand, summit: ElevationBand) {
+        self.base = base
+        self.mid = mid
+        self.summit = summit
+    }
+
+    public subscript(key: ElevationBandKey) -> ElevationBand {
+        switch key {
+        case .base: base
+        case .mid: mid
+        case .summit: summit
+        }
+    }
+}
+
+public struct Resort: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let slug: String
+    public let name: String
+    public let region: String
+    public let country: String
+    public let timezone: String
+    public let latitude: Double
+    public let longitude: Double
+    public let primaryAspect: String
+    public let featured: Bool
+    public let bands: ResortBands
+    public let stations: [StationRef]
+    public let nwsGridId: String?
+
+    public var id: String { slug }
+
+    public init(
+        slug: String,
+        name: String,
+        region: String,
+        country: String,
+        timezone: String,
+        latitude: Double,
+        longitude: Double,
+        primaryAspect: String,
+        featured: Bool = false,
+        bands: ResortBands,
+        stations: [StationRef],
+        nwsGridId: String? = nil
+    ) {
+        self.slug = slug
+        self.name = name
+        self.region = region
+        self.country = country
+        self.timezone = timezone
+        self.latitude = latitude
+        self.longitude = longitude
+        self.primaryAspect = primaryAspect
+        self.featured = featured
+        self.bands = bands
+        self.stations = stations
+        self.nwsGridId = nwsGridId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case slug, name, region, country, timezone, latitude, longitude
+        case primaryAspect, featured, bands, stations, nwsGridId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try container.decode(String.self, forKey: .slug)
+        name = try container.decode(String.self, forKey: .name)
+        region = try container.decode(String.self, forKey: .region)
+        country = try container.decode(String.self, forKey: .country)
+        timezone = try container.decode(String.self, forKey: .timezone)
+        latitude = try container.decode(Double.self, forKey: .latitude)
+        longitude = try container.decode(Double.self, forKey: .longitude)
+        primaryAspect = try container.decode(String.self, forKey: .primaryAspect)
+        featured = try container.decodeIfPresent(Bool.self, forKey: .featured) ?? false
+        bands = try container.decode(ResortBands.self, forKey: .bands)
+        stations = try container.decode([StationRef].self, forKey: .stations)
+        nwsGridId = try container.decodeIfPresent(String.self, forKey: .nwsGridId)
+    }
+}
+
+// MARK: - Forecast Models
+
+public enum SnowQuality: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case blower
+    case dryPowder = "dry_powder"
+    case packedPowder = "packed_powder"
+    case wetHeavy = "wet_heavy"
+    case windAffected = "wind_affected"
+    case mixedRainSnow = "mixed_rain_snow"
+    case dry
+
+    public var displayName: String {
+        switch self {
+        case .blower: "Blower Powder"
+        case .dryPowder: "Dry Powder"
+        case .packedPowder: "Packed Powder"
+        case .wetHeavy: "Wet / Heavy"
+        case .windAffected: "Wind Affected"
+        case .mixedRainSnow: "Mixed Rain/Snow"
+        case .dry: "Dry"
+        }
+    }
+}
+
+public struct SnowRange: Codable, Sendable, Equatable, Hashable {
+    public let p10Cm: Double
+    public let p50Cm: Double
+    public let p90Cm: Double
+
+    public init(p10Cm: Double, p50Cm: Double, p90Cm: Double) {
+        self.p10Cm = p10Cm
+        self.p50Cm = p50Cm
+        self.p90Cm = p90Cm
+    }
+}
+
+public struct HourlyPoint: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let time: String
+    public let tempC: Double
+    public let apparentTempC: Double
+    public let precipMm: Double
+    public let snowfallCm: Double
+    public let snowP10Cm: Double
+    public let snowP90Cm: Double
+    public let slr: Double
+    public let windKph: Double
+    public let windGustKph: Double
+    public let windDirDeg: Double
+    public let freezingLevelM: Double
+    public let snowLineM: Double
+    public let precipProbPct: Double
+    public let cloudCoverPct: Double
+    public let visibilityM: Double
+    public let snowQuality: SnowQuality
+
+    public var id: String { time }
+
+    public var parsedDate: Date? {
+        try? Date.ISO8601FormatStyle().parse(time)
+    }
+
+    public init(
+        time: String,
+        tempC: Double,
+        apparentTempC: Double,
+        precipMm: Double,
+        snowfallCm: Double,
+        snowP10Cm: Double,
+        snowP90Cm: Double,
+        slr: Double,
+        windKph: Double,
+        windGustKph: Double,
+        windDirDeg: Double,
+        freezingLevelM: Double,
+        snowLineM: Double,
+        precipProbPct: Double,
+        cloudCoverPct: Double,
+        visibilityM: Double,
+        snowQuality: SnowQuality
+    ) {
+        self.time = time
+        self.tempC = tempC
+        self.apparentTempC = apparentTempC
+        self.precipMm = precipMm
+        self.snowfallCm = snowfallCm
+        self.snowP10Cm = snowP10Cm
+        self.snowP90Cm = snowP90Cm
+        self.slr = slr
+        self.windKph = windKph
+        self.windGustKph = windGustKph
+        self.windDirDeg = windDirDeg
+        self.freezingLevelM = freezingLevelM
+        self.snowLineM = snowLineM
+        self.precipProbPct = precipProbPct
+        self.cloudCoverPct = cloudCoverPct
+        self.visibilityM = visibilityM
+        self.snowQuality = snowQuality
+    }
+}
+
+public struct DailySummary: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let date: String
+    public let dayName: String
+    public let snow: SnowRange
+    public let overnightSnowCm: Double
+    public let daytimeSnowCm: Double
+    public let precipMm: Double
+    public let tempMinC: Double
+    public let tempMaxC: Double
+    public let windMaxKph: Double
+    public let gustMaxKph: Double
+    public let avgSlr: Double
+    public let snowLineMinM: Double
+    public let snowLineMaxM: Double
+    public let snowQuality: SnowQuality
+    public let confidencePct: Double
+    public let powderScore: Double
+    public let summary: String
+
+    public var id: String { date }
+
+    public init(
+        date: String,
+        dayName: String,
+        snow: SnowRange,
+        overnightSnowCm: Double,
+        daytimeSnowCm: Double,
+        precipMm: Double,
+        tempMinC: Double,
+        tempMaxC: Double,
+        windMaxKph: Double,
+        gustMaxKph: Double,
+        avgSlr: Double,
+        snowLineMinM: Double,
+        snowLineMaxM: Double,
+        snowQuality: SnowQuality,
+        confidencePct: Double,
+        powderScore: Double,
+        summary: String
+    ) {
+        self.date = date
+        self.dayName = dayName
+        self.snow = snow
+        self.overnightSnowCm = overnightSnowCm
+        self.daytimeSnowCm = daytimeSnowCm
+        self.precipMm = precipMm
+        self.tempMinC = tempMinC
+        self.tempMaxC = tempMaxC
+        self.windMaxKph = windMaxKph
+        self.gustMaxKph = gustMaxKph
+        self.avgSlr = avgSlr
+        self.snowLineMinM = snowLineMinM
+        self.snowLineMaxM = snowLineMaxM
+        self.snowQuality = snowQuality
+        self.confidencePct = confidencePct
+        self.powderScore = powderScore
+        self.summary = summary
+    }
+}
+
+public struct ModelBreakdown: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let modelId: String
+    public let displayName: String
+    public let provider: String
+    public let resolutionKm: Double
+    public let weight: Double
+    public let snow24hCm: Double
+    public let snow48hCm: Double
+    public let snow7dCm: Double
+    public let initializedAt: String
+
+    public var id: String { modelId }
+
+    public init(
+        modelId: String,
+        displayName: String,
+        provider: String,
+        resolutionKm: Double,
+        weight: Double,
+        snow24hCm: Double,
+        snow48hCm: Double,
+        snow7dCm: Double,
+        initializedAt: String
+    ) {
+        self.modelId = modelId
+        self.displayName = displayName
+        self.provider = provider
+        self.resolutionKm = resolutionKm
+        self.weight = weight
+        self.snow24hCm = snow24hCm
+        self.snow48hCm = snow48hCm
+        self.snow7dCm = snow7dCm
+        self.initializedAt = initializedAt
+    }
+}
+
+public enum WindHoldRisk: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case low
+    case moderate
+    case high
+
+    public var displayName: String {
+        switch self {
+        case .low: "Low"
+        case .moderate: "Moderate"
+        case .high: "High"
+        }
+    }
+}
+
+public enum CacheStatus: String, Codable, Sendable, Equatable, Hashable {
+    case live
+    case hit
+    case stale
+    case fallback
+}
+
+public struct StormBriefing: Codable, Sendable, Equatable, Hashable {
+    public let headline: String
+    public let powderDayAlert: Bool
+    public let bestWindow: String
+    public let snowQualityNote: String
+    public let windHoldRisk: WindHoldRisk
+    public let modelAgreementPct: Double
+
+    public init(
+        headline: String,
+        powderDayAlert: Bool,
+        bestWindow: String,
+        snowQualityNote: String,
+        windHoldRisk: WindHoldRisk,
+        modelAgreementPct: Double
+    ) {
+        self.headline = headline
+        self.powderDayAlert = powderDayAlert
+        self.bestWindow = bestWindow
+        self.snowQualityNote = snowQualityNote
+        self.windHoldRisk = windHoldRisk
+        self.modelAgreementPct = modelAgreementPct
+    }
+}
+
+public struct Provenance: Codable, Sendable, Equatable, Hashable {
+    public let generatedAt: String
+    public let engineVersion: String
+    public let mlModelVersion: String
+    public let modelsUsed: [String]
+    public let dataSources: [String]
+    public let cacheStatus: CacheStatus
+
+    public init(
+        generatedAt: String,
+        engineVersion: String,
+        mlModelVersion: String,
+        modelsUsed: [String],
+        dataSources: [String],
+        cacheStatus: CacheStatus
+    ) {
+        self.generatedAt = generatedAt
+        self.engineVersion = engineVersion
+        self.mlModelVersion = mlModelVersion
+        self.modelsUsed = modelsUsed
+        self.dataSources = dataSources
+        self.cacheStatus = cacheStatus
+    }
+}
+
+public struct BandForecast: Codable, Sendable, Equatable, Hashable {
+    public let band: ElevationBandKey
+    public let elevationM: Double
+    public let elevationFt: Double
+    public let snowOvernightCm: Double
+    public let snow24h: SnowRange
+    public let snow48h: SnowRange
+    public let snow7d: SnowRange
+    public let currentTempC: Double
+    public let currentWindKph: Double
+    public let avgSlr24h: Double
+    public let snowQuality: SnowQuality
+    public let powderScore: Double
+    public let hourly: [HourlyPoint]
+    public let daily: [DailySummary]
+
+    public init(
+        band: ElevationBandKey,
+        elevationM: Double,
+        elevationFt: Double,
+        snowOvernightCm: Double,
+        snow24h: SnowRange,
+        snow48h: SnowRange,
+        snow7d: SnowRange,
+        currentTempC: Double,
+        currentWindKph: Double,
+        avgSlr24h: Double,
+        snowQuality: SnowQuality,
+        powderScore: Double,
+        hourly: [HourlyPoint],
+        daily: [DailySummary]
+    ) {
+        self.band = band
+        self.elevationM = elevationM
+        self.elevationFt = elevationFt
+        self.snowOvernightCm = snowOvernightCm
+        self.snow24h = snow24h
+        self.snow48h = snow48h
+        self.snow7d = snow7d
+        self.currentTempC = currentTempC
+        self.currentWindKph = currentWindKph
+        self.avgSlr24h = avgSlr24h
+        self.snowQuality = snowQuality
+        self.powderScore = powderScore
+        self.hourly = hourly
+        self.daily = daily
+    }
+}
+
+public struct ForecastBands: Codable, Sendable, Equatable, Hashable {
+    public let base: BandForecast
+    public let mid: BandForecast
+    public let summit: BandForecast
+
+    public init(base: BandForecast, mid: BandForecast, summit: BandForecast) {
+        self.base = base
+        self.mid = mid
+        self.summit = summit
+    }
+
+    public subscript(key: ElevationBandKey) -> BandForecast {
+        switch key {
+        case .base: base
+        case .mid: mid
+        case .summit: summit
+        }
+    }
+}
+
+public struct ForecastResponse: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let resortSlug: String
+    public let resortName: String
+    public let region: String
+    public let timezone: String
+    public let briefing: StormBriefing
+    public let bands: ForecastBands
+    public let models: [ModelBreakdown]
+    public let provenance: Provenance
+
+    public var id: String { resortSlug }
+
+    public init(
+        resortSlug: String,
+        resortName: String,
+        region: String,
+        timezone: String,
+        briefing: StormBriefing,
+        bands: ForecastBands,
+        models: [ModelBreakdown],
+        provenance: Provenance
+    ) {
+        self.resortSlug = resortSlug
+        self.resortName = resortName
+        self.region = region
+        self.timezone = timezone
+        self.briefing = briefing
+        self.bands = bands
+        self.models = models
+        self.provenance = provenance
+    }
+}
+
+public struct CompareResortItem: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let slug: String
+    public let name: String
+    public let region: String
+    public let country: String
+    public let midElevationM: Double
+    public let snow24h: SnowRange
+    public let snow48h: SnowRange
+    public let snow7d: SnowRange
+    public let avgSlr24h: Double
+    public let snowQuality: SnowQuality
+    public let powderScore: Double
+    public let confidencePct: Double
+    public let currentTempC: Double
+    public let windHoldRisk: WindHoldRisk
+
+    public var id: String { slug }
+
+    public init(
+        slug: String,
+        name: String,
+        region: String,
+        country: String,
+        midElevationM: Double,
+        snow24h: SnowRange,
+        snow48h: SnowRange,
+        snow7d: SnowRange,
+        avgSlr24h: Double,
+        snowQuality: SnowQuality,
+        powderScore: Double,
+        confidencePct: Double,
+        currentTempC: Double,
+        windHoldRisk: WindHoldRisk
+    ) {
+        self.slug = slug
+        self.name = name
+        self.region = region
+        self.country = country
+        self.midElevationM = midElevationM
+        self.snow24h = snow24h
+        self.snow48h = snow48h
+        self.snow7d = snow7d
+        self.avgSlr24h = avgSlr24h
+        self.snowQuality = snowQuality
+        self.powderScore = powderScore
+        self.confidencePct = confidencePct
+        self.currentTempC = currentTempC
+        self.windHoldRisk = windHoldRisk
+    }
+}
+
+// MARK: - Observations
+
+public struct SnotelObservation: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let stationId: String
+    public let stationName: String
+    public let network: String
+    public let elevationM: Double
+    public let observedAt: String
+    public let snowDepthCm: Double
+    public let sweMm: Double
+    public let snow24hCm: Double
+    public let snow72hCm: Double
+    public let tempC: Double
+    public let densityPct: Double?
+
+    public var id: String { stationId }
+
+    public init(
+        stationId: String,
+        stationName: String,
+        network: String,
+        elevationM: Double,
+        observedAt: String,
+        snowDepthCm: Double,
+        sweMm: Double,
+        snow24hCm: Double,
+        snow72hCm: Double,
+        tempC: Double,
+        densityPct: Double? = nil
+    ) {
+        self.stationId = stationId
+        self.stationName = stationName
+        self.network = network
+        self.elevationM = elevationM
+        self.observedAt = observedAt
+        self.snowDepthCm = snowDepthCm
+        self.sweMm = sweMm
+        self.snow24hCm = snow24hCm
+        self.snow72hCm = snow72hCm
+        self.tempC = tempC
+        self.densityPct = densityPct
+    }
+}
+
+public struct ObservationsResponse: Codable, Sendable, Equatable, Hashable {
+    public let resortSlug: String
+    public let resortName: String
+    public let stations: [SnotelObservation]
+    public let updatedAt: String
+
+    public init(
+        resortSlug: String,
+        resortName: String,
+        stations: [SnotelObservation],
+        updatedAt: String
+    ) {
+        self.resortSlug = resortSlug
+        self.resortName = resortName
+        self.stations = stations
+        self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Accuracy Scorecard
+
+public enum ModelCategory: String, Codable, Sendable, Equatable, Hashable {
+    case cirqueML = "cirque_ml"
+    case nwpGlobal = "nwp_global"
+    case nwpRegional = "nwp_regional"
+    case nwsBlend = "nws_blend"
+    case baseline
+
+    public var displayName: String {
+        switch self {
+        case .cirqueML: "Cirque ML"
+        case .nwpGlobal: "Global NWP"
+        case .nwpRegional: "Regional NWP"
+        case .nwsBlend: "NWS Blend"
+        case .baseline: "Baseline"
+        }
+    }
+}
+
+public struct ModelMetric: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let modelId: String
+    public let displayName: String
+    public let category: ModelCategory
+    public let maeCm: Double
+    public let rmseCm: Double
+    public let biasCm: Double
+    public let slrMae: Double
+    public let brierScore15cm: Double
+    public let skillScoreVsRaw: Double
+    public let sampleCount: Int
+
+    public var id: String { modelId }
+
+    public init(
+        modelId: String,
+        displayName: String,
+        category: ModelCategory,
+        maeCm: Double,
+        rmseCm: Double,
+        biasCm: Double,
+        slrMae: Double,
+        brierScore15cm: Double,
+        skillScoreVsRaw: Double,
+        sampleCount: Int
+    ) {
+        self.modelId = modelId
+        self.displayName = displayName
+        self.category = category
+        self.maeCm = maeCm
+        self.rmseCm = rmseCm
+        self.biasCm = biasCm
+        self.slrMae = slrMae
+        self.brierScore15cm = brierScore15cm
+        self.skillScoreVsRaw = skillScoreVsRaw
+        self.sampleCount = sampleCount
+    }
+}
+
+public struct HorizonAccuracy: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let horizonHours: Int
+    public let cirqueMaeCm: Double
+    public let rawNwpMaeCm: Double
+    public let nwsMaeCm: Double
+    public let improvementPct: Double
+
+    public var id: Int { horizonHours }
+
+    public init(
+        horizonHours: Int,
+        cirqueMaeCm: Double,
+        rawNwpMaeCm: Double,
+        nwsMaeCm: Double,
+        improvementPct: Double
+    ) {
+        self.horizonHours = horizonHours
+        self.cirqueMaeCm = cirqueMaeCm
+        self.rawNwpMaeCm = rawNwpMaeCm
+        self.nwsMaeCm = nwsMaeCm
+        self.improvementPct = improvementPct
+    }
+}
+
+public struct AccuracyScorecard: Codable, Sendable, Equatable, Hashable {
+    public let benchmarkName: String
+    public let powderBenchCompatible: Bool
+    public let evaluationPeriod: String
+    public let referenceStation: String
+    public let region: String
+    public let updatedAt: String
+    public let models: [ModelMetric]
+    public let horizons: [HorizonAccuracy]
+    public let notes: [String]
+
+    public init(
+        benchmarkName: String,
+        powderBenchCompatible: Bool,
+        evaluationPeriod: String,
+        referenceStation: String,
+        region: String,
+        updatedAt: String,
+        models: [ModelMetric],
+        horizons: [HorizonAccuracy],
+        notes: [String]
+    ) {
+        self.benchmarkName = benchmarkName
+        self.powderBenchCompatible = powderBenchCompatible
+        self.evaluationPeriod = evaluationPeriod
+        self.referenceStation = referenceStation
+        self.region = region
+        self.updatedAt = updatedAt
+        self.models = models
+        self.horizons = horizons
+        self.notes = notes
+    }
+}
+
+// MARK: - Bundled Fixtures & Offline Fallback
+
+public enum CirqueFixtureError: Error, Sendable {
+    case missingResource(String)
+}
+
+public enum CirqueFixtures: Sendable {
+    public static func loadData(named name: String) throws -> Data {
+        let url = Bundle.module.url(forResource: name, withExtension: "json")
+            ?? Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Resources")
+        guard let url else {
+            throw CirqueFixtureError.missingResource("\(name).json")
+        }
+        return try Data(contentsOf: url)
+    }
+
+    public static func loadResorts() throws -> [Resort] {
+        let data = try loadData(named: "resorts")
+        return try JSONDecoder().decode([Resort].self, from: data)
+    }
+
+    public static func loadAltaForecast() throws -> ForecastResponse {
+        let data = try loadData(named: "forecast-alta")
+        return try JSONDecoder().decode(ForecastResponse.self, from: data)
+    }
+
+    public static func loadAccuracyScorecard() throws -> AccuracyScorecard {
+        let data = try loadData(named: "accuracy-scorecard")
+        return try JSONDecoder().decode(AccuracyScorecard.self, from: data)
+    }
+
+    public static func sampleObservations(for resort: Resort) -> ObservationsResponse {
+        let stations = resort.stations.map { station in
+            SnotelObservation(
+                stationId: station.stationId,
+                stationName: station.name,
+                network: station.network.rawValue,
+                elevationM: station.elevationM,
+                observedAt: "2026-12-10T03:00:00Z",
+                snowDepthCm: 148,
+                sweMm: 274,
+                snow24hCm: 14.5,
+                snow72hCm: 34.0,
+                tempC: -8.2,
+                densityPct: 7.4
+            )
+        }
+        return ObservationsResponse(
+            resortSlug: resort.slug,
+            resortName: resort.name,
+            stations: stations,
+            updatedAt: "2026-12-10T03:00:00Z"
+        )
+    }
+
+    public static func sampleCompareItems(resorts: [Resort], altaForecast: ForecastResponse) -> [CompareResortItem] {
+        resorts.enumerated().map { index, resort in
+            if resort.slug == altaForecast.resortSlug {
+                let mid = altaForecast.bands.mid
+                return CompareResortItem(
+                    slug: resort.slug,
+                    name: resort.name,
+                    region: resort.region,
+                    country: resort.country,
+                    midElevationM: resort.bands.mid.elevationM,
+                    snow24h: mid.snow24h,
+                    snow48h: mid.snow48h,
+                    snow7d: mid.snow7d,
+                    avgSlr24h: mid.avgSlr24h,
+                    snowQuality: mid.snowQuality,
+                    powderScore: mid.powderScore,
+                    confidencePct: altaForecast.briefing.modelAgreementPct,
+                    currentTempC: mid.currentTempC,
+                    windHoldRisk: altaForecast.briefing.windHoldRisk
+                )
+            }
+            let scale = max(0.35, 1.0 - Double(index) * 0.05)
+            let p50_24 = (16.0 * scale * 10).rounded() / 10
+            return CompareResortItem(
+                slug: resort.slug,
+                name: resort.name,
+                region: resort.region,
+                country: resort.country,
+                midElevationM: resort.bands.mid.elevationM,
+                snow24h: SnowRange(p10Cm: (p50_24 * 0.68).rounded(), p50Cm: p50_24, p90Cm: (p50_24 * 1.38).rounded()),
+                snow48h: SnowRange(p10Cm: (p50_24 * 1.1).rounded(), p50Cm: (p50_24 * 1.55).rounded(), p90Cm: (p50_24 * 2.1).rounded()),
+                snow7d: SnowRange(p10Cm: (p50_24 * 1.9).rounded(), p50Cm: (p50_24 * 2.75).rounded(), p90Cm: (p50_24 * 3.8).rounded()),
+                avgSlr24h: resort.country == "JP" ? 15.8 : 12.6,
+                snowQuality: scale > 0.7 ? .dryPowder : .packedPowder,
+                powderScore: min(9.5, max(5.2, 8.8 * scale + 1.0)),
+                confidencePct: 82,
+                currentTempC: -6.5,
+                windHoldRisk: index % 5 == 0 ? .moderate : .low
+            )
+        }
+    }
+}
