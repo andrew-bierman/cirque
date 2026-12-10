@@ -11,7 +11,8 @@
     "dev:portless": "portless run --name cirque-api wrangler dev",
     "build": "bun check",
     "typecheck": "bun check",
-    "test": "bun test",
+    "test": "bun test tests/api.test.ts",
+    "test:workers": "vitest run",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
@@ -22,10 +23,12 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^4.20250214.0",
     "@types/bun": "^1.2.4",
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.8.2",
+    "vitest": "^4.1.0",
     "wrangler": "^4.10.0"
   }
 }
