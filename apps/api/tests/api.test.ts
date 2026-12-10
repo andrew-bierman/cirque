@@ -1,4 +1,6 @@
+import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   AccuracyScorecardSchema,
   AlertsResponseSchema,
@@ -306,6 +308,45 @@ function createMockFetcher(options?: {
   };
 }
 
+function createMockD1Database(): { db: D1Database; sqlite: Database } {
+  const sqlite = new Database(":memory:");
+  const initSql = readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8");
+  const ledgerSql = readFileSync(
+    new URL("../migrations/0002_verification_ledger.sql", import.meta.url),
+    "utf8",
+  );
+  sqlite.exec(initSql);
+  sqlite.exec(ledgerSql);
+
+  const db = {
+    prepare: (sql: string) => {
+      const bindArgs = (args: unknown[]) => {
+        const bindings = args as SQLQueryBindings[];
+        return {
+          raw: async () => sqlite.query(sql).values(...bindings),
+          all: async () => ({ results: sqlite.query(sql).all(...bindings) }),
+          first: async (col?: string) => {
+            const row = sqlite.query(sql).get(...bindings) as Record<string, unknown> | null;
+            if (!row) return null;
+            return col ? (row[col] ?? null) : row;
+          },
+          run: async () => {
+            const result = sqlite.query(sql).run(...bindings);
+            return { success: true, meta: { changes: result.changes } };
+          },
+        };
+      };
+
+      return {
+        bind: (...args: unknown[]) => bindArgs(args),
+        ...bindArgs([]),
+      };
+    },
+  } as unknown as D1Database;
+
+  return { db, sqlite };
+}
+
 describe("@cirque/api routes", () => {
   beforeEach(() => {
     clearInMemoryCaches();
@@ -480,11 +521,22 @@ describe("@cirque/api routes", () => {
       ...scorecard,
       benchmarkName: "Cirque D1 Live Snapshot",
     };
-    const mockDb = {
-      prepare: () => ({
-        first: async () => ({ scorecard_json: JSON.stringify(customScorecard) }),
-      }),
-    } as unknown as D1Database;
+    const { db: mockDb, sqlite } = createMockD1Database();
+    sqlite
+      .query(
+        `INSERT INTO verification_snapshots (
+          id, benchmark_name, region, reference_station, evaluation_period, updated_at, scorecard_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "snap-1",
+        customScorecard.benchmarkName,
+        "Wasatch",
+        "1308:UT:SNTL",
+        "2026-12",
+        "2026-12-10T12:00:00.000Z",
+        JSON.stringify(customScorecard),
+      );
 
     const env: Env = { DB: mockDb };
     const d1Res = await app.request("/v1/accuracy", {}, env);
@@ -987,118 +1039,41 @@ describe("@cirque/api routes", () => {
       source: "empty",
     });
 
-    // In-memory mock D1 recording forecast_ledger inserts and serving queries
-    const ledgerRows: Array<{
-      id: string;
-      resort_slug: string;
-      issued_at: string;
-      target_window_start: string;
-      target_window_end: string;
-      horizon_hours: number;
-      band_key: string;
-      cirque_p10_cm: number;
-      cirque_p50_cm: number;
-      cirque_p90_cm: number;
-      model_totals_json: string;
-      edge_model_version: string;
-      created_at: string;
-    }> = [];
-    const scoreRows = [
-      {
-        id: "score-alta-1",
-        ledger_id: "alta:2026-12-10T00:00:00.000Z:24h:mid",
-        resort_slug: "alta",
-        observed_snow_cm: 24.5,
-        observed_swe_mm: 18.2,
-        cirque_error_cm: -1.4,
-        crps_cm: 0.95,
-        within_p10_p90: 1,
-        raw_model_errors_json: JSON.stringify({ ecmwf_ifs: -3.2, noaa_hrrr: -2.1 }),
-        scored_at: "2026-12-11T00:05:00.000Z",
-      },
-    ];
-
-    const mockDb = {
-      prepare: (sql: string) => {
-        const execWithArgs = (args: unknown[]) => ({
-          run: async () => {
-            if (sql.includes("INSERT OR REPLACE INTO forecast_ledger")) {
-              const [
-                id,
-                resortSlug,
-                issuedAt,
-                targetWindowStart,
-                targetWindowEnd,
-                horizonHours,
-                bandKey,
-                p10,
-                p50,
-                p90,
-                modelTotalsJson,
-                edgeModelVersion,
-              ] = args;
-              ledgerRows.push({
-                id: String(id),
-                resort_slug: String(resortSlug),
-                issued_at: String(issuedAt),
-                target_window_start: String(targetWindowStart),
-                target_window_end: String(targetWindowEnd),
-                horizon_hours: Number(horizonHours),
-                band_key: String(bandKey),
-                cirque_p10_cm: Number(p10),
-                cirque_p50_cm: Number(p50),
-                cirque_p90_cm: Number(p90),
-                model_totals_json: String(modelTotalsJson),
-                edge_model_version: String(edgeModelVersion),
-                created_at: new Date().toISOString(),
-              });
-            }
-            return { success: true };
-          },
-          all: async () => {
-            if (sql.includes("FROM forecast_ledger")) {
-              const hasWhere = sql.includes("WHERE resort_slug = ?");
-              const resort = hasWhere ? String(args[0]) : undefined;
-              const limit = Number(hasWhere ? args[1] : args[0]) || 50;
-              const filtered = resort
-                ? ledgerRows.filter((r) => r.resort_slug === resort)
-                : ledgerRows;
-              return { results: filtered.slice(0, limit) };
-            }
-            if (sql.includes("FROM verification_scores")) {
-              const hasWhere = sql.includes("WHERE resort_slug = ?");
-              const resort = hasWhere ? String(args[0]) : undefined;
-              const limit = Number(hasWhere ? args[1] : args[0]) || 50;
-              const filtered = resort
-                ? scoreRows.filter((r) => r.resort_slug === resort)
-                : scoreRows;
-              return { results: filtered.slice(0, limit) };
-            }
-            return { results: [] };
-          },
-          first: async () => {
-            if (sql.includes("COUNT(*)")) {
-              const resort = sql.includes("WHERE resort_slug = ?") ? String(args[0]) : undefined;
-              const count = resort
-                ? ledgerRows.filter((r) => r.resort_slug === resort).length
-                : ledgerRows.length;
-              return { total: count };
-            }
-            return null;
-          },
-        });
-        return {
-          bind: (...args: unknown[]) => execWithArgs(args),
-          ...execWithArgs([]),
-        };
-      },
-    } as unknown as D1Database;
+    // In-memory SQLite-backed D1 recording forecast_runs / forecast_ledger inserts and serving queries
+    const { db: mockDb, sqlite } = createMockD1Database();
+    sqlite
+      .query(
+        `INSERT INTO verification_scores (
+          id, ledger_id, resort_slug, observed_snow_cm, observed_swe_mm,
+          cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "score-alta-1",
+        "alta:2026-12-10T00:00:00.000Z:24h:mid",
+        "alta",
+        24.5,
+        18.2,
+        -1.4,
+        0.95,
+        1,
+        JSON.stringify({ ecmwf_ifs: -3.2, noaa_hrrr: -2.1 }),
+        "2026-12-11T00:05:00.000Z",
+      );
 
     const mock = createMockFetcher();
     const env: Env = { DB: mockDb };
     const refreshRes = await refreshFeaturedResorts(env, { fetchFn: mock.fetchFn });
     expect(refreshRes.failed).toEqual([]);
     const featuredCount = RESORTS_CATALOG.filter((r) => r.featured).length;
+    const ledgerRows = sqlite.query("SELECT * FROM forecast_ledger").all() as Array<{
+      band_key: string;
+      horizon_hours: number;
+    }>;
+    const forecastRunCount = sqlite.query("SELECT COUNT(*) AS total FROM forecast_runs").get() as {
+      total: number;
+    };
+    expect(forecastRunCount.total).toBe(featuredCount);
     expect(ledgerRows.length).toBe(featuredCount * 2);
     expect(ledgerRows.every((r) => r.band_key === "mid")).toBe(true);
     expect(ledgerRows.some((r) => r.horizon_hours === 24)).toBe(true);

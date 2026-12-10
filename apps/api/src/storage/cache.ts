@@ -8,8 +8,16 @@ import {
   type ObservationsResponse,
   ObservationsResponseSchema,
 } from "@cirque/contracts";
+import { asc, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import accuracyFixture from "../../../../packages/contracts/fixtures/accuracy-scorecard.json";
+import { createDb } from "../db/client";
+import {
+  forecastLedger,
+  forecastRuns,
+  verificationScores,
+  verificationSnapshots,
+} from "../db/schema";
 import type { Env } from "../types";
 
 interface MemoryEntry<T> {
@@ -164,29 +172,41 @@ export async function putCachedForecast(
 export async function recordForecastRun(env: Env, forecast: ForecastResponse): Promise<void> {
   if (!env.DB) return;
   try {
+    const db = createDb(env.DB);
     const id = `${forecast.resortSlug}:${forecast.provenance.generatedAt}`;
-    await env.DB.prepare(
-      `INSERT OR REPLACE INTO forecast_runs (
-        id, resort_slug, generated_at, engine_version, ml_model_version,
-        cache_status, models_used, snow_24h_p50_cm, snow_48h_p50_cm,
-        snow_7d_p50_cm, powder_score, payload_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        id,
-        forecast.resortSlug,
-        forecast.provenance.generatedAt,
-        forecast.provenance.engineVersion,
-        forecast.provenance.mlModelVersion,
-        forecast.provenance.cacheStatus,
-        JSON.stringify(forecast.provenance.modelsUsed),
-        forecast.bands.mid.snow24h.p50Cm,
-        forecast.bands.mid.snow48h.p50Cm,
-        forecast.bands.mid.snow7d.p50Cm,
-        forecast.bands.mid.powderScore,
-        JSON.stringify(forecast),
-      )
-      .run();
+    const values = {
+      id,
+      resortSlug: forecast.resortSlug,
+      generatedAt: forecast.provenance.generatedAt,
+      engineVersion: forecast.provenance.engineVersion,
+      mlModelVersion: forecast.provenance.mlModelVersion,
+      cacheStatus: forecast.provenance.cacheStatus,
+      modelsUsed: JSON.stringify(forecast.provenance.modelsUsed),
+      snow24hP50Cm: forecast.bands.mid.snow24h.p50Cm,
+      snow48hP50Cm: forecast.bands.mid.snow48h.p50Cm,
+      snow7dP50Cm: forecast.bands.mid.snow7d.p50Cm,
+      powderScore: forecast.bands.mid.powderScore,
+      payloadJson: JSON.stringify(forecast),
+    };
+    await db
+      .insert(forecastRuns)
+      .values(values)
+      .onConflictDoUpdate({
+        target: forecastRuns.id,
+        set: {
+          resortSlug: values.resortSlug,
+          generatedAt: values.generatedAt,
+          engineVersion: values.engineVersion,
+          mlModelVersion: values.mlModelVersion,
+          cacheStatus: values.cacheStatus,
+          modelsUsed: values.modelsUsed,
+          snow24hP50Cm: values.snow24hP50Cm,
+          snow48hP50Cm: values.snow48hP50Cm,
+          snow7dP50Cm: values.snow7dP50Cm,
+          powderScore: values.powderScore,
+          payloadJson: values.payloadJson,
+        },
+      });
   } catch {
     // Do not fail forecast responses if D1 is not migrated or unavailable
   }
@@ -347,11 +367,15 @@ export async function putCachedAlerts(
 export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
   if (env.DB) {
     try {
-      const row = await env.DB.prepare(
-        "SELECT scorecard_json FROM verification_snapshots ORDER BY updated_at DESC LIMIT 1",
-      ).first<{ scorecard_json?: string }>();
-      if (row?.scorecard_json) {
-        const parsed = AccuracyScorecardSchema.safeParse(JSON.parse(row.scorecard_json));
+      const db = createDb(env.DB);
+      const rows = await db
+        .select({ scorecardJson: verificationSnapshots.scorecardJson })
+        .from(verificationSnapshots)
+        .orderBy(desc(verificationSnapshots.updatedAt))
+        .limit(1);
+      const row = rows[0];
+      if (row?.scorecardJson) {
+        const parsed = AccuracyScorecardSchema.safeParse(JSON.parse(row.scorecardJson));
         if (parsed.success) {
           return parsed.data;
         }
@@ -431,6 +455,7 @@ export async function archiveForecastLedger(
 ): Promise<void> {
   if (!env.DB) return;
   try {
+    const db = createDb(env.DB);
     const issuedAt = forecast.provenance.generatedAt;
     const issuedMs = Date.parse(issuedAt);
     const baseMs = Number.isFinite(issuedMs) ? issuedMs : Date.now();
@@ -452,61 +477,43 @@ export async function archiveForecastLedger(
     for (const item of horizons) {
       const id = `${forecast.resortSlug}:${issuedAt}:${item.horizonHours}h:mid`;
       const targetWindowEnd = new Date(baseMs + item.horizonHours * 3600 * 1000).toISOString();
-      await env.DB.prepare(
-        `INSERT OR REPLACE INTO forecast_ledger (
-          id, resort_slug, issued_at, target_window_start, target_window_end,
-          horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
-          model_totals_json, edge_model_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          id,
-          forecast.resortSlug,
-          issuedAt,
-          issuedAt,
-          targetWindowEnd,
-          item.horizonHours,
-          "mid",
-          item.range.p10Cm,
-          item.range.p50Cm,
-          item.range.p90Cm,
-          JSON.stringify(item.modelTotals),
-          edgeModelVersion,
-        )
-        .run();
+      const values = {
+        id,
+        resortSlug: forecast.resortSlug,
+        issuedAt,
+        targetWindowStart: issuedAt,
+        targetWindowEnd,
+        horizonHours: item.horizonHours,
+        bandKey: "mid",
+        cirqueP10Cm: item.range.p10Cm,
+        cirqueP50Cm: item.range.p50Cm,
+        cirqueP90Cm: item.range.p90Cm,
+        modelTotalsJson: JSON.stringify(item.modelTotals),
+        edgeModelVersion,
+      };
+      await db
+        .insert(forecastLedger)
+        .values(values)
+        .onConflictDoUpdate({
+          target: forecastLedger.id,
+          set: {
+            resortSlug: values.resortSlug,
+            issuedAt: values.issuedAt,
+            targetWindowStart: values.targetWindowStart,
+            targetWindowEnd: values.targetWindowEnd,
+            horizonHours: values.horizonHours,
+            bandKey: values.bandKey,
+            cirqueP10Cm: values.cirqueP10Cm,
+            cirqueP50Cm: values.cirqueP50Cm,
+            cirqueP90Cm: values.cirqueP90Cm,
+            modelTotalsJson: values.modelTotalsJson,
+            edgeModelVersion: values.edgeModelVersion,
+          },
+        });
     }
   } catch {
     // Best-effort archiving: never fail scheduled refreshes if D1 is unavailable
   }
-}
-
-interface RawLedgerRow {
-  id: string;
-  resort_slug: string;
-  issued_at: string;
-  target_window_start: string;
-  target_window_end: string;
-  horizon_hours: number;
-  band_key: string;
-  cirque_p10_cm: number;
-  cirque_p50_cm: number;
-  cirque_p90_cm: number;
-  model_totals_json: string;
-  edge_model_version: string;
-  created_at?: string;
-}
-
-interface RawVerificationScoreRow {
-  id: string;
-  ledger_id: string;
-  resort_slug: string;
-  observed_snow_cm: number;
-  observed_swe_mm: number | null;
-  cirque_error_cm: number;
-  crps_cm: number;
-  within_p10_p90: number | boolean;
-  raw_model_errors_json: string;
-  scored_at: string;
 }
 
 /**
@@ -534,77 +541,56 @@ export async function getVerificationLedger(
   }
 
   try {
-    const ledgerSql = resort
-      ? `SELECT id, resort_slug, issued_at, target_window_start, target_window_end,
-          horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
-          model_totals_json, edge_model_version, created_at
-         FROM forecast_ledger
-         WHERE resort_slug = ?
-         ORDER BY issued_at DESC, horizon_hours ASC
-         LIMIT ?`
-      : `SELECT id, resort_slug, issued_at, target_window_start, target_window_end,
-          horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
-          model_totals_json, edge_model_version, created_at
-         FROM forecast_ledger
-         ORDER BY issued_at DESC, horizon_hours ASC
-         LIMIT ?`;
+    const db = createDb(env.DB);
+    const ledgerRows = await db
+      .select()
+      .from(forecastLedger)
+      .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined)
+      .orderBy(desc(forecastLedger.issuedAt), asc(forecastLedger.horizonHours))
+      .limit(limit);
 
-    const ledgerResult = resort
-      ? await env.DB.prepare(ledgerSql).bind(resort, limit).all<RawLedgerRow>()
-      : await env.DB.prepare(ledgerSql).bind(limit).all<RawLedgerRow>();
-
-    const entries: LedgerEntry[] = (ledgerResult?.results ?? []).map((row) =>
+    const entries: LedgerEntry[] = ledgerRows.map((row) =>
       LedgerEntrySchema.parse({
         id: row.id,
-        resortSlug: row.resort_slug,
-        issuedAt: row.issued_at,
-        targetWindowStart: row.target_window_start,
-        targetWindowEnd: row.target_window_end,
-        horizonHours: Number(row.horizon_hours),
-        bandKey: row.band_key,
-        cirqueP10Cm: Number(row.cirque_p10_cm),
-        cirqueP50Cm: Number(row.cirque_p50_cm),
-        cirqueP90Cm: Number(row.cirque_p90_cm),
-        modelTotals: parseNumericRecord(row.model_totals_json),
-        edgeModelVersion: row.edge_model_version,
-        ...(row.created_at ? { createdAt: row.created_at } : {}),
+        resortSlug: row.resortSlug,
+        issuedAt: row.issuedAt,
+        targetWindowStart: row.targetWindowStart,
+        targetWindowEnd: row.targetWindowEnd,
+        horizonHours: Number(row.horizonHours),
+        bandKey: row.bandKey,
+        cirqueP10Cm: Number(row.cirqueP10Cm),
+        cirqueP50Cm: Number(row.cirqueP50Cm),
+        cirqueP90Cm: Number(row.cirqueP90Cm),
+        modelTotals: parseNumericRecord(row.modelTotalsJson),
+        edgeModelVersion: row.edgeModelVersion,
+        ...(row.createdAt ? { createdAt: row.createdAt } : {}),
       }),
     );
 
     let scores: VerificationScoreEntry[] = [];
     try {
-      const scoresSql = resort
-        ? `SELECT id, ledger_id, resort_slug, observed_snow_cm, observed_swe_mm,
-            cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at
-           FROM verification_scores
-           WHERE resort_slug = ?
-           ORDER BY scored_at DESC
-           LIMIT ?`
-        : `SELECT id, ledger_id, resort_slug, observed_snow_cm, observed_swe_mm,
-            cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at
-           FROM verification_scores
-           ORDER BY scored_at DESC
-           LIMIT ?`;
+      const scoreRows = await db
+        .select()
+        .from(verificationScores)
+        .where(resort ? eq(verificationScores.resortSlug, resort) : undefined)
+        .orderBy(desc(verificationScores.scoredAt))
+        .limit(limit);
 
-      const scoresResult = resort
-        ? await env.DB.prepare(scoresSql).bind(resort, limit).all<RawVerificationScoreRow>()
-        : await env.DB.prepare(scoresSql).bind(limit).all<RawVerificationScoreRow>();
-
-      scores = (scoresResult?.results ?? []).map((row) =>
+      scores = scoreRows.map((row) =>
         VerificationScoreEntrySchema.parse({
           id: row.id,
-          ledgerId: row.ledger_id,
-          resortSlug: row.resort_slug,
-          observedSnowCm: Number(row.observed_snow_cm),
+          ledgerId: row.ledgerId,
+          resortSlug: row.resortSlug,
+          observedSnowCm: Number(row.observedSnowCm),
           observedSweMm:
-            row.observed_swe_mm === null || row.observed_swe_mm === undefined
+            row.observedSweMm === null || row.observedSweMm === undefined
               ? null
-              : Number(row.observed_swe_mm),
-          cirqueErrorCm: Number(row.cirque_error_cm),
-          crpsCm: Number(row.crps_cm),
-          withinP10P90: Boolean(row.within_p10_p90),
-          rawModelErrors: parseNumericRecord(row.raw_model_errors_json),
-          scoredAt: row.scored_at,
+              : Number(row.observedSweMm),
+          cirqueErrorCm: Number(row.cirqueErrorCm),
+          crpsCm: Number(row.crpsCm),
+          withinP10P90: Boolean(row.withinP10P90),
+          rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
+          scoredAt: row.scoredAt,
         }),
       );
     } catch {
@@ -613,14 +599,13 @@ export async function getVerificationLedger(
 
     let totalArchived = entries.length;
     try {
-      const countSql = resort
-        ? "SELECT COUNT(*) AS total FROM forecast_ledger WHERE resort_slug = ?"
-        : "SELECT COUNT(*) AS total FROM forecast_ledger";
-      const countRow = resort
-        ? await env.DB.prepare(countSql).bind(resort).first<{ total?: number }>()
-        : await env.DB.prepare(countSql).first<{ total?: number }>();
-      if (typeof countRow?.total === "number" && Number.isFinite(countRow.total)) {
-        totalArchived = countRow.total;
+      const countRows = await db
+        .select({ total: count() })
+        .from(forecastLedger)
+        .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined);
+      const total = countRows[0]?.total;
+      if (typeof total === "number" && Number.isFinite(total)) {
+        totalArchived = total;
       }
     } catch {
       totalArchived = entries.length;
