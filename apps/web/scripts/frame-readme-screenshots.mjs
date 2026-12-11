@@ -8,10 +8,10 @@ const { chromium } = require("@playwright/test");
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../../assets");
 
 const SCREENS = [
-  { file: "cirque-web-preview.png", urlLabel: "cirque.ski" },
+  { file: "cirque-web-preview.png", urlLabel: "cirque.ski/forecast/alta" },
   { file: "cirque-map-winter-3d.png", urlLabel: "cirque.ski/map" },
   { file: "cirque-accuracy-replay.png", urlLabel: "cirque.ski/accuracy" },
-  { file: "cirque-landing-preview.png", urlLabel: "cirque.ski/about" },
+  { file: "cirque-landing-preview.png", urlLabel: "cirque.ski" },
 ];
 
 function escapeHtml(value) {
