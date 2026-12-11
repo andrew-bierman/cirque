@@ -24,6 +24,7 @@ import {
   isEdgeModelV3Weights,
   loadEdgeModelV3,
 } from "../src/services/edge-ml";
+import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import { VerificationLedgerResponseSchema, clearInMemoryCaches } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
@@ -1176,5 +1177,203 @@ describe("@cirque/api routes", () => {
     expect(searchRes.status).toBe(200);
     expect(searchRes.headers.get("Cache-Control")).toContain("s-maxage=1800");
     expect(searchRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+  });
+
+  it("computePinballCrpsCm computes mean quantile pinball loss across p10, p50, and p90", () => {
+    expect(computePinballCrpsCm(15, 15, 15, 15)).toBe(0);
+    // p10=10 -> 0.1*(15-10)=0.5; p50=15 -> 0; p90=20 -> 0.1*(20-15)=0.5 => mean 1/3 = 0.333
+    expect(computePinballCrpsCm(10, 15, 20, 15)).toBe(0.333);
+    // Observed above p90 (30): losses 2.0, 7.5, 9.0 => mean 18.5/3 = 6.167
+    expect(computePinballCrpsCm(10, 15, 20, 30)).toBe(6.167);
+    // Observed below p10 (2): losses 7.2, 6.5, 1.8 => mean 15.5/3 = 5.167
+    expect(computePinballCrpsCm(10, 15, 20, 2)).toBe(5.167);
+  });
+
+  it("scoreClosedLedgerEntries scores closed 24h/48h windows and skips future, scored, or non-SNOTEL rows", async () => {
+    expect(await scoreClosedLedgerEntries({})).toEqual({ scored: 0, skipped: 0 });
+
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const insertLedger = sqlite.query(
+      `INSERT INTO forecast_ledger (
+        id, resort_slug, issued_at, target_window_start, target_window_end,
+        horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+        model_totals_json, edge_model_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    // Closed 24h window for Alta (mock SNOTEL yields snow24hCm = 10.2, sweMm = 284.5)
+    insertLedger.run(
+      "alta:2026-12-09T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      8,
+      12,
+      16,
+      JSON.stringify({ ecmwf_ifs: 14, noaa_hrrr: 9 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+
+    // Closed 48h window for Alta (mock SNOTEL yields snow72hCm = 17.8 => 17.8 * 48/72 = 11.87)
+    insertLedger.run(
+      "alta:2026-12-08T00:00:00.000Z:48h:mid",
+      "alta",
+      "2026-12-08T00:00:00.000Z",
+      "2026-12-08T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      48,
+      "mid",
+      15,
+      20,
+      26,
+      JSON.stringify({ ecmwf_ifs: 22, noaa_hrrr: 18 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+
+    // Open future window -> must NOT be scored
+    insertLedger.run(
+      "alta:2026-12-11T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-11T00:00:00.000Z",
+      "2026-12-11T00:00:00.000Z",
+      "2026-12-12T00:00:00.000Z",
+      24,
+      "mid",
+      5,
+      10,
+      15,
+      JSON.stringify({ ecmwf_ifs: 11 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+
+    // Already-scored closed window -> must NOT be re-scored
+    insertLedger.run(
+      "alta:2026-12-07T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-07T00:00:00.000Z",
+      "2026-12-07T00:00:00.000Z",
+      "2026-12-08T00:00:00.000Z",
+      24,
+      "mid",
+      4,
+      7,
+      11,
+      JSON.stringify({ ecmwf_ifs: 6 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+    sqlite
+      .query(
+        `INSERT INTO verification_scores (
+          id, ledger_id, resort_slug, observed_snow_cm, observed_swe_mm,
+          cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "existing-score-alta",
+        "alta:2026-12-07T00:00:00.000Z:24h:mid",
+        "alta",
+        7,
+        250,
+        0,
+        0.733,
+        1,
+        JSON.stringify({ ecmwf_ifs: -1 }),
+        "2026-12-08T01:00:00.000Z",
+      );
+
+    // Non-SNOTEL resort (Chamonix) -> skipped cleanly without calling SNOTEL
+    insertLedger.run(
+      "chamonix:2026-12-09T00:00:00.000Z:24h:mid",
+      "chamonix",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      10,
+      15,
+      20,
+      JSON.stringify({ ecmwf_ifs: 16 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+
+    const mock = createMockFetcher();
+    const now = new Date("2026-12-11T12:00:00.000Z");
+    const env: Env = { DB: mockDb };
+
+    const result = await scoreClosedLedgerEntries(env, { now, fetchImpl: mock.fetchFn });
+    expect(result).toEqual({ scored: 2, skipped: 1 });
+    // Grouped once per resort for Alta (24h + 48h shared one SNOTEL fetch)
+    expect(mock.snotelCalls()).toBe(1);
+
+    const rows = sqlite
+      .query("SELECT * FROM verification_scores ORDER BY ledger_id ASC")
+      .all() as Array<{
+      id: string;
+      ledger_id: string;
+      resort_slug: string;
+      observed_snow_cm: number;
+      observed_swe_mm: number | null;
+      cirque_error_cm: number;
+      crps_cm: number;
+      within_p10_p90: number;
+      raw_model_errors_json: string;
+    }>;
+
+    expect(rows.length).toBe(3);
+
+    const score48h = rows.find((r) => r.ledger_id === "alta:2026-12-08T00:00:00.000Z:48h:mid");
+    expect(score48h).toBeDefined();
+    expect(score48h?.observed_snow_cm).toBe(11.87);
+    expect(score48h?.observed_swe_mm).toBe(284.5);
+    expect(score48h?.cirque_error_cm).toBe(8.13);
+    expect(score48h?.crps_cm).toBe(computePinballCrpsCm(15, 20, 26, 11.87));
+    expect(score48h?.within_p10_p90).toBe(0);
+    expect(JSON.parse(score48h?.raw_model_errors_json ?? "{}")).toEqual({
+      ecmwf_ifs: 10.13,
+      noaa_hrrr: 6.13,
+    });
+
+    const score24h = rows.find((r) => r.ledger_id === "alta:2026-12-09T00:00:00.000Z:24h:mid");
+    expect(score24h).toBeDefined();
+    expect(score24h?.observed_snow_cm).toBe(10.2);
+    expect(score24h?.observed_swe_mm).toBe(284.5);
+    expect(score24h?.cirque_error_cm).toBe(1.8);
+    expect(score24h?.crps_cm).toBe(computePinballCrpsCm(8, 12, 16, 10.2));
+    expect(score24h?.within_p10_p90).toBe(1);
+    expect(JSON.parse(score24h?.raw_model_errors_json ?? "{}")).toEqual({
+      ecmwf_ifs: 3.8,
+      noaa_hrrr: -1.2,
+    });
+
+    // Future window was not scored
+    expect(rows.some((r) => r.ledger_id === "alta:2026-12-11T00:00:00.000Z:24h:mid")).toBe(false);
+
+    // Re-running does not re-score already-scored rows or call SNOTEL for Alta again
+    const secondRun = await scoreClosedLedgerEntries(env, { now, fetchImpl: mock.fetchFn });
+    expect(secondRun).toEqual({ scored: 0, skipped: 1 });
+    expect(mock.snotelCalls()).toBe(1);
+
+    // SNOTEL upstream failure skips gracefully without recording synthetic 0 cm scores
+    insertLedger.run(
+      "snowbird:2026-12-09T00:00:00.000Z:24h:mid",
+      "snowbird",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      10,
+      14,
+      18,
+      JSON.stringify({ ecmwf_ifs: 15 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+    const failMock = createMockFetcher({ failSnotel: true });
+    const failRun = await scoreClosedLedgerEntries(env, { now, fetchImpl: failMock.fetchFn });
+    expect(failRun).toEqual({ scored: 0, skipped: 2 });
   });
 });

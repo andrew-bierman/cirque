@@ -427,7 +427,7 @@ export const VerificationLedgerResponseSchema = z.object({
 });
 export type VerificationLedgerResponse = z.infer<typeof VerificationLedgerResponseSchema>;
 
-function parseNumericRecord(raw: unknown): Record<string, number> {
+export function parseNumericRecord(raw: unknown): Record<string, number> {
   if (typeof raw !== "string" || !raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
