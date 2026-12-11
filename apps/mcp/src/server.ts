@@ -39,7 +39,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     try {
       const res = await fetchFn(url, {
         signal: AbortSignal.timeout(7_000),
-        redirect: "error",
+        redirect: "manual",
         headers: { accept: "application/json" },
       });
       source.retrievedAt = new Date().toISOString();

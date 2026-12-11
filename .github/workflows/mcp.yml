@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  stdio:
+  transports:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,3 +27,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:worker
+        env:
+          WRANGLER_SEND_METRICS: "false"
