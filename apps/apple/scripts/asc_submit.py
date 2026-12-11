@@ -358,10 +358,10 @@ def main() -> int:
     if args.screenshots_dir.exists():
         upload_screenshots(client, en_vloc["id"], args.screenshots_dir)
 
-    # 5. Attach latest VALID build
+    # 5. Attach latest VALID iOS build
     builds = client.request(
         "GET",
-        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&sort=-version&limit=5",
+        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-version&limit=5",
     ).get("data", [])
     if builds:
         build = builds[0]
@@ -392,49 +392,53 @@ def main() -> int:
 
     # 6. Submit for Review
     if args.submit:
-        sub = client.request(
-            "POST",
-            "/reviewSubmissions",
-            {
-                "data": {
-                    "type": "reviewSubmissions",
-                    "attributes": {"platform": "IOS"},
-                    "relationships": {
-                        "app": {"data": {"type": "apps", "id": app_id}}
-                    },
-                }
-            },
-        )
-        sub_id = sub["data"]["id"]
-        client.request(
-            "POST",
-            "/reviewSubmissionItems",
-            {
-                "data": {
-                    "type": "reviewSubmissionItems",
-                    "relationships": {
-                        "reviewSubmission": {
-                            "data": {"type": "reviewSubmissions", "id": sub_id}
+        try:
+            sub = client.request(
+                "POST",
+                "/reviewSubmissions",
+                {
+                    "data": {
+                        "type": "reviewSubmissions",
+                        "attributes": {"platform": "IOS"},
+                        "relationships": {
+                            "app": {"data": {"type": "apps", "id": app_id}}
                         },
-                        "appStoreVersion": {
-                            "data": {"type": "appStoreVersions", "id": version_id}
+                    }
+                },
+            )
+            sub_id = sub["data"]["id"]
+            client.request(
+                "POST",
+                "/reviewSubmissionItems",
+                {
+                    "data": {
+                        "type": "reviewSubmissionItems",
+                        "relationships": {
+                            "reviewSubmission": {
+                                "data": {"type": "reviewSubmissions", "id": sub_id}
+                            },
+                            "appStoreVersion": {
+                                "data": {"type": "appStoreVersions", "id": version_id}
+                            },
                         },
-                    },
-                }
-            },
-        )
-        client.request(
-            "PATCH",
-            f"/reviewSubmissions/{sub_id}",
-            {
-                "data": {
-                    "type": "reviewSubmissions",
-                    "id": sub_id,
-                    "attributes": {"submitted": True},
-                }
-            },
-        )
-        print(f"Submitted iOS version {version_id} for App Store Review (submission {sub_id})!")
+                    }
+                },
+            )
+            client.request(
+                "PATCH",
+                f"/reviewSubmissions/{sub_id}",
+                {
+                    "data": {
+                        "type": "reviewSubmissions",
+                        "id": sub_id,
+                        "attributes": {"submitted": True},
+                    }
+                },
+            )
+            print(f"Submitted iOS version {version_id} for App Store Review (submission {sub_id})!")
+        except RuntimeError as exc:
+            print(f"App Store Connect review submission blocked: {exc}")
+            raise
 
     return 0
 
