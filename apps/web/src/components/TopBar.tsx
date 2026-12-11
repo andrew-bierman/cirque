@@ -267,8 +267,7 @@ export function TopBar({
             {/* Zone 1 (Left): Logo + Cirque wordmark + Resort/Backcountry selector */}
             <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
               <Link
-                to="/forecast/$slug"
-                params={{ slug: selectedSlug }}
+                to="/"
                 className="flex shrink-0 items-center gap-2 rounded-lg text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 <img
@@ -530,7 +529,7 @@ export function TopBar({
                       role="tab"
                       aria-selected={active}
                       to="/forecast/$slug"
-                      params={{ slug: selectedSlug }}
+                      params={{ slug: selectedSlug || "alta" }}
                       className={tabClassName}
                     >
                       {tab.label}

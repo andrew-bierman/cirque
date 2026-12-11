@@ -1,4 +1,4 @@
-import App from "@/App";
+import LandingPage from "@/components/LandingPage";
 import { validateCirqueSearch } from "@/lib/search-params";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
@@ -29,19 +29,34 @@ export const Route = createFileRoute("/")({
         replace: true,
       });
     }
-    if (search.resort) {
+    if (search.resort || search.tab === "forecast" || search.band) {
       throw redirect({
         to: "/forecast/$slug",
-        params: { slug: search.resort },
+        params: { slug: search.resort ?? "alta" },
         search: search.band ? { band: search.band } : undefined,
         replace: true,
       });
     }
   },
-  component: IndexRouteComponent,
+  head: () => ({
+    meta: [
+      { title: "Cirque — Mountain Snow Forecasts, Calibrated by Elevation" },
+      {
+        name: "description",
+        content:
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — multi-model NWP consensus, 3D winter terrain, and SNOTEL verification.",
+      },
+      {
+        property: "og:title",
+        content: "Cirque — Mountain Snow Forecasts, Calibrated by Elevation",
+      },
+      {
+        property: "og:description",
+        content:
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+      },
+      { property: "og:url", content: "https://cirque.ski/" },
+    ],
+  }),
+  component: LandingPage,
 });
-
-function IndexRouteComponent() {
-  const search = Route.useSearch();
-  return <App activeTab="forecast" selectedBand={search.band} />;
-}

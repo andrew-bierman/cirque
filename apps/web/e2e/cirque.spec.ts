@@ -176,7 +176,7 @@ test.describe("Cirque Web E2E", () => {
   test("forecast hero, elevation bands, telemetry switcher, and zero horizontal overflow", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
 
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
@@ -222,7 +222,7 @@ test.describe("Cirque Web E2E", () => {
   test("Daily forecast rows and multi-model consensus rows expand inline drill-downs", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
 
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
@@ -284,10 +284,16 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
     ).toBeVisible();
+
+    await page.goto("/?resort=alta&tab=map");
+    await expect(page).toHaveURL(/\/map\/alta/);
+    await expect(
+      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
+    ).toHaveValue("alta");
   });
 
   test("Spotlight Search switches forecast to Jackson Hole", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
     ).toBeVisible();
@@ -322,7 +328,7 @@ test.describe("Cirque Web E2E", () => {
   test("Compare tab renders sortable TanStack Table without Favorites", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await page.getByRole("tab", { name: "Compare" }).click();
     await expect(page).toHaveURL(/\/compare$/);
 
@@ -358,7 +364,7 @@ test.describe("Cirque Web E2E", () => {
     page,
   }) => {
     test.setTimeout(60_000);
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await page.getByRole("tab", { name: "Map" }).click();
     await expect(page).toHaveURL(/\/map$/);
 
@@ -498,7 +504,7 @@ test.describe("Cirque Web E2E", () => {
   test("Accuracy tab renders verification scorecard and sortable model table", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await page.getByRole("tab", { name: "Accuracy" }).click();
     await expect(page).toHaveURL(/\/accuracy$/);
 
@@ -545,7 +551,7 @@ test.describe("Cirque Web E2E", () => {
   test("Units and theme toggles update UI and persist across reload", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
     ).toBeVisible();
@@ -578,7 +584,98 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).not.toHaveClass(/\bdark\b/);
   });
 
-  test("Landing page (/about) renders storm leaders, quick-jumps to forecast, and has zero overflow", async ({
+  test("Homepage (/) renders Apple scroll-driven Elevation Ascent stage, storm leaders, and navigates to /forecast/alta", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Mountain snow forecasts, calibrated by elevation.",
+      }),
+    ).toBeVisible();
+
+    await expect(
+      page.getByRole("link", { name: "Explore 3D Map" }).first(),
+    ).toHaveAttribute("href", "/map");
+
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
+    ).toBeVisible();
+    await expect(page.getByText("48h mid").first()).toBeVisible();
+
+    const ascentStage = page.getByRole("region", { name: "Elevation Ascent" });
+    await expect(ascentStage).toBeVisible();
+
+    const altitudeReadout = page.getByTestId("ascent-altitude-readout");
+    await expect(altitudeReadout).toContainText("8,530 ft");
+    await expect(
+      ascentStage.getByRole("heading", {
+        level: 3,
+        name: "Live Snow Line & Wet-Bulb Physics",
+      }),
+    ).toBeVisible();
+
+    const stageGroup = ascentStage.getByRole("group", {
+      name: "Elevation ascent stages",
+    });
+    const baseBtn = stageGroup.getByRole("button", { name: /Base/i });
+    const midBtn = stageGroup.getByRole("button", { name: /Mid/i });
+    const summitBtn = stageGroup.getByRole("button", { name: /Summit/i });
+
+    await expect(baseBtn).toHaveAttribute("aria-pressed", "true");
+
+    await midBtn.click();
+    await expect(midBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(altitudeReadout).toContainText(/9,6\d\d ft/);
+    await expect(
+      ascentStage.getByRole("heading", {
+        level: 3,
+        name: "Multi-Model Consensus & Learned SLR",
+      }),
+    ).toBeVisible();
+
+    await summitBtn.click();
+    await expect(summitBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(altitudeReadout).toContainText(/11,06\d ft/);
+    await expect(
+      ascentStage.getByRole("heading", {
+        level: 3,
+        name: "FATMAP-Style Winter 3D & Provable SNOTEL Accuracy",
+      }),
+    ).toBeVisible();
+
+    await expect(
+      page.getByRole("heading", {
+        level: 2,
+        name: "Built for Apple platforms and the open web.",
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /GitHub \(GPL v3\)/i })).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page.getByRole("link", { name: "Open Forecast" }).first().click();
+    await expect(page).toHaveURL(/\/forecast\/alta$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    await page.getByRole("banner").getByRole("link", { name: "Cirque" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Mountain snow forecasts, calibrated by elevation.",
+      }),
+    ).toBeVisible();
+  });
+
+  test("About page (/about) renders Elevation Ascent, storm leaders, quick-jumps to forecast, and zero overflow", async ({
     page,
   }) => {
     await page.goto("/about");
@@ -594,15 +691,6 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
     ).toBeVisible();
     await expect(page.getByText("48h mid").first()).toBeVisible();
-
-    const ascentRail = page.getByRole("complementary", { name: "Elevation ascent indicator" });
-    await expect(ascentRail).toBeVisible();
-    await expect(ascentRail.getByText("Base")).toBeVisible();
-    await expect(ascentRail.getByText("8,530 ft").first()).toBeVisible();
-    await expect(ascentRail.getByText("Mid")).toBeVisible();
-    await expect(ascentRail.getByText("9,662 ft")).toBeVisible();
-    await expect(ascentRail.getByText("Summit")).toBeVisible();
-    await expect(ascentRail.getByText("11,068 ft")).toBeVisible();
 
     const noHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -620,10 +708,10 @@ test.describe("Cirque Web E2E", () => {
     ).toBeVisible();
   });
 
-  test("Privacy page (/privacy) renders Apple privacy details and footer links from / work", async ({
+  test("Privacy page (/privacy) renders Apple privacy details and footer links from /forecast/alta work", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/forecast/alta");
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
     ).toBeVisible();
@@ -656,6 +744,7 @@ test.describe("Cirque Web E2E", () => {
     page,
   }) => {
     const routes: Array<{ path: string; titleFragment: string }> = [
+      { path: "/", titleFragment: "Cirque — Mountain Snow Forecasts, Calibrated by Elevation" },
       { path: "/forecast/alta", titleFragment: "Alta Ski Area Snow Forecast — Cirque" },
       { path: "/compare", titleFragment: "Powder Chase Comparison — Cirque" },
       { path: "/map", titleFragment: "3D Winter Snow Map — Cirque" },
