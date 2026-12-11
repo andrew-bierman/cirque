@@ -768,4 +768,32 @@ test.describe("Cirque Web E2E", () => {
       page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
     ).toHaveValue("jackson-hole");
   });
+
+  test("SSR emits OpenGraph/Twitter meta tags on /forecast/alta and serves /sitemap.xml and /robots.txt", async ({
+    page,
+  }) => {
+    const forecastRes = await page.request.get("/forecast/alta");
+    expect(forecastRes.status()).toBe(200);
+    const forecastHtml = await forecastRes.text();
+    expect(forecastHtml).toContain('property="og:title"');
+    expect(forecastHtml).toContain("Alta Ski Area Snow Forecast — Cirque");
+    expect(forecastHtml).toContain('property="og:description"');
+    expect(forecastHtml).toContain('property="og:image"');
+    expect(forecastHtml).toContain("https://cirque.ski/cirque-icon.png");
+    expect(forecastHtml).toContain('name="twitter:card"');
+
+    const sitemapRes = await page.request.get("/sitemap.xml");
+    expect(sitemapRes.status()).toBe(200);
+    expect(sitemapRes.headers()["content-type"]).toContain("xml");
+    const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain("<urlset");
+    expect(sitemapXml).toContain("https://cirque.ski/forecast/alta");
+    expect(sitemapXml).toContain("https://cirque.ski/map");
+    expect(sitemapXml).toContain("https://cirque.ski/compare");
+
+    const robotsRes = await page.request.get("/robots.txt");
+    expect(robotsRes.status()).toBe(200);
+    const robotsTxt = await robotsRes.text();
+    expect(robotsTxt).toContain("Sitemap: https://cirque.ski/sitemap.xml");
+  });
 });
