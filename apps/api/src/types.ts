@@ -1,6 +1,7 @@
 import type { FetcherLike } from "./pipeline/fetch-types";
 
 export interface Env {
+  UDOT_BULLETIN_CANARY?: string;
   DB?: D1Database;
   FORECAST_BUCKET?: R2Bucket;
   ENVIRONMENT?: string;
