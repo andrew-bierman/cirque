@@ -1,19 +1,21 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const FEATURE_GITMOJIS = ["✨", "🚀", "⚡", "🧠", "❄️", "❄"];
+const FEATURE_GITMOJIS = ["✨", "🚀", "⚡", "🧠", "❄️", "❄"] as const;
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 
-/**
- * Parse a strict `major.minor.patch` SemVer string into numeric components.
- * @param {string} version
- * @returns {{ major: number, minor: number, patch: number }}
- */
-export function parseSemver(version) {
+export interface SemverParts {
+  major: number;
+  minor: number;
+  patch: number;
+}
+
+/** Parse a strict `major.minor.patch` SemVer string into numeric components. */
+export function parseSemver(version: string): SemverParts {
   if (typeof version !== "string") {
     throw new Error(`Expected SemVer string, got ${typeof version}`);
   }
@@ -30,12 +32,7 @@ export function parseSemver(version) {
   return { major, minor, patch };
 }
 
-/**
- * Determine whether a commit subject warrants a pre-1.0 minor bump.
- * @param {string} commitSubject
- * @returns {boolean}
- */
-function isFeatureCommit(commitSubject) {
+function isFeatureCommit(commitSubject: string): boolean {
   const firstLine = (typeof commitSubject === "string" ? commitSubject : "")
     .split(/\r?\n/, 1)[0]
     .trim();
@@ -48,13 +45,8 @@ function isFeatureCommit(commitSubject) {
   return /^feat(?::|\()/i.test(firstLine);
 }
 
-/**
- * Compute the next strictly pre-1.0 (`0.x.y`, `< 1.0.0`) SemVer version.
- * @param {string} currentVersion
- * @param {string} commitSubject
- * @returns {string}
- */
-export function computeNextPreV1Version(currentVersion, commitSubject) {
+/** Compute the next strictly pre-1.0 (`0.x.y`, `< 1.0.0`) SemVer version. */
+export function computeNextPreV1Version(currentVersion: string, commitSubject: string): string {
   const { major, minor, patch } = parseSemver(currentVersion);
   if (major !== 0) {
     throw new Error(
@@ -64,24 +56,17 @@ export function computeNextPreV1Version(currentVersion, commitSubject) {
   return isFeatureCommit(commitSubject) ? `0.${minor + 1}.0` : `0.${minor}.${patch + 1}`;
 }
 
-/**
- * Replace a regex capture group in a file and assert the pattern matched once.
- * @param {string} filePath
- * @param {RegExp} pattern
- * @param {string} replacement
- */
-function replaceInFile(filePath, pattern, replacement) {
+function replaceInFile(filePath: string, pattern: RegExp, replacement: string): void {
   const original = readFileSync(filePath, "utf8");
   if (!pattern.test(original)) {
     throw new Error(`Expected version pattern ${pattern} not found in ${filePath}`);
   }
-  const updated = original.replace(pattern, replacement);
-  writeFileSync(filePath, updated, "utf8");
+  writeFileSync(filePath, original.replace(pattern, replacement), "utf8");
 }
 
-function parseArgs(argv) {
+function parseArgs(argv: string[]): { dryRun: boolean; subject: string | undefined } {
   let dryRun = false;
-  let subject;
+  let subject: string | undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -94,7 +79,7 @@ function parseArgs(argv) {
       }
       subject = value;
       i += 1;
-    } else if (arg.startsWith("--subject=")) {
+    } else if (arg?.startsWith("--subject=")) {
       subject = arg.slice("--subject=".length);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
@@ -104,12 +89,12 @@ function parseArgs(argv) {
   return { dryRun, subject };
 }
 
-function main() {
+function main(): void {
   const { dryRun, subject } = parseArgs(process.argv.slice(2));
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
   const rootPkgPath = path.join(repoRoot, "package.json");
-  const rootPkg = JSON.parse(readFileSync(rootPkgPath, "utf8"));
+  const rootPkg = JSON.parse(readFileSync(rootPkgPath, "utf8")) as { version: string };
   const currentVersion = rootPkg.version;
 
   const commitSubject =
@@ -158,10 +143,9 @@ function main() {
   process.stdout.write(`NEW_VERSION=${nextVersion}\nTAG=${tag}\n`);
 }
 
-const isDirectExecution =
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const isEntrypoint =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-if (isDirectExecution) {
+if (isEntrypoint) {
   main();
 }
