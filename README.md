@@ -219,6 +219,34 @@ xcodegen generate && open Cirque.xcodeproj
 
 ---
 
+## Roadmap
+
+### Forecast Engine & Provable ML
+- [x] Multi-model regional NWP consensus routing (ECMWF IFS, NOAA HRRR, NBM, GFS, GEM, ICON, AROME, JMA)
+- [x] Physics-informed SLR & precipitation bias correction with calibrated `p10–p90` uncertainty bands
+- [x] Real USDA SNOTEL + ERA5 chronological out-of-sample verification (`+10%` skill vs raw NWP)
+- [x] Automated 3-hour D1 SNOTEL verification ledger scorer & Historical Storm Replay UI
+- [x] Phase 3 multi-station joint quantile Colab GPU notebook (`800+` SNOTEL stations + HRRR Zarr)
+- [ ] Execute Phase 3 Colab L4/A100 GPU training run & publish `edge_model_v3.json` weights to Cloudflare R2
+- [ ] Phase 4 kilometer-scale spatial downscaling (`Earth2Studio CorrDiff` / `TopoPyScale`)
+
+### Web App & 3D Terrain Maps
+- [x] Free 15-day Base / Mid / Summit forecasts across global resorts, backcountry peaks & any point worldwide
+- [x] Elysia + Drizzle ORM edge API on Cloudflare Workers (D1 + R2) with Eden RPC, CDN caching & cost guardrails
+- [x] FATMAP-style 3D MapLibre GL terrain: Winter 3D relief, Slope Angle (`30°–45°`), Aspect (N/S), Live Snow Line, Ski Runs, SNOTEL pins & RainViewer radar
+- [x] Versioned local persistence (Jotai), Playwright E2E suite & Cloudflare `workerd` integration tests
+- [ ] Full TanStack Start SSR + semantic per-mountain routes (`/forecast/$slug`, `/map`, `/compare`, `/accuracy`) with dynamic OpenGraph previews
+- [ ] Custom domain launch & all-season summer alpine mode (thunderstorm/lightning cutoffs, summit wind, SNOTEL trail meltout)
+
+### Native Apple Apps (iOS / iPadOS / macOS)
+- [x] Native SwiftUI app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) with Swift Charts & MapKit snow pins
+- [x] Universal TestFlight release pipeline (iOS, iPadOS, macOS) via GitHub Actions on Xcode 26
+- [x] Repeatable App Store screenshot pipeline (Goldie + Argent, watermark-free) & ASC metadata
+- [ ] Public App Store launch (`v1.0`) across iOS, iPadOS & macOS
+- [ ] Optional cross-device sync (CloudKit) with zero mandatory accounts
+
+---
+
 ## TestFlight & App Store
 
 Release preparation and App Store Connect documentation for the native Apple app (`apps/apple`) live in `docs/app-store/`:

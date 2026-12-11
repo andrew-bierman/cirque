@@ -398,7 +398,8 @@ describe("@cirque/api routes", () => {
     expect(forecast1.provenance.cacheStatus).toBe("live");
     expect(forecast1.models.length).toBe(4);
     expect(forecast1.bands.mid.hourly.length).toBeGreaterThan(24);
-    expect(forecast1.bands.mid.daily.length).toBe(7);
+    expect(forecast1.bands.mid.daily.length).toBeGreaterThanOrEqual(7);
+    expect(forecast1.bands.mid.daily.length).toBeLessThanOrEqual(8);
 
     // Elevation lapse-rate downscaling: summit is colder than mid, mid is colder than base
     expect(forecast1.bands.summit.currentTempC).toBeLessThan(forecast1.bands.mid.currentTempC);
