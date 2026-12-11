@@ -10,6 +10,12 @@ export interface Corridor {
 
 export const corridors: readonly Corridor[] = [
   {
+    id: "donner-pass-i80",
+    name: "I-80 Donner Summit (Kingvale–Donner Lake)",
+    provider: "caltrans",
+    roadway: "I-80",
+  },
+  {
     id: "little-cottonwood-canyon",
     name: "Little Cottonwood Canyon",
     provider: "udot",
@@ -44,6 +50,8 @@ export interface TravelResult {
   traction: {
     status: "required" | "not_required" | "unknown";
     publishedOrder: PublishedOrder | null;
+    scope?: "sampled_checkpoints_only";
+    checkpoints?: { id: string; name: string; direction: string; milepost: number; code: string; updatedAt: string | null; statusChangedAt: string | null; fresh: boolean }[];
     source: Source;
     reason?: string;
   };
