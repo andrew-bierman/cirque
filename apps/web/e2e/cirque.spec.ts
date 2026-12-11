@@ -130,6 +130,14 @@ async function installDeterministicApiMocks(page: Page) {
     }),
   );
 
+  await page.route("https://a.basemaps.cartocdn.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: TRANSPARENT_PNG,
+    }),
+  );
+
   await page.route("https://a.tile.opentopomap.org/**", (route) =>
     route.fulfill({
       status: 200,
@@ -363,34 +371,60 @@ test.describe("Cirque Web E2E", () => {
     await toggle3dButton.click();
     await expect(toggle3dButton).toHaveAttribute("aria-pressed", "true");
 
-    const slopeAngleButton = page.getByRole("button", { name: "Slope Angle" });
-    await expect(slopeAngleButton).toBeVisible();
+    const basemapControl = page.getByTestId("map-basemap-control");
+    const winterButton = basemapControl.getByRole("button", { name: "Winter 3D" });
+    const topoButton = basemapControl.getByRole("button", { name: "Topo" });
+    const satelliteButton = basemapControl.getByRole("button", { name: "Satellite 3D" });
+    await expect(winterButton).toHaveAttribute("aria-pressed", "true");
+    await topoButton.click();
+    await expect(topoButton).toHaveAttribute("aria-pressed", "true");
+    await satelliteButton.click();
+    await expect(satelliteButton).toHaveAttribute("aria-pressed", "true");
+    await winterButton.click();
+    await expect(winterButton).toHaveAttribute("aria-pressed", "true");
+
+    const layersToggle = page.getByTestId("map-layers-toggle");
+    await expect(layersToggle).toBeVisible();
+    await expect(layersToggle).toHaveAttribute("aria-expanded", "false");
+    await layersToggle.click();
+    await expect(layersToggle).toHaveAttribute("aria-expanded", "true");
+
+    const layersDrawer = page.getByTestId("map-layers-drawer");
+    await expect(layersDrawer).toBeVisible();
+
+    const snowLineButton = layersDrawer.getByRole("button", { name: /Live Snow Line/i });
+    await expect(snowLineButton).toHaveAttribute("aria-pressed", "false");
+    await snowLineButton.click();
+    await expect(snowLineButton).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Live Snow Line:")).toBeVisible();
+
+    const slopeAngleButton = layersDrawer.getByRole("button", { name: /Slope Angle/i });
     await expect(slopeAngleButton).toHaveAttribute("aria-pressed", "false");
     await slopeAngleButton.click();
     await expect(slopeAngleButton).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText("30°–34°")).toBeVisible();
 
-    const skiRunsButton = page.getByRole("button", { name: "Ski Runs" });
-    await expect(skiRunsButton).toBeVisible();
+    const aspectButton = layersDrawer.getByRole("button", { name: /Aspect \(N\/S\)/i });
+    await expect(aspectButton).toHaveAttribute("aria-pressed", "false");
+    await aspectButton.click();
+    await expect(aspectButton).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("North / Powder")).toBeVisible();
+
+    const skiRunsButton = layersDrawer.getByRole("button", { name: /Ski Runs/i });
     await expect(skiRunsButton).toHaveAttribute("aria-pressed", "false");
     await skiRunsButton.click();
     await expect(skiRunsButton).toHaveAttribute("aria-pressed", "true");
 
-    const snotelButton = page.getByRole("button", { name: "SNOTEL", exact: true });
-    await expect(snotelButton).toBeVisible();
+    const snotelButton = layersDrawer.getByRole("button", { name: /SNOTEL/i });
     await expect(snotelButton).toHaveAttribute("aria-pressed", "true");
     await snotelButton.click();
     await expect(snotelButton).toHaveAttribute("aria-pressed", "false");
     await snotelButton.click();
     await expect(snotelButton).toHaveAttribute("aria-pressed", "true");
 
-    const satelliteButton = page.getByRole("button", { name: "Satellite 3D" });
-    const topoButton = page.getByRole("button", { name: "Topo" });
-    await expect(satelliteButton).toHaveAttribute("aria-pressed", "true");
-    await topoButton.click();
-    await expect(topoButton).toHaveAttribute("aria-pressed", "true");
-    await satelliteButton.click();
-    await expect(satelliteButton).toHaveAttribute("aria-pressed", "true");
+    await layersToggle.click();
+    await expect(layersToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(layersDrawer).toBeHidden();
 
     const mapContainer = page.locator(".maplibregl-map");
     const fallbackContainer = page.getByTestId("map-webgl-fallback");

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  computeAspectTileRgba,
   computeSlopeAngleTileRgba,
+  computeSnowlineTileRgba,
   createGeoCircleRing,
   decodeTerrariumElevationM,
   getSlopeColorRgba,
@@ -12,6 +14,24 @@ function encodeTerrariumPixel(elevationM: number): [number, number, number] {
   const g = Math.floor(shifted - r * 256);
   const b = Math.round((shifted - r * 256 - g) * 256);
   return [r, g, b];
+}
+
+function createSyntheticDem(
+  size: number,
+  elevationAt: (x: number, y: number) => number,
+): Uint8ClampedArray {
+  const dem = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const [r, g, b] = encodeTerrariumPixel(elevationAt(x, y));
+      const idx = (y * size + x) * 4;
+      dem[idx] = r;
+      dem[idx + 1] = g;
+      dem[idx + 2] = b;
+      dem[idx + 3] = 255;
+    }
+  }
+  return dem;
 }
 
 describe("map-terrain", () => {
@@ -58,6 +78,50 @@ describe("map-terrain", () => {
     // Interior pixel (4, 4) should be classified in the 35°-39° orange band
     const centerIdx = (4 * size + 4) * 4;
     expect(Array.from(slopeOut.slice(centerIdx, centerIdx + 4))).toEqual([249, 115, 22, 133]);
+  });
+
+  test("computes aspect shading (flat transparent, North powder blue, South solar amber, East/West slate)", () => {
+    const size = 6;
+    const centerIdx = (3 * size + 3) * 4;
+
+    // Flat (<8°): 2m rise per 30m px -> ~3.8° slope
+    const flatDem = createSyntheticDem(size, (_x, y) => 2500 + y * 2);
+    const flatOut = computeAspectTileRgba(flatDem, size, size);
+    expect(flatOut[centerIdx + 3]).toBe(0);
+
+    // North-facing slope: ridge to the south (y increases -> elevation increases)
+    const northDem = createSyntheticDem(size, (_x, y) => 2500 + y * 20);
+    const northOut = computeAspectTileRgba(northDem, size, size);
+    expect(Array.from(northOut.slice(centerIdx, centerIdx + 4))).toEqual([2, 132, 199, 135]);
+
+    // South-facing slope: ridge to the north (y increases -> elevation decreases)
+    const southDem = createSyntheticDem(size, (_x, y) => 2800 - y * 20);
+    const southOut = computeAspectTileRgba(southDem, size, size);
+    expect(Array.from(southOut.slice(centerIdx, centerIdx + 4))).toEqual([245, 158, 11, 135]);
+
+    // East-facing slope: ridge to the west (x increases -> elevation decreases)
+    const eastDem = createSyntheticDem(size, (x) => 2800 - x * 20);
+    const eastOut = computeAspectTileRgba(eastDem, size, size);
+    expect(Array.from(eastOut.slice(centerIdx, centerIdx + 4))).toEqual([100, 116, 139, 55]);
+  });
+
+  test("computes live snow-line contour band and alpine snowpack glaze", () => {
+    const size = 3;
+    const snowLineM = 2400;
+    // Row 0: 2200m (below snowLineM - 45 -> transparent)
+    // Row 1: 2400m (within ±45m -> cyan snow-line contour)
+    // Row 2: 2700m (above snowLineM + 45 -> alpine snowpack glaze)
+    const elevations = [2200, 2400, 2700];
+    const dem = createSyntheticDem(size, (_x, y) => elevations[y] ?? 2400);
+    const snowOut = computeSnowlineTileRgba(dem, size, size, snowLineM);
+
+    const belowIdx = (0 * size + 1) * 4;
+    const bandIdx = (1 * size + 1) * 4;
+    const aboveIdx = (2 * size + 1) * 4;
+
+    expect(snowOut[belowIdx + 3]).toBe(0);
+    expect(Array.from(snowOut.slice(bandIdx, bandIdx + 4))).toEqual([14, 165, 233, 190]);
+    expect(Array.from(snowOut.slice(aboveIdx, aboveIdx + 4))).toEqual([224, 242, 254, 115]);
   });
 
   test("creates closed geodesic halo rings", () => {

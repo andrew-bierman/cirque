@@ -3,18 +3,22 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  ASPECT_LEGEND,
   OPENSKIMAP_TILE_URL,
   SATELLITE_TILE_URL,
   SLOPE_ANGLE_LEGEND,
   TERRARIUM_TILE_URL,
   TOPO_TILE_URL,
+  WINTER_BASE_TILE_URL,
   createGeoCircleRing,
+  registerAspectProtocol,
   registerSlopeProtocol,
+  registerSnowlineProtocol,
   supportsWebGL,
 } from "@/lib/map-terrain";
 import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { ThemeMode } from "@/lib/theme";
-import { type UnitSystem, formatSnow, formatSwe, mToFt } from "@/lib/units";
+import { type UnitSystem, formatElevation, formatSnow, formatSwe, mToFt } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import {
   type CompareResortItem,
@@ -28,7 +32,9 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Box,
+  Check,
   CloudRain,
+  Compass,
   Layers,
   LocateFixed,
   Mountain,
@@ -36,6 +42,8 @@ import {
   Play,
   Radio,
   Route,
+  Snowflake,
+  X,
 } from "lucide-react";
 import {
   type GeoJSONSource,
@@ -74,7 +82,13 @@ export interface MapViewProps {
 
 type SnowWindow = "24h" | "48h" | "7d";
 type RegionPreset = "all" | ContinentKey;
-type BasemapMode = "satellite" | "topo";
+type BasemapMode = "winter" | "topo" | "satellite";
+
+const BASEMAP_OPTIONS: ReadonlyArray<{ value: BasemapMode; label: string }> = [
+  { value: "winter", label: "Winter 3D" },
+  { value: "topo", label: "Topo" },
+  { value: "satellite", label: "Satellite 3D" },
+];
 
 interface RainViewerFrame {
   time: number;
@@ -105,7 +119,9 @@ const RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json";
 
 const DEFAULT_3D_PITCH = 56;
 const DEFAULT_3D_BEARING = -18;
+const WINTER_TERRAIN_EXAGGERATION = 1.35;
 const TERRAIN_EXAGGERATION = 1.45;
+const DEFAULT_SNOWLINE_M = 2400;
 
 function escapeHtml(raw: string): string {
   return raw
@@ -180,7 +196,11 @@ function getSkySpecification(theme: ThemeMode, is3d: boolean): SkySpecification 
   };
 }
 
-function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
+function getWinterShadowColor(theme: ThemeMode): string {
+  return theme === "dark" ? "#1e3a8a" : "#334155";
+}
+
+function createInitialMapStyle(theme: ThemeMode, initialSnowLineM: number): StyleSpecification {
   return {
     version: 8,
     sources: {
@@ -191,6 +211,13 @@ function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
         tileSize: 256,
         maxzoom: 15,
         attribution: "&copy; Mapzen / AWS Open Data Terrarium",
+      },
+      "basemap-winter": {
+        type: "raster",
+        tiles: [WINTER_BASE_TILE_URL],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "&copy; CARTO &copy; OpenStreetMap contributors",
       },
       "basemap-satellite": {
         type: "raster",
@@ -205,6 +232,20 @@ function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
         tileSize: 256,
         maxzoom: 17,
         attribution: "&copy; OpenStreetMap contributors, &copy; OpenTopoMap (CC-BY-SA)",
+      },
+      "snow-line": {
+        type: "raster",
+        tiles: [`snowline://{z}/{x}/{y}?elev=${initialSnowLineM}`],
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Cirque Live Snow Line",
+      },
+      "aspect-shading": {
+        type: "raster",
+        tiles: ["aspect://{z}/{x}/{y}"],
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Cirque Backcountry Aspect Shading",
       },
       "slope-angle": {
         type: "raster",
@@ -230,10 +271,16 @@ function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
     },
     layers: [
       {
+        id: "basemap-winter-layer",
+        type: "raster",
+        source: "basemap-winter",
+        layout: { visibility: "visible" },
+      },
+      {
         id: "basemap-satellite-layer",
         type: "raster",
         source: "basemap-satellite",
-        layout: { visibility: "visible" },
+        layout: { visibility: "none" },
       },
       {
         id: "basemap-topo-layer",
@@ -246,10 +293,31 @@ function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
         type: "hillshade",
         source: "terrain-dem",
         paint: {
-          "hillshade-exaggeration": 0.48,
-          "hillshade-shadow-color": "#0f172a",
-          "hillshade-highlight-color": "#ffffff",
+          "hillshade-illumination-direction": 315,
+          "hillshade-exaggeration": 0.55,
+          "hillshade-shadow-color": getWinterShadowColor(theme),
+          "hillshade-highlight-color": "#f8fafc",
           "hillshade-accent-color": "#38bdf8",
+        },
+      },
+      {
+        id: "snow-line-layer",
+        type: "raster",
+        source: "snow-line",
+        layout: { visibility: "none" },
+        paint: {
+          "raster-opacity": 0.8,
+          "raster-resampling": "linear",
+        },
+      },
+      {
+        id: "aspect-shading-layer",
+        type: "raster",
+        source: "aspect-shading",
+        layout: { visibility: "none" },
+        paint: {
+          "raster-opacity": 0.82,
+          "raster-resampling": "linear",
         },
       },
       {
@@ -295,54 +363,58 @@ function createInitialMapStyle(theme: ThemeMode): StyleSpecification {
   };
 }
 
+function setLayerVisibility(map: MapLibreMap, layerId: string, visible: boolean): void {
+  if (map.getLayer(layerId)) {
+    map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+  }
+}
+
 function applyMapVisualState(
   map: MapLibreMap,
   state: {
     is3d: boolean;
     basemap: BasemapMode;
+    showSnowLine: boolean;
+    showAspect: boolean;
     showSlopeAngle: boolean;
     showSkiRuns: boolean;
     theme: ThemeMode;
   },
 ): void {
-  if (map.getLayer("basemap-satellite-layer")) {
-    map.setLayoutProperty(
-      "basemap-satellite-layer",
-      "visibility",
-      state.basemap === "satellite" ? "visible" : "none",
-    );
-  }
-  if (map.getLayer("basemap-topo-layer")) {
-    map.setLayoutProperty(
-      "basemap-topo-layer",
-      "visibility",
-      state.basemap === "topo" ? "visible" : "none",
-    );
-  }
-  if (map.getLayer("slope-angle-layer")) {
-    map.setLayoutProperty(
-      "slope-angle-layer",
-      "visibility",
-      state.showSlopeAngle ? "visible" : "none",
-    );
-  }
-  if (map.getLayer("ski-runs-layer")) {
-    map.setLayoutProperty(
-      "ski-runs-layer",
-      "visibility",
-      state.showSkiRuns ? "visible" : "none",
-    );
-  }
+  setLayerVisibility(map, "basemap-winter-layer", state.basemap === "winter");
+  setLayerVisibility(map, "basemap-satellite-layer", state.basemap === "satellite");
+  setLayerVisibility(map, "basemap-topo-layer", state.basemap === "topo");
+  setLayerVisibility(map, "snow-line-layer", state.showSnowLine);
+  setLayerVisibility(map, "aspect-shading-layer", state.showAspect);
+  setLayerVisibility(map, "slope-angle-layer", state.showSlopeAngle);
+  setLayerVisibility(map, "ski-runs-layer", state.showSkiRuns);
+
+  const isWinter = state.basemap === "winter";
   if (map.getLayer("terrain-hillshade")) {
+    map.setPaintProperty("terrain-hillshade", "hillshade-illumination-direction", isWinter ? 315 : 335);
+    map.setPaintProperty(
+      "terrain-hillshade",
+      "hillshade-shadow-color",
+      isWinter ? getWinterShadowColor(state.theme) : "#0f172a",
+    );
+    map.setPaintProperty(
+      "terrain-hillshade",
+      "hillshade-highlight-color",
+      isWinter ? "#f8fafc" : "#ffffff",
+    );
+    map.setPaintProperty("terrain-hillshade", "hillshade-accent-color", "#38bdf8");
     map.setPaintProperty(
       "terrain-hillshade",
       "hillshade-exaggeration",
-      state.is3d ? 0.48 : 0.26,
+      isWinter ? (state.is3d ? 0.55 : 0.32) : state.is3d ? 0.48 : 0.26,
     );
   }
 
   if (state.is3d) {
-    map.setTerrain({ source: "terrain-dem", exaggeration: TERRAIN_EXAGGERATION });
+    map.setTerrain({
+      source: "terrain-dem",
+      exaggeration: isWinter ? WINTER_TERRAIN_EXAGGERATION : TERRAIN_EXAGGERATION,
+    });
   } else {
     map.setTerrain(null);
   }
@@ -544,13 +616,27 @@ export function MapView({
     };
   }, [activePointLocation, resorts, selectedSlug]);
 
+  const liveSnowLineM = useMemo(() => {
+    const mid = activeForecast?.bands.mid;
+    const candidate =
+      mid?.hourly[0]?.snowLineM ??
+      mid?.hourly[0]?.freezingLevelM ??
+      mid?.daily[0]?.snowLineMinM;
+    return typeof candidate === "number" && Number.isFinite(candidate)
+      ? Math.round(candidate)
+      : DEFAULT_SNOWLINE_M;
+  }, [activeForecast]);
+
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [is3d, setIs3d] = useState(true);
-  const [basemap, setBasemap] = useState<BasemapMode>("satellite");
+  const [basemap, setBasemap] = useState<BasemapMode>("winter");
+  const [showSnowLine, setShowSnowLine] = useState(false);
+  const [showAspect, setShowAspect] = useState(false);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [showSkiRuns, setShowSkiRuns] = useState(false);
   const [showSnotel, setShowSnotel] = useState(true);
   const [showRadar, setShowRadar] = useState(true);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [clickedPoint, setClickedPoint] = useState<ClickedPointState | null>(null);
   const [isPlayingRadar, setIsPlayingRadar] = useState(false);
   const [radarFrameIdx, setRadarFrameIdx] = useState<number | null>(null);
@@ -560,6 +646,7 @@ export function MapView({
   const [webglUnavailable, setWebglUnavailable] = useState(() => !supportsWebGL());
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const layersOverlayRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const resortMarkersRef = useRef<Marker[]>([]);
@@ -572,11 +659,15 @@ export function MapView({
   const hasFittedInitialRef = useRef(false);
   const hasPositionedTargetRef = useRef(false);
   const prevIs3dRef = useRef(is3d);
+  const prevSnowLineMRef = useRef(liveSnowLineM);
 
   const is3dRef = useRef(is3d);
   const basemapRef = useRef(basemap);
+  const showSnowLineRef = useRef(showSnowLine);
+  const showAspectRef = useRef(showAspect);
   const showSlopeAngleRef = useRef(showSlopeAngle);
   const showSkiRunsRef = useRef(showSkiRuns);
+  const liveSnowLineMRef = useRef(liveSnowLineM);
   const themeRef = useRef(theme);
   const unitRef = useRef(unit);
 
@@ -597,6 +688,14 @@ export function MapView({
   }, [basemap]);
 
   useEffect(() => {
+    showSnowLineRef.current = showSnowLine;
+  }, [showSnowLine]);
+
+  useEffect(() => {
+    showAspectRef.current = showAspect;
+  }, [showAspect]);
+
+  useEffect(() => {
     showSlopeAngleRef.current = showSlopeAngle;
   }, [showSlopeAngle]);
 
@@ -605,12 +704,39 @@ export function MapView({
   }, [showSkiRuns]);
 
   useEffect(() => {
+    liveSnowLineMRef.current = liveSnowLineM;
+  }, [liveSnowLineM]);
+
+  useEffect(() => {
     themeRef.current = theme;
   }, [theme]);
 
   useEffect(() => {
     unitRef.current = unit;
   }, [unit]);
+
+  useEffect(() => {
+    if (!layersOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLayersOpen(false);
+      }
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && !layersOverlayRef.current?.contains(target)) {
+        setLayersOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [layersOpen]);
 
   const radarQuery = useQuery({
     queryKey: ["rainviewer-radar"],
@@ -705,6 +831,8 @@ export function MapView({
     }
 
     registerSlopeProtocol();
+    registerAspectProtocol();
+    registerSnowlineProtocol();
 
     let map: MapLibreMap;
     try {
@@ -716,7 +844,7 @@ export function MapView({
 
       map = new MapLibreMap({
         container: el,
-        style: createInitialMapStyle(themeRef.current),
+        style: createInitialMapStyle(themeRef.current, liveSnowLineMRef.current),
         center: initialCenter,
         zoom: initialZoom,
         pitch: is3dRef.current ? DEFAULT_3D_PITCH : 0,
@@ -730,7 +858,7 @@ export function MapView({
     }
 
     mapRef.current = map;
-    map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
+    map.addControl(new NavigationControl({ visualizePitch: true }), "bottom-right");
 
     const canvas = map.getCanvas();
     const handleContextLost = (event: Event) => {
@@ -744,6 +872,8 @@ export function MapView({
       applyMapVisualState(map, {
         is3d: is3dRef.current,
         basemap: basemapRef.current,
+        showSnowLine: showSnowLineRef.current,
+        showAspect: showAspectRef.current,
         showSlopeAngle: showSlopeAngleRef.current,
         showSkiRuns: showSkiRunsRef.current,
         theme: themeRef.current,
@@ -869,7 +999,7 @@ export function MapView({
     });
   }, [selectedSlug, targetLatitude, targetLongitude, targetName, targetPreset]);
 
-  // Sync 3D terrain, sky atmosphere, basemap, slope angle, and ski runs
+  // Sync 3D terrain, sky atmosphere, basemap, snow line, aspect, slope angle, and ski runs
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -877,6 +1007,8 @@ export function MapView({
     applyMapVisualState(map, {
       is3d,
       basemap,
+      showSnowLine,
+      showAspect,
       showSlopeAngle,
       showSkiRuns,
       theme,
@@ -890,7 +1022,50 @@ export function MapView({
         duration: 550,
       });
     }
-  }, [basemap, is3d, mapReady, showSkiRuns, showSlopeAngle, theme]);
+  }, [basemap, is3d, mapReady, showAspect, showSkiRuns, showSlopeAngle, showSnowLine, theme]);
+
+  // Update snow-line protocol tile template when active forecast snow line changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || prevSnowLineMRef.current === liveSnowLineM) {
+      return;
+    }
+    prevSnowLineMRef.current = liveSnowLineM;
+
+    const tileUrl = `snowline://{z}/{x}/{y}?elev=${liveSnowLineM}`;
+    const source = map.getSource("snow-line") as { setTiles?: (tiles: string[]) => void } | undefined;
+    if (source && typeof source.setTiles === "function") {
+      source.setTiles([tileUrl]);
+      return;
+    }
+
+    if (map.getLayer("snow-line-layer")) {
+      map.removeLayer("snow-line-layer");
+    }
+    if (map.getSource("snow-line")) {
+      map.removeSource("snow-line");
+    }
+    map.addSource("snow-line", {
+      type: "raster",
+      tiles: [tileUrl],
+      tileSize: 256,
+      maxzoom: 15,
+      attribution: "&copy; Cirque Live Snow Line",
+    });
+    map.addLayer(
+      {
+        id: "snow-line-layer",
+        type: "raster",
+        source: "snow-line",
+        layout: { visibility: showSnowLineRef.current ? "visible" : "none" },
+        paint: {
+          "raster-opacity": 0.8,
+          "raster-resampling": "linear",
+        },
+      },
+      map.getLayer("aspect-shading-layer") ? "aspect-shading-layer" : undefined,
+    );
+  }, [liveSnowLineM, mapReady]);
 
   const radarFrames = radarQuery.data?.frames ?? [];
   const activeRadarIdx =
@@ -1310,6 +1485,88 @@ export function MapView({
     [pins, regionPreset],
   );
 
+  const activeOverlayCount =
+    Number(showSnowLine) +
+    Number(showSlopeAngle) +
+    Number(showAspect) +
+    Number(showSkiRuns) +
+    Number(showSnotel && observations.length > 0) +
+    Number(showRadar && radarAvailable);
+
+  const formattedSnowLine = formatElevation(liveSnowLineM, unit);
+  const activeBasemapLabel =
+    BASEMAP_OPTIONS.find((option) => option.value === basemap)?.label ?? "Winter 3D";
+
+  const layerSections = [
+    {
+      title: "Terrain Analysis",
+      items: [
+        {
+          key: "snow-line",
+          icon: <Snowflake className="h-4 w-4 text-glacier" aria-hidden="true" />,
+          label: "Live Snow Line",
+          description: `Freezing contour at ${formattedSnowLine}`,
+          active: showSnowLine,
+          disabled: false,
+          onToggle: () => setShowSnowLine((prev) => !prev),
+        },
+        {
+          key: "slope-angle",
+          icon: <Mountain className="h-4 w-4 text-amber" aria-hidden="true" />,
+          label: "Slope Angle (30°–45°)",
+          description: "Avalanche terrain shading",
+          active: showSlopeAngle,
+          disabled: false,
+          onToggle: () => setShowSlopeAngle((prev) => !prev),
+        },
+        {
+          key: "aspect",
+          icon: <Compass className="h-4 w-4 text-glacier" aria-hidden="true" />,
+          label: "Aspect (N/S)",
+          description: "North powder vs South solar",
+          active: showAspect,
+          disabled: false,
+          onToggle: () => setShowAspect((prev) => !prev),
+        },
+      ],
+    },
+    {
+      title: "Mountain Data",
+      items: [
+        {
+          key: "ski-runs",
+          icon: <Route className="h-4 w-4 text-glacier" aria-hidden="true" />,
+          label: "Ski Runs",
+          description: "OpenSkiMap pistes & lifts",
+          active: showSkiRuns,
+          disabled: false,
+          onToggle: () => setShowSkiRuns((prev) => !prev),
+        },
+        {
+          key: "snotel",
+          icon: <Radio className="h-4 w-4 text-alpine" aria-hidden="true" />,
+          label: "SNOTEL",
+          description:
+            observations.length > 0
+              ? "Live USDA snowpack stations"
+              : "No SNOTEL stations for this mountain",
+          active: showSnotel && observations.length > 0,
+          disabled: observations.length === 0,
+          onToggle: () => setShowSnotel((prev) => !prev),
+        },
+        {
+          key: "radar",
+          icon: <CloudRain className="h-4 w-4 text-glacier" aria-hidden="true" />,
+          label: "Live Radar",
+          description: radarAvailable ? "RainViewer precipitation" : "Radar unavailable offline",
+          active: showRadar,
+          disabled: false,
+          onToggle: () => setShowRadar((prev) => !prev),
+        },
+      ],
+    },
+  ];
+
   return (
     <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -1318,7 +1575,8 @@ export function MapView({
             3D Terrain &amp; Powder Map
           </h1>
           <p className="text-xs text-ink-muted sm:text-sm">
-            Satellite 3D relief, backcountry slope-angle shading, ski runs, SNOTEL pins, and live radar
+            Winter 3D relief, live snow line, aspect &amp; slope shading, ski runs, SNOTEL pins, and
+            live radar
           </p>
         </div>
 
@@ -1330,91 +1588,6 @@ export function MapView({
               <TabsTrigger value="7d">7-Day Snow</TabsTrigger>
             </TabsList>
           </Tabs>
-
-          <Button
-            variant={is3d ? "primary" : "outline"}
-            size="md"
-            className="rounded-full"
-            onClick={() => setIs3d((prev) => !prev)}
-            aria-pressed={is3d}
-            title="Toggle 3D mountain terrain relief and pitch"
-          >
-            <Box className="h-4 w-4" aria-hidden="true" />
-            3D
-          </Button>
-
-          <Button
-            variant={showSlopeAngle ? "primary" : "outline"}
-            size="md"
-            className="rounded-full"
-            onClick={() => setShowSlopeAngle((prev) => !prev)}
-            aria-pressed={showSlopeAngle}
-            title="Toggle 30°–45° backcountry avalanche slope-angle shading"
-          >
-            <Mountain className="h-4 w-4" aria-hidden="true" />
-            Slope Angle
-          </Button>
-
-          <Button
-            variant={showSkiRuns ? "primary" : "outline"}
-            size="md"
-            className="rounded-full"
-            onClick={() => setShowSkiRuns((prev) => !prev)}
-            aria-pressed={showSkiRuns}
-            title="Toggle OpenSkiMap ski runs and lifts overlay"
-          >
-            <Route className="h-4 w-4" aria-hidden="true" />
-            Ski Runs
-          </Button>
-
-          <Button
-            variant={showSnotel && observations.length > 0 ? "primary" : "outline"}
-            size="md"
-            className="rounded-full"
-            disabled={observations.length === 0}
-            onClick={() => setShowSnotel((prev) => !prev)}
-            aria-pressed={showSnotel && observations.length > 0}
-            title={
-              observations.length > 0
-                ? "Toggle live USDA SNOTEL station pins"
-                : "No SNOTEL station observations available for this mountain"
-            }
-          >
-            <Radio className="h-4 w-4" aria-hidden="true" />
-            SNOTEL
-          </Button>
-
-          <Button
-            variant={showRadar && radarAvailable ? "primary" : "outline"}
-            size="md"
-            className="rounded-full"
-            onClick={() => setShowRadar((prev) => !prev)}
-            aria-pressed={showRadar}
-            title={
-              radarAvailable
-                ? "Toggle RainViewer live precipitation radar overlay"
-                : "RainViewer radar unavailable offline"
-            }
-          >
-            <CloudRain className="h-4 w-4" aria-hidden="true" />
-            Radar {showRadar ? "On" : "Off"}
-          </Button>
-
-          {radarAvailable && showRadar && (
-            <Button
-              variant="outline"
-              size="md"
-              onClick={() => setIsPlayingRadar((prev) => !prev)}
-              aria-label={isPlayingRadar ? "Pause radar loop" : "Play radar nowcast loop"}
-            >
-              {isPlayingRadar ? (
-                <Pause className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4" aria-hidden="true" />
-              )}
-              {isPlayingRadar ? "Pause" : "Play Loop"}
-            </Button>
-          )}
         </div>
       </div>
 
@@ -1443,32 +1616,6 @@ export function MapView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Basemap style"
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-0.5"
-            >
-              <span className="inline-flex items-center gap-1 px-2 text-xs text-ink-muted">
-                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <Button
-                size="sm"
-                variant={basemap === "satellite" ? "primary" : "ghost"}
-                aria-pressed={basemap === "satellite"}
-                onClick={() => setBasemap("satellite")}
-              >
-                Satellite 3D
-              </Button>
-              <Button
-                size="sm"
-                variant={basemap === "topo" ? "primary" : "ghost"}
-                aria-pressed={basemap === "topo"}
-                onClick={() => setBasemap("topo")}
-              >
-                Topo
-              </Button>
-            </div>
-
             {radarQuery.isPending ? (
               <Badge variant="outline">Loading radar…</Badge>
             ) : radarAvailable ? (
@@ -1483,14 +1630,188 @@ export function MapView({
                 Radar offline
               </Badge>
             )}
+
+            {radarAvailable && showRadar && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsPlayingRadar((prev) => !prev)}
+                aria-label={isPlayingRadar ? "Pause radar loop" : "Play radar nowcast loop"}
+              >
+                {isPlayingRadar ? (
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isPlayingRadar ? "Pause" : "Play Loop"}
+              </Button>
+            )}
           </div>
         </div>
 
-        <div className="relative h-[420px] w-full sm:h-[540px]">
+        <div className="relative h-[460px] w-full sm:h-[560px]">
+          <div
+            ref={layersOverlayRef}
+            className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-end gap-2"
+          >
+            <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+              <div
+                data-testid="map-basemap-control"
+                role="group"
+                aria-label="Basemap style"
+                className="inline-flex items-center gap-0.5 rounded-full border border-border-strong bg-surface/95 p-1 shadow-md backdrop-blur-md"
+              >
+                {BASEMAP_OPTIONS.map((option) => (
+                  <Button
+                    key={option.value}
+                    size="sm"
+                    variant={basemap === option.value ? "primary" : "ghost"}
+                    className="h-7 rounded-full px-2.5 text-xs"
+                    aria-pressed={basemap === option.value}
+                    onClick={() => setBasemap(option.value)}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+
+              <Button
+                variant={is3d ? "primary" : "outline"}
+                size="sm"
+                className="h-9 rounded-full bg-surface/95 px-3 shadow-md backdrop-blur-md"
+                onClick={() => setIs3d((prev) => !prev)}
+                aria-pressed={is3d}
+                title="Toggle 3D / 2D mountain terrain pitch (56° ↔ 0°)"
+              >
+                <Box className="h-3.5 w-3.5" aria-hidden="true" />
+                3D
+              </Button>
+
+              <Button
+                data-testid="map-layers-toggle"
+                variant={layersOpen ? "primary" : "outline"}
+                size="sm"
+                className="h-9 rounded-full bg-surface/95 px-3 shadow-md backdrop-blur-md"
+                onClick={() => setLayersOpen((prev) => !prev)}
+                aria-expanded={layersOpen}
+                aria-controls="map-layers-drawer"
+                aria-label="Layers"
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Layers</span>
+                {activeOverlayCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums",
+                      layersOpen
+                        ? "bg-surface/20 text-surface"
+                        : "bg-glacier-soft text-glacier",
+                    )}
+                  >
+                    {activeOverlayCount}
+                  </span>
+                )}
+              </Button>
+            </div>
+
+            {layersOpen && (
+              <div
+                id="map-layers-drawer"
+                data-testid="map-layers-drawer"
+                role="region"
+                aria-label="Map layers"
+                className="pointer-events-auto max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold tracking-wide text-ink uppercase">
+                    Map Layers
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLayersOpen(false)}
+                    aria-label="Close layers drawer"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-ink-muted">Basemap</p>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle/60 p-1">
+                    {BASEMAP_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={basemap === option.value}
+                        onClick={() => setBasemap(option.value)}
+                        className={cn(
+                          "cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                          basemap === option.value
+                            ? "bg-surface text-ink shadow-xs"
+                            : "text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {layerSections.map((section) => (
+                  <div key={section.title} className="space-y-1.5">
+                    <p className="text-xs font-medium text-ink-muted">{section.title}</p>
+                    <div className="space-y-1.5">
+                      {section.items.map((layer) => (
+                        <button
+                          key={layer.key}
+                          type="button"
+                          disabled={layer.disabled}
+                          aria-pressed={layer.active}
+                          onClick={layer.onToggle}
+                          className={cn(
+                            "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                            layer.active
+                              ? "border-glacier/40 bg-glacier-soft/75 text-ink"
+                              : "border-border bg-surface-subtle/40 text-ink hover:bg-surface-subtle",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <span className="shrink-0">{layer.icon}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-xs font-semibold text-ink">
+                                {layer.label}
+                              </span>
+                              <span className="block truncate text-xs text-ink-muted tabular-nums">
+                                {layer.description}
+                              </span>
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+                              layer.active
+                                ? "border-glacier bg-glacier text-white"
+                                : "border-border-strong bg-surface",
+                            )}
+                          >
+                            {layer.active && <Check className="h-3 w-3" />}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {webglUnavailable ? (
             <div
               data-testid="map-webgl-fallback"
-              className="flex h-full w-full flex-col gap-4 overflow-y-auto bg-surface-subtle/50 p-5"
+              className="flex h-full w-full flex-col gap-4 overflow-y-auto bg-surface-subtle/50 p-5 pt-24 sm:pt-16"
             >
               <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-surface p-4">
                 <div className="flex items-start gap-3">
@@ -1509,7 +1830,7 @@ export function MapView({
                   </div>
                 </div>
                 <Badge variant="outline" className="tabular-nums">
-                  {basemap === "satellite" ? "Satellite 3D" : "Topo"} • {is3d ? "3D" : "2D"}
+                  {activeBasemapLabel} • {is3d ? "3D" : "2D"}
                 </Badge>
               </div>
 
@@ -1555,7 +1876,7 @@ export function MapView({
           )}
 
           {!webglUnavailable && isLoading && pins.length === 0 && (
-            <div className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface/85 px-3.5 py-1.5 text-xs font-medium text-ink shadow-sm backdrop-blur-md">
+            <div className="pointer-events-none absolute top-3 left-3 z-10 rounded-full border border-border bg-surface/85 px-3.5 py-1.5 text-xs font-medium text-ink shadow-sm backdrop-blur-md">
               Loading resort snow pins…
             </div>
           )}
@@ -1586,6 +1907,34 @@ export function MapView({
                 />
                 SNOTEL station
               </span>
+            )}
+            {showSnowLine && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-ink-secondary">Live Snow Line:</span>
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span
+                    className="h-2.5 w-2.5 rounded-xs"
+                    style={{ backgroundColor: "#0ea5e9" }}
+                    aria-hidden="true"
+                  />
+                  {formattedSnowLine}
+                </span>
+              </div>
+            )}
+            {showAspect && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-medium text-ink-secondary">Aspect:</span>
+                {ASPECT_LEGEND.map((band) => (
+                  <span key={band.label} className="inline-flex items-center gap-1">
+                    <span
+                      className="h-2.5 w-2.5 rounded-xs"
+                      style={{ backgroundColor: band.color }}
+                      aria-hidden="true"
+                    />
+                    {band.label}
+                  </span>
+                ))}
+              </div>
             )}
             {showSlopeAngle && (
               <div className="flex flex-wrap items-center gap-2.5">
