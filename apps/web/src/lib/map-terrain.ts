@@ -15,6 +15,60 @@ const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
 const DEFAULT_ASPECT_METERS_PER_PIXEL = 30;
 const SNOWLINE_BAND_HALF_WIDTH_M = 45;
+const MAX_MERCATOR_LAT = 85.051_128_78;
+const TERRARIUM_POINT_TILE_CACHE_MAX = 16;
+
+const COMPASS_LABELS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+
+export type CompassAspectLabel = (typeof COMPASS_LABELS)[number];
+
+export interface AvalancheSlopeBand {
+  id: "low" | "moderate" | "considerable" | "high" | "extreme";
+  label: string;
+  color: string;
+  rgba: readonly [number, number, number, number];
+}
+
+export interface TerrariumPointAnalysis {
+  elevationM: number;
+  slopeDeg: number;
+  aspectDeg: number;
+  aspectLabel: CompassAspectLabel;
+  avalancheBand: AvalancheSlopeBand;
+}
+
+const AVALANCHE_SLOPE_BANDS = {
+  low: {
+    id: "low",
+    label: "<30°",
+    color: "#64748b",
+    rgba: [0, 0, 0, 0],
+  },
+  moderate: {
+    id: "moderate",
+    label: "30°–34°",
+    color: "#eab308",
+    rgba: [250, 204, 21, Math.round(0.42 * 255)],
+  },
+  considerable: {
+    id: "considerable",
+    label: "35°–39°",
+    color: "#f97316",
+    rgba: [249, 115, 22, Math.round(0.52 * 255)],
+  },
+  high: {
+    id: "high",
+    label: "40°–45°",
+    color: "#ef4444",
+    rgba: [239, 68, 68, Math.round(0.6 * 255)],
+  },
+  extreme: {
+    id: "extreme",
+    label: ">45°",
+    color: "#a855f7",
+    rgba: [168, 85, 247, Math.round(0.58 * 255)],
+  },
+} as const satisfies Record<string, AvalancheSlopeBand>;
 
 export interface MapLibreProtocolRegistrar {
   addProtocol: typeof addProtocol;
@@ -37,20 +91,52 @@ export function decodeTerrariumElevationM(r: number, g: number, b: number): numb
   return r * 256 + g + b / 256 - 32768;
 }
 
-export function getSlopeColorRgba(slopeDeg: number): readonly [number, number, number, number] {
+/**
+ * Maps an azimuth angle in degrees (0° = North, clockwise) to an 8-point compass label.
+ */
+export function compassAspectLabel(degrees: number): CompassAspectLabel {
+  if (!Number.isFinite(degrees)) {
+    return "N";
+  }
+  const normalized = ((degrees % 360) + 360) % 360;
+  return COMPASS_LABELS[Math.round(normalized / 45) % 8] ?? "N";
+}
+
+/**
+ * Classifies a slope angle (degrees) into its avalanche terrain band and overlay RGBA.
+ */
+export function getAvalancheSlopeBand(slopeDeg: number): AvalancheSlopeBand {
   if (slopeDeg < 30) {
-    return [0, 0, 0, 0];
+    return AVALANCHE_SLOPE_BANDS.low;
   }
   if (slopeDeg < 35) {
-    return [250, 204, 21, Math.round(0.42 * 255)];
+    return AVALANCHE_SLOPE_BANDS.moderate;
   }
   if (slopeDeg < 40) {
-    return [249, 115, 22, Math.round(0.52 * 255)];
+    return AVALANCHE_SLOPE_BANDS.considerable;
   }
   if (slopeDeg <= 45) {
-    return [239, 68, 68, Math.round(0.6 * 255)];
+    return AVALANCHE_SLOPE_BANDS.high;
   }
-  return [168, 85, 247, Math.round(0.58 * 255)];
+  return AVALANCHE_SLOPE_BANDS.extreme;
+}
+
+export function getSlopeColorRgba(slopeDeg: number): readonly [number, number, number, number] {
+  return getAvalancheSlopeBand(slopeDeg).rgba;
+}
+
+function decodeTerrariumPixelAt(
+  demRgba: Uint8ClampedArray,
+  width: number,
+  x: number,
+  y: number,
+): number {
+  const base = (y * width + x) * 4;
+  return decodeTerrariumElevationM(
+    demRgba[base] ?? 0,
+    demRgba[base + 1] ?? 0,
+    demRgba[base + 2] ?? 0,
+  );
 }
 
 function decodeTerrariumElevations(demRgba: Uint8ClampedArray, pixelCount: number): Float32Array {
@@ -79,6 +165,38 @@ function computeTileRowMetersPerPixel(
   return Math.max(0.25, (EARTH_CIRCUMFERENCE_M * Math.cos(latRad)) / (width * numTiles));
 }
 
+interface TerrainGradientMetrics {
+  slopeDeg: number;
+  aspectDeg: number;
+  aspectCos: number;
+  gradMag: number;
+}
+
+function computeTerrainGradient(
+  zLeft: number,
+  zRight: number,
+  zUp: number,
+  zDown: number,
+  dxMeters: number,
+  dyMeters: number,
+): TerrainGradientMetrics {
+  if (dxMeters <= 0 || dyMeters <= 0) {
+    return { slopeDeg: 0, aspectDeg: 0, aspectCos: 1, gradMag: 0 };
+  }
+  const dzdx = (zRight - zLeft) / dxMeters;
+  const dzdy = (zDown - zUp) / dyMeters;
+  const gradMag = Math.hypot(dzdx, dzdy);
+  if (gradMag === 0) {
+    return { slopeDeg: 0, aspectDeg: 0, aspectCos: 1, gradMag: 0 };
+  }
+  const slopeDeg = Math.atan(gradMag) * RAD_TO_DEG;
+  // In image coordinates +y points south, so atan2(-dzdx, dzdy) gives clockwise azimuth from North.
+  const rawAspectDeg = Math.atan2(-dzdx, dzdy) * RAD_TO_DEG;
+  const aspectDeg = ((rawAspectDeg % 360) + 360) % 360;
+  const aspectCos = dzdy / gradMag;
+  return { slopeDeg, aspectDeg, aspectCos, gradMag };
+}
+
 function writeRgbaPixel(
   out: Uint8ClampedArray,
   pixelIndex: number,
@@ -95,12 +213,13 @@ function writeRgbaPixel(
   out[outIdx + 3] = a;
 }
 
-export function computeSlopeAngleTileRgba(
+function computeDemOverlayRgba(
   demRgba: Uint8ClampedArray,
   width: number,
   height: number,
-  tileZ: number,
-  tileY: number,
+  tileZ: number | undefined,
+  tileY: number | undefined,
+  pixelColor: (metrics: TerrainGradientMetrics) => readonly [number, number, number, number] | null,
 ): Uint8ClampedArray {
   const out = new Uint8ClampedArray(width * height * 4);
   if (width < 2 || height < 2) {
@@ -108,9 +227,12 @@ export function computeSlopeAngleTileRgba(
   }
 
   const elev = decodeTerrariumElevations(demRgba, width * height);
+  const useMercatorScale = tileZ !== undefined && tileY !== undefined;
 
   for (let py = 0; py < height; py += 1) {
-    const metersPerPixel = computeTileRowMetersPerPixel(tileZ, tileY, py, width, height);
+    const metersPerPixel = useMercatorScale
+      ? computeTileRowMetersPerPixel(tileZ, tileY, py, width, height)
+      : DEFAULT_ASPECT_METERS_PER_PIXEL;
     const yPrev = py > 0 ? py - 1 : 0;
     const yNext = py < height - 1 ? py + 1 : height - 1;
     const dyMeters = (yNext - yPrev) * metersPerPixel;
@@ -120,15 +242,34 @@ export function computeSlopeAngleTileRgba(
       const xNext = px < width - 1 ? px + 1 : width - 1;
       const dxMeters = (xNext - xPrev) * metersPerPixel;
 
-      const dzdx = (elev[py * width + xNext] - elev[py * width + xPrev]) / dxMeters;
-      const dzdy = (elev[yNext * width + px] - elev[yPrev * width + px]) / dyMeters;
-      const slopeDeg = Math.atan(Math.hypot(dzdx, dzdy)) * RAD_TO_DEG;
-
-      writeRgbaPixel(out, py * width + px, getSlopeColorRgba(slopeDeg));
+      const metrics = computeTerrainGradient(
+        elev[py * width + xPrev],
+        elev[py * width + xNext],
+        elev[yPrev * width + px],
+        elev[yNext * width + px],
+        dxMeters,
+        dyMeters,
+      );
+      const rgba = pixelColor(metrics);
+      if (rgba) {
+        writeRgbaPixel(out, py * width + px, rgba);
+      }
     }
   }
 
   return out;
+}
+
+export function computeSlopeAngleTileRgba(
+  demRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  tileZ: number,
+  tileY: number,
+): Uint8ClampedArray {
+  return computeDemOverlayRgba(demRgba, width, height, tileZ, tileY, ({ slopeDeg }) =>
+    getSlopeColorRgba(slopeDeg),
+  );
 }
 
 /**
@@ -169,42 +310,79 @@ export function computeAspectTileRgba(
   tileZ?: number,
   tileY?: number,
 ): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(width * height * 4);
+  return computeDemOverlayRgba(
+    terrariumRgba,
+    width,
+    height,
+    tileZ,
+    tileY,
+    ({ slopeDeg, aspectCos, gradMag }) =>
+      gradMag === 0 ? null : getAspectColorRgba(slopeDeg, aspectCos),
+  );
+}
+
+/**
+ * Analyzes elevation, slope angle, compass aspect, and avalanche terrain band
+ * for a single pixel `(px, py)` inside a decoded Terrarium DEM tile.
+ */
+export function analyzeTerrariumPointFromTile(
+  terrariumRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  px: number,
+  py: number,
+  tileZ: number,
+  tileY: number,
+): TerrariumPointAnalysis {
+  if (width < 1 || height < 1) {
+    return {
+      elevationM: 0,
+      slopeDeg: 0,
+      aspectDeg: 0,
+      aspectLabel: "N",
+      avalancheBand: getAvalancheSlopeBand(0),
+    };
+  }
+
+  const clampedX = Math.max(0, Math.min(width - 1, Math.floor(px)));
+  const clampedY = Math.max(0, Math.min(height - 1, Math.floor(py)));
+  const elevationM = decodeTerrariumPixelAt(terrariumRgba, width, clampedX, clampedY);
+
   if (width < 2 || height < 2) {
-    return out;
+    return {
+      elevationM,
+      slopeDeg: 0,
+      aspectDeg: 0,
+      aspectLabel: "N",
+      avalancheBand: getAvalancheSlopeBand(0),
+    };
   }
 
-  const elev = decodeTerrariumElevations(terrariumRgba, width * height);
-  const useMercatorScale = tileZ !== undefined && tileY !== undefined;
+  const xPrev = clampedX > 0 ? clampedX - 1 : 0;
+  const xNext = clampedX < width - 1 ? clampedX + 1 : width - 1;
+  const yPrev = clampedY > 0 ? clampedY - 1 : 0;
+  const yNext = clampedY < height - 1 ? clampedY + 1 : height - 1;
 
-  for (let py = 0; py < height; py += 1) {
-    const metersPerPixel = useMercatorScale
-      ? computeTileRowMetersPerPixel(tileZ, tileY, py, width, height)
-      : DEFAULT_ASPECT_METERS_PER_PIXEL;
-    const yPrev = py > 0 ? py - 1 : 0;
-    const yNext = py < height - 1 ? py + 1 : height - 1;
-    const dyMeters = (yNext - yPrev) * metersPerPixel;
+  const metersPerPixel = computeTileRowMetersPerPixel(tileZ, tileY, clampedY, width, height);
+  const dxMeters = (xNext - xPrev) * metersPerPixel;
+  const dyMeters = (yNext - yPrev) * metersPerPixel;
 
-    for (let px = 0; px < width; px += 1) {
-      const xPrev = px > 0 ? px - 1 : 0;
-      const xNext = px < width - 1 ? px + 1 : width - 1;
-      const dxMeters = (xNext - xPrev) * metersPerPixel;
+  const { slopeDeg, aspectDeg } = computeTerrainGradient(
+    decodeTerrariumPixelAt(terrariumRgba, width, xPrev, clampedY),
+    decodeTerrariumPixelAt(terrariumRgba, width, xNext, clampedY),
+    decodeTerrariumPixelAt(terrariumRgba, width, clampedX, yPrev),
+    decodeTerrariumPixelAt(terrariumRgba, width, clampedX, yNext),
+    dxMeters,
+    dyMeters,
+  );
 
-      const dzdx = (elev[py * width + xNext] - elev[py * width + xPrev]) / dxMeters;
-      const dzdy = (elev[yNext * width + px] - elev[yPrev * width + px]) / dyMeters;
-      const gradMag = Math.hypot(dzdx, dzdy);
-      if (gradMag === 0) {
-        continue;
-      }
-
-      const slopeDeg = Math.atan(gradMag) * RAD_TO_DEG;
-      // In image coordinates +y points south, so cos(atan2(-dzdx, dzdy)) simplifies to dzdy / gradMag.
-      const aspectCos = dzdy / gradMag;
-      writeRgbaPixel(out, py * width + px, getAspectColorRgba(slopeDeg, aspectCos));
-    }
-  }
-
-  return out;
+  return {
+    elevationM,
+    slopeDeg,
+    aspectDeg,
+    aspectLabel: compassAspectLabel(aspectDeg),
+    avalancheBand: getAvalancheSlopeBand(slopeDeg),
+  };
 }
 
 /**
@@ -291,22 +469,19 @@ async function decodeTileImage(blob: Blob): Promise<ImageBitmap | HTMLImageEleme
   }
 }
 
-async function renderTerrariumOverlayPng(
-  blob: Blob,
-  computeOverlayRgba: (
-    demRgba: Uint8ClampedArray,
-    width: number,
-    height: number,
-  ) => Uint8ClampedArray,
-): Promise<ArrayBuffer> {
+interface DecodedTerrariumTile {
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+async function decodeTerrariumBlobToRgba(blob: Blob): Promise<DecodedTerrariumTile> {
   const image = await decodeTileImage(blob);
   try {
     const width = image.width || 256;
     const height = image.height || 256;
-
     if (width < 2 || height < 2) {
-      const emptyCanvas = createRenderCanvas(256, 256);
-      return canvasToPngArrayBuffer(emptyCanvas);
+      return { rgba: new Uint8ClampedArray(0), width, height };
     }
 
     const srcCanvas = createRenderCanvas(width, height);
@@ -320,22 +495,7 @@ async function renderTerrariumOverlayPng(
 
     srcCtx.drawImage(image, 0, 0, width, height);
     const demData = srcCtx.getImageData(0, 0, width, height);
-    const overlayRgba = computeOverlayRgba(demData.data, width, height);
-
-    const outCanvas = createRenderCanvas(width, height);
-    const outCtx = outCanvas.getContext("2d") as
-      | OffscreenCanvasRenderingContext2D
-      | CanvasRenderingContext2D
-      | null;
-    if (!outCtx) {
-      throw new Error("2D canvas output context unavailable for terrain overlay tile");
-    }
-
-    const outImageData = outCtx.createImageData(width, height);
-    outImageData.data.set(overlayRgba);
-    outCtx.putImageData(outImageData, 0, 0);
-
-    return canvasToPngArrayBuffer(outCanvas);
+    return { rgba: demData.data, width, height };
   } finally {
     if ("close" in image && typeof image.close === "function") {
       image.close();
@@ -343,21 +503,125 @@ async function renderTerrariumOverlayPng(
   }
 }
 
+async function renderTerrariumOverlayPng(
+  blob: Blob,
+  computeOverlayRgba: (
+    demRgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ) => Uint8ClampedArray,
+): Promise<ArrayBuffer> {
+  const { rgba, width, height } = await decodeTerrariumBlobToRgba(blob);
+  if (width < 2 || height < 2) {
+    const emptyCanvas = createRenderCanvas(256, 256);
+    return canvasToPngArrayBuffer(emptyCanvas);
+  }
+
+  const overlayRgba = computeOverlayRgba(rgba, width, height);
+  const outCanvas = createRenderCanvas(width, height);
+  const outCtx = outCanvas.getContext("2d") as
+    | OffscreenCanvasRenderingContext2D
+    | CanvasRenderingContext2D
+    | null;
+  if (!outCtx) {
+    throw new Error("2D canvas output context unavailable for terrain overlay tile");
+  }
+
+  const outImageData = outCtx.createImageData(width, height);
+  outImageData.data.set(overlayRgba);
+  outCtx.putImageData(outImageData, 0, 0);
+
+  return canvasToPngArrayBuffer(outCanvas);
+}
+
 async function fetchTerrariumTileBlob(
   tileZ: number,
   tileX: number,
   tileY: number,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const terrariumUrl = TERRARIUM_TILE_URL.replace("{z}", String(tileZ))
     .replace("{x}", String(tileX))
     .replace("{y}", String(tileY));
 
-  const response = await fetch(terrariumUrl, { signal });
+  const response = await fetch(terrariumUrl, signal ? { signal } : undefined);
   if (!response.ok) {
     throw new Error(`Terrarium tile fetch failed (${response.status})`);
   }
   return response.blob();
+}
+
+const terrariumTileCache = new Map<string, DecodedTerrariumTile>();
+
+function latLonToTilePixel(
+  lat: number,
+  lon: number,
+  zoom: number,
+): { tileZ: number; tileX: number; tileY: number; fracX: number; fracY: number } {
+  const tileZ = Math.max(0, Math.min(15, Math.round(zoom)));
+  const numTiles = 2 ** tileZ;
+  const clampedLat = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, lat));
+  const normalizedLon = ((((lon + 180) % 360) + 360) % 360) / 360;
+  const xPos = Math.min(numTiles - 1e-9, Math.max(0, normalizedLon * numTiles));
+  const latRad = clampedLat * DEG_TO_RAD;
+  const yNorm = (1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2;
+  const yPos = Math.min(numTiles - 1e-9, Math.max(0, yNorm * numTiles));
+
+  const tileX = Math.floor(xPos);
+  const tileY = Math.floor(yPos);
+  return {
+    tileZ,
+    tileX,
+    tileY,
+    fracX: xPos - tileX,
+    fracY: yPos - tileY,
+  };
+}
+
+/**
+ * Fetches the Terrarium DEM tile containing `(lat, lon)` at `zoom` (default 12),
+ * decodes its pixel RGBA via canvas, and returns point elevation, slope, aspect,
+ * and avalanche terrain band, or `null` gracefully if offline or unavailable.
+ */
+export async function sampleTerrariumPoint(
+  lat: number,
+  lon: number,
+  zoom = 12,
+  signal?: AbortSignal,
+): Promise<TerrariumPointAnalysis | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || typeof fetch === "undefined") {
+    return null;
+  }
+  if (typeof OffscreenCanvas === "undefined" && typeof document === "undefined") {
+    return null;
+  }
+
+  const { tileZ, tileX, tileY, fracX, fracY } = latLonToTilePixel(lat, lon, zoom);
+  const cacheKey = `${tileZ}/${tileX}/${tileY}`;
+
+  try {
+    let tile = terrariumTileCache.get(cacheKey);
+    if (!tile) {
+      const blob = await fetchTerrariumTileBlob(tileZ, tileX, tileY, signal);
+      tile = await decodeTerrariumBlobToRgba(blob);
+      if (tile.width < 2 || tile.height < 2) {
+        return null;
+      }
+      if (terrariumTileCache.size >= TERRARIUM_POINT_TILE_CACHE_MAX) {
+        const oldestKey = terrariumTileCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          terrariumTileCache.delete(oldestKey);
+        }
+      }
+      terrariumTileCache.set(cacheKey, tile);
+    }
+
+    const px = Math.min(tile.width - 1, Math.max(0, Math.floor(fracX * tile.width)));
+    const py = Math.min(tile.height - 1, Math.max(0, Math.floor(fracY * tile.height)));
+    return analyzeTerrariumPointFromTile(tile.rgba, tile.width, tile.height, px, py, tileZ, tileY);
+  } catch {
+    return null;
+  }
 }
 
 function parseProtocolTileCoords(
