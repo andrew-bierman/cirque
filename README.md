@@ -28,7 +28,7 @@
 | <img src="assets/cirque-map-winter-3d.png" alt="FATMAP-style Winter 3D terrain map with Aspect, Live Snow Line, Slope Angle, and collapsible Layers drawer" width="100%" /> | <img src="assets/cirque-accuracy-replay.png" alt="Real USDA SNOTEL verification scorecard and historical storm replay" width="100%" /> |
 
 <p align="center">
-  <img src="assets/cirque-landing-preview.png" alt="Cirque /about Elevation Ascent landing page and live 48-hour storm leaders" width="85%" />
+  <img src="assets/cirque-landing-preview.png" alt="Cirque Elevation Ascent homepage and live 48-hour storm leaders" width="85%" />
 </p>
 
 ---
@@ -235,7 +235,7 @@ xcodegen generate && open Cirque.xcodeproj
 - [x] Elysia + Drizzle ORM edge API on Cloudflare Workers (D1 + R2) with Eden RPC, CDN caching & cost guardrails
 - [x] FATMAP-style 3D MapLibre GL terrain: Winter 3D relief, Slope Angle (`30°–45°`), Aspect (N/S), Live Snow Line, Ski Runs, SNOTEL pins & RainViewer radar
 - [x] Versioned local persistence (Jotai), Playwright E2E suite & Cloudflare `workerd` integration tests
-- [ ] Full TanStack Start SSR + semantic per-mountain routes (`/forecast/$slug`, `/map`, `/compare`, `/accuracy`) with dynamic OpenGraph previews
+- [x] Full TanStack Start SSR + semantic per-mountain routes (`/forecast/$slug`, `/map`, `/compare`, `/accuracy`) with dynamic OpenGraph previews
 - [x] Custom domain launch (`cirque.ski` & `api.cirque.ski`)
 - [ ] All-season summer alpine mode (thunderstorm/lightning cutoffs, summit wind, SNOTEL trail meltout)
 
