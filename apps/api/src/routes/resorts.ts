@@ -1,6 +1,7 @@
 import { RESORTS_CATALOG, type Resort, ResortSchema } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
 import { EUROPEAN_COUNTRIES } from "../pipeline/forecast";
+import { respondWithConditionalJson } from "./http-cache";
 
 const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
@@ -15,7 +16,7 @@ const CONTINENT_FILTERS: Record<string, (resort: Resort) => boolean> = {
 export function createResortsRouter() {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/",
-    ({ query }) => {
+    async ({ query, request, set }) => {
       const regionFilter = query.region?.trim().toLowerCase();
       const continentFilter = query.continent?.trim().toLowerCase();
       const featuredParam = query.featured;
@@ -35,7 +36,8 @@ export function createResortsRouter() {
         results = results.filter((r) => r.featured);
       }
 
-      return results.map((r) => ResortSchema.parse(r));
+      const payload = results.map((r) => ResortSchema.parse(r));
+      return respondWithConditionalJson({ request, set, payload });
     },
     {
       query: t.Object({

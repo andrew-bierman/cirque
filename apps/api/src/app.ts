@@ -54,8 +54,9 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         cors({
           aot: false,
           origin: "*",
-          methods: ["GET", "OPTIONS"],
-          allowedHeaders: ["Content-Type", "Authorization"],
+          methods: ["GET", "HEAD", "OPTIONS"],
+          allowedHeaders: ["Content-Type", "Authorization", "If-None-Match"],
+          exposeHeaders: ["ETag", "Cache-Control"],
         }),
       )
       .onBeforeHandle({ as: "global" }, ({ path, request, set }) => {
@@ -132,6 +133,28 @@ export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
     env: Env = {},
     executionCtx?: ExecutionContextLike,
   ): Promise<Response> {
+    if (request.method === "HEAD") {
+      const getRequest = new Request(request.url, {
+        method: "GET",
+        headers: request.headers,
+      });
+      const response = await runWithRequestRuntime({ env, executionCtx }, () =>
+        elysia.handle(getRequest),
+      );
+      const headers = new Headers(response.headers);
+      if (!headers.has("Content-Length") && response.status !== 204 && response.status !== 304) {
+        const body = await response.arrayBuffer();
+        headers.set("Content-Length", String(body.byteLength));
+      } else {
+        await response.body?.cancel();
+      }
+      return new Response(null, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }
+
     return runWithRequestRuntime({ env, executionCtx }, () => elysia.handle(request));
   }
 

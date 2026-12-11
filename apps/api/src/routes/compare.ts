@@ -3,6 +3,7 @@ import { Elysia, status, t } from "elysia";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
 const MAX_COMPARE_SLUGS = 15;
@@ -10,7 +11,7 @@ const MAX_COMPARE_SLUGS = 15;
 export function createCompareRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/compare", aot: false }).get(
     "/",
-    async ({ query, set }) => {
+    async ({ query, request, set }) => {
       const { env } = getRequestRuntime();
       const slugsParam = query.slugs?.trim();
       const refresh = query.refresh === "true" || query.refresh === true;
@@ -36,7 +37,7 @@ export function createCompareRouter(deps?: RuntimeDeps) {
         resorts = RESORTS_CATALOG.filter((r) => r.featured).slice(0, MAX_COMPARE_SLUGS);
       }
 
-      return Promise.all(
+      const payload = await Promise.all(
         resorts.map(async (resort) => {
           const forecast = await getOrFetchForecast(resort, env, {
             refresh,
@@ -45,6 +46,8 @@ export function createCompareRouter(deps?: RuntimeDeps) {
           return forecastToCompareItem(forecast, resort);
         }),
       );
+
+      return respondWithConditionalJson({ request, set, payload });
     },
     {
       query: t.Object({

@@ -524,7 +524,7 @@ export async function getVerificationLedger(
   env: Env,
   options?: { resort?: string; limit?: number },
 ): Promise<VerificationLedgerResponse> {
-  const resort = options?.resort?.trim() || undefined;
+  const resort = options?.resort?.trim().toLowerCase() || undefined;
   const rawLimit = options?.limit;
   const limit =
     typeof rawLimit === "number" && Number.isFinite(rawLimit)

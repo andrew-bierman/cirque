@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
+import { EDGE_SW_CACHE_CONTROL } from "../src/index";
 import {
   DEFAULT_EDGE_MODEL_V3,
   EDGE_MODEL_V3_R2_KEY,
@@ -205,5 +206,70 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.1));
     expect(score?.withinP10P90).toBe(true);
     expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.9, noaa_hrrr: -1.1 });
+  });
+
+  it("serves ETag + Cache-Control and returns 304 on If-None-Match in workerd", async () => {
+    const resortsRes = await SELF.fetch("https://cirque-api.local/v1/resorts");
+    expect(resortsRes.status).toBe(200);
+    const resortsEtag = resortsRes.headers.get("ETag");
+    expect(resortsEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(resortsRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const headRes = await SELF.fetch("https://cirque-api.local/v1/resorts", { method: "HEAD" });
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("ETag")).toBe(resortsEtag);
+    expect(headRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const resorts304 = await SELF.fetch("https://cirque-api.local/v1/resorts", {
+      headers: { "If-None-Match": resortsEtag ?? "" },
+    });
+    expect(resorts304.status).toBe(304);
+    expect(resorts304.headers.get("ETag")).toBe(resortsEtag);
+    expect(resorts304.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const accuracyRes = await SELF.fetch("https://cirque-api.local/v1/accuracy");
+    expect(accuracyRes.status).toBe(200);
+    const accuracyEtag = accuracyRes.headers.get("ETag");
+    expect(accuracyEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(accuracyRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const accuracy304 = await SELF.fetch("https://cirque-api.local/v1/accuracy", {
+      headers: { "If-None-Match": `W/${accuracyEtag ?? ""}` },
+    });
+    expect(accuracy304.status).toBe(304);
+    expect(accuracy304.headers.get("ETag")).toBe(accuracyEtag);
+
+    const forecast = ForecastResponseSchema.parse(forecastAltaFixture);
+    await putCachedForecast(workerEnv, forecast.resortSlug, forecast);
+
+    const compareRes = await SELF.fetch("https://cirque-api.local/v1/compare?slugs=alta");
+    expect(compareRes.status).toBe(200);
+    const compareEtag = compareRes.headers.get("ETag");
+    expect(compareEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(compareRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const compare304 = await SELF.fetch("https://cirque-api.local/v1/compare?slugs=alta", {
+      headers: { "If-None-Match": compareEtag ?? "" },
+    });
+    expect(compare304.status).toBe(304);
+  });
+
+  it("filters GET /v1/accuracy/ledger?resort=alta cleanly and validates invalid slugs in workerd", async () => {
+    const altaRes = await SELF.fetch("https://cirque-api.local/v1/accuracy/ledger?resort=alta");
+    expect(altaRes.status).toBe(200);
+    const altaBody = VerificationLedgerResponseSchema.parse(await altaRes.json());
+    expect(altaBody.source).toBe("d1");
+    expect(altaBody.entries.length).toBe(2);
+    expect(altaBody.entries.every((e) => e.resortSlug === "alta")).toBe(true);
+
+    const badSlugRes = await SELF.fetch(
+      "https://cirque-api.local/v1/accuracy/ledger?resort=bad!slug",
+    );
+    expect(badSlugRes.status).toBe(400);
+
+    const missingResortRes = await SELF.fetch(
+      "https://cirque-api.local/v1/accuracy/ledger?resort=nonexistent-peak",
+    );
+    expect(missingResortRes.status).toBe(404);
   });
 });
