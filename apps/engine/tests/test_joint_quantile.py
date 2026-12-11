@@ -12,8 +12,12 @@ from cirque_engine.ml.joint_quantile import (
     EdgeModelV3,
     JointQuantileFeatures,
     ProbabilisticEvalRecord,
+    apply_conformal_quantile_calibration,
+    compute_dgz_slr_multiplier,
+    compute_wind_scour_factor,
     evaluate_probabilistic_skill,
     export_edge_model_v3,
+    fit_conformal_quantile_offset,
     predict_joint_quantile_snow,
 )
 
@@ -226,3 +230,101 @@ def test_colab_notebook_is_valid_gpu_json() -> None:
 def test_evaluate_probabilistic_skill_rejects_empty() -> None:
     with pytest.raises(ValueError, match="empty"):
         evaluate_probabilistic_skill([])
+
+
+def test_split_conformal_calibration_achieves_target_coverage_and_monotonicity() -> None:
+    rng = np.random.default_rng(77)
+    n_cal = 200
+    n_test = 300
+
+    def _draw_miscalibrated(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        p50 = rng.uniform(2.0, 40.0, size=n)
+        # Deliberately too-narrow intervals (~35-45% raw coverage) + heteroscedastic noise
+        raw_half = 0.08 * p50 + 0.5
+        p10 = np.maximum(0.0, p50 - raw_half)
+        p90 = p50 + raw_half
+        y_true = np.maximum(0.0, p50 + rng.normal(0.0, 4.5, size=n))
+        return y_true, p10, p50, p90
+
+    y_cal, p10_cal, _, p90_cal = _draw_miscalibrated(n_cal)
+    y_test, p10_test, p50_test, p90_test = _draw_miscalibrated(n_test)
+
+    raw_coverage = float(np.mean((y_test >= p10_test) & (y_test <= p90_test)))
+    assert raw_coverage < 0.60
+
+    q_hat = fit_conformal_quantile_offset(y_cal, p10_cal, p90_cal, target_coverage=0.80)
+    assert q_hat > 0.0
+
+    cal_intervals = [
+        apply_conformal_quantile_calibration(lo, med, hi, q_hat)
+        for lo, med, hi in zip(p10_test, p50_test, p90_test, strict=True)
+    ]
+    for lo_c, med_c, hi_c in cal_intervals:
+        assert 0.0 <= lo_c <= med_c <= hi_c
+
+    covered = [
+        lo_c - 1e-9 <= y <= hi_c + 1e-9
+        for y, (lo_c, _, hi_c) in zip(y_test, cal_intervals, strict=True)
+    ]
+    calibrated_coverage = float(np.mean(covered))
+    assert calibrated_coverage >= 0.78
+
+    # Over-covering intervals (negative q_hat) also preserve 0 <= p10 <= p50 <= p90
+    lo_tight, med_tight, hi_tight = apply_conformal_quantile_calibration(5.0, 12.0, 20.0, -10.0)
+    assert (lo_tight, med_tight, hi_tight) == (12.0, 12.0, 12.0)
+
+    # Zero-clipping check when q_hat exceeds p10
+    lo_zero, med_zero, hi_zero = apply_conformal_quantile_calibration(1.5, 4.0, 8.0, 5.0)
+    assert lo_zero == 0.0
+    assert 0.0 <= lo_zero <= med_zero <= hi_zero
+
+    with pytest.raises(ValueError, match="empty"):
+        fit_conformal_quantile_offset([], [], [])
+    with pytest.raises(ValueError, match="target_coverage"):
+        fit_conformal_quantile_offset([1.0], [0.5], [1.5], target_coverage=1.0)
+
+
+def test_wind_scour_factor_windward_vs_sheltered_lee() -> None:
+    # Calm conditions do not scour snow on any aspect
+    assert compute_wind_scour_factor(wind_kph=12.0, aspect_deg=315.0, wind_dir_deg=315.0) == 1.0
+    assert compute_wind_scour_factor(wind_kph=12.0, aspect_deg=135.0, wind_dir_deg=315.0) == 1.0
+
+    # Under strong ridge winds, exposed windward ridges lose more snow retention than sheltered lees
+    windward_retention = compute_wind_scour_factor(
+        wind_kph=68.0, aspect_deg=315.0, wind_dir_deg=315.0
+    )
+    cross_slope_retention = compute_wind_scour_factor(
+        wind_kph=68.0, aspect_deg=45.0, wind_dir_deg=315.0
+    )
+    sheltered_lee_retention = compute_wind_scour_factor(
+        wind_kph=68.0, aspect_deg=135.0, wind_dir_deg=315.0
+    )
+    assert 0.45 <= windward_retention < cross_slope_retention < sheltered_lee_retention <= 1.0
+
+    # End-to-end prediction reflects ridge scour on exposed high-wind features
+    calm_ridge = predict_joint_quantile_snow(
+        _sample_features(ridge_wind_kph=12.0, windward_alignment=1.0, slope_deg=30.0)
+    )
+    scoured_ridge = predict_joint_quantile_snow(
+        _sample_features(ridge_wind_kph=75.0, windward_alignment=1.0, slope_deg=30.0)
+    )
+    assert scoured_ridge["swe_p50_mm"] < calm_ridge["swe_p50_mm"]
+    assert scoured_ridge["snow_p50_cm"] < calm_ridge["snow_p50_cm"]
+
+
+def test_dgz_slr_multiplier_boosts_in_dendritic_zone() -> None:
+    low_dgz = compute_dgz_slr_multiplier(dgz_fraction=0.1, temp_c=-15.0)
+    mid_dgz = compute_dgz_slr_multiplier(dgz_fraction=0.5, temp_c=-15.0)
+    high_dgz = compute_dgz_slr_multiplier(dgz_fraction=0.95, temp_c=-15.0)
+    assert 1.0 <= low_dgz < mid_dgz < high_dgz
+
+    # Same high DGZ fraction yields stronger boost in -12..-18 C than warm or ultra-cold air
+    warm_margin = compute_dgz_slr_multiplier(dgz_fraction=0.9, temp_c=-2.5)
+    dgz_peak_12 = compute_dgz_slr_multiplier(dgz_fraction=0.9, temp_c=-12.0)
+    dgz_peak_18 = compute_dgz_slr_multiplier(dgz_fraction=0.9, temp_c=-18.0)
+    ultra_cold = compute_dgz_slr_multiplier(dgz_fraction=0.9, temp_c=-28.0)
+    above_freezing = compute_dgz_slr_multiplier(dgz_fraction=0.9, temp_c=1.0)
+
+    assert above_freezing == 1.0
+    assert dgz_peak_12 > warm_margin
+    assert dgz_peak_18 > ultra_cold

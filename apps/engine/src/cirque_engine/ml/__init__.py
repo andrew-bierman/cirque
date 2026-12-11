@@ -24,8 +24,12 @@ from cirque_engine.ml.joint_quantile import (
     JointQuantilePrediction,
     ProbabilisticEvalRecord,
     ProbabilisticSkillReport,
+    apply_conformal_quantile_calibration,
+    compute_dgz_slr_multiplier,
+    compute_wind_scour_factor,
     evaluate_probabilistic_skill,
     export_edge_model_v3,
+    fit_conformal_quantile_offset,
     predict_joint_quantile_snow,
 )
 from cirque_engine.ml.slr_model import SlrEnsembleModel
@@ -43,9 +47,12 @@ __all__ = [
     "ProbabilisticSkillReport",
     "SlrEnsembleModel",
     "StormFeatureInput",
+    "apply_conformal_quantile_calibration",
     "apply_precip_bias_correction",
     "blend_model_precip",
     "calibrate_snow_quantiles",
+    "compute_dgz_slr_multiplier",
+    "compute_wind_scour_factor",
     "default_bias_blend_config",
     "estimate_temp_500hpa_proxy",
     "evaluate_probabilistic_skill",
@@ -53,5 +60,6 @@ __all__ = [
     "extract_feature_matrix",
     "extract_feature_vector",
     "fit_bias_blend_config",
+    "fit_conformal_quantile_offset",
     "predict_joint_quantile_snow",
 ]
