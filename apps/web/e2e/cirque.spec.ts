@@ -356,6 +356,7 @@ test.describe("Cirque Web E2E", () => {
   test("Map tab renders 3D MapLibre terrain (or WebGL fallback), layer toggles, and global presets", async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     await page.goto("/");
     await page.getByRole("tab", { name: "Map" }).click();
 

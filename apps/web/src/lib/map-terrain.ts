@@ -3,7 +3,7 @@ import { addProtocol, type RequestParameters } from "maplibre-gl";
 export const TERRARIUM_TILE_URL =
   "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 export const WINTER_BASE_TILE_URL =
-  "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}@2x.png";
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}";
 export const SATELLITE_TILE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 export const TOPO_TILE_URL = "https://a.tile.opentopomap.org/{z}/{x}/{y}.png";

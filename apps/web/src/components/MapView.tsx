@@ -217,7 +217,7 @@ function createInitialMapStyle(theme: ThemeMode, initialSnowLineM: number): Styl
         tiles: [WINTER_BASE_TILE_URL],
         tileSize: 256,
         maxzoom: 19,
-        attribution: "&copy; CARTO &copy; OpenStreetMap contributors",
+        attribution: "&copy; Esri",
       },
       "basemap-satellite": {
         type: "raster",
@@ -1678,7 +1678,7 @@ export function MapView({
               <Button
                 variant={is3d ? "primary" : "outline"}
                 size="sm"
-                className="h-9 rounded-full bg-surface/95 px-3 shadow-md backdrop-blur-md"
+                className={cn("h-9 rounded-full px-3 shadow-md backdrop-blur-md", !is3d && "bg-surface/95")}
                 onClick={() => setIs3d((prev) => !prev)}
                 aria-pressed={is3d}
                 title="Toggle 3D / 2D mountain terrain pitch (56° ↔ 0°)"
@@ -1691,7 +1691,7 @@ export function MapView({
                 data-testid="map-layers-toggle"
                 variant={layersOpen ? "primary" : "outline"}
                 size="sm"
-                className="h-9 rounded-full bg-surface/95 px-3 shadow-md backdrop-blur-md"
+                className={cn("h-9 rounded-full px-3 shadow-md backdrop-blur-md", !layersOpen && "bg-surface/95")}
                 onClick={() => setLayersOpen((prev) => !prev)}
                 aria-expanded={layersOpen}
                 aria-controls="map-layers-drawer"
