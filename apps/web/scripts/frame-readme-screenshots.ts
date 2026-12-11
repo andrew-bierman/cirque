@@ -3,18 +3,23 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("@playwright/test");
+const { chromium } = require("@playwright/test") as typeof import("@playwright/test");
 
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../../assets");
 
-const SCREENS = [
+interface ScreenSpec {
+  file: string;
+  urlLabel: string;
+}
+
+const SCREENS: readonly ScreenSpec[] = [
   { file: "cirque-web-preview.png", urlLabel: "cirque.ski/forecast/alta" },
   { file: "cirque-map-winter-3d.png", urlLabel: "cirque.ski/map" },
   { file: "cirque-accuracy-replay.png", urlLabel: "cirque.ski/accuracy" },
   { file: "cirque-landing-preview.png", urlLabel: "cirque.ski" },
 ];
 
-function escapeHtml(value) {
+function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -22,7 +27,7 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-function buildFrameHtml(dataUrl, urlLabel) {
+function buildFrameHtml(dataUrl: string, urlLabel: string): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -115,7 +120,7 @@ function buildFrameHtml(dataUrl, urlLabel) {
 </html>`;
 }
 
-async function main() {
+async function main(): Promise<void> {
   const browser = await chromium.launch({
     headless: true,
     args: ["--no-sandbox"],

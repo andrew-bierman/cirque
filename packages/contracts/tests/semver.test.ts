@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { computeNextPreV1Version, parseSemver } from "../../../scripts/bump-version.mjs";
+import { computeNextPreV1Version, parseSemver } from "../../../scripts/bump-version";
 
 describe("pre-1.0 SemVer version bumping", () => {
   it("parses valid major.minor.patch strings and rejects invalid versions", () => {

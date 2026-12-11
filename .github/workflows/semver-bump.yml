@@ -32,7 +32,7 @@ jobs:
         id: bump
         env:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
-        run: bun scripts/bump-version.mjs --subject "$HEAD_COMMIT_MESSAGE"
+        run: bun scripts/bump-version.ts --subject "$HEAD_COMMIT_MESSAGE"
 
       - name: Push release branch and enable auto-squash-merge PR
         env:
