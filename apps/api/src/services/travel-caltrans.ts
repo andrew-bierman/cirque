@@ -83,7 +83,12 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
       } else if (env.FORECAST_BUCKET) {
         try {
           const data = await env.FORECAST_BUCKET.get(CALTRANS_CHAIN_SNAPSHOT);
-          if (data && data.size <= MAX_RESPONSE_BYTES) payload = await data.json();
+          // Web imports the API types with a minimal R2 declaration. Require
+          // Workers' actual size metadata before reading a snapshot.
+          if (data && "size" in data && typeof data.size === "number" &&
+              Number.isFinite(data.size) && data.size >= 0 && data.size <= MAX_RESPONSE_BYTES) {
+            payload = await data.json();
+          }
         } catch { /* unavailable; never fall back to live per-request traffic */ }
       }
       const checkpoints = parseCaltransCheckpoints(payload, now) ?? [];
