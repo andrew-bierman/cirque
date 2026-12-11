@@ -13,6 +13,7 @@ import {
   type EdgeModelV3Weights,
   loadEdgeModelV3,
 } from "../src/services/edge-ml";
+import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
@@ -131,5 +132,78 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect([200, 204]).toContain(preflightRes.status);
     expect(preflightRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(preflightRes.headers.get("Access-Control-Allow-Methods")).toContain("GET");
+  });
+
+  it("scores a closed forecast_ledger row in Miniflare D1 and serves the verification_scores row on GET /v1/accuracy/ledger", async () => {
+    const db = createDb(workerEnv.DB);
+    const closedLedgerId = "snowbird:2026-12-09T00:00:00.000Z:24h:mid";
+
+    await db
+      .insert(forecastLedger)
+      .values({
+        id: closedLedgerId,
+        resortSlug: "snowbird",
+        issuedAt: "2026-12-09T00:00:00.000Z",
+        targetWindowStart: "2026-12-09T00:00:00.000Z",
+        targetWindowEnd: "2026-12-10T00:00:00.000Z",
+        horizonHours: 24,
+        bandKey: "mid",
+        cirqueP10Cm: 8,
+        cirqueP50Cm: 12,
+        cirqueP90Cm: 16,
+        modelTotalsJson: JSON.stringify({ ecmwf_ifs: 14, noaa_hrrr: 9 }),
+        edgeModelVersion: DEFAULT_EDGE_MODEL_V3.version,
+      })
+      .onConflictDoNothing();
+
+    const snwdValues = Array.from({ length: 75 }, (_, i) => ({
+      date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
+      value: i < 50 ? 44.0 : i < 74 ? 47.0 : 51.0,
+    }));
+    const wteqValues = Array.from({ length: 75 }, (_, i) => ({
+      date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
+      value: i < 50 ? 11.0 : 12.2,
+    }));
+
+    const mockSnotelFetch = async () =>
+      new Response(
+        JSON.stringify([
+          {
+            stationTriplet: "766:UT:SNTL",
+            data: [
+              { stationElement: { elementCode: "SNWD", storedUnitCode: "in" }, values: snwdValues },
+              { stationElement: { elementCode: "WTEQ", storedUnitCode: "in" }, values: wteqValues },
+              {
+                stationElement: { elementCode: "TOBS", storedUnitCode: "degF" },
+                values: [{ date: "2026-12-10 04:00", value: 16.0 }],
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const scoreResult = await scoreClosedLedgerEntries(workerEnv, {
+      now: new Date("2026-12-11T00:00:00.000Z"),
+      fetchImpl: mockSnotelFetch,
+    });
+    expect(scoreResult).toEqual({ scored: 1, skipped: 0 });
+
+    const res = await SELF.fetch("https://cirque-api.local/v1/accuracy/ledger?resort=snowbird");
+    expect(res.status).toBe(200);
+
+    const body = VerificationLedgerResponseSchema.parse(await res.json());
+    expect(body.source).toBe("d1");
+    expect(body.entries.some((e) => e.id === closedLedgerId)).toBe(true);
+
+    const score = body.scores.find((s) => s.ledgerId === closedLedgerId);
+    expect(score).toBeDefined();
+    expect(score?.resortSlug).toBe("snowbird");
+    expect(score?.observedSnowCm).toBe(10.1);
+    expect(score?.observedSweMm).toBe(309.9);
+    expect(score?.cirqueErrorCm).toBe(1.9);
+    expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.1));
+    expect(score?.withinP10P90).toBe(true);
+    expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.9, noaa_hrrr: -1.1 });
   });
 });

@@ -3,6 +3,7 @@ import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
 import { loadEdgeModelV3 } from "./services/edge-ml";
+import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
@@ -58,6 +59,15 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    ctx.waitUntil(refreshFeaturedResorts(env));
+    ctx.waitUntil(
+      (async () => {
+        await refreshFeaturedResorts(env);
+        try {
+          await scoreClosedLedgerEntries(env);
+        } catch {
+          // Best-effort scoring: never fail scheduled forecast refreshes
+        }
+      })(),
+    );
   },
 };
