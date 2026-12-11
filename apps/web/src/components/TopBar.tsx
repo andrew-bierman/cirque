@@ -216,7 +216,7 @@ export function TopBar({
         onSelectResort(value);
       }}
       wrapperClassName={wrapperClassName}
-      className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium hover:bg-surface sm:text-sm lg:text-xs xl:text-sm"
+      className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium transition-colors duration-150 hover:bg-surface sm:text-sm lg:text-xs xl:text-sm dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
     >
       {pointLocationName && !matchedSavedPoint && (
         <option value={POINT_SENTINEL} disabled>
@@ -259,7 +259,7 @@ export function TopBar({
   );
 
   return (
-    <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:bg-surface/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+    <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-border dark:bg-surface/80 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_1px_12px_rgba(2,6,23,0.35)]">
       <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6 lg:py-0">
         <div className="flex flex-col gap-2 lg:h-14 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
           {/* Row 1 (<lg) / Left & Right Zones (lg+) */}
@@ -268,12 +268,12 @@ export function TopBar({
             <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
               <Link
                 to="/"
-                className="flex shrink-0 items-center gap-2 rounded-lg text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 <img
                   src="/cirque-icon.png"
                   alt="Cirque"
-                  className="h-8 w-8 rounded-lg shadow-2xs ring-1 ring-black/15 dark:ring-white/20"
+                  className="h-8 w-8 rounded-lg shadow-2xs ring-1 ring-black/15 dark:ring-white/15"
                 />
                 <span className="text-base font-semibold tracking-tight text-ink">
                   Cirque
@@ -303,7 +303,7 @@ export function TopBar({
                   aria-expanded={isSearchOpen}
                   aria-haspopup="dialog"
                   aria-label="Search mountains worldwide"
-                  className="inline-flex h-9 items-center gap-2 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary shadow-2xs transition-colors hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                  className="inline-flex h-9 items-center gap-2 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
                 >
                   <Search
                     className="h-3.5 w-3.5 shrink-0 text-ink-secondary"
@@ -312,7 +312,7 @@ export function TopBar({
                   <span>Search</span>
                   <kbd
                     aria-hidden="true"
-                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted sm:inline-flex"
+                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted sm:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
                   >
                     ⌘K
                   </kbd>
@@ -322,7 +322,7 @@ export function TopBar({
                   <div
                     role="dialog"
                     aria-label="Mountain Spotlight Search"
-                    className="cirque-glass absolute right-0 z-50 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 shadow-xl"
+                    className="cirque-glass absolute right-0 z-50 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 shadow-xl dark:border-border-strong dark:bg-[rgba(12,26,48,0.92)] dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.82)]"
                   >
                     <div className="relative flex items-center border-b border-border px-3">
                       <Search
@@ -359,7 +359,7 @@ export function TopBar({
                       ) : (
                         <kbd
                           aria-hidden="true"
-                          className="shrink-0 rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted"
+                          className="shrink-0 rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted dark:bg-surface-elevated dark:text-ink-secondary"
                         >
                           Esc
                         </kbd>
@@ -384,7 +384,7 @@ export function TopBar({
                                     setDebouncedQuery("");
                                     closeSpotlight(false);
                                   }}
-                                  className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:hover:border-glacier/55 dark:hover:bg-surface-elevated"
                                 >
                                   <Bookmark
                                     className="h-3 w-3 text-glacier"
@@ -429,10 +429,10 @@ export function TopBar({
                               type="button"
                               onClick={() => handleChooseResult(loc)}
                               className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                                "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
                                 idx === highlightIndex
-                                  ? "bg-glacier-soft text-ink"
-                                  : "hover:bg-surface-subtle/80",
+                                  ? "bg-glacier-soft text-ink ring-1 ring-inset ring-glacier/30"
+                                  : "hover:bg-surface-subtle/80 dark:hover:bg-surface-elevated/70",
                               )}
                             >
                               <div className="flex min-w-0 items-start gap-2">
@@ -472,13 +472,13 @@ export function TopBar({
               <div
                 role="group"
                 aria-label="Display preferences"
-                className="inline-flex h-9 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs"
+                className="inline-flex h-9 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs dark:border-border dark:bg-surface-subtle/85 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.1)]"
               >
                 <button
                   type="button"
                   onClick={onToggleUnit}
                   aria-label="Toggle imperial or metric units"
-                  className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-ink tabular-nums transition-colors hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                  className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-ink tabular-nums transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:hover:bg-surface-elevated"
                 >
                   {unit === "imperial" ? "°F/in" : "°C/cm"}
                 </button>
@@ -492,7 +492,7 @@ export function TopBar({
                   title={
                     theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
                   }
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:hover:bg-surface-elevated"
                 >
                   {theme === "dark" ? (
                     <Sun className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
@@ -513,13 +513,15 @@ export function TopBar({
             <div
               role="tablist"
               aria-label="Cirque views"
-              className="cirque-glass-pill glass-surface grid w-full grid-cols-4 items-center gap-1 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto lg:order-2 lg:shrink-0"
+              className="cirque-glass-pill glass-surface grid w-full grid-cols-4 items-center gap-1 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto lg:order-2 lg:shrink-0 dark:border-border dark:bg-surface-subtle/85"
             >
               {NAV_TABS.map((tab) => {
                 const active = activeTab === tab.value;
                 const tabClassName = cn(
-                  "inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3",
-                  active ? "bg-surface-elevated text-ink shadow-xs" : "text-ink-muted hover:text-ink",
+                  "inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3",
+                  active
+                    ? "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40 dark:shadow-[0_1px_6px_rgba(2,6,23,0.35),inset_0_1px_0_rgba(186,230,253,0.18)]"
+                    : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",
                 );
 
                 if (tab.value === "forecast") {

@@ -67,75 +67,76 @@
 @media (prefers-color-scheme: dark) {
   :root:not(.light):not([data-theme="light"]) {
     color-scheme: dark;
-    --cirque-canvas: #090d16;
-    --cirque-surface: #111827;
-    --cirque-surface-elevated: #172033;
-    --cirque-surface-subtle: #1a2438;
+    --cirque-canvas: #06101f;
+    --cirque-surface: #0b182c;
+    --cirque-surface-elevated: #112440;
+    --cirque-surface-subtle: #0f1f38;
     --cirque-ink: #f8fafc;
     --cirque-ink-secondary: #cbd5e1;
     --cirque-ink-muted: #94a3b8;
-    --cirque-border: rgba(248, 250, 252, 0.08);
-    --cirque-border-strong: rgba(248, 250, 252, 0.16);
+    --cirque-border: rgba(148, 163, 184, 0.16);
+    --cirque-border-strong: rgba(148, 163, 184, 0.26);
     --cirque-glacier: #38bdf8;
-    --cirque-glacier-soft: rgba(56, 189, 248, 0.14);
+    --cirque-glacier-soft: rgba(56, 189, 248, 0.16);
     --cirque-alpine: #2dd4bf;
     --cirque-powder: #60a5fa;
     --cirque-amber: #fbbf24;
     --cirque-rose: #f87171;
-    --cirque-glass-bg: rgba(18, 28, 43, 0.66);
+    --cirque-glass-bg: rgba(15, 31, 56, 0.78);
     --cirque-glass-sheen: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.08) 0%,
-      rgba(255, 255, 255, 0.01) 42%,
-      rgba(255, 255, 255, 0) 100%
+      rgba(186, 230, 253, 0.055) 0%,
+      rgba(186, 230, 253, 0.01) 36%,
+      rgba(6, 16, 31, 0) 100%
     );
     --cirque-glass-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.2),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-      0 2px 6px rgba(0, 0, 0, 0.28),
-      0 16px 36px -18px rgba(0, 0, 0, 0.52);
+      inset 0 1px 0 rgba(186, 230, 253, 0.14),
+      inset 0 -1px 0 rgba(2, 6, 23, 0.42),
+      0 2px 8px rgba(2, 6, 23, 0.34),
+      0 16px 38px -18px rgba(2, 6, 23, 0.65);
     --cirque-glass-pill-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.2),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-      0 1px 4px rgba(0, 0, 0, 0.24),
-      0 8px 22px -12px rgba(0, 0, 0, 0.44);
+      inset 0 1px 0 rgba(186, 230, 253, 0.16),
+      inset 0 -1px 0 rgba(2, 6, 23, 0.35),
+      0 1px 4px rgba(2, 6, 23, 0.28),
+      0 8px 22px -12px rgba(2, 6, 23, 0.5);
   }
 }
 
 :root.dark,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --cirque-canvas: #090d16;
-  --cirque-surface: #111827;
-  --cirque-surface-elevated: #172033;
-  --cirque-surface-subtle: #1a2438;
+  --cirque-canvas: #06101f;
+  --cirque-surface: #0b182c;
+  --cirque-surface-elevated: #112440;
+  --cirque-surface-subtle: #0f1f38;
   --cirque-ink: #f8fafc;
   --cirque-ink-secondary: #cbd5e1;
   --cirque-ink-muted: #94a3b8;
-  --cirque-border: rgba(248, 250, 252, 0.08);
-  --cirque-border-strong: rgba(248, 250, 252, 0.16);
+  --cirque-border: rgba(148, 163, 184, 0.16);
+  --cirque-border-strong: rgba(148, 163, 184, 0.26);
   --cirque-glacier: #38bdf8;
-  --cirque-glacier-soft: rgba(56, 189, 248, 0.14);
+  --cirque-glacier-soft: rgba(56, 189, 248, 0.16);
   --cirque-alpine: #2dd4bf;
   --cirque-powder: #60a5fa;
   --cirque-amber: #fbbf24;
   --cirque-rose: #f87171;
-  --cirque-glass-bg: rgba(18, 28, 43, 0.72);
+  --cirque-glass-bg: rgba(15, 31, 56, 0.78);
   --cirque-glass-sheen: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.025) 0%,
-    rgba(255, 255, 255, 0) 38%
+    rgba(186, 230, 253, 0.055) 0%,
+    rgba(186, 230, 253, 0.01) 36%,
+    rgba(6, 16, 31, 0) 100%
   );
   --cirque-glass-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.3),
-    0 2px 6px rgba(0, 0, 0, 0.28),
-    0 16px 36px -18px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(186, 230, 253, 0.14),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.42),
+    0 2px 8px rgba(2, 6, 23, 0.34),
+    0 16px 38px -18px rgba(2, 6, 23, 0.65);
   --cirque-glass-pill-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    0 1px 4px rgba(0, 0, 0, 0.24),
-    0 8px 22px -12px rgba(0, 0, 0, 0.44);
+    inset 0 1px 0 rgba(186, 230, 253, 0.16),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.35),
+    0 1px 4px rgba(2, 6, 23, 0.28),
+    0 8px 22px -12px rgba(2, 6, 23, 0.5);
 }
 
 :root.light,
@@ -167,6 +168,11 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--cirque-glacier);
+    outline-offset: 2px;
   }
 }
 
@@ -208,13 +214,13 @@
   .dark .glass-shine::after,
   [data-theme="dark"] .glass-shine::before,
   [data-theme="dark"] .glass-shine::after {
-    opacity: 0.14;
+    opacity: 0.08;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not(.light):not([data-theme="light"]) .glass-shine::before,
     :root:not(.light):not([data-theme="light"]) .glass-shine::after {
-      opacity: 0.14;
+      opacity: 0.08;
     }
   }
 }
@@ -270,14 +276,15 @@
     background-image:
       radial-gradient(
         120% 70% at 50% -10%,
-        rgba(56, 189, 248, 0.22) 0%,
-        rgba(37, 99, 235, 0.12) 42%,
+        rgba(56, 189, 248, 0.2) 0%,
+        rgba(14, 116, 204, 0.1) 44%,
         transparent 78%
       ),
       linear-gradient(
         180deg,
-        rgba(12, 34, 66, 0.72) 0%,
-        rgba(9, 13, 22, 0) 480px
+        #0c1b33 0%,
+        rgba(12, 27, 51, 0.48) 320px,
+        rgba(6, 16, 31, 0) 640px
       );
   }
 
@@ -285,14 +292,15 @@
     background-image:
       radial-gradient(
         115% 65% at 50% -10%,
-        rgba(99, 102, 241, 0.16) 0%,
-        rgba(51, 65, 85, 0.24) 45%,
+        rgba(56, 189, 248, 0.11) 0%,
+        rgba(30, 58, 102, 0.22) 45%,
         transparent 80%
       ),
       linear-gradient(
         180deg,
-        rgba(20, 29, 48, 0.8) 0%,
-        rgba(9, 13, 22, 0) 480px
+        #0c1b33 0%,
+        rgba(12, 27, 51, 0.56) 340px,
+        rgba(6, 16, 31, 0) 640px
       );
   }
 
@@ -300,14 +308,15 @@
     background-image:
       radial-gradient(
         120% 65% at 50% -10%,
-        rgba(59, 130, 246, 0.15) 0%,
-        rgba(15, 23, 42, 0.2) 45%,
+        rgba(56, 189, 248, 0.14) 0%,
+        rgba(29, 78, 216, 0.1) 45%,
         transparent 78%
       ),
       linear-gradient(
         180deg,
-        rgba(15, 27, 51, 0.65) 0%,
-        rgba(9, 13, 22, 0) 480px
+        #0c1b33 0%,
+        rgba(12, 27, 51, 0.45) 320px,
+        rgba(6, 16, 31, 0) 640px
       );
   }
 }
@@ -317,11 +326,16 @@
   background-image:
     radial-gradient(
       120% 70% at 50% -10%,
-      rgba(56, 189, 248, 0.22) 0%,
-      rgba(37, 99, 235, 0.12) 42%,
+      rgba(56, 189, 248, 0.2) 0%,
+      rgba(14, 116, 204, 0.1) 44%,
       transparent 78%
     ),
-    linear-gradient(180deg, rgba(12, 34, 66, 0.72) 0%, rgba(9, 13, 22, 0) 480px);
+    linear-gradient(
+      180deg,
+      #0c1b33 0%,
+      rgba(12, 27, 51, 0.48) 320px,
+      rgba(6, 16, 31, 0) 640px
+    );
 }
 
 :root.dark .alpine-sky-storm,
@@ -329,11 +343,16 @@
   background-image:
     radial-gradient(
       115% 65% at 50% -10%,
-      rgba(99, 102, 241, 0.16) 0%,
-      rgba(51, 65, 85, 0.24) 45%,
+      rgba(56, 189, 248, 0.11) 0%,
+      rgba(30, 58, 102, 0.22) 45%,
       transparent 80%
     ),
-    linear-gradient(180deg, rgba(20, 29, 48, 0.8) 0%, rgba(9, 13, 22, 0) 480px);
+    linear-gradient(
+      180deg,
+      #0c1b33 0%,
+      rgba(12, 27, 51, 0.56) 340px,
+      rgba(6, 16, 31, 0) 640px
+    );
 }
 
 :root.dark .alpine-sky-clear,
@@ -341,11 +360,16 @@
   background-image:
     radial-gradient(
       120% 65% at 50% -10%,
-      rgba(59, 130, 246, 0.15) 0%,
-      rgba(15, 23, 42, 0.2) 45%,
+      rgba(56, 189, 248, 0.14) 0%,
+      rgba(29, 78, 216, 0.1) 45%,
       transparent 78%
     ),
-    linear-gradient(180deg, rgba(15, 27, 51, 0.65) 0%, rgba(9, 13, 22, 0) 480px);
+    linear-gradient(
+      180deg,
+      #0c1b33 0%,
+      rgba(12, 27, 51, 0.45) 320px,
+      rgba(6, 16, 31, 0) 640px
+    );
 }
 
 /* Subtle horizontal scrollbar for hourly forecast strip */
