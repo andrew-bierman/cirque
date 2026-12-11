@@ -1,0 +1,136 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+
+const DEFAULT_API = "https://api.cirque.ski";
+const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+const identifier = z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const obj = z.object({}).catchall(z.unknown());
+type JsonObject = Record<string, unknown>;
+
+function apiOrigin(value: string): URL {
+  const base = new URL(value);
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+  if (
+    (base.protocol !== "https:" && !(base.protocol === "http:" && isLoopback)) ||
+    base.username || base.password || base.pathname !== "/" || base.search || base.hash
+  ) {
+    throw new Error("CIRQUE_API_ORIGIN must be an HTTPS origin or an HTTP loopback origin.");
+  }
+  return base;
+}
+
+function output(value: JsonObject, isError = false) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    structuredContent: value,
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+/** Thin adapter. Travel freshness and regulatory status belong to Cirque's API, not MCP. */
+export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fetch): McpServer {
+  const base = apiOrigin(api);
+  const server = new McpServer({ name: "cirque", version: "0.1.0" });
+
+  async function get(path: string, query?: Record<string, string>, collection = false) {
+    const url = new URL(path, base);
+    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
+    const source = { url: url.href, retrievedAt: new Date().toISOString() };
+    try {
+      const res = await fetchFn(url, {
+        signal: AbortSignal.timeout(7_000),
+        redirect: "error",
+        headers: { accept: "application/json" },
+      });
+      source.retrievedAt = new Date().toISOString();
+      if (!res.ok) return { source, reason: res.status === 404 ? "not_found" : "upstream_unavailable" } as const;
+      const payload: unknown = await res.json();
+      const parsed = obj.safeParse(collection && Array.isArray(payload) ? { results: payload } : collection ? null : payload);
+      if (!parsed.success) return { source, reason: "invalid_response" } as const;
+      return { source, data: parsed.data } as const;
+    } catch {
+      return { source, reason: "upstream_unavailable" } as const;
+    }
+  }
+
+  function result({ source, data, reason }: { source: JsonObject; data?: JsonObject; reason?: string }) {
+    return data ? output({ source, data }) : output({ status: "unknown", reason, source }, true);
+  }
+
+  server.registerTool(
+    "search_resorts",
+    {
+      description: "Find a resort slug by name or region. Use the slug for forecast and station observations.",
+      inputSchema: z.object({ query: z.string().trim().min(1).max(100) }),
+      annotations: readOnly,
+    },
+    async ({ query }) => result(await get("/v1/resorts/search", { q: query }, true)),
+  );
+
+  server.registerTool(
+    "get_resort_forecast",
+    {
+      description: "Read Cirque's modeled storm briefing, separated from station observations or road weather.",
+      inputSchema: z.object({ resort: identifier }),
+      annotations: readOnly,
+    },
+    async ({ resort }) => {
+      const res = await get(`/v1/resorts/${resort}/forecast`);
+      if (!res.data) return result(res);
+      const { resortSlug, resortName, region, timezone, briefing, provenance } = res.data;
+      if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      // Do not flood the context with full model series; the source links to the full output.
+      return result({ source: res.source, data: { resortSlug, resortName, region, timezone, briefing, provenance } });
+    },
+  );
+
+  server.registerTool(
+    "get_resort_observations",
+    {
+      description: "Read snow and weather as measured at nearby stations. These are not resort-reported snowfall or road snow.",
+      inputSchema: z.object({ resort: identifier }),
+      annotations: readOnly,
+    },
+    async ({ resort }) => {
+      const res = await get(`/v1/resorts/${resort}/observations`);
+      if (res.data && (!Array.isArray(res.data.stations) || typeof res.data.updatedAt !== "string")) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
+    },
+  );
+
+  server.registerTool(
+    "get_travel_corridor",
+    {
+      description: "Read sourced road observations, traction orders, and closures separately. Pilot IDs include little-cottonwood-canyon and big-cottonwood-canyon. Unknown is not clear or open; follow posted signs and officers.",
+      inputSchema: z.object({ corridor: identifier }),
+      annotations: readOnly,
+    },
+    async ({ corridor }) => {
+      const res = await get(`/v1/travel/corridors/${corridor}`);
+      const data = res.data;
+      const hasStatus = (v: unknown) => {
+        const parsed = obj.safeParse(v);
+        return parsed.success && typeof parsed.data.status === "string";
+      };
+      if (data && obj.safeParse(data.corridor).success && typeof data.checkedAt === "string" &&
+        hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure)) {
+        return output({ source: res.source, data });
+      }
+      return output({
+        status: "unknown",
+        reason: res.reason ?? "invalid_response",
+        corridor: { id: corridor },
+        road: { status: "unknown" },
+        traction: { status: "unknown" },
+        closure: { status: "unknown" },
+        source: res.source,
+      });
+    },
+  );
+
+  return server;
+}

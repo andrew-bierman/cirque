@@ -1,0 +1,29 @@
+name: Cirque MCP
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
+  pull_request:
+    paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  stdio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mcp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
