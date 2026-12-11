@@ -19,6 +19,39 @@ export default defineConfig(({ mode }) => {
     optimizeDeps: {
       exclude: ["maplibre-gl"],
     },
+    environments: {
+      client: {
+        build: {
+          rollupOptions: {
+            output: {
+              manualChunks(id) {
+                if (
+                  id.includes("/node_modules/react/") ||
+                  id.includes("/node_modules/react-dom/") ||
+                  id.includes("/node_modules/scheduler/")
+                ) {
+                  return "react-vendor";
+                }
+                if (id.includes("/node_modules/recharts/")) {
+                  return "recharts";
+                }
+                if (id.includes("/node_modules/maplibre-gl/")) {
+                  return "maplibre-gl";
+                }
+                if (
+                  id.includes("/node_modules/@tanstack/") &&
+                  !id.includes("/node_modules/@tanstack/react-start") &&
+                  !id.includes("/node_modules/@tanstack/start-")
+                ) {
+                  return "tanstack";
+                }
+                return undefined;
+              },
+            },
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
