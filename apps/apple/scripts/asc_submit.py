@@ -60,49 +60,67 @@ REVIEW_CONTACT = {
     "demoAccountRequired": False,
 }
 
-SCREENSHOT_TARGETS = (
-    ("iphone-6-9", "APP_IPHONE_67"),
-    ("ipad-13", "APP_IPAD_PRO_3GEN_129"),
-)
+PLATFORM_CONFIG: dict[str, dict[str, Any]] = {
+    "ios": {
+        "asc_platform": "IOS",
+        "label": "iOS",
+        "screenshot_targets": (
+            ("iphone-6-9", "APP_IPHONE_67"),
+            ("ipad-13", "APP_IPAD_PRO_3GEN_129"),
+        ),
+    },
+    "macos": {
+        "asc_platform": "MAC_OS",
+        "label": "macOS",
+        "screenshot_targets": (
+            ("macos", "APP_DESKTOP"),
+        ),
+    },
+}
 
-SUBTITLE = "Alpine Ski & Snow Forecast"
+SUBTITLE = "Elevation-Band Snow Forecasts"
 PRIVACY_URL = "https://cirque.ski/privacy"
 MARKETING_URL = "https://cirque.ski/about"
 SUPPORT_URL = "https://github.com/andrew-bierman/cirque/issues"
 PROMOTIONAL_TEXT = (
-    "Multi-model ski weather across Base, Mid, and Summit elevations. "
-    "Track powder scores, snow-level freezing lines, and resort accuracy in real time."
+    "Multi-model snow forecasts for Base, Mid, and Summit elevations. "
+    "Check 24h and 48h snowfall totals, freezing levels, powder scores, and SNOTEL verification."
 )
 KEYWORDS = (
     "ski,snow,powder,weather,forecast,mountain,resort,avalanche,snowfall,alpine,backcountry,conditions"
 )
-DESCRIPTION = """Cirque is a precision mountain weather and snow forecasting app built for skiers, riders, and backcountry travelers. Instead of a single valley-floor number, Cirque models snowfall, temperature, wind, and snow quality separately across Base, Mid, and Summit elevation bands.
+DESCRIPTION = """Cirque forecasts mountain snow and weather for skiers, snowboarders, and backcountry travelers. Each resort and backcountry peak splits snowfall, temperature, wind, and snow density across Base, Mid, and Summit elevation bands instead of using a single valley-floor number.
 
 ELEVATION-BAND FORECASTS
-• Inspect 24h and 48h snowfall totals with P10–P90 spread ranges across Base, Mid, and Summit elevations.
-• See powder scores, snow quality classifications, snow-to-liquid ratios (SLR), and freezing levels at a glance.
-• Switch seamlessly between Imperial (°F, in, ft) and Metric (°C, cm, m) units.
+• View 24h, 48h, and 7-day snowfall totals with P10–P90 spread ranges for Base, Mid, and Summit elevations.
+• Check powder scores (1–10), snow quality labels, snow-to-liquid ratios (SLR), wind hold risk, and freezing levels.
+• Switch between Imperial (°F, in, ft) and Metric (°C, cm, m) units.
 
 MULTI-MODEL CONSENSUS & ACCURACY
-• Compare forecasts across weather models and inspect historical verification scorecards against real mountain telemetry (SNOTEL, MesoWest, SLF, and GHCN stations).
-• Track storm rankings across curated resorts and backcountry peaks worldwide (including Mt. Superior, Tuckerman Ravine, and Rogers Pass)—from North America to Europe, Japan, and the Southern Hemisphere—or search any custom mountain coordinate.
+• Compare weather models side by side and check historical forecast verification against SNOTEL, MesoWest, SLF, and GHCN mountain stations.
+• Follow storm rankings across ski areas and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere (including Mt. Superior, Tuckerman Ravine, and Rogers Pass), or search any mountain coordinate.
 
-INTERACTIVE SNOW MAP & RESORT COMPARE
-• Browse ski regions on an interactive snow map and compare side-by-side 24h/48h snowfall and powder scores across resorts.
+SNOW MAP & RESORT COMPARE
+• Browse ski regions on a map and rank mountains by 24h, 48h, or 7-day snowfall and powder score.
 
 POWDER ALERTS & WIDGETS
-• Set custom local powder alert thresholds by resort, elevation band, minimum snowfall, and powder score.
-• Add Cirque Snow Widgets to your iPhone, iPad, or Mac for live 24h and 48h consensus snowfall and powder scores.
+• Set local notification thresholds by resort, elevation band, minimum snowfall, and powder score.
+• Add Cirque Snow Widgets on iPhone, iPad, and Mac to view 24h and 48h snowfall totals and powder scores.
 
-PRIVATE BY DESIGN
-• No accounts, no tracking, and no third-party analytics. Preferences stay on your device."""
+PRIVACY
+• No accounts, no tracking, and no third-party analytics. Saved resorts, unit choices, and alert rules stay on your device."""
 
-REVIEW_NOTES = """Thank you for reviewing Cirque!
+REVIEW_NOTES = """Thank you for reviewing Cirque.
 
-- No login or account is required. All forecast, map, compare, accuracy, and alert views are immediately accessible upon launch.
-- Forecast data is fetched anonymously over HTTPS from the Cirque API (https://api.cirque.ski). Bundled offline forecast fixtures are included in the app so all screens and widgets render reliably even if the device is offline.
-- Location access (NSLocationWhenInUseUsageDescription) is optional and used strictly on-device on the Snow Map to highlight nearby ski resorts; no location data is transmitted to external servers.
-- The app includes a WidgetKit extension ("Cirque Snow Widgets") supporting Small, Medium, and Lock Screen Rectangular (iOS) widgets."""
+- Physical device testing & video note: Cirque is built and tested natively on physical iPhone, iPad, and Mac hardware with no simulator-only behavior. If App Review needs a screen recording captured on a physical device showing forecast loading, elevation-band switching, map browsing, or local alerts, please reply in Resolution Center and we will upload one.
+- Purpose & audience: Cirque is a mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, freezing levels, wind hold risk, resort comparisons, and historical forecast verification.
+- No login required: No account, sign-in, or demo credentials are needed. Open the app to access Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
+- External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, NAM, GFS, NBM), USDA NRCS SNOTEL, MesoWest/Synoptic, SLF, GHCN, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data is included in the app bundle so all screens and widgets render when offline.
+- Regional NWP coverage differences: Available weather models and station verification vary by region because meteorological agencies cover different geographies (for example, NOAA HRRR and NAM cover North America, USDA SNOTEL covers western US mountain sites, and global models such as ECMWF IFS and GFS cover Europe, Japan, and the Southern Hemisphere).
+- Content rights & safety scope: Cirque contains no third-party copyrighted media, licensed broadcast streams, or regulated material. All forecast data comes from public meteorological feeds and open weather APIs, and all app code, graphics, and bundled data belong to Bierman Collective LLC. Cirque provides weather information only and is not an official avalanche bulletin.
+- Monetization (zero IAP): Cirque is completely free with zero in-app purchases, zero subscriptions, zero ads, and no paid or locked features.
+- Optional location access: NSLocationWhenInUseUsageDescription is optional and used strictly on-device on the Map view to highlight nearby ski areas. No location data is sent to any server.
+- Widgets: Includes the "Cirque Snow Widgets" WidgetKit extension supporting Small, Medium, and Lock Screen Rectangular (iOS) widgets."""
 
 
 def make_token(key_id: str, issuer_id: str, key_path: Path) -> str:
@@ -452,10 +470,13 @@ def ensure_review_detail(client: ASCClient, version_id: str) -> None:
 
 
 def upload_all_screenshots(
-    client: ASCClient, localization_id: str, screenshots_root: Path
+    client: ASCClient,
+    localization_id: str,
+    screenshots_root: Path,
+    screenshot_targets: tuple[tuple[str, str], ...],
 ) -> None:
-    """Upload framed screenshots for iPhone 6.9\" and iPad 13\" display sets."""
-    for subdir, display_type in SCREENSHOT_TARGETS:
+    """Upload framed screenshots for the configured display sets."""
+    for subdir, display_type in screenshot_targets:
         target_dir = (
             screenshots_root
             if screenshots_root.name == subdir
@@ -505,14 +526,200 @@ def print_status(client: ASCClient, app_id: str) -> None:
         print(f"  {ga.get('name')} internal={ga.get('isInternalGroup')} allBuilds={ga.get('hasAccessToAllBuilds')} testers={len(testers)}")
 
 
+def process_platform(
+    client: ASCClient,
+    app_id: str,
+    platform_key: str,
+    args: argparse.Namespace,
+) -> int:
+    cfg = PLATFORM_CONFIG[platform_key]
+    asc_platform: str = cfg["asc_platform"]
+    label: str = cfg["label"]
+    screenshot_targets: tuple[tuple[str, str], ...] = cfg["screenshot_targets"]
+
+    # Find editable appStoreVersion for this platform
+    versions = client.request(
+        "GET",
+        f"/apps/{app_id}/appStoreVersions?filter[platform]={asc_platform}",
+    ).get("data", [])
+    editable_states = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
+    version = next(
+        (v for v in versions if v.get("attributes", {}).get("appStoreState") in editable_states),
+        versions[0] if versions else None,
+    )
+    if not version:
+        print(f"No editable {label} appStoreVersion found.", file=sys.stderr)
+        return 1
+
+    version_id = version["id"]
+    print(
+        f"Using {label} version {version['attributes'].get('versionString')} "
+        f"({version_id}, state={version['attributes'].get('appStoreState')})"
+    )
+
+    client.request(
+        "PATCH",
+        f"/appStoreVersions/{version_id}",
+        {
+            "data": {
+                "type": "appStoreVersions",
+                "id": version_id,
+                "attributes": {"copyright": "© 2026 Andrew Bierman"},
+            }
+        },
+    )
+
+    v_locs = client.request(
+        "GET", f"/appStoreVersions/{version_id}/appStoreVersionLocalizations"
+    ).get("data", [])
+    en_vloc = next(
+        (l for l in v_locs if l.get("attributes", {}).get("locale") == "en-US"),
+        v_locs[0] if v_locs else None,
+    )
+    if not en_vloc:
+        print(f"No {label} appStoreVersionLocalization found.", file=sys.stderr)
+        return 1
+
+    client.request(
+        "PATCH",
+        f"/appStoreVersionLocalizations/{en_vloc['id']}",
+        {
+            "data": {
+                "type": "appStoreVersionLocalizations",
+                "id": en_vloc["id"],
+                "attributes": {
+                    "description": DESCRIPTION,
+                    "keywords": KEYWORDS,
+                    "promotionalText": PROMOTIONAL_TEXT,
+                    "marketingUrl": MARKETING_URL,
+                    "supportUrl": SUPPORT_URL,
+                },
+            }
+        },
+    )
+    print(f"Updated {label} appStoreVersionLocalization metadata")
+
+    # App Store Review contact details & notes
+    ensure_review_detail(client, version_id)
+
+    # Opt-in screenshot uploads
+    if args.upload_screenshots:
+        upload_all_screenshots(client, en_vloc["id"], args.screenshots_dir, screenshot_targets)
+    else:
+        print(f"Skipping {label} screenshot upload (pass --upload-screenshots to enable).")
+
+    # Attach latest VALID build for this platform
+    builds = client.request(
+        "GET",
+        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&sort=-version&limit=5",
+    ).get("data", [])
+    if builds:
+        build = builds[0]
+        build_id = build["id"]
+        if build.get("attributes", {}).get("usesNonExemptEncryption") is None:
+            try:
+                client.request(
+                    "PATCH",
+                    f"/builds/{build_id}",
+                    {
+                        "data": {
+                            "type": "builds",
+                            "id": build_id,
+                            "attributes": {"usesNonExemptEncryption": False},
+                        }
+                    },
+                )
+            except Exception as exc:
+                print(f"Note setting usesNonExemptEncryption: {exc}")
+
+        current_build_id: str | None = None
+        try:
+            current_build = client.request("GET", f"/appStoreVersions/{version_id}/build").get("data")
+            if current_build:
+                current_build_id = current_build.get("id")
+        except ASCHttpError as exc:
+            if exc.status != 404:
+                raise
+
+        if current_build_id == build_id:
+            print(f"{label} build {build['attributes'].get('version')} ({build_id}) already attached")
+        else:
+            client.request(
+                "PATCH",
+                f"/appStoreVersions/{version_id}/relationships/build",
+                {"data": {"type": "builds", "id": build_id}},
+            )
+            print(f"Attached {label} build {build['attributes'].get('version')} ({build_id})")
+    else:
+        print(f"Warning: no VALID {label} TestFlight builds found yet to attach.")
+
+    # Submit for Review
+    if args.submit:
+        try:
+            sub = client.request(
+                "POST",
+                "/reviewSubmissions",
+                {
+                    "data": {
+                        "type": "reviewSubmissions",
+                        "attributes": {"platform": asc_platform},
+                        "relationships": {
+                            "app": {"data": {"type": "apps", "id": app_id}}
+                        },
+                    }
+                },
+            )
+            sub_id = sub["data"]["id"]
+            client.request(
+                "POST",
+                "/reviewSubmissionItems",
+                {
+                    "data": {
+                        "type": "reviewSubmissionItems",
+                        "relationships": {
+                            "reviewSubmission": {
+                                "data": {"type": "reviewSubmissions", "id": sub_id}
+                            },
+                            "appStoreVersion": {
+                                "data": {"type": "appStoreVersions", "id": version_id}
+                            },
+                        },
+                    }
+                },
+            )
+            client.request(
+                "PATCH",
+                f"/reviewSubmissions/{sub_id}",
+                {
+                    "data": {
+                        "type": "reviewSubmissions",
+                        "id": sub_id,
+                        "attributes": {"submitted": True},
+                    }
+                },
+            )
+            print(f"Submitted {label} version {version_id} for App Store Review (submission {sub_id})!")
+        except RuntimeError as exc:
+            print(f"App Store Connect {label} review submission blocked: {exc}")
+            raise
+
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--platforms",
+        choices=["ios", "macos", "both"],
+        default="ios",
+        help="Target App Store Connect platform(s): ios, macos, or both (default: ios)",
+    )
     parser.add_argument("--status-only", action="store_true", help="Inspect ASC state without mutating")
     parser.add_argument("--submit", action="store_true", help="Submit version for App Review")
     parser.add_argument(
         "--upload-screenshots",
         action="store_true",
-        help="Upload framed iPhone 6.9\" and iPad 13\" screenshots",
+        help="Upload framed screenshots for the selected platform(s)",
     )
     parser.add_argument(
         "--screenshots-dir",
@@ -594,158 +801,12 @@ def main() -> int:
 
         ensure_age_rating_4_plus(client, app_info_id)
 
-    # 3. Find editable iOS appStoreVersion
-    versions = client.request(
-        "GET",
-        f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS",
-    ).get("data", [])
-    editable_states = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
-    version = next(
-        (v for v in versions if v.get("attributes", {}).get("appStoreState") in editable_states),
-        versions[0] if versions else None,
-    )
-    if not version:
-        print("No editable iOS appStoreVersion found.", file=sys.stderr)
-        return 1
-
-    version_id = version["id"]
-    print(
-        f"Using iOS version {version['attributes'].get('versionString')} "
-        f"({version_id}, state={version['attributes'].get('appStoreState')})"
-    )
-
-    client.request(
-        "PATCH",
-        f"/appStoreVersions/{version_id}",
-        {
-            "data": {
-                "type": "appStoreVersions",
-                "id": version_id,
-                "attributes": {"copyright": "© 2026 Andrew Bierman"},
-            }
-        },
-    )
-
-    v_locs = client.request(
-        "GET", f"/appStoreVersions/{version_id}/appStoreVersionLocalizations"
-    ).get("data", [])
-    en_vloc = next(
-        (l for l in v_locs if l.get("attributes", {}).get("locale") == "en-US"),
-        v_locs[0] if v_locs else None,
-    )
-    if not en_vloc:
-        print("No appStoreVersionLocalization found.", file=sys.stderr)
-        return 1
-
-    client.request(
-        "PATCH",
-        f"/appStoreVersionLocalizations/{en_vloc['id']}",
-        {
-            "data": {
-                "type": "appStoreVersionLocalizations",
-                "id": en_vloc["id"],
-                "attributes": {
-                    "description": DESCRIPTION,
-                    "keywords": KEYWORDS,
-                    "promotionalText": PROMOTIONAL_TEXT,
-                    "marketingUrl": MARKETING_URL,
-                    "supportUrl": SUPPORT_URL,
-                },
-            }
-        },
-    )
-    print("Updated appStoreVersionLocalization metadata")
-
-    # 4. App Store Review contact details & notes
-    ensure_review_detail(client, version_id)
-
-    # 5. Opt-in screenshot uploads (iPhone 6.9" + iPad 13")
-    if args.upload_screenshots:
-        upload_all_screenshots(client, en_vloc["id"], args.screenshots_dir)
-    else:
-        print("Skipping screenshot upload (pass --upload-screenshots to enable).")
-
-    # 6. Attach latest VALID iOS build
-    builds = client.request(
-        "GET",
-        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-version&limit=5",
-    ).get("data", [])
-    if builds:
-        build = builds[0]
-        build_id = build["id"]
-        if build.get("attributes", {}).get("usesNonExemptEncryption") is None:
-            try:
-                client.request(
-                    "PATCH",
-                    f"/builds/{build_id}",
-                    {
-                        "data": {
-                            "type": "builds",
-                            "id": build_id,
-                            "attributes": {"usesNonExemptEncryption": False},
-                        }
-                    },
-                )
-            except Exception as exc:
-                print(f"Note setting usesNonExemptEncryption: {exc}")
-        client.request(
-            "PATCH",
-            f"/appStoreVersions/{version_id}/relationships/build",
-            {"data": {"type": "builds", "id": build_id}},
-        )
-        print(f"Attached build {build['attributes'].get('version')} ({build_id})")
-    else:
-        print("Warning: no VALID TestFlight builds found yet to attach.")
-
-    # 6. Submit for Review
-    if args.submit:
-        try:
-            sub = client.request(
-                "POST",
-                "/reviewSubmissions",
-                {
-                    "data": {
-                        "type": "reviewSubmissions",
-                        "attributes": {"platform": "IOS"},
-                        "relationships": {
-                            "app": {"data": {"type": "apps", "id": app_id}}
-                        },
-                    }
-                },
-            )
-            sub_id = sub["data"]["id"]
-            client.request(
-                "POST",
-                "/reviewSubmissionItems",
-                {
-                    "data": {
-                        "type": "reviewSubmissionItems",
-                        "relationships": {
-                            "reviewSubmission": {
-                                "data": {"type": "reviewSubmissions", "id": sub_id}
-                            },
-                            "appStoreVersion": {
-                                "data": {"type": "appStoreVersions", "id": version_id}
-                            },
-                        },
-                    }
-                },
-            )
-            client.request(
-                "PATCH",
-                f"/reviewSubmissions/{sub_id}",
-                {
-                    "data": {
-                        "type": "reviewSubmissions",
-                        "id": sub_id,
-                        "attributes": {"submitted": True},
-                    }
-                },
-            )
-            print(f"Submitted iOS version {version_id} for App Store Review (submission {sub_id})!")
-        except RuntimeError as exc:
-            print(f"App Store Connect review submission blocked: {exc}")
-            raise
+    # 3. Process selected platform(s)
+    selected_platforms = ("ios", "macos") if args.platforms == "both" else (args.platforms,)
+    for platform_key in selected_platforms:
+        rc = process_platform(client, app_id, platform_key, args)
+        if rc != 0:
+            return rc
 
     return 0
 

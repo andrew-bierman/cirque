@@ -3,18 +3,27 @@ name: App Store Connect Submit
 on:
   workflow_dispatch:
     inputs:
+      platforms:
+        description: Target platform(s) to update/submit in App Store Connect
+        required: true
+        default: ios
+        type: choice
+        options:
+          - ios
+          - macos
+          - both
       status_only:
         description: Only inspect and print App Store Connect status without mutating
         required: true
         default: false
         type: boolean
       upload_screenshots:
-        description: Upload framed iPhone and iPad screenshots to App Store Connect
+        description: Upload framed screenshots for selected platform(s) to App Store Connect
         required: true
         default: false
         type: boolean
       submit_for_review:
-        description: Submit iOS version for App Review after uploading metadata
+        description: Submit selected platform version(s) for App Review after uploading metadata
         required: true
         default: true
         type: boolean
@@ -48,7 +57,7 @@ jobs:
           chmod 600 "$KEY_PATH"
           export ASC_KEY_PATH="$KEY_PATH"
 
-          ARGS=()
+          ARGS=(--platforms "${{ inputs.platforms }}")
           if [ "${{ inputs.status_only }}" = "true" ]; then
             ARGS+=(--status-only)
           fi

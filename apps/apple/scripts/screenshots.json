@@ -70,7 +70,7 @@
     {
       "id": "accuracy",
       "filename": "05-accuracy.png",
-      "title": "Transparent SNOTEL Accuracy",
+      "title": "SNOTEL Forecast Accuracy",
       "subtitle": "Verify forecast skill head-to-head against live mountain telemetry.",
       "accent": "#34D399"
     }
