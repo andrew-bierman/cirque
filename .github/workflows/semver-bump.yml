@@ -6,15 +6,16 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: semver-bump-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  bump-and-release:
-    name: Bump Pre-1.0 Version & Publish Release
-    if: github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, '🔖 Release v')
+  create-release-pr:
+    name: Create & Merge Release PR
+    if: ${{ !startsWith(github.event.head_commit.message, '🔖 Release v') && github.actor != 'github-actions[bot]' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,13 +34,17 @@ jobs:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: bun scripts/bump-version.mjs --subject "$HEAD_COMMIT_MESSAGE"
 
-      - name: Commit version bump, tag, and push to main
+      - name: Push release branch and enable auto-squash-merge PR
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_VERSION: ${{ steps.bump.outputs.NEW_VERSION }}
           TAG: ${{ steps.bump.outputs.TAG }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          BRANCH="chore/release-${TAG}"
+          git checkout -B "$BRANCH"
           git add \
             package.json \
             packages/contracts/package.json \
@@ -47,16 +52,60 @@ jobs:
             apps/web/package.json \
             apps/api/wrangler.toml \
             apps/engine/pyproject.toml
-          git commit -m "🔖 Release ${TAG}"
-          git tag -a "${TAG}" -m "🔖 Release ${TAG}"
-          git push origin main "${TAG}"
 
-      - name: Create GitHub Release
+          if git diff --cached --quiet; then
+            echo "No manifest version changes to commit."
+            exit 0
+          fi
+
+          git commit -m "🔖 Release ${TAG}"
+          git push -f origin "$BRANCH"
+
+          PR_URL="$(gh pr list --head "$BRANCH" --state open --json url -q '.[0].url')"
+          if [ -z "$PR_URL" ]; then
+            PR_URL="$(gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "🔖 Release ${TAG}" \
+              --body "Automated pre-1.0 SemVer bump to \`${TAG}\` triggered by \`${GITHUB_SHA}\`.")"
+          fi
+
+          if ! gh pr merge "$PR_URL" --auto --squash --delete-branch; then
+            PR_NUMBER="${PR_URL##*/}"
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
+              -f merge_method=squash \
+              -f commit_title="🔖 Release ${TAG}"
+            git push origin --delete "$BRANCH" || true
+          fi
+
+  publish-release:
+    name: Tag & Publish GitHub Pre-release
+    if: ${{ startsWith(github.event.head_commit.message, '🔖 Release v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Tag main and publish GitHub Pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.bump.outputs.TAG }}
         run: |
-          gh release create "${TAG}" \
-            --title "${TAG}" \
-            --generate-notes \
-            --prerelease
+          VERSION="$(jq -r '.version' package.json)"
+          TAG="v${VERSION}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "🔖 Release ${TAG}"
+            git push origin "$TAG"
+          fi
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --generate-notes \
+              --prerelease
+          fi
