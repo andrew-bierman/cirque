@@ -14,7 +14,12 @@ import {
 } from "../src/lib/api";
 import { loadFavorites } from "../src/lib/preferences";
 import { getContinentForResort } from "../src/lib/regions";
-import { validateCirqueSearch } from "../src/lib/search-params";
+import {
+  pointLocationFromForecastSearch,
+  validateCirqueSearch,
+  validateForecastSearch,
+  validateResortContextSearch,
+} from "../src/lib/search-params";
 import {
   LEGACY_USER_STATE_KEYS,
   type SavedMountain,
@@ -361,6 +366,66 @@ describe("router search validation", () => {
         band: "ridge",
       }),
     ).toEqual({});
+  });
+
+  test("validateForecastSearch preserves band and valid point coordinates", () => {
+    expect(
+      validateForecastSearch({
+        band: "summit",
+        lat: "46.0207",
+        lon: "7.7491",
+        elevationM: "2950.4",
+        name: "Zermatt",
+        region: "Valais",
+        country: "CH",
+        timezone: "Europe/Zurich",
+      }),
+    ).toEqual({
+      band: "summit",
+      lat: 46.0207,
+      lon: 7.7491,
+      elevationM: 2950,
+      name: "Zermatt",
+      region: "Valais",
+      country: "CH",
+      timezone: "Europe/Zurich",
+    });
+
+    expect(
+      validateForecastSearch({
+        band: "ridge",
+        lat: "999",
+        lon: "7.7491",
+        name: "Invalid",
+      }),
+    ).toEqual({});
+
+    const point = pointLocationFromForecastSearch({
+      lat: 46.0207,
+      lon: 7.7491,
+      elevationM: 2950,
+      name: "Zermatt",
+      region: "Valais",
+      country: "CH",
+      timezone: "Europe/Zurich",
+    });
+    expect(point).toEqual({
+      name: "Zermatt",
+      region: "Valais",
+      country: "CH",
+      latitude: 46.0207,
+      longitude: 7.7491,
+      elevationM: 2950,
+      timezone: "Europe/Zurich",
+      isCurated: false,
+    });
+  });
+
+  test("validateResortContextSearch extracts optional resort slug", () => {
+    expect(validateResortContextSearch({ resort: "mt-superior" })).toEqual({
+      resort: "mt-superior",
+    });
+    expect(validateResortContextSearch({ resort: "   " })).toEqual({});
   });
 });
 

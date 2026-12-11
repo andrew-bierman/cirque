@@ -1,58 +1,37 @@
-import {
-  Navigate,
-  Outlet,
-  createBrowserHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
-import App from "./App";
-import LandingPage from "./components/LandingPage";
-import PrivacyPage from "./components/PrivacyPage";
-import { type CirqueSearchParams, validateCirqueSearch } from "./lib/search-params";
+import { QueryClient } from "@tanstack/react-query";
+import { Navigate, createRouter } from "@tanstack/react-router";
+import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { routeTree } from "./routeTree.gen";
 
-export type { CirqueSearchParams };
-export { validateCirqueSearch };
+export function getRouter() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        refetchOnWindowFocus: false,
+      },
+    },
+  });
 
-const rootRoute = createRootRoute({
-  component: () => <Outlet />,
-});
-
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/",
-  validateSearch: validateCirqueSearch,
-  component: App,
-});
-
-const aboutRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/about",
-  component: LandingPage,
-});
-
-const privacyRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/privacy",
-  component: PrivacyPage,
-});
-
-const routeTree = rootRoute.addChildren([indexRoute, aboutRoute, privacyRoute]);
-
-export function createAppRouter() {
-  const history =
-    typeof window !== "undefined" ? createBrowserHistory() : undefined;
-  return createRouter({
+  const router = createRouter({
     routeTree,
-    history,
+    context: { queryClient },
+    defaultPreload: "intent",
+    scrollRestoration: true,
     defaultNotFoundComponent: () => <Navigate to="/" replace />,
   });
-}
 
-export const router = createAppRouter();
+  setupRouterSsrQueryIntegration({
+    router,
+    queryClient,
+    wrapQueryClient: false,
+  });
+
+  return router;
+}
 
 declare module "@tanstack/react-router" {
   interface Register {
-    router: typeof router;
+    router: ReturnType<typeof getRouter>;
   }
 }

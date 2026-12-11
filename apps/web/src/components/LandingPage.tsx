@@ -3,10 +3,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchCompare } from "@/lib/api";
-import { formatSnow, loadUnitSystem } from "@/lib/units";
+import { unitAtom } from "@/lib/store";
+import { formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useAtomValue } from "jotai";
 import { ArrowRight, ArrowUpRight, Mountain } from "lucide-react";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 
@@ -65,16 +67,15 @@ function getEditorialSectionStyle(
 
 /** Usage-first landing page explaining Cirque's elevation-calibrated forecasts. */
 export function LandingPage() {
-  const [unit] = useState(() => loadUnitSystem());
+  const storedUnit = useAtomValue(unitAtom);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const unit = isHydrated ? storedUnit : "imperial";
   const [scrollProgress, setScrollProgress] = useState(0);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
-    typeof window !== "undefined"
-      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      : false,
-  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
+    setIsHydrated(true);
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const handleMotionChange = () => {
       setPrefersReducedMotion(mediaQuery.matches);
@@ -194,8 +195,8 @@ export function LandingPage() {
             {QUICK_JUMP_RESORTS.map((resort) => (
               <Link
                 key={resort.slug}
-                to="/"
-                search={{ resort: resort.slug, tab: "forecast" }}
+                to="/forecast/$slug"
+                params={{ slug: resort.slug }}
                 className="cirque-glass-pill inline-flex h-8 items-center px-3.5 text-xs font-medium text-ink transition-colors hover:border-glacier/50 hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 {resort.label}
@@ -267,8 +268,7 @@ export function LandingPage() {
               Live 48-hour storm leaders
             </h2>
             <Link
-              to="/"
-              search={{ tab: "compare" }}
+              to="/compare"
               className="inline-flex items-center gap-1 text-xs font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
             >
               Full storm comparison
@@ -294,8 +294,8 @@ export function LandingPage() {
                 {stormLeaders.map((item) => (
                   <Link
                     key={item.slug}
-                    to="/"
-                    search={{ resort: item.slug, tab: "forecast" }}
+                    to="/forecast/$slug"
+                    params={{ slug: item.slug }}
                     className="group flex flex-col justify-between gap-5 p-5 transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:p-6"
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -335,8 +335,7 @@ export function LandingPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-5 text-sm text-ink-secondary">
                 <span>Live storm rankings are currently unavailable.</span>
                 <Link
-                  to="/"
-                  search={{ tab: "compare" }}
+                  to="/compare"
                   className="font-medium text-glacier underline-offset-4 hover:underline"
                 >
                   Open comparison table
@@ -379,8 +378,7 @@ export function LandingPage() {
                 live SNOTEL and mountain telemetry stations.
               </p>
               <Link
-                to="/"
-                search={{ tab: "accuracy" }}
+                to="/accuracy"
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 Inspect live accuracy scorecard

@@ -1,19 +1,29 @@
 import { useAtom } from "jotai";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { themeAtom } from "./store";
-import { applyThemeToDocument } from "./theme";
+import { type ThemeMode, applyThemeToDocument } from "./theme";
 
 /** Syncs light/dark theme mode with Jotai localStorage state and the document root class. */
 export function useThemeMode() {
   const [theme, setTheme] = useAtom(themeAtom);
+  const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
-    applyThemeToDocument(theme);
-  }, [theme]);
+    setIsHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (isHydrated) {
+      applyThemeToDocument(theme);
+    }
+  }, [isHydrated, theme]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   };
 
-  return { theme, toggleTheme };
+  return {
+    theme: isHydrated ? theme : ("light" as ThemeMode),
+    toggleTheme,
+  };
 }

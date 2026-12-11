@@ -1,6 +1,5 @@
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { searchLocations } from "@/lib/api";
 import type { AppTab } from "@/lib/search-params";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
@@ -9,6 +8,7 @@ import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { Resort, SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Bookmark, Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
@@ -28,7 +28,7 @@ export interface TopBarProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   activeTab: AppTab;
-  onChangeTab: (tab: AppTab) => void;
+  onChangeTab?: (tab: AppTab) => void;
   isOfflinePreview: boolean;
 }
 
@@ -55,7 +55,6 @@ export function TopBar({
   theme,
   onToggleTheme,
   activeTab,
-  onChangeTab,
   isOfflinePreview,
 }: TopBarProps) {
   const { resortOptions, backcountryOptions } = useMemo(() => {
@@ -215,9 +214,6 @@ export function TopBar({
           return;
         }
         onSelectResort(value);
-        if (activeTab !== "forecast") {
-          onChangeTab("forecast");
-        }
       }}
       wrapperClassName={wrapperClassName}
       className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium hover:bg-surface sm:text-sm lg:text-xs xl:text-sm"
@@ -270,9 +266,9 @@ export function TopBar({
           <div className="flex items-center justify-between gap-2 lg:contents">
             {/* Zone 1 (Left): Logo + Cirque wordmark + Resort/Backcountry selector */}
             <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
-              <button
-                type="button"
-                onClick={() => onChangeTab("forecast")}
+              <Link
+                to="/forecast/$slug"
+                params={{ slug: selectedSlug }}
                 className="flex shrink-0 items-center gap-2 rounded-lg text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 <img
@@ -283,7 +279,7 @@ export function TopBar({
                 <span className="text-base font-semibold tracking-tight text-ink">
                   Cirque
                 </span>
-              </button>
+              </Link>
 
               {isOfflinePreview && (
                 <span
@@ -515,23 +511,46 @@ export function TopBar({
               {renderResortSelector("w-full")}
             </div>
 
-            <Tabs
-              value={activeTab}
-              onValueChange={(v) => onChangeTab(v as AppTab)}
-              className="w-full sm:w-auto lg:order-2 lg:shrink-0"
+            <div
+              role="tablist"
+              aria-label="Cirque views"
+              className="cirque-glass-pill glass-surface grid w-full grid-cols-4 items-center gap-1 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto lg:order-2 lg:shrink-0"
             >
-              <TabsList className="grid w-full grid-cols-4 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto">
-                {NAV_TABS.map((tab) => (
-                  <TabsTrigger
+              {NAV_TABS.map((tab) => {
+                const active = activeTab === tab.value;
+                const tabClassName = cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3",
+                  active ? "bg-surface-elevated text-ink shadow-xs" : "text-ink-muted hover:text-ink",
+                );
+
+                if (tab.value === "forecast") {
+                  return (
+                    <Link
+                      key={tab.value}
+                      role="tab"
+                      aria-selected={active}
+                      to="/forecast/$slug"
+                      params={{ slug: selectedSlug }}
+                      className={tabClassName}
+                    >
+                      {tab.label}
+                    </Link>
+                  );
+                }
+
+                return (
+                  <Link
                     key={tab.value}
-                    value={tab.value}
-                    className="rounded-full px-2.5 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3"
+                    role="tab"
+                    aria-selected={active}
+                    to={`/${tab.value}`}
+                    className={tabClassName}
                   >
                     {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+                  </Link>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

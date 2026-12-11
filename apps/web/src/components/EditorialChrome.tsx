@@ -3,16 +3,18 @@ import { Link } from "@tanstack/react-router";
 import { Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 
+export type EditorialRoutePath = "/" | "/about" | "/privacy" | "/compare" | "/map" | "/accuracy";
+
 export interface EditorialNavLink {
   label: string;
-  to: "/" | "/about" | "/privacy";
+  to: EditorialRoutePath;
 }
 
 export interface EditorialChromeProps {
   children: ReactNode;
   secondaryNavLink?: EditorialNavLink;
   footerLinks: ReadonlyArray<
-    | { label: string; to: "/" | "/about" | "/privacy"; external?: false }
+    | { label: string; to: EditorialRoutePath; external?: false }
     | { label: string; href: string; external: true }
   >;
 }
