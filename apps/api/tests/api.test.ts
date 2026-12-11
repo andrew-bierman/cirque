@@ -14,7 +14,12 @@ import {
 } from "@cirque/contracts";
 import { z } from "zod";
 import { createApp } from "../src/app";
-import { refreshFeaturedResorts } from "../src/index";
+import {
+  EDGE_SW_CACHE_CONTROL,
+  computeEtag,
+  matchesIfNoneMatch,
+  refreshFeaturedResorts,
+} from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { selectModelsForResort } from "../src/pipeline/forecast";
 import {
@@ -1376,5 +1381,182 @@ describe("@cirque/api routes", () => {
     const failMock = createMockFetcher({ failSnotel: true });
     const failRun = await scoreClosedLedgerEntries(env, { now, fetchImpl: failMock.fetchFn });
     expect(failRun).toEqual({ scored: 0, skipped: 2 });
+  });
+
+  it("emits deterministic ETags, Cache-Control, HEAD, and 304 Not Modified on /v1/resorts, /v1/compare, and /v1/accuracy", async () => {
+    const strongTag = await computeEtag({ ok: true });
+    const weakTag = await computeEtag({ ok: true }, { weak: true });
+    expect(strongTag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(weakTag).toBe(`W/${strongTag}`);
+    expect(matchesIfNoneMatch(strongTag, strongTag)).toBe(true);
+    expect(matchesIfNoneMatch(weakTag, strongTag)).toBe(true);
+    expect(matchesIfNoneMatch(`"other", ${strongTag}`, strongTag)).toBe(true);
+    expect(matchesIfNoneMatch("*", strongTag)).toBe(true);
+    expect(matchesIfNoneMatch('"mismatch"', strongTag)).toBe(false);
+
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    // 1. /v1/resorts (GET, HEAD, If-None-Match 304, query-scoped ETag)
+    const resortsRes1 = await app.request("/v1/resorts");
+    expect(resortsRes1.status).toBe(200);
+    const resortsEtag = resortsRes1.headers.get("ETag");
+    expect(resortsEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(resortsRes1.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const resortsHeadRes = await app.request("/v1/resorts", { method: "HEAD" });
+    expect(resortsHeadRes.status).toBe(200);
+    expect(resortsHeadRes.headers.get("ETag")).toBe(resortsEtag);
+    expect(resortsHeadRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+    expect(await resortsHeadRes.text()).toBe("");
+
+    const resorts304 = await app.request("/v1/resorts", {
+      headers: { "If-None-Match": resortsEtag ?? "" },
+    });
+    expect(resorts304.status).toBe(304);
+    expect(resorts304.headers.get("ETag")).toBe(resortsEtag);
+    expect(resorts304.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+    expect(await resorts304.text()).toBe("");
+
+    const resortsWeak304 = await app.request("/v1/resorts", {
+      headers: { "If-None-Match": `W/${resortsEtag ?? ""}` },
+    });
+    expect(resortsWeak304.status).toBe(304);
+
+    const resortsMiss = await app.request("/v1/resorts", {
+      headers: { "If-None-Match": '"stale-etag"' },
+    });
+    expect(resortsMiss.status).toBe(200);
+
+    const wasatchRes = await app.request("/v1/resorts?continent=wasatch");
+    expect(wasatchRes.status).toBe(200);
+    expect(wasatchRes.headers.get("ETag")).not.toBe(resortsEtag);
+
+    // 2. /v1/compare
+    const compareRes = await app.request("/v1/compare?slugs=alta");
+    expect(compareRes.status).toBe(200);
+    const compareEtag = compareRes.headers.get("ETag");
+    expect(compareEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(compareRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const compare304 = await app.request("/v1/compare?slugs=alta", {
+      headers: { "If-None-Match": compareEtag ?? "" },
+    });
+    expect(compare304.status).toBe(304);
+    expect(compare304.headers.get("ETag")).toBe(compareEtag);
+    expect(await compare304.text()).toBe("");
+
+    const compare404 = await app.request("/v1/compare?slugs=unknown-resort");
+    expect(compare404.status).toBe(404);
+    expect(compare404.headers.get("ETag")).toBeNull();
+    expect(compare404.headers.get("Cache-Control")).toBeNull();
+
+    // 3. /v1/accuracy (fixture + D1 snapshot invalidates ETag)
+    const accuracyRes = await app.request("/v1/accuracy");
+    expect(accuracyRes.status).toBe(200);
+    const accuracyEtag = accuracyRes.headers.get("ETag");
+    expect(accuracyEtag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(accuracyRes.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const accuracy304 = await app.request("/v1/accuracy", {
+      headers: { "If-None-Match": accuracyEtag ?? "" },
+    });
+    expect(accuracy304.status).toBe(304);
+    expect(await accuracy304.text()).toBe("");
+
+    const baseScorecard = AccuracyScorecardSchema.parse(await accuracyRes.json());
+    const { db: mockDb, sqlite } = createMockD1Database();
+    sqlite
+      .query(
+        `INSERT INTO verification_snapshots (
+          id, benchmark_name, region, reference_station, evaluation_period, updated_at, scorecard_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "snap-etag",
+        "Updated Snapshot",
+        "Wasatch",
+        "1308:UT:SNTL",
+        "2026-12",
+        "2026-12-11T12:00:00.000Z",
+        JSON.stringify({ ...baseScorecard, benchmarkName: "Updated Snapshot" }),
+      );
+
+    const staleAfterUpdate = await app.request(
+      "/v1/accuracy",
+      { headers: { "If-None-Match": accuracyEtag ?? "" } },
+      { DB: mockDb },
+    );
+    expect(staleAfterUpdate.status).toBe(200);
+    expect(staleAfterUpdate.headers.get("ETag")).not.toBe(accuracyEtag);
+  });
+
+  it("validates ?resort= on GET /v1/accuracy/ledger and isolates single-resort history", async () => {
+    const app = createApp();
+
+    // Valid resort without D1 returns empty fallback
+    const emptyAlta = await app.request("/v1/accuracy/ledger?resort=alta");
+    expect(emptyAlta.status).toBe(200);
+    expect(VerificationLedgerResponseSchema.parse(await emptyAlta.json())).toEqual({
+      entries: [],
+      scores: [],
+      totalArchived: 0,
+      source: "empty",
+    });
+
+    // Invalid slug format returns 400; unknown resort slug returns 404; invalid limit returns 400
+    const badSlug = await app.request("/v1/accuracy/ledger?resort=bad%20slug!");
+    expect(badSlug.status).toBe(400);
+
+    const unknownResort = await app.request("/v1/accuracy/ledger?resort=unknown-peak");
+    expect(unknownResort.status).toBe(404);
+
+    const badLimit = await app.request("/v1/accuracy/ledger?limit=notanumber");
+    expect(badLimit.status).toBe(400);
+
+    // D1 rows for multiple resorts filter cleanly to ?resort=alta (case-insensitive)
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const insertLedger = sqlite.query(
+      `INSERT INTO forecast_ledger (
+        id, resort_slug, issued_at, target_window_start, target_window_end,
+        horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+        model_totals_json, edge_model_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insertLedger.run(
+      "alta:2026-12-10T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-11T00:00:00.000Z",
+      24,
+      "mid",
+      10,
+      15,
+      20,
+      JSON.stringify({ ecmwf_ifs: 14 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+    insertLedger.run(
+      "snowbird:2026-12-10T00:00:00.000Z:24h:mid",
+      "snowbird",
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-11T00:00:00.000Z",
+      24,
+      "mid",
+      9,
+      14,
+      19,
+      JSON.stringify({ ecmwf_ifs: 13 }),
+      DEFAULT_EDGE_MODEL_V3.version,
+    );
+
+    const filteredRes = await app.request("/v1/accuracy/ledger?resort=%20ALTA%20", {}, { DB: mockDb });
+    expect(filteredRes.status).toBe(200);
+    const filteredBody = VerificationLedgerResponseSchema.parse(await filteredRes.json());
+    expect(filteredBody.source).toBe("d1");
+    expect(filteredBody.totalArchived).toBe(1);
+    expect(filteredBody.entries.map((e) => e.resortSlug)).toEqual(["alta"]);
   });
 });

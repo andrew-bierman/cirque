@@ -8,6 +8,12 @@ import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
 export const app = createApp();
+export {
+  EDGE_SW_CACHE_CONTROL,
+  computeEtag,
+  matchesIfNoneMatch,
+  respondWithConditionalJson,
+} from "./routes/http-cache";
 
 export async function refreshFeaturedResorts(
   env: Env,
