@@ -295,9 +295,14 @@ def ensure_free_pricing(client: ASCClient, app_id: str) -> None:
 
     if existing:
         schedule_id = existing.get("id") or app_id
-        manual_prices = client.request(
-            "GET", f"/appPriceSchedules/{schedule_id}/manualPrices"
-        ).get("data", [])
+        manual_prices: list[dict[str, Any]] = []
+        try:
+            manual_prices = client.request(
+                "GET", f"/appPriceSchedules/{schedule_id}/manualPrices"
+            ).get("data", [])
+        except ASCHttpError as err:
+            if err.status != 404:
+                raise
         if manual_prices:
             print(
                 f"App price schedule already has {len(manual_prices)} manual price(s) ({schedule_id})"
