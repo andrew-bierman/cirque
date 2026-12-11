@@ -1,0 +1,46 @@
+name: App Store Connect Submit
+
+on:
+  workflow_dispatch:
+    inputs:
+      submit_for_review:
+        description: Submit iOS version for App Review after uploading metadata & screenshots
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  asc-submit:
+    name: Upload Metadata, Screenshots & Submit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Prepare ASC API Key & Run Submission
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          for var in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_BASE64; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          export ASC_KEY_PATH="$KEY_PATH"
+
+          SUBMIT_FLAG=""
+          if [ "${{ inputs.submit_for_review }}" = "true" ]; then
+            SUBMIT_FLAG="--submit"
+          fi
+
+          uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py $SUBMIT_FLAG

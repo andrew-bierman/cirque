@@ -25,7 +25,7 @@ BUILD_DEST=""
 SKIP_BUILD=0
 SKIP_CAPTURE=0
 INTERACTIVE=0
-SETTLE_SECONDS="${SETTLE_SECONDS:-4}"
+SETTLE_SECONDS="${SETTLE_SECONDS:-10}"
 
 usage() {
   cat <<EOF
@@ -223,7 +223,7 @@ if [[ "$SKIP_CAPTURE" -eq 0 ]]; then
 import json, sys
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 for s in spec["slides"]:
-    print(f"{s[\"id\"]}\t{s[\"filename\"]}\t{s[\"title\"]}")
+    print("\t".join((s["id"], s["filename"], s["title"])))
 ' "$SPEC_PATH")"
 
   FIRST_CAPTURE=1

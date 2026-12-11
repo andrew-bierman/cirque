@@ -85,7 +85,7 @@ export function PrivacyPage() {
               <code className="font-mono text-xs text-ink">GET</code> requests to the
               Cirque forecast API (
               <code className="font-mono text-xs break-all text-ink">
-                https://cirque-api.abbierman101.workers.dev
+                https://api.cirque.ski
               </code>
               ). These requests contain only the resort slug or public map coordinates and
               query needed to return weather data—never user accounts, device

@@ -2,6 +2,12 @@ name = "cirque-api"
 main = "src/index.ts"
 compatibility_date = "2025-03-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = true
+
+routes = [
+  { pattern = "api.cirque.ski", custom_domain = true }
+]
 
 [vars]
 ENVIRONMENT = "production"

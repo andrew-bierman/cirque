@@ -23,7 +23,7 @@ public actor CirqueAPIClient {
            let url = URL(string: env) {
             return url
         }
-        return URL(string: "https://cirque-api.abbierman101.workers.dev")!
+        return URL(string: "https://api.cirque.ski")!
     }
 
     public let baseURL: URL

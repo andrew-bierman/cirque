@@ -14,7 +14,7 @@ Cirque does **not**:
 
 ## 2. Anonymous Forecast Requests
 
-When you view forecasts, station observations, resort comparisons, accuracy scorecards, or search for a mountain location, the Cirque app makes anonymous HTTPS `GET` requests to the Cirque forecast API (`https://cirque-api.abbierman101.workers.dev`). These requests contain only the resort slug or public map coordinates/query needed to return weather data—never user accounts, device identifiers, or personal information.
+When you view forecasts, station observations, resort comparisons, accuracy scorecards, or search for a mountain location, the Cirque app makes anonymous HTTPS `GET` requests to the Cirque forecast API (`https://api.cirque.ski`). These requests contain only the resort slug or public map coordinates/query needed to return weather data—never user accounts, device identifiers, or personal information.
 
 ## 3. On-Device Preferences
 
