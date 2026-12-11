@@ -15,6 +15,7 @@ import { Route as AccuracyRouteImport } from './routes/accuracy'
 import { Route as CompareRouteImport } from './routes/compare'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as ForecastSlugRouteImport } from './routes/forecast.$slug'
 import { Route as MapSlugRouteImport } from './routes/map_.$slug'
 
@@ -48,6 +49,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ForecastSlugRoute = ForecastSlugRouteImport.update({
   id: '/forecast/$slug',
   path: '/forecast/$slug',
@@ -66,6 +72,7 @@ export interface FileRoutesByFullPath {
   '/compare': typeof CompareRoute
   '/map': typeof MapRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/forecast/$slug': typeof ForecastSlugRoute
   '/map/$slug': typeof MapSlugRoute
 }
@@ -76,6 +83,7 @@ export interface FileRoutesByTo {
   '/compare': typeof CompareRoute
   '/map': typeof MapRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/forecast/$slug': typeof ForecastSlugRoute
   '/map/$slug': typeof MapSlugRoute
 }
@@ -87,6 +95,7 @@ export interface FileRoutesById {
   '/compare': typeof CompareRoute
   '/map': typeof MapRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/forecast/$slug': typeof ForecastSlugRoute
   '/map_/$slug': typeof MapSlugRoute
 }
@@ -99,6 +108,7 @@ export interface FileRouteTypes {
     | '/compare'
     | '/map'
     | '/privacy'
+    | '/sitemap.xml'
     | '/forecast/$slug'
     | '/map/$slug'
   fileRoutesByTo: FileRoutesByTo
@@ -109,6 +119,7 @@ export interface FileRouteTypes {
     | '/compare'
     | '/map'
     | '/privacy'
+    | '/sitemap.xml'
     | '/forecast/$slug'
     | '/map/$slug'
   id:
@@ -119,6 +130,7 @@ export interface FileRouteTypes {
     | '/compare'
     | '/map'
     | '/privacy'
+    | '/sitemap.xml'
     | '/forecast/$slug'
     | '/map_/$slug'
   fileRoutesById: FileRoutesById
@@ -130,6 +142,7 @@ export interface RootRouteChildren {
   CompareRoute: typeof CompareRoute
   MapRoute: typeof MapRoute
   PrivacyRoute: typeof PrivacyRoute
+  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   ForecastSlugRoute: typeof ForecastSlugRoute
   MapSlugRoute: typeof MapSlugRoute
 }
@@ -178,6 +191,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/forecast/$slug': {
       id: '/forecast/$slug'
       path: '/forecast/$slug'
@@ -202,6 +222,7 @@ const rootRouteChildren: RootRouteChildren = {
   CompareRoute: CompareRoute,
   MapRoute: MapRoute,
   PrivacyRoute: PrivacyRoute,
+  SitemapDotxmlRoute: SitemapDotxmlRoute,
   ForecastSlugRoute: ForecastSlugRoute,
   MapSlugRoute: MapSlugRoute,
 }
