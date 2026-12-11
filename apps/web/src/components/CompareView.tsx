@@ -39,7 +39,50 @@ export interface CompareViewProps {
 }
 
 type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
-type RegionFilter = "all" | ContinentKey | "saved";
+export type RegionFilter = "all" | ContinentKey | "saved";
+export type PowderThreshold = "all" | "6in" | "12in";
+
+export const POWDER_THRESHOLD_OPTIONS: ReadonlyArray<{
+  key: PowderThreshold;
+  minSnow48hCm: number;
+  imperialLabel: string;
+  metricLabel: string;
+}> = [
+  { key: "all", minSnow48hCm: 0, imperialLabel: "All", metricLabel: "All" },
+  { key: "6in", minSnow48hCm: 15, imperialLabel: '6"+', metricLabel: "15cm+" },
+  { key: "12in", minSnow48hCm: 30, imperialLabel: '12"+', metricLabel: "30cm+" },
+];
+
+export function getPowderThresholdLabel(
+  option: (typeof POWDER_THRESHOLD_OPTIONS)[number],
+  unit: UnitSystem,
+): string {
+  return unit === "imperial" ? option.imperialLabel : option.metricLabel;
+}
+
+export function filterCompareItems(
+  items: CompareResortItem[],
+  regionFilter: RegionFilter,
+  powderThreshold: PowderThreshold,
+  savedCuratedSlugs: ReadonlySet<string>,
+): CompareResortItem[] {
+  const minSnow48hCm =
+    POWDER_THRESHOLD_OPTIONS.find((opt) => opt.key === powderThreshold)?.minSnow48hCm ?? 0;
+
+  return items.filter((item) => {
+    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) {
+      return false;
+    }
+    if (regionFilter === "all") {
+      return true;
+    }
+    if (regionFilter === "saved") {
+      return savedCuratedSlugs.has(item.slug);
+    }
+    const latitude = getResortBySlug(item.slug)?.latitude ?? 0;
+    return getContinentForResort({ country: item.country, latitude }) === regionFilter;
+  });
+}
 
 const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
 
@@ -79,6 +122,7 @@ export function CompareView({
     { id: "powderScore", desc: true },
   ]);
   const [regionFilter, setRegionFilter] = useState<RegionFilter>("all");
+  const [powderThreshold, setPowderThreshold] = useState<PowderThreshold>("all");
 
   const savedCuratedSlugs = useMemo(() => {
     const slugs = new Set<string>();
@@ -90,18 +134,10 @@ export function CompareView({
     return slugs;
   }, [savedMountains]);
 
-  const filteredItems = useMemo(() => {
-    if (regionFilter === "all") {
-      return items;
-    }
-    if (regionFilter === "saved") {
-      return items.filter((item) => savedCuratedSlugs.has(item.slug));
-    }
-    return items.filter((item) => {
-      const latitude = getResortBySlug(item.slug)?.latitude ?? 0;
-      return getContinentForResort({ country: item.country, latitude }) === regionFilter;
-    });
-  }, [items, regionFilter, savedCuratedSlugs]);
+  const filteredItems = useMemo(
+    () => filterCompareItems(items, regionFilter, powderThreshold, savedCuratedSlugs),
+    [items, powderThreshold, regionFilter, savedCuratedSlugs],
+  );
 
   const columns = useMemo(
     () =>
@@ -325,29 +361,59 @@ export function CompareView({
                 : "Click any column header to sort, or select a mountain to open its forecast"}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 inline-flex items-center gap-1 text-xs text-ink-muted">
-              <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
-              Sort:
-            </span>
-            {(
-              [
-                ["powderScore", "Powder Score"],
-                ["snow24h", "24h Snow"],
-                ["snow48h", "48h Snow"],
-                ["snow7d", "7d Snow"],
-              ] as const
-            ).map(([key, label]) => (
-              <Button
-                key={key}
-                size="sm"
-                variant={activeQuickSort === key ? "primary" : "secondary"}
-                onClick={() => setSorting([{ id: key, desc: true }])}
-                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-ink-muted">48h Snow:</span>
+              <fieldset
+                aria-label="48h snow threshold"
+                className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
               >
-                {label}
-              </Button>
-            ))}
+                {POWDER_THRESHOLD_OPTIONS.map((option) => {
+                  const active = powderThreshold === option.key;
+                  const label = getPowderThresholdLabel(option, unit);
+                  return (
+                    <button
+                      key={option.key}
+                      type="button"
+                      onClick={() => setPowderThreshold(option.key)}
+                      aria-pressed={active}
+                      className={cn(
+                        "rounded-full px-2.5 py-1 text-xs font-medium transition-all cursor-pointer tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                        active
+                          ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
+                          : "text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </fieldset>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 inline-flex items-center gap-1 text-xs text-ink-muted">
+                <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+                Sort:
+              </span>
+              {(
+                [
+                  ["powderScore", "Powder Score"],
+                  ["snow24h", "24h Snow"],
+                  ["snow48h", "48h Snow"],
+                  ["snow7d", "7d Snow"],
+                ] as const
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={activeQuickSort === key ? "primary" : "secondary"}
+                  onClick={() => setSorting([{ id: key, desc: true }])}
+                  className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
         </CardHeader>
 
@@ -388,9 +454,11 @@ export function CompareView({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={columns.length} className="px-6 py-10 text-center text-sm text-ink-muted">
-                      {regionFilter === "saved"
+                      {regionFilter === "saved" && savedCuratedSlugs.size === 0
                         ? "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally."
-                        : "No resorts match the selected region filter."}
+                        : powderThreshold !== "all"
+                          ? "No mountains match the selected region and 48h snowfall threshold."
+                          : "No resorts match the selected region filter."}
                     </td>
                   </tr>
                 ) : (

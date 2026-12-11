@@ -19,14 +19,18 @@ import type {
   Resort,
 } from "@cirque/contracts";
 import {
+  AlertTriangle,
   Bookmark,
+  Check,
   Compass,
   Layers,
   Mountain,
+  Share2,
   Snowflake,
   Sparkles,
   Wind,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 export interface ResortHeaderProps {
   resort: Resort;
@@ -45,6 +49,71 @@ const WIND_RISK_VARIANT = {
   moderate: "amber",
   high: "rose",
 } as const;
+
+export const STORM_SLAB_SNOW_THRESHOLD_CM = 30;
+export const STORM_SLAB_WIND_THRESHOLD_KPH = 40;
+
+export interface StormSlabAdvisory {
+  active: boolean;
+  snow24hCm: number;
+  maxWind24hKph: number;
+}
+
+export function getStormSlabAdvisory(
+  bandForecast: BandForecast,
+): StormSlabAdvisory {
+  const snow24hCm = bandForecast.snow24h.p50Cm;
+  const hourly24h = bandForecast.hourly.slice(0, 24);
+  const maxHourlyWindKph = hourly24h.reduce(
+    (max, point) => Math.max(max, point.windKph),
+    0,
+  );
+  const maxWind24hKph = Math.max(
+    bandForecast.currentWindKph,
+    maxHourlyWindKph,
+    bandForecast.daily[0]?.windMaxKph ?? 0,
+  );
+
+  return {
+    active:
+      snow24hCm >= STORM_SLAB_SNOW_THRESHOLD_CM &&
+      maxWind24hKph >= STORM_SLAB_WIND_THRESHOLD_KPH,
+    snow24hCm,
+    maxWind24hKph,
+  };
+}
+
+export async function copyForecastUrl(url: string): Promise<boolean> {
+  if (!url) {
+    return false;
+  }
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      // Fall back to execCommand below when Clipboard API is unavailable or blocked.
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = url;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      textarea.style.pointerEvents = "none";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return copied;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 export function formatBriefingHeadline(
   bandForecast: BandForecast,
@@ -92,10 +161,38 @@ export function ResortHeader({
   isSaved = false,
   onToggleSave,
 }: ResortHeaderProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleShare = async () => {
+    const href = typeof window !== "undefined" ? window.location.href : "";
+    const ok = await copyForecastUrl(href);
+    if (!ok) {
+      return;
+    }
+    setCopied(true);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 2000);
+  };
+
   const bandForecast: BandForecast = forecast.bands[selectedBand];
   const activeBandMeta = resort.bands[selectedBand];
   const today = bandForecast.daily[0];
   const currentHour = bandForecast.hourly[0];
+  const slabAdvisory = getStormSlabAdvisory(bandForecast);
 
   const snowLineM =
     currentHour?.snowLineM ??
@@ -176,6 +273,24 @@ export function ResortHeader({
                 <span>{isSaved ? "Saved" : "Save"}</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleShare}
+              title="Copy forecast link"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                copied
+                  ? "border-glacier/40 bg-glacier-soft text-glacier"
+                  : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+              )}
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copied ? "Copied" : "Share"}</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -234,6 +349,32 @@ export function ResortHeader({
           })}
         </fieldset>
       </div>
+
+      {slabAdvisory.active && (
+        <div
+          role="status"
+          data-testid="wind-slab-advisory"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber/35 bg-amber/10 px-4 py-2.5 text-xs shadow-2xs backdrop-blur-sm"
+        >
+          <div className="flex items-start gap-2.5 sm:items-center">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber sm:mt-0"
+              aria-hidden="true"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="amber" className="font-semibold">
+                Wind-Slab Advisory
+              </Badge>
+              <span className="font-medium text-ink tabular-nums">
+                Rapid storm-slab loading ({formatSnow(slabAdvisory.snow24hCm, unit)} / 24h) + ridge wind transport ({formatWind(slabAdvisory.maxWind24hKph, unit)} sustained).
+              </span>
+            </div>
+          </div>
+          <span className="text-[11px] font-medium text-ink-secondary">
+            Backcountry: evaluate leeward wind-loaded slopes carefully.
+          </span>
+        </div>
+      )}
 
       {/* Unified Hero Surface */}
       <Card className="rounded-3xl">
