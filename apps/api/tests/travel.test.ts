@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
-import { CALTRANS_CHAIN_FEED, CALTRANS_CHAIN_SNAPSHOT, createCaltransProvider } from "../src/services/travel-caltrans";
-import { corridors, createUdotProvider } from "../src/services/travel-status";
+import { CALTRANS_CHAIN_FEED, createCaltransProvider } from "../src/services/travel-caltrans";
+import { corridors, createUdotProvider, type TravelResult } from "../src/services/travel-status";
 
 const now = Date.parse("2026-12-11T21:00:00Z");
 const little = corridors.find(({ id }) => id === "little-cottonwood-canyon");
@@ -118,27 +118,86 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
     },
   });
 
-  test("read-only keyed-by-corridor snapshot lookup, never external fanout in production", async () => {
-    const calls: string[] = [];
-    const upstream: FetcherLike = async () => { throw new Error("Unexpected external fetch"); };
+  test("serves the Donner snapshot through the API and fails closed without upstream reads", async () => {
+    const upstreamCalls: string[] = [];
+    const bucketReads: string[] = [];
+    const snapshotKey = "travel/caltrans/d3-chain-controls.json";
+    let snapshot: string | null = null;
     const bucket = {
-      get: async (key: string) => {
-        calls.push(key);
-        return { size: 500, json: async () => ({ data: [fixture("R-2")] }) };
+      async get(key: string) {
+        bucketReads.push(key);
+        if (key !== snapshotKey || snapshot === null) return null;
+        const body = new Response(snapshot);
+        return { size: new TextEncoder().encode(snapshot).byteLength, json: () => body.json() };
       },
     } as unknown as R2Bucket;
-    const provider = createCaltransProvider(upstream, () => now);
-    const noSnapshot = await provider.read(donner, { ENVIRONMENT: "production", CALTRANS_CHAIN_CANARY: "true" });
-    expect(noSnapshot.traction.status).toBe("unknown");
-    const result = await provider.read(donner, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket });
-    expect(calls).toEqual([CALTRANS_CHAIN_SNAPSHOT]);
-    expect(result.traction.status).toBe("required");
-    expect(result.traction.scope).toBe("sampled_checkpoints_only");
-    expect(result.traction.checkpoints?.[0]).toMatchObject({
+
+    // The route captures its clock at app creation. Keep the fixture independent of the test date.
+    const app = (() => {
+      const originalNow = Date.now;
+      try {
+        Date.now = () => now;
+        return createApp({ fetchFn: async input => {
+          upstreamCalls.push(String(input));
+          return new Response(null, { status: 503 });
+        } });
+      } finally {
+        Date.now = originalNow;
+      }
+    })();
+
+    async function read() {
+      const response = await app.request("/v1/travel/corridors/donner-pass-i80", undefined, {
+        ENVIRONMENT: "production", CALTRANS_CHAIN_CANARY: "true", FORECAST_BUCKET: bucket,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const result = await response.json() as TravelResult;
+      expect(result.corridor.id).toBe("donner-pass-i80");
+      expect(result.checkedAt).toBe("2026-12-11T21:00:00.000Z");
+      expect([result.road, result.closure, result.alerts].map(section => [
+        section.status, section.source.updatedAt,
+      ])).toEqual([["unknown", null], ["unknown", null], ["unknown", null]]);
+      return result.traction;
+    }
+
+    for (const unavailable of [null, "{invalid json", " ".repeat(512 * 1024 + 1)]) {
+      snapshot = unavailable;
+      expect(await read()).toMatchObject({
+        status: "unknown", checkpoints: [], source: { updatedAt: null },
+        reason: "no_qualified_snapshot_or_match",
+      });
+    }
+
+    snapshot = JSON.stringify({ data: [
+      fixture("R-2"),
+      fixture("R-0", "12:59:00", {
+        index: "3-PLA-80-69.01-W-202",
+        location: { district: "3", route: "I-80", direction: "West", milepost: "170.37" },
+      }),
+    ] });
+    const fresh = await read();
+    expect(fresh).toMatchObject({
+      status: "required", scope: "sampled_checkpoints_only", publishedOrder: null,
+      source: { url: CALTRANS_CHAIN_FEED, updatedAt: "2026-12-11T20:59:00.000Z" },
+    });
+    expect(fresh.checkpoints).toHaveLength(2);
+    expect(fresh.checkpoints).toContainEqual(expect.objectContaining({
       direction: "East", milepost: 170.57, code: "R-2", updatedAt: "2026-12-11T20:59:00.000Z",
       statusChangedAt: "2026-12-10T18:00:00.000Z", fresh: true,
+    }));
+    expect(fresh.checkpoints).toContainEqual(expect.objectContaining({
+      direction: "West", milepost: 170.37, code: "R-0", fresh: true,
+    }));
+
+    snapshot = JSON.stringify({ data: [fixture("R-2", "12:54:59")] });
+    const stale = await read();
+    expect(stale).toMatchObject({
+      status: "unknown", source: { updatedAt: null }, reason: "stale_or_unverifiable_snapshot",
+      checkpoints: [{ direction: "East", updatedAt: "2026-12-11T20:54:59.000Z", fresh: false }],
     });
-    expect(result.closure.status).toBe("unknown");
+    expect(bucketReads).toEqual(Array(5).fill(snapshotKey));
+    expect(upstreamCalls).toEqual([]);
   });
 
   test("fresh R-0 never clears the corridor; stale, future and out-of-scope rows don't activate", async () => {

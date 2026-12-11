@@ -1,7 +1,7 @@
 # Canyon travel status
 
 Cirque expects public, keyless sources: no paid data, accounts, or provider
-keys. API clients and MCP share the same source-qualified travel response:
+keys. The API exposes source-qualified travel responses for these Utah corridors:
 
 - `GET /v1/travel/corridors/little-cottonwood-canyon` (Utah SR-210)
 - `GET /v1/travel/corridors/big-cottonwood-canyon` (Utah SR-190)
@@ -76,3 +76,8 @@ keyless local smoke use `ENVIRONMENT=development` and
 local route smoke on December 11, 2026 at 21:23 UTC returned four scoped R-0
 point records updated at 21:21:02 UTC and correctly reported corridor traction
 and closure unknown. It does not establish current road status today.
+
+The offline API suite exercises the Donner route with serialized snapshots
+through a test double for the R2 binding. It covers missing, malformed,
+oversized and stale snapshots, opposing checkpoint directions, and zero
+upstream calls with production settings.
