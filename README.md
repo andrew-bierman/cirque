@@ -8,6 +8,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
 [![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/andrew-bierman/cirque/blob/main/apps/engine/colab/multi_station_joint_quantile_train.ipynb)
 
 **Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent historical SNOTEL verification.
 
@@ -19,7 +20,15 @@
 ## Preview
 
 <p align="center">
-  <img src="assets/cirque-web-preview.png" alt="Cirque web forecast dashboard showing snowfall, temperature, wind, and multi-model NWP consensus charts" width="100%" />
+  <img src="assets/cirque-web-preview.png" alt="Cirque web forecast dashboard showing elevation bands, storm briefing, hourly timeline, and multi-model NWP consensus" width="100%" />
+</p>
+
+| Winter 3D Terrain &amp; Layers Drawer | SNOTEL Verification &amp; Storm Replay |
+| :---: | :---: |
+| <img src="assets/cirque-map-winter-3d.png" alt="FATMAP-style Winter 3D terrain map with Aspect, Live Snow Line, Slope Angle, and collapsible Layers drawer" width="100%" /> | <img src="assets/cirque-accuracy-replay.png" alt="Real USDA SNOTEL verification scorecard and historical storm replay" width="100%" /> |
+
+<p align="center">
+  <img src="assets/cirque-landing-preview.png" alt="Cirque /about Elevation Ascent landing page and live 48-hour storm leaders" width="85%" />
 </p>
 
 ---
@@ -34,7 +43,7 @@
   - **Europe:** ECMWF IFS, DWD ICON, Météo-France AROME/ARPEGE (2.5 km), NOAA GFS
   - **Japan:** ECMWF IFS, JMA MSM/GSM (5 km), NOAA GFS, DWD ICON
   - **Southern Hemisphere:** ECMWF IFS, DWD ICON, NOAA GFS
-- **Predictive Mountain Weather Reports & Radar Maps:** Structured Short-Term (0–48h), Extended (Days 3–7+), and SNOTEL/NWS Advisory briefings alongside interactive Leaflet/RainViewer nowcast radar maps (Web) and native SwiftUI `MapKit` snow-pin maps (iOS/macOS).
+- **Predictive Mountain Weather Reports & 3D Terrain Maps:** Structured Short-Term (0–48h), Extended (Days 3–7+), and SNOTEL/NWS Advisory briefings alongside FATMAP-grade 3D MapLibre GL (Winter 3D, Slope Angle, Aspect, Live Snow Line) & RainViewer radar (Web) and native SwiftUI `MapKit` snow-pin maps (iOS/macOS).
 - **Zero Paid Weather APIs:** Powered exclusively by free public meteorological sources (Open-Meteo / AWS Open Data, USDA NRCS SNOTEL AWDB, NOAA `api.weather.gov`, RainViewer).
 
 ---
@@ -81,7 +90,7 @@ flowchart TB
   subgraph edge ["Cloudflare Edge & API"]
     cron["Cron Trigger (0 */3 * * *)"]
     router["Regional NWP Router (CONUS / Europe / Japan / Global)"]
-    api["apps/api (Hono Workers)"]
+    api["apps/api (Elysia + Drizzle ORM on Cloudflare Workers)"]
     d1[("Cloudflare D1 (cirque-db)")]
     r2[("Cloudflare R2 (cirque-forecasts)")]
   end
@@ -170,8 +179,8 @@ flowchart LR
 |---|---|---|
 | [`packages/contracts`](packages/contracts) | TypeScript, Zod | Canonical forecast, resort, observation, alert, search, and accuracy schemas + golden fixtures |
 | [`apps/engine`](apps/engine) | Python 3.12+, `uv`, LightGBM, scikit-learn | Ingestion, physics downscaling, SLR/bias ML training, historical SNOTEL eval, Colab GPU scripts |
-| [`apps/api`](apps/api) | Cloudflare Workers, Hono, D1, R2 | Edge API (`/v1/resorts`, `/v1/forecast/point`, `/v1/resorts/search`, `/v1/accuracy`, Cron) |
-| [`apps/web`](apps/web) | Bun, Vite 6, React 19, Tailwind v4, Recharts, Leaflet | Responsive web application & live accuracy dashboard |
+| [`apps/api`](apps/api) | Cloudflare Workers, Elysia, Drizzle ORM, D1, R2 | Edge API (`/v1/resorts`, `/v1/forecast/point`, `/v1/resorts/search`, `/v1/accuracy`, Cron) |
+| [`apps/web`](apps/web) | Bun, Vite 6, React 19, TanStack Router/Query/Table, Tailwind v4, Recharts, MapLibre GL | Responsive web application, Winter 3D terrain map &amp; live accuracy dashboard |
 | [`apps/apple`](apps/apple) | Swift 6, SwiftUI, Swift Charts, MapKit, WidgetKit | Native iOS 18, iPadOS 18, and macOS 15 app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) |
 
 ---
