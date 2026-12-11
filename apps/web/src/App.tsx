@@ -1,6 +1,4 @@
-import { AccuracyDashboard } from "@/components/AccuracyDashboard";
 import { AlertsBanner } from "@/components/AlertsBanner";
-import { CompareView } from "@/components/CompareView";
 import { DailyForecastList } from "@/components/DailyForecastList";
 import { HourlyStrip } from "@/components/HourlyStrip";
 import { ModelComparison } from "@/components/ModelComparison";
@@ -12,7 +10,7 @@ import { SnowpackCard } from "@/components/SnowpackCard";
 import { type AppTab, TopBar } from "@/components/TopBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   fetchAccuracy,
@@ -55,6 +53,14 @@ const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
 
 const LazyMapView = lazy(() =>
   import("@/components/MapView").then((mod) => ({ default: mod.MapView })),
+);
+
+const LazyCompareView = lazy(() =>
+  import("@/components/CompareView").then((mod) => ({ default: mod.CompareView })),
+);
+
+const LazyAccuracyDashboard = lazy(() =>
+  import("@/components/AccuracyDashboard").then((mod) => ({ default: mod.AccuracyDashboard })),
 );
 
 export interface AppProps {
@@ -114,6 +120,32 @@ function MapSkeleton() {
         <Skeleton className="h-10 w-48 rounded-full" />
       </div>
       <Skeleton className="h-[580px] w-full rounded-3xl" />
+    </div>
+  );
+}
+
+function CompareSkeleton() {
+  return (
+    <Card>
+      <CardHeader>
+        <Skeleton className="h-6 w-56" />
+        <Skeleton className="h-4 w-80" />
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Skeleton className="h-14 w-full" />
+        <Skeleton className="h-14 w-full" />
+        <Skeleton className="h-14 w-full" />
+      </CardContent>
+    </Card>
+  );
+}
+
+function AccuracySkeleton() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-24 w-full" />
+      <Skeleton className="h-72 w-full" />
+      <Skeleton className="h-64 w-full" />
     </div>
   );
 }
@@ -618,15 +650,17 @@ export function App({
               </CardContent>
             </Card>
           ) : (
-            <CompareView
-              items={compareQuery.data?.data ?? []}
-              isLoading={compareQuery.isPending}
-              unit={effectiveUnit}
-              selectedSlug={activeResort.slug}
-              onSelectResort={handleSelectResort}
-              savedMountains={effectiveSavedMountains}
-              onToggleSaveMountain={toggleSavedMountain}
-            />
+            <Suspense fallback={<CompareSkeleton />}>
+              <LazyCompareView
+                items={compareQuery.data?.data ?? []}
+                isLoading={compareQuery.isPending}
+                unit={effectiveUnit}
+                selectedSlug={activeResort.slug}
+                onSelectResort={handleSelectResort}
+                savedMountains={effectiveSavedMountains}
+                onToggleSaveMountain={toggleSavedMountain}
+              />
+            </Suspense>
           ))}
 
         {activeTab === "accuracy" &&
@@ -647,11 +681,13 @@ export function App({
               </CardContent>
             </Card>
           ) : (
-            <AccuracyDashboard
-              scorecard={accuracyQuery.data?.data}
-              isLoading={accuracyQuery.isPending}
-              unit={effectiveUnit}
-            />
+            <Suspense fallback={<AccuracySkeleton />}>
+              <LazyAccuracyDashboard
+                scorecard={accuracyQuery.data?.data}
+                isLoading={accuracyQuery.isPending}
+                unit={effectiveUnit}
+              />
+            </Suspense>
           ))}
       </main>
     </div>
