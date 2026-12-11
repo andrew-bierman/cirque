@@ -3,6 +3,11 @@ name: App Store Connect Submit
 on:
   workflow_dispatch:
     inputs:
+      status_only:
+        description: Only inspect and print App Store Connect status without mutating
+        required: true
+        default: false
+        type: boolean
       upload_screenshots:
         description: Upload framed iPhone and iPad screenshots to App Store Connect
         required: true
@@ -44,6 +49,9 @@ jobs:
           export ASC_KEY_PATH="$KEY_PATH"
 
           ARGS=()
+          if [ "${{ inputs.status_only }}" = "true" ]; then
+            ARGS+=(--status-only)
+          fi
           if [ "${{ inputs.upload_screenshots }}" = "true" ]; then
             ARGS+=(--upload-screenshots)
           fi

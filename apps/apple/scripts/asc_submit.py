@@ -467,8 +467,47 @@ def upload_all_screenshots(
         upload_screenshots(client, localization_id, target_dir, display_type=display_type)
 
 
+def print_status(client: ASCClient, app_id: str) -> None:
+    versions = client.request("GET", f"/apps/{app_id}/appStoreVersions").get("data", [])
+    print(f"=== appStoreVersions ({len(versions)}) ===")
+    for v in versions:
+        a = v.get("attributes", {})
+        print(f"  {a.get('platform')} {a.get('versionString')} state={a.get('appStoreState')} id={v['id']}")
+
+    subs = client.request("GET", f"/apps/{app_id}/reviewSubmissions?include=items").get("data", [])
+    print(f"=== reviewSubmissions ({len(subs)}) ===")
+    for s in subs:
+        a = s.get("attributes", {})
+        print(f"  {a.get('platform')} state={a.get('state')} submitted={a.get('submittedDate')} id={s['id']}")
+        try:
+            items = client.request("GET", f"/reviewSubmissions/{s['id']}/items").get("data", [])
+            for item in items:
+                ia = item.get("attributes", {})
+                print(f"    item={item['id']} state={ia.get('state')}")
+        except Exception as exc:
+            print(f"    items err: {exc}")
+
+    for platform in ("IOS", "MAC_OS"):
+        builds = client.request(
+            "GET",
+            f"/builds?filter[app]={app_id}&filter[preReleaseVersion.platform]={platform}&sort=-version&limit=5",
+        ).get("data", [])
+        print(f"=== builds {platform} ({len(builds)}) ===")
+        for b in builds:
+            ba = b.get("attributes", {})
+            print(f"  build={ba.get('version')} state={ba.get('processingState')} enc={ba.get('usesNonExemptEncryption')} id={b['id']}")
+
+    groups = client.request("GET", f"/apps/{app_id}/betaGroups").get("data", [])
+    print(f"=== betaGroups ({len(groups)}) ===")
+    for g in groups:
+        ga = g.get("attributes", {})
+        testers = client.request("GET", f"/betaGroups/{g['id']}/betaTesters").get("data", [])
+        print(f"  {ga.get('name')} internal={ga.get('isInternalGroup')} allBuilds={ga.get('hasAccessToAllBuilds')} testers={len(testers)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--status-only", action="store_true", help="Inspect ASC state without mutating")
     parser.add_argument("--submit", action="store_true", help="Submit version for App Review")
     parser.add_argument(
         "--upload-screenshots",
@@ -496,6 +535,10 @@ def main() -> int:
     app_resource = apps["data"][0]
     app_id = app_resource["id"]
     print(f"Found app {BUNDLE_ID}: {app_id}")
+
+    if args.status_only:
+        print_status(client, app_id)
+        return 0
 
     # 1. App-level Content Rights & Free ($0) Pricing
     ensure_content_rights(client, app_resource)
