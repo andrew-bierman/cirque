@@ -338,7 +338,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               {cirqueModel ? cirqueModel.brierScore15cm.toFixed(3) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
-              Lower is sharper for ≥15 cm (6 in) storm alerts
+              Lower is better for ≥15 cm (6 in) storm alerts
             </p>
           </div>
         </div>
@@ -349,8 +349,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         <CardHeader>
           <CardTitle>MAE by Forecast Horizon</CardTitle>
           <CardDescription>
-            Mean Absolute Error ({unitLbl}) from 24h through 168h (7 days) — lower bars mean tighter
-            accuracy
+            Mean Absolute Error ({unitLbl}) from 24h to 168h (7 days); lower is better
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -414,8 +413,8 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         <CardHeader>
           <CardTitle>Model Verification Scorecard</CardTitle>
           <CardDescription>
-            Error, bias, snow-to-liquid ratio (SLR), and probabilistic skill — click column headers
-            to sort
+            Error, bias, snow-to-liquid ratio (SLR), and probabilistic skill. Click a column
+            header to sort.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-2">
@@ -487,8 +486,8 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         <CardHeader>
           <CardTitle>Historical Storm Replay</CardTitle>
           <CardDescription>
-            Alta–Collins &amp; Wasatch SNOTEL storm benchmarks — select a storm to inspect NWP
-            error deltas and synoptic notes
+            Alta–Collins and Wasatch SNOTEL storm benchmarks. Select a storm to view model errors
+            and weather notes.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-2">

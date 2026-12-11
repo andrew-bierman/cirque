@@ -21,7 +21,7 @@ public struct AccuracyView: View {
                     ContentUnavailableView(
                         "No Verification Data",
                         systemImage: "chart.line.uptrend.xyaxis",
-                        description: Text("Accuracy metrics will appear once the scorecard is loaded.")
+                        description: Text("Accuracy metrics appear once the scorecard loads.")
                     )
                 }
             }

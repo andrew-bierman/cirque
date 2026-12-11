@@ -89,7 +89,7 @@ export function EditorialChrome({
 
       <footer className="mx-auto max-w-6xl px-4 pb-10 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6 text-xs text-ink-muted">
-          <span>Cirque — Open Mountain Weather</span>
+          <span>Cirque · Open Mountain Weather</span>
           <div className="flex flex-wrap items-center gap-5">
             {footerLinks.map((item) =>
               item.external ? (

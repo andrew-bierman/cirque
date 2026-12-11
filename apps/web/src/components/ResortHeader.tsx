@@ -125,8 +125,8 @@ export function formatBriefingHeadline(
       ? "snow"
       : getSnowQualityMeta(bandForecast.snowQuality).label.toLowerCase();
   return bandForecast.snow24h.p50Cm >= 2
-    ? `${formatSnow(bandForecast.snow24h.p50Cm, unit)} of ${qualityText} targeting ${bandLabel} over the next 24h.`
-    : `Dry alpine conditions at ${bandLabel} with ${formatSnow(bandForecast.snow7d.p50Cm, unit)} in the 7-day outlook.`;
+    ? `${formatSnow(bandForecast.snow24h.p50Cm, unit)} of ${qualityText} forecast at ${bandLabel} over the next 24h.`
+    : `Dry conditions at ${bandLabel} with ${formatSnow(bandForecast.snow7d.p50Cm, unit)} in the 7-day outlook.`;
 }
 
 export function formatBriefingSnowQualityNote(
@@ -201,7 +201,7 @@ export function ResortHeader({
   const freezingLevelM = currentHour?.freezingLevelM;
   const snowLineContext =
     snowLineM <= forecast.bands.base.elevationM
-      ? "Below base — all-mountain snow"
+      ? "Below base, all-mountain snow"
       : snowLineM <= forecast.bands.mid.elevationM
         ? "Between base & mid-mountain"
         : snowLineM <= forecast.bands.summit.elevationM
@@ -216,23 +216,23 @@ export function ResortHeader({
 
   const slrNote =
     bandForecast.avgSlr24h >= 15
-      ? "Ultra-dry blower crystals"
+      ? "Very dry blower powder"
       : bandForecast.avgSlr24h >= 11
-        ? "Light alpine powder"
+        ? "Light powder"
         : bandForecast.avgSlr24h >= 8
-          ? "Cohesive base-building snow"
+          ? "Cohesive base snow"
           : bandForecast.avgSlr24h > 0
-            ? "Dense maritime moisture"
-            : "Minimal fresh accumulation";
+            ? "Heavy wet snow"
+            : "Little new snow";
 
   const powderTier =
     bandForecast.powderScore >= 9
-      ? "Epic Powder"
+      ? "Deep Powder"
       : bandForecast.powderScore >= 8
         ? "Powder Day"
         : bandForecast.powderScore >= 6.5
-          ? "Great Riding"
-          : "Steady Conditions";
+          ? "Good Riding"
+          : "Steady";
 
   return (
     <section className="space-y-4">

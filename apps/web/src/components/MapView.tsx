@@ -1824,11 +1824,11 @@ export function MapView({
                   />
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-ink">
-                      3D WebGL terrain is unavailable in this browser context
+                      3D terrain requires WebGL
                     </p>
                     <p className="text-xs text-ink-muted">
-                      Enable hardware acceleration or WebGL to inspect 3D mountain terrain and slope
-                      shading. You can still jump directly to any mountain forecast below.
+                      Enable hardware acceleration or WebGL to view 3D terrain and slope shading, or
+                      pick a mountain forecast below.
                     </p>
                   </div>
                 </div>

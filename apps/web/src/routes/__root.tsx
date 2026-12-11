@@ -22,7 +22,7 @@ export const Route = createRootRouteWithContext<{
       {
         name: "description",
         content:
-          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands. Free, open-source, and verified against SNOTEL.",
       },
       { property: "og:site_name", content: "Cirque" },
       { property: "og:type", content: "website" },
@@ -30,7 +30,7 @@ export const Route = createRootRouteWithContext<{
       {
         property: "og:description",
         content:
-          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands. Free, open-source, and verified against SNOTEL.",
       },
     ],
     links: [

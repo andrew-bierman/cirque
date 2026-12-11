@@ -56,7 +56,7 @@ public struct CompareView: View {
                     ContentUnavailableView(
                         "No Resorts Match Filter",
                         systemImage: "mountain.2",
-                        description: Text("Try switching regions or refreshing the comparison feed.")
+                        description: Text("Switch regions or pull to refresh.")
                     )
                 } else {
                     LazyVStack(spacing: 12) {

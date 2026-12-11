@@ -44,7 +44,7 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — multi-model NWP consensus, 3D winter terrain, and SNOTEL verification.",
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands with multi-model NWP consensus, 3D winter terrain, and SNOTEL verification.",
       },
       {
         property: "og:title",
@@ -53,7 +53,7 @@ export const Route = createFileRoute("/")({
       {
         property: "og:description",
         content:
-          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands. Free, open-source, and verified against SNOTEL.",
       },
       { property: "og:url", content: "https://cirque.ski/" },
     ],

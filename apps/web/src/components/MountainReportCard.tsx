@@ -133,7 +133,7 @@ export function MountainReportCard({
                 ? `${primaryStation.stationName} (${formatElevation(primaryStation.elevationM, unit)}) reports ${formatSnow(primaryStation.snowDepthCm, unit)} settled depth (${formatSwe(primaryStation.sweMm, unit)} SWE) with ${formatSnow(primaryStation.snow24hCm, unit)} in the past 24h.`
                 : "No automated SNOTEL station linked; tracking satellite and NWP snowpack estimates."}
               {alerts.length > 0
-                ? ` Active advisory: ${alerts[0]?.event} — ${alerts[0]?.headline}.`
+                ? ` Active advisory: ${alerts[0]?.event} (${alerts[0]?.headline}).`
                 : " No active NWS winter weather advisories."}
             </p>
           </div>

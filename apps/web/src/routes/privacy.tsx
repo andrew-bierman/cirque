@@ -14,7 +14,7 @@ export const Route = createFileRoute("/privacy")({
       {
         property: "og:description",
         content:
-          "Data Not Collected — Cirque stores preferences strictly on-device with zero tracking.",
+          "Data Not Collected: Cirque stores preferences on-device with zero tracking.",
       },
     ],
   }),
