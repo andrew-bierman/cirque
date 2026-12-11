@@ -20,6 +20,51 @@ import jwt
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
 
+CONTENT_RIGHTS_DECLARATION = "DOES_NOT_USE_THIRD_PARTY_CONTENT"
+FREE_PRICE_TERRITORY = "USA"
+
+AGE_RATING_NONE_ENUMS = (
+    "alcoholTobaccoOrDrugUseOrReferences",
+    "contests",
+    "gamblingSimulated",
+    "gunsOrOtherWeapons",
+    "horrorOrFearThemes",
+    "matureOrSuggestiveThemes",
+    "medicalOrTreatmentInformation",
+    "profanityOrCrudeHumor",
+    "sexualContentGraphicAndNudity",
+    "sexualContentOrNudity",
+    "violenceCartoonOrFantasy",
+    "violenceRealistic",
+    "violenceRealisticProlongedGraphicOrSadistic",
+)
+
+AGE_RATING_FALSE_BOOLEANS = (
+    "advertising",
+    "ageAssurance",
+    "gambling",
+    "healthOrWellnessTopics",
+    "lootBox",
+    "messagingAndChat",
+    "parentalControls",
+    "socialMedia",
+    "unrestrictedWebAccess",
+    "userGeneratedContent",
+)
+
+REVIEW_CONTACT = {
+    "contactFirstName": "Andrew",
+    "contactLastName": "Bierman",
+    "contactEmail": "andrew@cirque.ski",
+    "contactPhone": "+18015550199",
+    "demoAccountRequired": False,
+}
+
+SCREENSHOT_TARGETS = (
+    ("iphone-6-9", "APP_IPHONE_67"),
+    ("ipad-13", "APP_IPAD_PRO_3GEN_129"),
+)
+
 SUBTITLE = "Alpine Ski & Snow Forecast"
 PRIVACY_URL = "https://cirque.ski/privacy"
 MARKETING_URL = "https://cirque.ski/about"
@@ -72,6 +117,15 @@ def make_token(key_id: str, issuer_id: str, key_path: Path) -> str:
     return jwt.encode(payload, private_key, algorithm="ES256", headers={"kid": key_id})
 
 
+class ASCHttpError(RuntimeError):
+    def __init__(self, status: int, method: str, url: str, detail: str) -> None:
+        super().__init__(f"ASC {method} {url} -> HTTP {status}: {detail}")
+        self.status = status
+        self.method = method
+        self.url = url
+        self.detail = detail
+
+
 class ASCClient:
     def __init__(self, token: str) -> None:
         self.token = token
@@ -97,7 +151,7 @@ class ASCClient:
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"ASC {method} {url} -> HTTP {err.code}: {detail}") from err
+            raise ASCHttpError(err.code, method, url, detail) from err
 
 
 def upload_screenshots(
@@ -199,13 +253,217 @@ def upload_screenshots(
         print(f"Uploaded screenshot: {png.name} ({len(payload_bytes)} bytes)")
 
 
+def ensure_content_rights(client: ASCClient, app_resource: dict[str, Any]) -> None:
+    """Set contentRightsDeclaration idempotently on the app resource."""
+    app_id = app_resource["id"]
+    current = (app_resource.get("attributes") or {}).get("contentRightsDeclaration")
+    if current == CONTENT_RIGHTS_DECLARATION:
+        print(f"contentRightsDeclaration already set to {CONTENT_RIGHTS_DECLARATION}")
+        return
+    client.request(
+        "PATCH",
+        f"/apps/{app_id}",
+        {
+            "data": {
+                "type": "apps",
+                "id": app_id,
+                "attributes": {"contentRightsDeclaration": CONTENT_RIGHTS_DECLARATION},
+            }
+        },
+    )
+    print(f"Set contentRightsDeclaration = {CONTENT_RIGHTS_DECLARATION}")
+
+
+def _is_free_price_point(item: dict[str, Any]) -> bool:
+    raw_price = (item.get("attributes") or {}).get("customerPrice")
+    if raw_price is None:
+        return False
+    try:
+        return float(raw_price) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def ensure_free_pricing(client: ASCClient, app_id: str) -> None:
+    """Ensure a $0 USA base-territory appPriceSchedule exists."""
+    existing: dict[str, Any] | None = None
+    try:
+        existing = client.request("GET", f"/apps/{app_id}/appPriceSchedule").get("data")
+    except ASCHttpError as err:
+        if err.status != 404:
+            raise
+
+    if existing:
+        print(f"App price schedule already exists ({existing.get('id')})")
+        return
+
+    next_path: str | None = (
+        f"/apps/{app_id}/appPricePoints?filter[territory]={FREE_PRICE_TERRITORY}&limit=20"
+    )
+    free_point: dict[str, Any] | None = None
+    while next_path and not free_point:
+        resp = client.request("GET", next_path)
+        free_point = next(
+            (item for item in resp.get("data", []) if _is_free_price_point(item)),
+            None,
+        )
+        next_path = (resp.get("links") or {}).get("next")
+
+    if not free_point:
+        raise RuntimeError(
+            f"Unable to locate $0 {FREE_PRICE_TERRITORY} appPricePoint for app {app_id}"
+        )
+
+    created = client.request(
+        "POST",
+        "/appPriceSchedules",
+        {
+            "data": {
+                "type": "appPriceSchedules",
+                "relationships": {
+                    "app": {"data": {"type": "apps", "id": app_id}},
+                    "baseTerritory": {
+                        "data": {"type": "territories", "id": FREE_PRICE_TERRITORY}
+                    },
+                    "manualPrices": {
+                        "data": [{"type": "appPrices", "id": "${price-free}"}]
+                    },
+                },
+            },
+            "included": [
+                {
+                    "type": "appPrices",
+                    "id": "${price-free}",
+                    "attributes": {"startDate": None, "endDate": None},
+                    "relationships": {
+                        "appPricePoint": {
+                            "data": {"type": "appPricePoints", "id": free_point["id"]}
+                        }
+                    },
+                }
+            ],
+        },
+    )
+    schedule_id = (created.get("data") or {}).get("id", "unknown")
+    print(f"Created Free ($0 {FREE_PRICE_TERRITORY}) appPriceSchedule ({schedule_id})")
+
+
+def ensure_age_rating_4_plus(client: ASCClient, app_info_id: str) -> None:
+    """Set all App Store Connect ageRatingDeclaration fields to 4+ (NONE / False)."""
+    decl = client.request("GET", f"/appInfos/{app_info_id}/ageRatingDeclaration").get(
+        "data"
+    )
+    if not decl:
+        raise RuntimeError(f"No ageRatingDeclaration returned for appInfo {app_info_id}")
+
+    decl_id = decl["id"]
+    current_attrs = decl.get("attributes") or {}
+    print(
+        f"Inspecting ageRatingDeclaration {decl_id} attributes: {sorted(current_attrs.keys())}"
+    )
+
+    desired_attrs: dict[str, Any] = {field: "NONE" for field in AGE_RATING_NONE_ENUMS}
+    for field in AGE_RATING_FALSE_BOOLEANS:
+        desired_attrs[field] = False
+
+    if all(current_attrs.get(k) == v for k, v in desired_attrs.items()):
+        print(f"ageRatingDeclaration already set to 4+ ({decl_id})")
+        return
+
+    client.request(
+        "PATCH",
+        f"/ageRatingDeclarations/{decl_id}",
+        {
+            "data": {
+                "type": "ageRatingDeclarations",
+                "id": decl_id,
+                "attributes": desired_attrs,
+            }
+        },
+    )
+    print(f"Updated ageRatingDeclaration {decl_id} to 4+")
+
+
+def ensure_review_detail(client: ASCClient, version_id: str) -> None:
+    """Create or update App Store Review contact details and review notes."""
+    review_attrs = {
+        "notes": REVIEW_NOTES,
+        **REVIEW_CONTACT,
+    }
+    review_detail: dict[str, Any] | None = None
+    try:
+        review_detail = client.request(
+            "GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail"
+        ).get("data")
+    except ASCHttpError as err:
+        if err.status != 404:
+            raise
+
+    if review_detail:
+        current_attrs = review_detail.get("attributes") or {}
+        if all(current_attrs.get(k) == v for k, v in review_attrs.items()):
+            print(f"appStoreReviewDetail already up to date ({review_detail['id']})")
+            return
+        client.request(
+            "PATCH",
+            f"/appStoreReviewDetails/{review_detail['id']}",
+            {
+                "data": {
+                    "type": "appStoreReviewDetails",
+                    "id": review_detail["id"],
+                    "attributes": review_attrs,
+                }
+            },
+        )
+        print(f"Updated appStoreReviewDetail ({review_detail['id']})")
+    else:
+        created = client.request(
+            "POST",
+            "/appStoreReviewDetails",
+            {
+                "data": {
+                    "type": "appStoreReviewDetails",
+                    "attributes": review_attrs,
+                    "relationships": {
+                        "appStoreVersion": {
+                            "data": {"type": "appStoreVersions", "id": version_id}
+                        }
+                    },
+                }
+            },
+        )
+        created_id = (created.get("data") or {}).get("id", "unknown")
+        print(f"Created appStoreReviewDetail ({created_id})")
+
+
+def upload_all_screenshots(
+    client: ASCClient, localization_id: str, screenshots_root: Path
+) -> None:
+    """Upload framed screenshots for iPhone 6.9\" and iPad 13\" display sets."""
+    for subdir, display_type in SCREENSHOT_TARGETS:
+        target_dir = (
+            screenshots_root
+            if screenshots_root.name == subdir
+            else screenshots_root / subdir
+        )
+        if not target_dir.is_dir():
+            print(f"Screenshot directory {target_dir} not found, skipping {display_type}.")
+            continue
+        upload_screenshots(client, localization_id, target_dir, display_type=display_type)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--submit", action="store_true", help="Submit version for App Review")
     parser.add_argument(
+        "--upload-screenshots",
+        action="store_true",
+        help="Upload framed iPhone 6.9\" and iPad 13\" screenshots",
+    )
+    parser.add_argument(
         "--screenshots-dir",
         type=Path,
-        default=Path("docs/app-store/screenshots/iphone-6-9"),
+        default=Path("docs/app-store/screenshots"),
     )
     args = parser.parse_args()
 
@@ -220,10 +478,15 @@ def main() -> int:
     if not apps.get("data"):
         print(f"App {BUNDLE_ID} not found in App Store Connect.", file=sys.stderr)
         return 1
-    app_id = apps["data"][0]["id"]
+    app_resource = apps["data"][0]
+    app_id = app_resource["id"]
     print(f"Found app {BUNDLE_ID}: {app_id}")
 
-    # 1. Update AppInfo (primary category + en-US subtitle & privacy policy URL)
+    # 1. App-level Content Rights & Free ($0) Pricing
+    ensure_content_rights(client, app_resource)
+    ensure_free_pricing(client, app_id)
+
+    # 2. Update AppInfo (primary category + en-US subtitle & privacy policy URL + 4+ Age Rating)
     app_infos = client.request("GET", f"/apps/{app_id}/appInfos").get("data", [])
     if app_infos:
         app_info_id = app_infos[0]["id"]
@@ -271,7 +534,9 @@ def main() -> int:
             )
             print("Updated AppInfo localization (subtitle + privacyPolicyUrl)")
 
-    # 2. Find editable iOS appStoreVersion
+        ensure_age_rating_4_plus(client, app_info_id)
+
+    # 3. Find editable iOS appStoreVersion
     versions = client.request(
         "GET",
         f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS",
@@ -333,32 +598,16 @@ def main() -> int:
     )
     print("Updated appStoreVersionLocalization metadata")
 
-    # 3. Review notes
-    try:
-        review_detail = client.request(
-            "GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail"
-        ).get("data")
-        if review_detail:
-            client.request(
-                "PATCH",
-                f"/appStoreReviewDetails/{review_detail['id']}",
-                {
-                    "data": {
-                        "type": "appStoreReviewDetails",
-                        "id": review_detail["id"],
-                        "attributes": {"notes": REVIEW_NOTES},
-                    }
-                },
-            )
-            print("Updated appStoreReviewDetail notes")
-    except Exception as exc:
-        print(f"Warning updating review detail: {exc}")
+    # 4. App Store Review contact details & notes
+    ensure_review_detail(client, version_id)
 
-    # 4. Upload 6.7"/6.9" iPhone screenshots
-    if args.screenshots_dir.exists():
-        upload_screenshots(client, en_vloc["id"], args.screenshots_dir)
+    # 5. Opt-in screenshot uploads (iPhone 6.9" + iPad 13")
+    if args.upload_screenshots:
+        upload_all_screenshots(client, en_vloc["id"], args.screenshots_dir)
+    else:
+        print("Skipping screenshot upload (pass --upload-screenshots to enable).")
 
-    # 5. Attach latest VALID iOS build
+    # 6. Attach latest VALID iOS build
     builds = client.request(
         "GET",
         f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-version&limit=5",

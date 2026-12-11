@@ -3,8 +3,13 @@ name: App Store Connect Submit
 on:
   workflow_dispatch:
     inputs:
+      upload_screenshots:
+        description: Upload framed iPhone and iPad screenshots to App Store Connect
+        required: true
+        default: false
+        type: boolean
       submit_for_review:
-        description: Submit iOS version for App Review after uploading metadata & screenshots
+        description: Submit iOS version for App Review after uploading metadata
         required: true
         default: true
         type: boolean
@@ -38,9 +43,12 @@ jobs:
           chmod 600 "$KEY_PATH"
           export ASC_KEY_PATH="$KEY_PATH"
 
-          SUBMIT_FLAG=""
+          ARGS=()
+          if [ "${{ inputs.upload_screenshots }}" = "true" ]; then
+            ARGS+=(--upload-screenshots)
+          fi
           if [ "${{ inputs.submit_for_review }}" = "true" ]; then
-            SUBMIT_FLAG="--submit"
+            ARGS+=(--submit)
           fi
 
-          uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py $SUBMIT_FLAG
+          uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py "${ARGS[@]}"
