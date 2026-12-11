@@ -144,7 +144,7 @@ function getPowderScoreColors(score: number): { bg: string; border: string; labe
     return { bg: "#0d9488", border: "#2dd4bf", label: "Powder (8.0+)" };
   }
   if (score >= 6.5) {
-    return { bg: "#d97706", border: "#fbbf24", label: "Good (6.5+)" };
+    return { bg: "#2563eb", border: "#60a5fa", label: "Good (6.5+)" };
   }
   return { bg: "#475569", border: "#94a3b8", label: "Moderate (<6.5)" };
 }
@@ -725,6 +725,7 @@ export function MapView({
   const [showSkiRuns, setShowSkiRuns] = useState(false);
   const [showSnotel, setShowSnotel] = useState(true);
   const [showRadar, setShowRadar] = useState(true);
+  const [showSnowHalos, setShowSnowHalos] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [clickedPoint, setClickedPoint] = useState<ClickedPointState | null>(null);
   const [isPlayingRadar, setIsPlayingRadar] = useState(false);
@@ -1469,19 +1470,19 @@ export function MapView({
       powderScore: number | null,
       isCustomPoint: boolean,
     ) => {
-      if (snowCm === null || snowCm < 1) return;
+      if (!showSnowHalos || snowCm === null || snowCm < 1) return;
       const colors =
         powderScore !== null
           ? getPowderScoreColors(powderScore)
           : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
-      const radiusMeters = Math.min(28000, Math.max(4500, snowCm * 480));
+      const radiusMeters = Math.min(8500, Math.max(2200, snowCm * 180));
       haloFeatures.push({
         type: "Feature",
         properties: {
           fillColor: colors.bg,
           borderColor: colors.border,
-          fillOpacity: isCustomPoint ? 0.22 : 0.18,
-          lineWidth: isCustomPoint ? 1.5 : 1,
+          fillOpacity: isCustomPoint ? 0.1 : 0.06,
+          lineWidth: isCustomPoint ? 1.25 : 0.9,
         },
         geometry: {
           type: "Polygon",
@@ -1580,6 +1581,7 @@ export function MapView({
     regionPreset,
     selectedSlug,
     selectedTarget,
+    showSnowHalos,
     snowWindow,
     unit,
   ]);
@@ -1702,6 +1704,15 @@ export function MapView({
           active: showRadar,
           disabled: false,
           onToggle: () => setShowRadar((prev) => !prev),
+        },
+        {
+          key: "halos",
+          icon: <Compass className="h-4 w-4 text-glacier" aria-hidden="true" />,
+          label: "Snow Halos",
+          description: "Subtle snowfall radius rings",
+          active: showSnowHalos,
+          disabled: false,
+          onToggle: () => setShowSnowHalos((prev) => !prev),
         },
       ],
     },
