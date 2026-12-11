@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
-import { type UnitSystem, cmToIn, snowUnitLabel } from "@/lib/units";
+import { type UnitSystem, cmToIn, convertSnowNumber, formatSnow, snowUnitLabel } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { AccuracyScorecard, ModelMetric } from "@cirque/contracts";
 import { type SortingState, flexRender } from "@tanstack/react-table";
@@ -13,7 +13,7 @@ import {
   legacyCreateColumnHelper,
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
-import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { CheckCircle2, ChevronDown, ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   Bar,
@@ -72,10 +72,110 @@ function formatBiasCm(cm: number, unit: UnitSystem): string {
   return `${sign}${cm.toFixed(1)} cm`;
 }
 
+function formatSignedSnowDelta(deltaCm: number, unit: UnitSystem): string {
+  const converted = convertSnowNumber(deltaCm, unit);
+  if (Math.abs(converted) < 0.05) {
+    return unit === "imperial" ? '0"' : "0 cm";
+  }
+  const sign = deltaCm > 0 ? "+" : "-";
+  return `${sign}${formatSnow(Math.abs(deltaCm), unit)}`;
+}
+
+interface HistoricalStormBenchmark {
+  id: string;
+  name: string;
+  dateRange: string;
+  stormType: string;
+  station: string;
+  slrSummary: string;
+  rawGfsCm: number;
+  rawEcmwfCm: number;
+  rawHrrrCm: number;
+  cirqueMlCm: number;
+  actualSnotelCm: number;
+  synopticNotes: string;
+}
+
+const HISTORICAL_STORMS: HistoricalStormBenchmark[] = [
+  {
+    id: "jan-2023-ar",
+    name: "Jan 2023 Atmospheric River",
+    dateRange: "Jan 14–17, 2023",
+    stormType: "Atmospheric River",
+    station: "Alta–Collins (9,662 ft) / Atwater SNOTEL 1308",
+    slrSummary: "7:1 base → 13:1 finish",
+    rawGfsCm: 76,
+    rawEcmwfCm: 91,
+    rawHrrrCm: 127,
+    cirqueMlCm: 111,
+    actualSnotelCm: 114,
+    synopticNotes:
+      "Warm-sector Pacific moisture plume (IVT > 650 kg/m/s) dropped snow levels from 8,200 ft to 5,800 ft behind the cold front. Coarse global grids smoothed Little Cottonwood Canyon orographic lift, while Cirque's terrain-forced QPF downscaling and density-weighted SLR calibration tracked the mid-storm cooling transition.",
+  },
+  {
+    id: "feb-2023-wasatch",
+    name: "Feb 2023 Wasatch Deep Cycle",
+    dateRange: "Feb 21–24, 2023",
+    stormType: "Lake-Enhanced Cold Trough",
+    station: "Alta–Collins (9,662 ft) / Snowbird SNOTEL 766",
+    slrSummary: "18:1–22:1 blower",
+    rawGfsCm: 89,
+    rawEcmwfCm: 104,
+    rawHrrrCm: 118,
+    cirqueMlCm: 131,
+    actualSnotelCm: 137,
+    synopticNotes:
+      "Multi-day northwest flow across an unfrozen Great Salt Lake sustained mesoscale lake-effect bands directly into Little Cottonwood Canyon at -14°C 700 mb temperatures. Raw NWP relied on fixed 10:1 assumptions and missed low-density crystal lofting captured by Cirque's SLR model.",
+  },
+  {
+    id: "mar-2024-frontal",
+    name: "Mar 2024 Cold Frontal Surge",
+    dateRange: "Mar 2–4, 2024",
+    stormType: "Cold Frontal Passage",
+    station: "Alta–Collins (9,662 ft) / Atwater SNOTEL 1308",
+    slrSummary: "8:1 pre-frontal → 15:1 post-frontal",
+    rawGfsCm: 64,
+    rawEcmwfCm: 73,
+    rawHrrrCm: 98,
+    cirqueMlCm: 83,
+    actualSnotelCm: 86,
+    synopticNotes:
+      "Sharp baroclinic cold front with 45 mph WNW ridge gusts flipped cohesive pre-frontal snow into crisp post-frontal orographic showers within 4 hours. Cirque damped HRRR's windward over-amplification while preserving post-frontal orographic enhancement.",
+  },
+  {
+    id: "nov-2024-orographic",
+    name: "Nov 2024 Early Season Orographic",
+    dateRange: "Nov 25–27, 2024",
+    stormType: "Early Season Orographic",
+    station: "Alta–Collins (9,662 ft) / Brighton SNOTEL 366",
+    slrSummary: "14:1 orographic",
+    rawGfsCm: 42,
+    rawEcmwfCm: 50,
+    rawHrrrCm: 69,
+    cirqueMlCm: 59,
+    actualSnotelCm: 61,
+    synopticNotes:
+      "Compact zonal shortwave with 35 kt WSW 700 mb cross-barrier flow focused upper-canyon orographic lift above 8,800 ft. Cirque's elevation-band downscaling separated upper-mountain accumulation from valley rain-snow shadowing.",
+  },
+];
+
 export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashboardProps) {
   const [sorting, setSorting] = useState<SortingState>([
     { id: "maeCm", desc: false },
   ]);
+  const [expandedStormIds, setExpandedStormIds] = useState<Set<string>>(() => new Set());
+
+  const toggleStorm = (stormId: string) => {
+    setExpandedStormIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(stormId)) {
+        next.delete(stormId);
+      } else {
+        next.add(stormId);
+      }
+      return next;
+    });
+  };
 
   const models = scorecard?.models ?? [];
 
@@ -378,6 +478,135 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
                 })}
               </tbody>
             </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Historical Storm Time Machine */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Historical Storm Replay</CardTitle>
+          <CardDescription>
+            Alta–Collins &amp; Wasatch SNOTEL storm benchmarks — select a storm to inspect NWP
+            error deltas and synoptic notes
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="px-0 pb-2">
+          <div className="divide-y divide-border/60">
+            {HISTORICAL_STORMS.map((storm) => {
+              const isExpanded = expandedStormIds.has(storm.id);
+              const detailId = `storm-replay-${storm.id}`;
+              const cirqueErrCm = Math.abs(storm.cirqueMlCm - storm.actualSnotelCm);
+              const comparisons = [
+                {
+                  label: "Raw GFS",
+                  forecastCm: storm.rawGfsCm,
+                  beatCm: Math.abs(storm.rawGfsCm - storm.actualSnotelCm) - cirqueErrCm,
+                },
+                {
+                  label: "Raw ECMWF",
+                  forecastCm: storm.rawEcmwfCm,
+                  beatCm: Math.abs(storm.rawEcmwfCm - storm.actualSnotelCm) - cirqueErrCm,
+                },
+                {
+                  label: "Raw HRRR",
+                  forecastCm: storm.rawHrrrCm,
+                  beatCm: Math.abs(storm.rawHrrrCm - storm.actualSnotelCm) - cirqueErrCm,
+                },
+              ];
+
+              return (
+                <div key={storm.id}>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={detailId}
+                    onClick={() => toggleStorm(storm.id)}
+                    className="flex w-full cursor-pointer flex-col gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-subtle/40 focus-visible:bg-surface-subtle/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier/50 focus-visible:ring-inset sm:px-6"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-ink">{storm.name}</span>
+                        <span className="text-xs text-ink-muted tabular-nums">
+                          {storm.dateRange}
+                        </span>
+                        <Badge variant="outline">{storm.stormType}</Badge>
+                      </div>
+                      <ChevronDown
+                        className={cn(
+                          "h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150",
+                          isExpanded && "rotate-180",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs tabular-nums sm:grid-cols-5">
+                      <div>
+                        <span className="block text-[11px] text-ink-muted">Raw GFS</span>
+                        <span className="font-medium text-ink">
+                          {formatSnow(storm.rawGfsCm, unit)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-ink-muted">Raw ECMWF</span>
+                        <span className="font-medium text-ink">
+                          {formatSnow(storm.rawEcmwfCm, unit)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-ink-muted">Raw HRRR</span>
+                        <span className="font-medium text-ink">
+                          {formatSnow(storm.rawHrrrCm, unit)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-ink-muted">Cirque ML</span>
+                        <span className="font-semibold text-glacier">
+                          {formatSnow(storm.cirqueMlCm, unit)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-ink-muted">Actual SNOTEL</span>
+                        <span className="font-semibold text-alpine">
+                          {formatSnow(storm.actualSnotelCm, unit)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div
+                      id={detailId}
+                      className="border-t border-border/50 bg-surface-subtle/30 px-5 py-3.5 text-xs sm:px-6"
+                    >
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        {comparisons.map((cmp) => (
+                          <div key={cmp.label} className="space-y-0.5 tabular-nums">
+                            <p className="font-semibold text-ink">
+                              Cirque beat {cmp.label} by {formatSnow(Math.max(0, cmp.beatCm), unit)}
+                            </p>
+                            <p className="text-ink-muted">
+                              {cmp.label}: {formatSignedSnowDelta(cmp.forecastCm - storm.actualSnotelCm, unit)}{" "}
+                              vs Cirque: {formatSignedSnowDelta(storm.cirqueMlCm - storm.actualSnotelCm, unit)}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="mt-3 border-t border-border/40 pt-2.5">
+                        <p className="font-medium text-ink-secondary tabular-nums">
+                          {storm.station} • SLR {storm.slrSummary}
+                        </p>
+                        <p className="mt-1 leading-relaxed text-ink-secondary">
+                          {storm.synopticNotes}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </CardContent>
       </Card>

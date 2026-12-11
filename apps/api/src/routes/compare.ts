@@ -5,10 +5,12 @@ import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
 import { getRequestRuntime } from "./runtime";
 
+const MAX_COMPARE_SLUGS = 15;
+
 export function createCompareRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/compare", aot: false }).get(
     "/",
-    async ({ query }) => {
+    async ({ query, set }) => {
       const { env } = getRequestRuntime();
       const slugsParam = query.slugs?.trim();
       const refresh = query.refresh === "true" || query.refresh === true;
@@ -20,12 +22,18 @@ export function createCompareRouter(deps?: RuntimeDeps) {
           .map((s) => s.trim())
           .filter(Boolean);
         const unique = Array.from(new Set(requested));
-        resorts = unique.map((slug) => getResortBySlug(slug)).filter((r): r is Resort => Boolean(r));
-        if (resorts.length === 0) {
+        const matchedResorts = unique
+          .map((slug) => getResortBySlug(slug))
+          .filter((r): r is Resort => Boolean(r));
+        if (matchedResorts.length === 0) {
           return status(404, { error: "No matching resorts found for slugs", slugs: unique });
         }
+        if (matchedResorts.length > MAX_COMPARE_SLUGS) {
+          set.headers["X-Cirque-Slug-Cap"] = String(MAX_COMPARE_SLUGS);
+        }
+        resorts = matchedResorts.slice(0, MAX_COMPARE_SLUGS);
       } else {
-        resorts = RESORTS_CATALOG.filter((r) => r.featured);
+        resorts = RESORTS_CATALOG.filter((r) => r.featured).slice(0, MAX_COMPARE_SLUGS);
       }
 
       return Promise.all(

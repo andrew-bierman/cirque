@@ -8,6 +8,7 @@ import type { RuntimeDeps } from "../types";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
+const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
 
 interface OpenMeteoGeocodingResult {
   name?: unknown;
@@ -57,7 +58,9 @@ function isDuplicateLocation(
 export function createSearchRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/search",
-    async ({ query }) => {
+    async ({ query, set }) => {
+      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
+
       const q = (query.q ?? "").trim();
       if (!q) {
         return [] as SearchLocationResult[];

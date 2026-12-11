@@ -1104,4 +1104,77 @@ describe("@cirque/api routes", () => {
     );
     expect(brokenRefresh.failed).toEqual([]);
   });
+
+  it("enforces cost guardrails on /v1/compare, /v1/accuracy/ledger, /v1/forecast/point, and /v1/resorts/search", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    // 1. GET /v1/compare caps ?slugs= to at most 15 unique valid resorts
+    const twentySlugs = RESORTS_CATALOG.slice(0, 20).map((r) => r.slug);
+    const compareRes = await app.request(`/v1/compare?slugs=${twentySlugs.join(",")}`);
+    expect(compareRes.status).toBe(200);
+    expect(compareRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const compareItems = z.array(CompareResortItemSchema).parse(await compareRes.json());
+    expect(compareItems.length).toBeLessThanOrEqual(15);
+    expect(compareItems.length).toBe(15);
+    expect(compareItems.map((item) => item.slug)).toEqual(twentySlugs.slice(0, 15));
+    expect(mock.openMeteoCalls()).toBe(15);
+
+    // 2. GET /v1/accuracy/ledger clamps ?limit= strictly to [1, 100]
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const insertLedger = sqlite.query(
+      `INSERT INTO forecast_ledger (
+        id, resort_slug, issued_at, target_window_start, target_window_end,
+        horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+        model_totals_json, edge_model_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (let i = 0; i < 120; i++) {
+      const hour = String(i % 24).padStart(2, "0");
+      const day = String(1 + Math.floor(i / 24)).padStart(2, "0");
+      const issuedAt = `2026-12-${day}T${hour}:00:00.000Z`;
+      insertLedger.run(
+        `alta:${issuedAt}:24h:mid:${i}`,
+        "alta",
+        issuedAt,
+        issuedAt,
+        `2026-12-${day}T${hour}:00:00.000Z`,
+        24,
+        "mid",
+        10,
+        15,
+        22,
+        JSON.stringify({ ecmwf_ifs: 14 }),
+        DEFAULT_EDGE_MODEL_V3.version,
+      );
+    }
+
+    const ledgerEnv: Env = { DB: mockDb };
+    const highLimitRes = await app.request("/v1/accuracy/ledger?limit=9999", {}, ledgerEnv);
+    expect(highLimitRes.status).toBe(200);
+    const highLimitBody = VerificationLedgerResponseSchema.parse(await highLimitRes.json());
+    expect(highLimitBody.totalArchived).toBe(120);
+    expect(highLimitBody.entries.length).toBeLessThanOrEqual(100);
+    expect(highLimitBody.entries.length).toBe(100);
+
+    const lowLimitRes = await app.request("/v1/accuracy/ledger?limit=0", {}, ledgerEnv);
+    expect(lowLimitRes.status).toBe(200);
+    const lowLimitBody = VerificationLedgerResponseSchema.parse(await lowLimitRes.json());
+    expect(lowLimitBody.entries.length).toBe(1);
+
+    // 3. GET /v1/forecast/point and GET /v1/resorts/search emit edge CDN Cache-Control headers on 200
+    const pointRes = await app.request("/v1/forecast/point?lat=40.592&lon=-111.644");
+    expect(pointRes.status).toBe(200);
+    expect(pointRes.headers.get("Cache-Control")).toContain("s-maxage=1800");
+    expect(pointRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+
+    const badPointRes = await app.request("/v1/forecast/point?lat=999&lon=-111.644");
+    expect(badPointRes.status).toBe(400);
+    expect(badPointRes.headers.get("Cache-Control")).toBeNull();
+
+    const searchRes = await app.request("/v1/resorts/search?q=alta");
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.headers.get("Cache-Control")).toContain("s-maxage=1800");
+    expect(searchRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+  });
 });

@@ -5,6 +5,7 @@ import type { RuntimeDeps } from "../types";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const METERS_TO_FEET = 3.28084;
+const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
 
 function parseBoundedNumber(
   raw: string | number | undefined,
@@ -28,7 +29,7 @@ function isWithinConus(lat: number, lon: number): boolean {
 export function createPointForecastRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/forecast", aot: false }).get(
     "/point",
-    async ({ query }) => {
+    async ({ query, set }) => {
       const lat = parseBoundedNumber(query.lat, -90, 90);
       if (lat === null) {
         return status(400, { error: "Invalid or missing 'lat' parameter (-90..90)" });
@@ -97,6 +98,8 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
 
       const { env } = getRequestRuntime();
       const refresh = query.refresh === "true" || query.refresh === true;
+
+      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
 
       return getOrFetchForecast(syntheticResort, env, {
         refresh,
