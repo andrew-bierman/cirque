@@ -55,7 +55,7 @@ const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     targetProgress: 0,
     title: "Live Snow Line & Wet-Bulb Physics",
     description:
-      "Valley air temperatures mislead when storms arrive saturated. Cirque computes wet-bulb temperature and atmospheric lapse rates down to base elevation so rain-snow transitions are pinpointed before first chair.",
+      "Valley air temperatures mislead during saturated storms. Cirque computes wet-bulb temperature and lapse rates down to base elevation to find the rain-snow line before lifts open.",
     specs: [
       { label: "Phase boundary", value: "Wet-bulb 33.2 °F" },
       { label: "Freezing level", value: "7,940 ft" },
@@ -71,7 +71,7 @@ const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     targetProgress: 0.446,
     title: "Multi-Model Consensus & Learned SLR",
     description:
-      "Instead of trusting one raw weather run, Cirque blends ECMWF IFS, NOAA HRRR, NBM, DWD ICON, and GFS into calibrated p10/p50/p90 bands with elevation-aware snow-liquid ratios from coastal cement to cold blower.",
+      "Cirque blends ECMWF IFS, NOAA HRRR, NBM, DWD ICON, and GFS into calibrated p10/p50/p90 bands, adjusting snow-to-liquid ratio by elevation from wet coastal snow to dry powder.",
     specs: [
       { label: "NWP ensemble", value: "5 global & mesoscale feeds" },
       { label: "Spread calibration", value: "p10 / p50 / p90" },
@@ -87,7 +87,7 @@ const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     targetProgress: 1,
     title: "FATMAP-Style Winter 3D & Provable SNOTEL Accuracy",
     description:
-      "Inspect summit ridge gusts, 30°–45° avalanche terrain shading, and live snow-line contours on a 3D winter globe—backed by continuous error scoring against live SNOTEL and mountain stations.",
+      "Inspect summit ridge gusts, 30°–45° avalanche terrain shading, and snow-line contours on a 3D winter map, scored continuously against SNOTEL and mountain weather stations.",
     specs: [
       { label: "3D winter terrain", value: "Slope angle & aspect" },
       { label: "Live contour overlay", value: "Dynamic snow line" },
@@ -321,8 +321,8 @@ export function LandingPage() {
 
           <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary sm:text-xl">
             Cirque combines multi-model NWP consensus with learned snow-liquid
-            ratios across Base, Mid, and Summit elevations—built for alpine skiers
-            and backcountry travel, free, open-source, and verified against SNOTEL.
+            ratios across Base, Mid, and Summit elevations. Free, open-source,
+            and verified against SNOTEL for alpine skiing and backcountry travel.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -727,7 +727,7 @@ export function LandingPage() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-5 text-sm text-ink-secondary">
-                <span>Live storm rankings are currently unavailable.</span>
+                <span>Storm rankings are unavailable right now.</span>
                 <Link
                   to="/compare"
                   className="font-medium text-glacier underline-offset-4 hover:underline"
@@ -754,8 +754,8 @@ export function LandingPage() {
               </h2>
               <p className="max-w-[65ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
                 Native SwiftUI apps and WidgetKit widgets for iOS, iPadOS, and
-                macOS alongside this open web experience. Licensed under GPL v3,
-                with zero paywalls, zero accounts, and zero cross-app tracking.
+                macOS alongside the web app. Licensed under GPL v3 with no
+                paywalls, accounts, or cross-app tracking.
               </p>
             </div>
 

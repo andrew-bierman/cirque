@@ -43,7 +43,7 @@ public struct AlertsView: View {
                 .font(.headline)
 
             if store.alertMatches.isEmpty {
-                Text("No active forecasts currently exceed your alert thresholds.")
+                Text("No active forecasts exceed your alert thresholds.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {

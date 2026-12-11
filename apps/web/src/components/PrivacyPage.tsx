@@ -35,8 +35,8 @@ export function PrivacyPage() {
             Effective Date: December 10, 2026
           </p>
           <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary">
-            Cirque is built to deliver mountain weather and ski forecasts without
-            accounts, tracking, or personal data collection.
+            Cirque provides mountain weather and ski forecasts without accounts,
+            tracking, or personal data collection.
           </p>
         </header>
 
@@ -61,8 +61,8 @@ export function PrivacyPage() {
               1. Data We Do Not Collect
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              Cirque does not collect personal information or telemetry. Specifically, the
-              app and website do not:
+              Cirque does not collect personal information or telemetry. The app and
+              website do not:
             </p>
             <ul className="max-w-[68ch] list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary">
               <li>Require user accounts, logins, emails, or names.</li>
@@ -85,14 +85,13 @@ export function PrivacyPage() {
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
               When you view forecasts, station observations, resort comparisons, accuracy
-              scorecards, or search for a mountain location, Cirque makes anonymous HTTPS{" "}
-              <code className="font-mono text-xs text-ink">GET</code> requests to the
-              Cirque forecast API (
+              scorecards, or search for a mountain location, Cirque sends anonymous HTTPS{" "}
+              <code className="font-mono text-xs text-ink">GET</code> requests to{" "}
               <code className="font-mono text-xs break-all text-ink">
                 https://api.cirque.ski
               </code>
-              ). These requests contain only the resort slug or public map coordinates and
-              query needed to return weather data—never user accounts, device
+              . Requests include only the resort slug, public map coordinates, or search
+              query needed to return weather data, with no user accounts, device
               identifiers, or personal information.
             </p>
           </section>
@@ -102,18 +101,18 @@ export function PrivacyPage() {
               3. On-Device Preferences
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              Your preferences—including your selected resort, elevation band, favorite
-              resorts, unit system (Imperial or Metric), theme mode, and custom powder
-              alert thresholds—are stored locally on your device via standard Apple{" "}
+              Your preferences (selected resort, elevation band, favorite resorts, unit
+              system, theme mode, and custom powder alert thresholds) are stored locally
+              on your device using Apple{" "}
               <code className="font-mono text-xs text-ink">UserDefaults</code> (
               <code className="font-mono text-xs break-all text-ink">
                 NSPrivacyAccessedAPICategoryUserDefaults
               </code>
               , reason <code className="font-mono text-xs text-ink">CA92.1</code>) on
-              Apple platforms and browser{" "}
-              <code className="font-mono text-xs text-ink">localStorage</code> on the web.
-              You can clear this data at any time by deleting the app or clearing site
-              storage.
+              Apple platforms and{" "}
+              <code className="font-mono text-xs text-ink">localStorage</code> in web
+              browsers. Delete the app or clear site storage at any time to remove this
+              data.
             </p>
           </section>
 
@@ -123,9 +122,9 @@ export function PrivacyPage() {
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
               If you grant optional &ldquo;While Using the App&rdquo; location permission,
-              Cirque uses your approximate position strictly on-device to center or
-              highlight nearby ski resorts on the Snow Map. Your device location is never
-              uploaded, stored, or logged by Cirque servers.
+              Cirque uses your approximate position on-device to center the Snow Map and
+              highlight nearby ski resorts. Your location is never uploaded, stored, or
+              logged by Cirque servers.
             </p>
           </section>
 
@@ -156,8 +155,7 @@ export function PrivacyPage() {
               7. Contact
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              If you have questions about this privacy policy, please open an issue or
-              contact the maintainer through the{" "}
+              For questions about this privacy policy, open an issue in the{" "}
               <a
                 href={GITHUB_URL}
                 target="_blank"
@@ -165,8 +163,8 @@ export function PrivacyPage() {
                 className="font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
               >
                 Cirque GitHub repository
-              </a>{" "}
-              support channel.
+              </a>
+              .
             </p>
           </section>
         </div>

@@ -10,7 +10,7 @@
 [![Edge API](https://img.shields.io/badge/API-api.cirque.ski-f38020)](https://api.cirque.ski/v1/health)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/andrew-bierman/cirque/blob/main/apps/engine/colab/multi_station_joint_quantile_train.ipynb)
 
-**Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent historical SNOTEL verification.
+**Cirque** is a free, open-source mountain weather and snowfall forecast app powered by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and historical SNOTEL verification.
 
 - **Live Web App:** https://cirque.ski
 - **Live Edge API:** https://api.cirque.ski/v1/health
@@ -35,16 +35,16 @@
 
 ## Features
 
-- **Free 15-Day Extended Snow Forecasts:** Full 14–15 day hourly & daily outlooks across Base, Mid-Mountain, and Summit elevation bands — no subscriptions or paywalls.
-- **Global Coverage (32 Curated Resorts + Any Peak Worldwide):** Pre-configured across 5 macro-regions (**Utah Wasatch**, **North America**, **Europe**, **Japan**, **Southern Hemisphere**) plus on-the-fly `/v1/forecast/point` forecasts via Open-Meteo Geocoding.
+- **15-Day Snow Forecasts:** Hourly and daily outlooks across Base, Mid-Mountain, and Summit elevation bands with no subscriptions or paywalls.
+- **Global Coverage (32 Curated Resorts + Any Peak Worldwide):** Pre-configured across 5 macro-regions (**Utah Wasatch**, **North America**, **Europe**, **Japan**, **Southern Hemisphere**) plus on-demand `/v1/forecast/point` forecasts via Open-Meteo Geocoding.
 - **Regional High-Resolution NWP Routing:**
   - **CONUS (US):** ECMWF IFS, NOAA HRRR (3 km), NOAA NBM (2.5 km), NOAA GFS
   - **Canada:** ECMWF IFS, MSC GEM Regional (2.5 km), NOAA GFS, DWD ICON
   - **Europe:** ECMWF IFS, DWD ICON, Météo-France AROME/ARPEGE (2.5 km), NOAA GFS
   - **Japan:** ECMWF IFS, JMA MSM/GSM (5 km), NOAA GFS, DWD ICON
   - **Southern Hemisphere:** ECMWF IFS, DWD ICON, NOAA GFS
-- **Predictive Mountain Weather Reports & 3D Terrain Maps:** Structured Short-Term (0–48h), Extended (Days 3–7+), and SNOTEL/NWS Advisory briefings alongside FATMAP-grade 3D MapLibre GL (Winter 3D, Slope Angle, Aspect, Live Snow Line) & RainViewer radar (Web) and native SwiftUI `MapKit` snow-pin maps (iOS/macOS).
-- **Zero Paid Weather APIs:** Powered exclusively by free public meteorological sources (Open-Meteo / AWS Open Data, USDA NRCS SNOTEL AWDB, NOAA `api.weather.gov`, RainViewer).
+- **Mountain Weather Reports & 3D Terrain Maps:** Short-Term (0–48h), Extended (Days 3–7+), and SNOTEL/NWS Advisory briefings alongside 3D MapLibre GL terrain (Winter 3D, Slope Angle, Aspect, Live Snow Line) and RainViewer radar on Web, plus SwiftUI `MapKit` snow-pin maps on iOS and macOS.
+- **Zero Paid Weather APIs:** Built on free public weather sources (Open-Meteo / AWS Open Data, USDA NRCS SNOTEL AWDB, NOAA `api.weather.gov`, RainViewer).
 
 ---
 
@@ -221,7 +221,7 @@ xcodegen generate && open Cirque.xcodeproj
 
 ## Roadmap
 
-### Forecast Engine & Provable ML
+### Forecast Engine & ML
 - [x] Multi-model regional NWP consensus routing (ECMWF IFS, NOAA HRRR, NBM, GFS, GEM, ICON, AROME, JMA)
 - [x] Physics-informed SLR & precipitation bias correction with calibrated `p10–p90` uncertainty bands
 - [x] Real USDA SNOTEL + ERA5 chronological out-of-sample verification (`+10%` skill vs raw NWP)
@@ -252,14 +252,14 @@ xcodegen generate && open Cirque.xcodeproj
 
 Release preparation and App Store Connect documentation for the native Apple app (`apps/apple`) live in `docs/app-store/`:
 
-- [TestFlight Release Checklist](docs/app-store/testflight-checklist.md) — build, signing, and pre-submission verification steps
-- [App Store Connect Metadata](docs/app-store/asc-metadata.md) — store copy, keywords, categories, and review notes
-- [Privacy Policy](docs/app-store/privacy-policy.md) — public data-handling and zero-tracking policy
+- [TestFlight Release Checklist](docs/app-store/testflight-checklist.md): build, signing, and pre-submission verification steps
+- [App Store Connect Metadata](docs/app-store/asc-metadata.md): store copy, keywords, categories, and review notes
+- [Privacy Policy](docs/app-store/privacy-policy.md): data-handling and zero-tracking policy
 
 ---
 
 ## Contributing & License
 
-Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports follow [SECURITY.md](SECURITY.md).
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports follow [SECURITY.md](SECURITY.md).
 
 Licensed under the [GNU General Public License v3.0 (GPL-3.0-or-later)](LICENSE).

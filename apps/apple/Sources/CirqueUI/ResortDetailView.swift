@@ -50,7 +50,7 @@ public struct ResortDetailView: View {
                         ContentUnavailableView(
                             "No Forecast Available",
                             systemImage: "cloud.snow",
-                            description: Text("Pull to refresh or check your connection to Cirque API.")
+                            description: Text("Pull to refresh or check your connection.")
                         )
                         .padding(.top, 48)
                     }
@@ -154,7 +154,7 @@ public struct ResortDetailView: View {
         HStack(spacing: 10) {
             Image(systemName: "icloud.slash")
                 .foregroundStyle(.orange)
-            Text("Offline preview — showing bundled Wasatch & Cirque reference data.")
+            Text("Offline preview: showing bundled reference data.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -584,7 +584,7 @@ public struct ResortDetailView: View {
             .labelsHidden()
 
             if points.isEmpty {
-                Text("No 48-hour atmospheric points available.")
+                Text("No 48-hour atmospheric data available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if atmosphericChartMode == .tempChill {
@@ -865,7 +865,7 @@ public struct ResortDetailView: View {
             }
 
             if slrPoints.isEmpty {
-                Text("No hourly SLR points available.")
+                Text("No hourly SLR data available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -978,7 +978,7 @@ public struct ResortDetailView: View {
             }
 
             if points.isEmpty {
-                Text("No daily chart points available.")
+                Text("No daily forecast data available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -1221,7 +1221,7 @@ public struct ResortDetailView: View {
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             } else {
-                Text("No nearby telemetry stations linked for this resort.")
+                Text("No nearby weather stations linked for this mountain.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1258,7 +1258,7 @@ public struct ResortDetailView: View {
                 .font(.caption)
 
                 Text(
-                    "Extended (Days 3–7): \(store.formatSnow(extendedSnowCm)) additional forecasted accumulation across the extended window."
+                    "Extended (Days 3–7): \(store.formatSnow(extendedSnowCm)) additional snow expected."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -34,7 +34,7 @@ export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProp
         <div>
           <CardTitle>USDA SNOTEL Snowpack</CardTitle>
           <CardDescription>
-            Live automated telemetry used for bias correction and verification
+            Automated station measurements used for bias correction and verification
           </CardDescription>
         </div>
         <Badge variant="alpine">
@@ -46,7 +46,7 @@ export function SnowpackCard({ observations, isLoading, unit }: SnowpackCardProp
       <CardContent className="flex-1">
         {stations.length === 0 ? (
           <div className="rounded-xl bg-surface-subtle/50 px-4 py-6 text-center text-xs text-ink-muted">
-            No USDA NRCS SNOTEL telemetry stations are linked to this international resort.
+            No USDA NRCS SNOTEL stations are linked to this mountain.
           </div>
         ) : (
           <div className="divide-y divide-border/70 border-t border-border/70">
