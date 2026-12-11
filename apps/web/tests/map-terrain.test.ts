@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  analyzeTerrariumPointFromTile,
+  compassAspectLabel,
   computeAspectTileRgba,
   computeSlopeAngleTileRgba,
   computeSnowlineTileRgba,
@@ -129,5 +131,68 @@ describe("map-terrain", () => {
     expect(ring).toHaveLength(17);
     expect(ring[0][0]).toBeCloseTo(ring[16][0], 6);
     expect(ring[0][1]).toBeCloseTo(ring[16][1], 6);
+  });
+
+  test("maps azimuth degrees to 8-point compass aspect labels", () => {
+    expect(compassAspectLabel(0)).toBe("N");
+    expect(compassAspectLabel(22)).toBe("N");
+    expect(compassAspectLabel(45)).toBe("NE");
+    expect(compassAspectLabel(90)).toBe("E");
+    expect(compassAspectLabel(135)).toBe("SE");
+    expect(compassAspectLabel(180)).toBe("S");
+    expect(compassAspectLabel(225)).toBe("SW");
+    expect(compassAspectLabel(270)).toBe("W");
+    expect(compassAspectLabel(315)).toBe("NW");
+    expect(compassAspectLabel(355)).toBe("N");
+    expect(compassAspectLabel(-45)).toBe("NW");
+    expect(compassAspectLabel(Number.NaN)).toBe("N");
+  });
+
+  test("analyzes Terrarium point elevation, slope, aspect, and avalanche band", () => {
+    const size = 8;
+    const tileZ = 12;
+    const tileY = 1541;
+    const px = 4;
+    const py = 4;
+    const numTiles = 2 ** tileZ;
+    const n = Math.PI - (2 * Math.PI * (tileY + (py + 0.5) / size)) / numTiles;
+    const latRad = Math.atan(Math.sinh(n));
+    const metersPerPixel = (40_075_016.685_578_49 * Math.cos(latRad)) / (size * numTiles);
+
+    // 1) Flat terrain at 2500m
+    const flatDem = createSyntheticDem(size, () => 2500);
+    const flat = analyzeTerrariumPointFromTile(flatDem, size, size, px, py, tileZ, tileY);
+    expect(flat.elevationM).toBeCloseTo(2500, 1);
+    expect(flat.slopeDeg).toBe(0);
+    expect(flat.avalancheBand.id).toBe("low");
+    expect(flat.avalancheBand.label).toBe("<30°");
+
+    // 2) North-facing ~35° slope (ridge to the south: +y increases elevation)
+    const northSlopeDeg = 35.2;
+    const northGrade = Math.tan((northSlopeDeg * Math.PI) / 180);
+    const northDem = createSyntheticDem(
+      size,
+      (_x, y) => 2600 + y * metersPerPixel * northGrade,
+    );
+    const north = analyzeTerrariumPointFromTile(northDem, size, size, px, py, tileZ, tileY);
+    expect(north.elevationM).toBeCloseTo(2600 + py * metersPerPixel * northGrade, 0);
+    expect(north.slopeDeg).toBeCloseTo(northSlopeDeg, 1);
+    expect(north.aspectDeg).toBeCloseTo(0, 1);
+    expect(north.aspectLabel).toBe("N");
+    expect(north.avalancheBand.id).toBe("considerable");
+    expect(north.avalancheBand.label).toBe("35°–39°");
+
+    // 3) South-facing 25° slope (ridge to the north: +y decreases elevation)
+    const southGrade = Math.tan((25 * Math.PI) / 180);
+    const southDem = createSyntheticDem(
+      size,
+      (_x, y) => 4500 - y * metersPerPixel * southGrade,
+    );
+    const south = analyzeTerrariumPointFromTile(southDem, size, size, px, py, tileZ, tileY);
+    expect(south.elevationM).toBeCloseTo(4500 - py * metersPerPixel * southGrade, 0);
+    expect(south.slopeDeg).toBeCloseTo(25, 1);
+    expect(south.aspectDeg).toBeCloseTo(180, 1);
+    expect(south.aspectLabel).toBe("S");
+    expect(south.avalancheBand.id).toBe("low");
   });
 });

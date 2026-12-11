@@ -9,11 +9,13 @@ import {
   SLOPE_ANGLE_LEGEND,
   TERRARIUM_TILE_URL,
   TOPO_TILE_URL,
+  type TerrariumPointAnalysis,
   WINTER_BASE_TILE_URL,
   createGeoCircleRing,
   registerAspectProtocol,
   registerSlopeProtocol,
   registerSnowlineProtocol,
+  sampleTerrariumPoint,
   supportsWebGL,
 } from "@/lib/map-terrain";
 import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
@@ -542,6 +544,88 @@ function createSnowPinMarker({
   return marker;
 }
 
+function formatDualElevation(elevationM: number, unit: UnitSystem): string {
+  const roundedM = Math.round(elevationM);
+  const roundedFt = Math.round(mToFt(roundedM));
+  return unit === "imperial"
+    ? `${roundedFt.toLocaleString("en-US")} ft / ${roundedM.toLocaleString("en-US")} m`
+    : `${roundedM.toLocaleString("en-US")} m / ${roundedFt.toLocaleString("en-US")} ft`;
+}
+
+function createInspectorRow(label: string): { row: HTMLDivElement; valueEl: HTMLDivElement } {
+  const row = document.createElement("div");
+  row.className = "flex items-center justify-between gap-2 text-xs";
+  const labelEl = document.createElement("span");
+  labelEl.className = "text-ink-muted";
+  labelEl.textContent = label;
+  const valueEl = document.createElement("div");
+  valueEl.className = "flex items-center gap-1.5 font-medium text-ink tabular-nums";
+  row.append(labelEl, valueEl);
+  return { row, valueEl };
+}
+
+function renderTerrainInspectorContent(
+  container: HTMLElement,
+  options: {
+    elevationM: number;
+    unit: UnitSystem;
+    analysis: TerrariumPointAnalysis | null;
+    isLoading: boolean;
+  },
+): void {
+  const { elevationM, unit, analysis, isLoading } = options;
+  container.replaceChildren();
+
+  const headerEl = document.createElement("p");
+  headerEl.className = "text-xs font-semibold tracking-wide text-ink-secondary uppercase";
+  headerEl.textContent = "Terrain Inspector";
+  container.append(headerEl);
+
+  const elevRow = createInspectorRow("Elevation");
+  const displayElevM = analysis ? analysis.elevationM : elevationM;
+  elevRow.valueEl.textContent = formatDualElevation(displayElevM, unit);
+  container.append(elevRow.row);
+
+  if (isLoading) {
+    const statusEl = document.createElement("p");
+    statusEl.className = "text-xs text-ink-muted";
+    statusEl.textContent = "Sampling DEM slope & aspect…";
+    container.append(statusEl);
+    return;
+  }
+
+  if (!analysis) {
+    const unavailableEl = document.createElement("p");
+    unavailableEl.className = "text-xs text-ink-muted";
+    unavailableEl.textContent = "DEM slope & aspect unavailable";
+    container.append(unavailableEl);
+    return;
+  }
+
+  const slopeRow = createInspectorRow("Slope");
+  const slopeDegText = document.createElement("span");
+  slopeDegText.textContent = `${Math.round(analysis.slopeDeg)}°`;
+  const avyBadge = document.createElement("span");
+  avyBadge.className =
+    "inline-flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 text-xs font-medium text-ink";
+  const avyDot = document.createElement("span");
+  avyDot.className = "h-2 w-2 shrink-0 rounded-full";
+  avyDot.style.backgroundColor = analysis.avalancheBand.color;
+  avyDot.setAttribute("aria-hidden", "true");
+  const avyLabel = document.createElement("span");
+  avyLabel.textContent = analysis.avalancheBand.label;
+  avyBadge.append(avyDot, avyLabel);
+  slopeRow.valueEl.append(slopeDegText, avyBadge);
+
+  const aspectRow = createInspectorRow("Aspect");
+  aspectRow.valueEl.textContent =
+    analysis.slopeDeg < 2
+      ? "Flat"
+      : `${analysis.aspectLabel} (${Math.round(analysis.aspectDeg)}°)`;
+
+  container.append(slopeRow.row, aspectRow.row);
+}
+
 interface RadarTimelineFrame {
   tileUrl: string;
   frameTime: number;
@@ -631,6 +715,9 @@ export function MapView({
 
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [is3d, setIs3d] = useState(true);
+  const [hasCustomBearing, setHasCustomBearing] = useState(
+    () => Math.abs(DEFAULT_3D_BEARING) > 0.25,
+  );
   const [basemap, setBasemap] = useState<BasemapMode>("winter");
   const [showSnowLine, setShowSnowLine] = useState(false);
   const [showAspect, setShowAspect] = useState(false);
@@ -872,6 +959,7 @@ export function MapView({
 
     const handleLoad = () => {
       setMapReady(true);
+      setHasCustomBearing(Math.abs(map.getBearing()) > 0.25);
       applyMapVisualState(map, {
         is3d: is3dRef.current,
         basemap: basemapRef.current,
@@ -883,6 +971,12 @@ export function MapView({
       });
     };
     map.on("load", handleLoad);
+
+    const syncBearingState = () => {
+      setHasCustomBearing(Math.abs(map.getBearing()) > 0.25);
+    };
+    map.on("rotate", syncBearingState);
+    map.on("moveend", syncBearingState);
 
     const handleMapClick = (event: MapMouseEvent) => {
       const target = event.originalEvent.target as HTMLElement | null;
@@ -937,6 +1031,8 @@ export function MapView({
       resizeObserver?.disconnect();
       canvas.removeEventListener("webglcontextlost", handleContextLost);
       map.off("load", handleLoad);
+      map.off("rotate", syncBearingState);
+      map.off("moveend", syncBearingState);
       map.off("click", handleMapClick);
       map.off("error", handleMapError);
 
@@ -1142,7 +1238,9 @@ export function MapView({
     if (!clickedPoint) return;
 
     let isActive = true;
+    const abortController = new AbortController();
     const { lat, lng, elevationM } = clickedPoint;
+    let resolvedElevationM = elevationM;
 
     const crosshairEl = document.createElement("div");
     crosshairEl.className = "cirque-custom-crosshair";
@@ -1164,11 +1262,18 @@ export function MapView({
 
     const coordsEl = document.createElement("p");
     coordsEl.className = "cirque-map-popup-meta tabular-nums";
-    const elevDisplay =
-      unitRef.current === "imperial"
-        ? `${Math.round(mToFt(elevationM)).toLocaleString("en-US")} ft`
-        : `${elevationM.toLocaleString("en-US")} m`;
-    coordsEl.textContent = `${lat.toFixed(3)}°, ${lng.toFixed(3)}° • ${elevDisplay}`;
+    coordsEl.textContent = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+
+    const inspectorEl = document.createElement("div");
+    inspectorEl.dataset.testid = "terrain-inspector";
+    inspectorEl.className =
+      "mt-1 flex flex-col gap-1.5 rounded-lg border border-border bg-surface-subtle/75 p-2";
+    renderTerrainInspectorContent(inspectorEl, {
+      elevationM: resolvedElevationM,
+      unit: unitRef.current,
+      analysis: null,
+      isLoading: true,
+    });
 
     const ctaButton = document.createElement("button");
     ctaButton.type = "button";
@@ -1182,13 +1287,13 @@ export function MapView({
         country: "GL",
         latitude: lat,
         longitude: lng,
-        elevationM,
+        elevationM: resolvedElevationM,
         timezone: "auto",
         isCurated: false,
       });
     });
 
-    popupEl.append(titleEl, coordsEl, ctaButton);
+    popupEl.append(titleEl, coordsEl, inspectorEl, ctaButton);
 
     const marker = new Marker({
       element: crosshairEl,
@@ -1201,7 +1306,7 @@ export function MapView({
       closeButton: true,
       closeOnClick: false,
       offset: 18,
-      maxWidth: "240px",
+      maxWidth: "264px",
     })
       .setLngLat([lng, lat])
       .setDOMContent(popupEl)
@@ -1216,8 +1321,24 @@ export function MapView({
     customMarkerRef.current = marker;
     customPopupRef.current = popup;
 
+    void sampleTerrariumPoint(lat, lng, 12, abortController.signal).then((analysis) => {
+      if (!isActive || abortController.signal.aborted) {
+        return;
+      }
+      if (analysis && Number.isFinite(analysis.elevationM)) {
+        resolvedElevationM = Math.round(analysis.elevationM);
+      }
+      renderTerrainInspectorContent(inspectorEl, {
+        elevationM: resolvedElevationM,
+        unit: unitRef.current,
+        analysis,
+        isLoading: false,
+      });
+    });
+
     return () => {
       isActive = false;
+      abortController.abort();
       marker.remove();
       popup.remove();
       if (customMarkerRef.current === marker) {
@@ -1468,6 +1589,22 @@ export function MapView({
     fitToPreset(preset);
   };
 
+  const handleResetNorth3d = useCallback(() => {
+    const map = mapRef.current;
+    if (!is3dRef.current) {
+      prevIs3dRef.current = true;
+      setIs3d(true);
+    }
+    if (map) {
+      map.easeTo({
+        pitch: DEFAULT_3D_PITCH,
+        bearing: 0,
+        duration: 550,
+      });
+    }
+    setHasCustomBearing(false);
+  }, []);
+
   const radarAvailable = radarFrames.length > 0;
   const radarTimeLabel = useMemo(() => {
     const ts = activeRadarFrame?.frameTime;
@@ -1689,6 +1826,21 @@ export function MapView({
                 <Box className="h-3.5 w-3.5" aria-hidden="true" />
                 3D
               </Button>
+
+              {(is3d || hasCustomBearing) && (
+                <Button
+                  data-testid="map-reset-view"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 rounded-full bg-surface/95 px-2.5 shadow-md backdrop-blur-md"
+                  onClick={handleResetNorth3d}
+                  aria-label="Reset North / 3D view"
+                  title="Reset North / 3D view (pitch 56°, bearing 0°)"
+                >
+                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Reset 3D</span>
+                </Button>
+              )}
 
               <Button
                 data-testid="map-layers-toggle"
