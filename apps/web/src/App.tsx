@@ -3,7 +3,6 @@ import { AlertsBanner } from "@/components/AlertsBanner";
 import { CompareView } from "@/components/CompareView";
 import { DailyForecastList } from "@/components/DailyForecastList";
 import { HourlyStrip } from "@/components/HourlyStrip";
-import { MapView } from "@/components/MapView";
 import { ModelComparison } from "@/components/ModelComparison";
 import { MountainReportCard } from "@/components/MountainReportCard";
 import { MountainTelemetrySection } from "@/components/MountainTelemetrySection";
@@ -47,10 +46,23 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+
+const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
+
+const LazyMapView = lazy(() =>
+  import("@/components/MapView").then((mod) => ({ default: mod.MapView })),
+);
+
+export interface AppProps {
+  activeTab?: AppTab;
+  routeSlug?: string;
+  selectedBand?: ElevationBandKey;
+  pointLocation?: SearchLocationResult | null;
+}
 
 function getAtmosphericSkyClass(
   activeTab: AppTab,
@@ -94,31 +106,57 @@ function ForecastSkeleton() {
   );
 }
 
-export function App() {
-  const search = useSearch({ from: "/" });
-  const navigate = useNavigate({ from: "/" });
+function MapSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Skeleton className="h-10 w-64 rounded-full" />
+        <Skeleton className="h-10 w-48 rounded-full" />
+      </div>
+      <Skeleton className="h-[580px] w-full rounded-3xl" />
+    </div>
+  );
+}
+
+export function App({
+  activeTab = "forecast",
+  routeSlug,
+  selectedBand = "mid",
+  pointLocation = null,
+}: AppProps) {
+  const navigate = useNavigate();
 
   const [storedSlug, setStoredSlug] = useAtom(selectedResortAtom);
-  const [pointLocation, setPointLocation] = useState<SearchLocationResult | null>(null);
   const [unit, setUnit] = useAtom(unitAtom);
   const [theme, setTheme] = useAtom(themeAtom);
   const savedMountains = useAtomValue(savedMountainsAtom);
   const toggleSavedMountain = useSetAtom(toggleSavedMountainAtom);
-
-  const selectedSlug = search.resort ?? storedSlug;
-  const activeTab: AppTab = search.tab ?? "forecast";
-  const selectedBand: ElevationBandKey = search.band ?? "mid";
+  const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
-    if (search.resort) {
-      setPointLocation(null);
-      setStoredSlug(search.resort);
+    setIsHydrated(true);
+  }, []);
+
+  const effectiveStoredSlug = isHydrated ? storedSlug : DEFAULT_RESORT_SLUG;
+  const effectiveUnit = isHydrated ? unit : "imperial";
+  const effectiveTheme = isHydrated ? theme : "light";
+  const effectiveSavedMountains = isHydrated ? savedMountains : [];
+
+  const normalizedRouteSlug =
+    routeSlug && routeSlug !== "point" ? routeSlug : undefined;
+  const selectedSlug = normalizedRouteSlug ?? effectiveStoredSlug;
+
+  useEffect(() => {
+    if (normalizedRouteSlug) {
+      setStoredSlug(normalizedRouteSlug);
     }
-  }, [search.resort, setStoredSlug]);
+  }, [normalizedRouteSlug, setStoredSlug]);
 
   useEffect(() => {
-    applyThemeToDocument(theme);
-  }, [theme]);
+    if (isHydrated) {
+      applyThemeToDocument(theme);
+    }
+  }, [isHydrated, theme]);
 
   const resortsQuery = useQuery({
     queryKey: ["resorts"],
@@ -199,38 +237,34 @@ export function App() {
   };
 
   const handleSelectResort = (slug: string) => {
-    setPointLocation(null);
     setStoredSlug(slug);
     void navigate({
-      search: (prev) => ({
-        ...prev,
-        resort: slug,
-        tab: "forecast",
-      }),
+      to: "/forecast/$slug",
+      params: { slug },
+    });
+  };
+
+  const navigateToPointForecast = (loc: SearchLocationResult) => {
+    void navigate({
+      to: "/forecast/$slug",
+      params: { slug: "point" },
+      search: {
+        lat: loc.latitude,
+        lon: loc.longitude,
+        elevationM: Math.round(loc.elevationM),
+        name: loc.name,
+        region: loc.region,
+        country: loc.country,
+        timezone: loc.timezone,
+      },
     });
   };
 
   const handleSelectLocation = (loc: SearchLocationResult) => {
     if (loc.isCurated && loc.slug) {
-      const curatedSlug = loc.slug;
-      setPointLocation(null);
-      setStoredSlug(curatedSlug);
-      void navigate({
-        search: (prev) => ({
-          ...prev,
-          resort: curatedSlug,
-          tab: "forecast",
-        }),
-      });
+      handleSelectResort(loc.slug);
     } else {
-      setPointLocation(loc);
-      void navigate({
-        search: (prev) => ({
-          ...prev,
-          resort: undefined,
-          tab: "forecast",
-        }),
-      });
+      navigateToPointForecast(loc);
     }
   };
 
@@ -239,7 +273,7 @@ export function App() {
       handleSelectResort(mountain.slug);
       return;
     }
-    setPointLocation({
+    navigateToPointForecast({
       name: mountain.name,
       region: mountain.region ?? "Alpine",
       country: mountain.country ?? "",
@@ -248,13 +282,6 @@ export function App() {
       elevationM: mountain.elevationM,
       timezone: mountain.timezone ?? "UTC",
       isCurated: false,
-    });
-    void navigate({
-      search: (prev) => ({
-        ...prev,
-        resort: undefined,
-        tab: "forecast",
-      }),
     });
   };
 
@@ -283,20 +310,12 @@ export function App() {
     };
   }, [activeResort, pointLocation]);
 
-  const isCurrentSaved = isMountainSaved(savedMountains, activeSavedTarget);
-
-  const handleChangeTab = (tab: AppTab) => {
-    void navigate({
-      search: (prev) => ({
-        ...prev,
-        tab,
-      }),
-    });
-  };
+  const isCurrentSaved = isMountainSaved(effectiveSavedMountains, activeSavedTarget);
 
   const handleSelectBand = (band: ElevationBandKey) => {
     void navigate({
-      search: (prev) => ({
+      to: ".",
+      search: (prev: Record<string, unknown>) => ({
         ...prev,
         band,
       }),
@@ -364,16 +383,15 @@ export function App() {
         selectedSlug={activeResort.slug}
         onSelectResort={handleSelectResort}
         onSelectLocation={handleSelectLocation}
-        savedMountains={savedMountains}
+        savedMountains={effectiveSavedMountains}
         onSelectSavedMountain={handleSelectSavedMountain}
         activePointId={activePointId}
         pointLocationName={pointLocation?.name}
-        unit={unit}
+        unit={effectiveUnit}
         onToggleUnit={handleToggleUnit}
-        theme={theme}
+        theme={effectiveTheme}
         onToggleTheme={handleToggleTheme}
         activeTab={activeTab}
-        onChangeTab={handleChangeTab}
         isOfflinePreview={isOfflinePreview}
       />
 
@@ -397,7 +415,11 @@ export function App() {
                 </div>
                 <div className="flex items-center gap-2">
                   {pointLocation && (
-                    <Button variant="secondary" size="sm" onClick={() => setPointLocation(null)}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleSelectResort(activeResort.slug)}
+                    >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                       Back to {activeResort.name}
                     </Button>
@@ -432,7 +454,11 @@ export function App() {
                         {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
                       </span>
                     </div>
-                    <Button variant="ghost" size="sm" onClick={() => setPointLocation(null)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleSelectResort(activeResort.slug)}
+                    >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                       Return to {activeResort.name}
                     </Button>
@@ -449,7 +475,7 @@ export function App() {
                   forecast={forecast}
                   selectedBand={selectedBand}
                   onSelectBand={handleSelectBand}
-                  unit={unit}
+                  unit={effectiveUnit}
                   isSaved={isCurrentSaved}
                   onToggleSave={() => toggleSavedMountain(activeSavedTarget)}
                 />
@@ -460,7 +486,7 @@ export function App() {
                 <HourlyStrip
                   hourly={activeBandForecast.hourly}
                   timezone={forecast.timezone}
-                  unit={unit}
+                  unit={effectiveUnit}
                 />
 
                 <div className="grid items-stretch gap-5 lg:grid-cols-12">
@@ -468,11 +494,11 @@ export function App() {
                     <SnowfallChart
                       band={activeBandForecast}
                       timezone={forecast.timezone}
-                      unit={unit}
+                      unit={effectiveUnit}
                     />
                   </div>
                   <div className="min-w-0 lg:col-span-5">
-                    <DailyForecastList daily={activeBandForecast.daily} unit={unit} />
+                    <DailyForecastList daily={activeBandForecast.daily} unit={effectiveUnit} />
                   </div>
                 </div>
               </section>
@@ -483,7 +509,7 @@ export function App() {
                   forecast={forecast}
                   band={activeBandForecast}
                   selectedBand={selectedBand}
-                  unit={unit}
+                  unit={effectiveUnit}
                 />
               </section>
 
@@ -492,20 +518,20 @@ export function App() {
                 <MountainReportCard
                   forecast={forecast}
                   selectedBand={selectedBand}
-                  unit={unit}
+                  unit={effectiveUnit}
                   observations={pointLocation ? undefined : observationsQuery.data?.data?.stations}
                   alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
                 />
 
                 <div className="grid items-stretch gap-5 lg:grid-cols-12">
                   <div className="min-w-0 lg:col-span-7">
-                    <ModelComparison models={forecast.models} unit={unit} />
+                    <ModelComparison models={forecast.models} unit={effectiveUnit} />
                   </div>
                   <div className="min-w-0 lg:col-span-5">
                     <SnowpackCard
                       observations={pointLocation ? undefined : observationsQuery.data?.data}
                       isLoading={!pointLocation && observationsQuery.isPending}
-                      unit={unit}
+                      unit={effectiveUnit}
                     />
                   </div>
                 </div>
@@ -554,20 +580,24 @@ export function App() {
                 </Button>
               </CardContent>
             </Card>
+          ) : isHydrated ? (
+            <Suspense fallback={<MapSkeleton />}>
+              <LazyMapView
+                resorts={resorts}
+                compareItems={compareQuery.data?.data ?? []}
+                observations={observationsQuery.data?.data?.stations ?? []}
+                isLoading={compareQuery.isPending}
+                unit={effectiveUnit}
+                theme={effectiveTheme}
+                selectedSlug={activeResort.slug}
+                activePointLocation={pointLocation}
+                activeForecast={forecast}
+                onSelectResort={handleSelectResort}
+                onSelectLocation={handleSelectLocation}
+              />
+            </Suspense>
           ) : (
-            <MapView
-              resorts={resorts}
-              compareItems={compareQuery.data?.data ?? []}
-              observations={observationsQuery.data?.data?.stations ?? []}
-              isLoading={compareQuery.isPending}
-              unit={unit}
-              theme={theme}
-              selectedSlug={activeResort.slug}
-              activePointLocation={pointLocation}
-              activeForecast={forecast}
-              onSelectResort={handleSelectResort}
-              onSelectLocation={handleSelectLocation}
-            />
+            <MapSkeleton />
           ))}
 
         {activeTab === "compare" &&
@@ -591,10 +621,10 @@ export function App() {
             <CompareView
               items={compareQuery.data?.data ?? []}
               isLoading={compareQuery.isPending}
-              unit={unit}
+              unit={effectiveUnit}
               selectedSlug={activeResort.slug}
               onSelectResort={handleSelectResort}
-              savedMountains={savedMountains}
+              savedMountains={effectiveSavedMountains}
               onToggleSaveMountain={toggleSavedMountain}
             />
           ))}
@@ -620,7 +650,7 @@ export function App() {
             <AccuracyDashboard
               scorecard={accuracyQuery.data?.data}
               isLoading={accuracyQuery.isPending}
-              unit={unit}
+              unit={effectiveUnit}
             />
           ))}
       </main>

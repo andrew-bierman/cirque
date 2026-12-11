@@ -1,0 +1,79 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  HeadContent,
+  Outlet,
+  Scripts,
+  createRootRouteWithContext,
+} from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import appCss from "../index.css?url";
+
+const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem("cirque.user-state");var theme=null;if(raw){var parsed=JSON.parse(raw);if(parsed&&parsed.preferences&&(parsed.preferences.theme==="dark"||parsed.preferences.theme==="light")){theme=parsed.preferences.theme;}}if(!theme){var legacy=localStorage.getItem("cirque.theme");if(legacy==="dark"||legacy==="light"){theme=legacy;}}if(!theme&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){theme="dark";}if(!theme){theme="light";}var root=document.documentElement;root.classList.remove("dark","light");root.classList.add(theme);root.dataset.theme=theme;}catch(e){}})();`;
+
+export const Route = createRootRouteWithContext<{
+  queryClient: QueryClient;
+}>()({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1.0" },
+      { name: "theme-color", content: "#0B1E3D" },
+      { title: "Cirque — Open Mountain Weather" },
+      {
+        name: "description",
+        content:
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+      },
+      { property: "og:site_name", content: "Cirque" },
+      { property: "og:type", content: "website" },
+      { property: "og:title", content: "Cirque — Open Mountain Weather" },
+      {
+        property: "og:description",
+        content:
+          "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands — free, open-source, and verified against SNOTEL.",
+      },
+    ],
+    links: [
+      { rel: "icon", type: "image/png", href: "/favicon.png" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      {
+        rel: "preconnect",
+        href: "https://fonts.gstatic.com",
+        crossOrigin: "anonymous",
+      },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap",
+      },
+      { rel: "stylesheet", href: appCss },
+    ],
+    scripts: [{ children: THEME_INIT_SCRIPT }],
+  }),
+  component: RootComponent,
+});
+
+function RootComponent() {
+  const { queryClient } = Route.useRouteContext();
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RootDocument>
+        <Outlet />
+      </RootDocument>
+    </QueryClientProvider>
+  );
+}
+
+function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <HeadContent />
+      </head>
+      <body className="bg-canvas text-ink antialiased selection:bg-glacier/20 selection:text-ink">
+        {children}
+        <Scripts />
+      </body>
+    </html>
+  );
+}

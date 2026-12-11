@@ -263,11 +263,12 @@ test.describe("Cirque Web E2E", () => {
     await expect(modelDetail.getByText(/Delta vs Cirque/)).toBeVisible();
   });
 
-  test("TanStack Router URL deep-linking preserves resort and transitions tab", async ({
+  test("TanStack Router semantic deep-linking and legacy redirect preserves resort and transitions tab", async ({
     page,
   }) => {
     await page.goto("/?resort=mt-superior&tab=compare");
 
+    await expect(page).toHaveURL(/\/compare/);
     const compareTab = page.getByRole("tab", { name: "Compare" });
     const forecastTab = page.getByRole("tab", { name: "Forecast" });
     await expect(compareTab).toHaveAttribute("aria-selected", "true");
@@ -279,8 +280,7 @@ test.describe("Cirque Web E2E", () => {
     ).toHaveValue("mt-superior");
 
     await forecastTab.click();
-    await expect(page).toHaveURL(/resort=mt-superior/);
-    await expect(page).toHaveURL(/tab=forecast/);
+    await expect(page).toHaveURL(/\/forecast\/mt-superior/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
     ).toBeVisible();
@@ -316,7 +316,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/resort=jackson-hole/);
+    await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
   });
 
   test("Compare tab renders sortable TanStack Table without Favorites", async ({
@@ -324,6 +324,7 @@ test.describe("Cirque Web E2E", () => {
   }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Compare" }).click();
+    await expect(page).toHaveURL(/\/compare$/);
 
     await expect(
       page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
@@ -359,6 +360,7 @@ test.describe("Cirque Web E2E", () => {
     test.setTimeout(60_000);
     await page.goto("/");
     await page.getByRole("tab", { name: "Map" }).click();
+    await expect(page).toHaveURL(/\/map$/);
 
     await expect(page.getByRole("button", { name: /wasatch/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "North America" })).toBeVisible();
@@ -444,13 +446,15 @@ test.describe("Cirque Web E2E", () => {
       await forecastPeakBtn.click();
 
       await expect(page.getByText("Global Point Forecast")).toBeVisible();
+      await expect(page).toHaveURL(/\/forecast\/point/);
     }
   });
 
   test("Saving a mountain in ResortHeader persists across reload and appears under Compare -> Saved", async ({
     page,
   }) => {
-    await page.goto("/?resort=chamonix");
+    await page.goto("/forecast/chamonix");
+    await expect(page).toHaveTitle(/Chamonix-Mont-Blanc Snow Forecast — Cirque/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Chamonix-Mont-Blanc" }),
     ).toBeVisible();
@@ -496,6 +500,7 @@ test.describe("Cirque Web E2E", () => {
   }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Accuracy" }).click();
+    await expect(page).toHaveURL(/\/accuracy$/);
 
     await expect(
       page.getByRole("heading", { name: "Model Verification Scorecard" }),
@@ -609,8 +614,7 @@ test.describe("Cirque Web E2E", () => {
       .getByRole("link", { name: "Jackson Hole" })
       .click();
 
-    await expect(page).toHaveURL(/resort=jackson-hole/);
-    await expect(page).toHaveURL(/tab=forecast/);
+    await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
     ).toBeVisible();
@@ -646,5 +650,33 @@ test.describe("Cirque Web E2E", () => {
       .getByRole("link", { name: "About" })
       .click();
     await expect(page).toHaveURL(/\/about$/);
+  });
+
+  test("SSR renders semantic routes with dynamic <title> and zero errors", async ({
+    page,
+  }) => {
+    const routes: Array<{ path: string; titleFragment: string }> = [
+      { path: "/forecast/alta", titleFragment: "Alta Ski Area Snow Forecast — Cirque" },
+      { path: "/compare", titleFragment: "Powder Chase Comparison — Cirque" },
+      { path: "/map", titleFragment: "3D Winter Snow Map — Cirque" },
+      { path: "/map/jackson-hole", titleFragment: "Jackson Hole 3D Snow Map — Cirque" },
+      { path: "/accuracy", titleFragment: "SNOTEL Verification" },
+      { path: "/about", titleFragment: "About Cirque" },
+      { path: "/privacy", titleFragment: "Privacy Policy — Cirque" },
+    ];
+
+    for (const routeCase of routes) {
+      const response = await page.request.get(routeCase.path);
+      expect(response.status()).toBe(200);
+      const html = await response.text();
+      expect(html).toContain("<title>");
+      expect(html).toContain(routeCase.titleFragment);
+    }
+
+    await page.goto("/map/jackson-hole");
+    await expect(page).toHaveTitle(/Jackson Hole 3D Snow Map — Cirque/);
+    await expect(
+      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
+    ).toHaveValue("jackson-hole");
   });
 });
