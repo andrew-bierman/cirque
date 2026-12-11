@@ -132,13 +132,112 @@ def _coerce_features(
     )
 
 
+def _effective_wind_dir_deg(features: JointQuantileFeatures) -> float:
+    align = max(-1.0, min(1.0, float(features.windward_alignment)))
+    return (float(features.aspect_deg) + math.degrees(math.acos(align))) % 360.0
+
+
+def compute_wind_scour_factor(
+    wind_kph: float,
+    aspect_deg: float,
+    wind_dir_deg: float,
+) -> float:
+    """Return snow-retention multiplier in [0.45, 1.0] accounting for ridge wind scour.
+
+    Windward ridges (wind blowing onto the slope aspect) experience stronger scour
+    above snow-transport threshold (~18 kph) than sheltered leeward aspects.
+    """
+    wind = max(0.0, float(wind_kph))
+    if wind <= 18.0:
+        return 1.0
+    alignment = math.cos(math.radians(float(wind_dir_deg) - float(aspect_deg)))
+    windward_exposure = 0.15 + 0.85 * max(0.0, (alignment + 1.0) * 0.5)
+    wind_excess = min(1.0, (wind - 18.0) / 72.0)
+    scour_loss = 0.48 * wind_excess * windward_exposure
+    return round(max(0.45, min(1.0, 1.0 - scour_loss)), 4)
+
+
+def compute_dgz_slr_multiplier(dgz_fraction: float, temp_c: float) -> float:
+    """Compute SLR multiplier from dendritic growth zone (DGZ) overlap and temperature.
+
+    Peak dendritic crystal growth occurs in -12 °C to -18 °C; high ``dgz_fraction``
+    within that thermal window produces the strongest positive SLR boost.
+    """
+    dgz = max(0.0, min(1.0, float(dgz_fraction)))
+    temp = float(temp_c)
+    if temp >= -1.5:
+        thermal_gate = 0.0
+    elif temp > -12.0:
+        thermal_gate = (-temp - 1.5) / 10.5
+    elif temp >= -18.0:
+        thermal_gate = 1.0
+    else:
+        thermal_gate = max(0.25, 1.0 - (-18.0 - temp) / 16.0)
+    return round(1.0 + 0.28 * dgz * thermal_gate, 4)
+
+
+def fit_conformal_quantile_offset(
+    y_true: Sequence[float] | np.ndarray,
+    p10_pred: Sequence[float] | np.ndarray,
+    p90_pred: Sequence[float] | np.ndarray,
+    target_coverage: float = 0.80,
+) -> float:
+    """Fit split-conformalized quantile regression offset q_hat on holdout predictions.
+
+    Computes the nonconformity score ``max(p10_pred - y_true, y_true - p90_pred)`` on
+    validation rows and returns the finite-sample conformal quantile so adjusted
+    intervals ``[p10 - q_hat, p90 + q_hat]`` achieve calibrated ``target_coverage``.
+    """
+    if not (0.0 < target_coverage < 1.0):
+        raise ValueError(f"target_coverage must be in (0, 1), got {target_coverage}")
+
+    y = np.asarray(y_true, dtype=np.float64)
+    lo = np.asarray(p10_pred, dtype=np.float64)
+    hi = np.asarray(p90_pred, dtype=np.float64)
+    if y.ndim != 1 or lo.ndim != 1 or hi.ndim != 1:
+        raise ValueError("y_true, p10_pred, and p90_pred must be 1D sequences")
+    n = len(y)
+    if n == 0:
+        raise ValueError("Cannot fit conformal quantile offset on empty validation arrays")
+    if len(lo) != n or len(hi) != n:
+        raise ValueError("y_true, p10_pred, and p90_pred lengths must match")
+
+    lo_norm = np.minimum(lo, hi)
+    hi_norm = np.maximum(lo, hi)
+    scores = np.maximum(lo_norm - y, y - hi_norm)
+
+    sorted_scores = np.sort(scores)
+    rank = min(n, math.ceil(float(target_coverage) * (n + 1))) - 1
+    return float(sorted_scores[max(0, rank)])
+
+
+def apply_conformal_quantile_calibration(
+    p10: float,
+    p50: float,
+    p90: float,
+    q_hat: float,
+) -> tuple[float, float, float]:
+    """Apply conformal offset q_hat to (p10, p50, p90), clipped >= 0 and monotonic."""
+    base_p10, base_p50, base_p90 = sorted(
+        (max(0.0, float(p10)), max(0.0, float(p50)), max(0.0, float(p90)))
+    )
+    offset = float(q_hat)
+    cal_p10 = min(base_p50, max(0.0, base_p10 - offset))
+    cal_p90 = max(base_p50, max(0.0, base_p90 + offset))
+    return cal_p10, base_p50, cal_p90
+
+
 def _wind_fragmentation_index(features: JointQuantileFeatures) -> float:
     wind = max(0.0, features.ridge_wind_kph)
     wind_align = max(-1.0, min(1.0, features.windward_alignment))
     slope = max(0.0, min(90.0, features.slope_deg))
     exposure = 1.0 + 0.15 * max(0.0, wind_align) + 0.10 * max(0.0, (slope - 20.0) / 25.0)
     effective_wind = wind * exposure
-    return min(0.45, max(0.0, (effective_wind - 22.0) / 85.0))
+    base_frag = min(0.45, max(0.0, (effective_wind - 22.0) / 85.0))
+    scour_loss = 1.0 - compute_wind_scour_factor(
+        wind, features.aspect_deg, _effective_wind_dir_deg(features)
+    )
+    return min(0.50, max(base_frag, 0.75 * base_frag + 0.45 * scour_loss))
 
 
 def extract_swe_feature_vector(features: JointQuantileFeatures) -> np.ndarray:
@@ -175,7 +274,8 @@ def extract_slr_feature_vector(
     dgz = max(0.0, min(1.0, features.dgz_fraction))
     lake = max(0.0, min(1.0, features.lake_effect_signal))
     cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.0) / 8.0))
-    dgz_lake = (dgz + 0.6 * lake) * cold_gate
+    dgz_mult = compute_dgz_slr_multiplier(dgz, features.temp_c)
+    dgz_lake = (dgz * dgz_mult + 0.6 * lake) * cold_gate
     return np.concatenate(
         [
             base,
@@ -213,11 +313,18 @@ def _physics_swe_quantiles(features: JointQuantileFeatures) -> tuple[float, floa
 
     cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.0) / 8.0))
     lake_swe_boost = lake * (2.5 + 0.18 * p50_in) * (0.4 + 0.6 * cold_gate)
+    scour_factor = compute_wind_scour_factor(
+        wind, features.aspect_deg, _effective_wind_dir_deg(features)
+    )
 
-    base_p50 = max(0.0, p50_in * orographic_mult + lake_swe_boost)
-    low_span = max(0.20 * base_p50, (p50_in - p10_in) * orographic_mult, 0.80 * spread)
+    base_p50 = max(0.0, (p50_in * orographic_mult + lake_swe_boost) * scour_factor)
+    low_span = max(
+        0.20 * base_p50,
+        (p50_in - p10_in) * orographic_mult * scour_factor,
+        0.80 * spread,
+    )
     high_span = (
-        max(0.24 * base_p50, (p90_in - p50_in) * orographic_mult, 1.00 * spread)
+        max(0.24 * base_p50, (p90_in - p50_in) * orographic_mult * scour_factor, 1.00 * spread)
         + 0.65 * lake_swe_boost
     )
 
@@ -246,13 +353,15 @@ def _physics_conditioned_slr(features: JointQuantileFeatures, predicted_swe_mm: 
         return 0.0
 
     cold_gate = max(0.0, min(1.0, (-features.temp_c - 1.5) / 7.5))
-    dgz_boost = (dgz - 0.30) * 4.4 * cold_gate
+    dgz_mult = compute_dgz_slr_multiplier(dgz, features.temp_c)
     lake_boost = lake * 2.4 * cold_gate
 
     frag_penalty = _wind_fragmentation_index(features)
     swe_compaction = min(2.0, max(0.0, (predicted_swe_mm - 18.0) / 30.0) * 1.35)
 
-    conditioned = (base_kuchera + dgz_boost + lake_boost) * (1.0 - frag_penalty) - swe_compaction
+    conditioned = (
+        (base_kuchera * dgz_mult + lake_boost) * (1.0 - frag_penalty) - swe_compaction
+    )
     return max(1.0, min(26.0, conditioned))
 
 
