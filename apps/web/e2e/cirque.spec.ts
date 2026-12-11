@@ -114,7 +114,23 @@ async function installDeterministicApiMocks(page: Page) {
     }),
   );
 
-  await page.route(/^https:\/\/([a-z]\.)?tile\.(opentopomap|openstreetmap)\.org\//, (route) =>
+  await page.route("https://s3.amazonaws.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: TRANSPARENT_PNG,
+    }),
+  );
+
+  await page.route("https://server.arcgisonline.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: TRANSPARENT_PNG,
+    }),
+  );
+
+  await page.route("https://a.tile.opentopomap.org/**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "image/png",
@@ -193,6 +209,50 @@ test.describe("Cirque Web E2E", () => {
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
     );
     expect(noHorizontalOverflow).toBe(true);
+  });
+
+  test("Daily forecast rows and multi-model consensus rows expand inline drill-downs", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    const firstDayButton = page.locator('button[aria-controls^="daily-detail-"]').first();
+    await expect(firstDayButton).toBeVisible();
+    await expect(firstDayButton).toHaveAttribute("aria-expanded", "false");
+
+    await firstDayButton.click();
+    await expect(firstDayButton).toHaveAttribute("aria-expanded", "true");
+
+    const dayDetailId = await firstDayButton.getAttribute("aria-controls");
+    expect(dayDetailId).toBeTruthy();
+    const dayDetail = page.locator(`#${dayDetailId}`);
+    await expect(dayDetail).toBeVisible();
+    await expect(dayDetail.getByText("P10–P90 range")).toBeVisible();
+    await expect(dayDetail.getByText("Night / Day")).toBeVisible();
+    await expect(dayDetail.getByText("Snow line")).toBeVisible();
+    await expect(dayDetail.getByText("Ridge wind & gusts")).toBeVisible();
+
+    await firstDayButton.click();
+    await expect(firstDayButton).toHaveAttribute("aria-expanded", "false");
+    await expect(dayDetail).toBeHidden();
+
+    const modelButton = page.locator('button[aria-controls="model-detail-ecmwf_ifs"]');
+    await expect(modelButton).toBeVisible();
+    await expect(modelButton).toHaveAttribute("aria-expanded", "false");
+
+    await modelButton.click();
+    await expect(modelButton).toHaveAttribute("aria-expanded", "true");
+
+    const modelDetail = page.locator("#model-detail-ecmwf_ifs");
+    await expect(modelDetail).toBeVisible();
+    await expect(modelDetail.getByText("Spatial resolution")).toBeVisible();
+    await expect(modelDetail.getByText("Ensemble weight")).toBeVisible();
+    await expect(modelDetail.getByText("24h / 48h / 7d totals")).toBeVisible();
+    await expect(modelDetail.getByText(/Delta vs Cirque/)).toBeVisible();
   });
 
   test("TanStack Router URL deep-linking preserves resort and transitions tab", async ({
@@ -285,7 +345,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByText(/favorites/i)).toHaveCount(0);
   });
 
-  test("Map tab renders visible Leaflet container with non-zero bounding box and global presets", async ({
+  test("Map tab renders 3D MapLibre terrain (or WebGL fallback), layer toggles, and global presets", async ({
     page,
   }) => {
     await page.goto("/");
@@ -295,31 +355,61 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByRole("button", { name: "North America" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Europe" })).toBeVisible();
 
+    const toggle3dButton = page.getByRole("button", { name: "3D", exact: true });
+    await expect(toggle3dButton).toBeVisible();
+    await expect(toggle3dButton).toHaveAttribute("aria-pressed", "true");
+    await toggle3dButton.click();
+    await expect(toggle3dButton).toHaveAttribute("aria-pressed", "false");
+    await toggle3dButton.click();
+    await expect(toggle3dButton).toHaveAttribute("aria-pressed", "true");
+
+    const slopeAngleButton = page.getByRole("button", { name: "Slope Angle" });
+    await expect(slopeAngleButton).toBeVisible();
+    await expect(slopeAngleButton).toHaveAttribute("aria-pressed", "false");
+    await slopeAngleButton.click();
+    await expect(slopeAngleButton).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("30°–34°")).toBeVisible();
+
     const skiRunsButton = page.getByRole("button", { name: "Ski Runs" });
     await expect(skiRunsButton).toBeVisible();
     await expect(skiRunsButton).toHaveAttribute("aria-pressed", "false");
     await skiRunsButton.click();
     await expect(skiRunsButton).toHaveAttribute("aria-pressed", "true");
 
-    const snotelButton = page.getByRole("button", { name: "SNOTEL" });
+    const snotelButton = page.getByRole("button", { name: "SNOTEL", exact: true });
     await expect(snotelButton).toBeVisible();
     await expect(snotelButton).toHaveAttribute("aria-pressed", "true");
+    await snotelButton.click();
+    await expect(snotelButton).toHaveAttribute("aria-pressed", "false");
+    await snotelButton.click();
+    await expect(snotelButton).toHaveAttribute("aria-pressed", "true");
 
-    const mapContainer = page.locator(".leaflet-container");
-    await expect(mapContainer).toBeVisible();
+    const satelliteButton = page.getByRole("button", { name: "Satellite 3D" });
+    const topoButton = page.getByRole("button", { name: "Topo" });
+    await expect(satelliteButton).toHaveAttribute("aria-pressed", "true");
+    await topoButton.click();
+    await expect(topoButton).toHaveAttribute("aria-pressed", "true");
+    await satelliteButton.click();
+    await expect(satelliteButton).toHaveAttribute("aria-pressed", "true");
 
-    const box = await mapContainer.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box?.width ?? 0).toBeGreaterThan(200);
-    expect(box?.height ?? 0).toBeGreaterThan(200);
+    const mapContainer = page.locator(".maplibregl-map");
+    const fallbackContainer = page.getByTestId("map-webgl-fallback");
+    await expect(mapContainer.or(fallbackContainer)).toBeVisible();
 
-    await mapContainer.click({ position: { x: 120, y: 120 } });
-    await expect(page.getByText("Custom Mountain Point")).toBeVisible();
-    const forecastPeakBtn = page.getByRole("button", { name: "Forecast this peak" });
-    await expect(forecastPeakBtn).toBeVisible();
-    await forecastPeakBtn.click();
+    if (await mapContainer.isVisible()) {
+      const box = await mapContainer.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box?.width ?? 0).toBeGreaterThan(200);
+      expect(box?.height ?? 0).toBeGreaterThan(200);
 
-    await expect(page.getByText("Global Point Forecast")).toBeVisible();
+      await mapContainer.click({ position: { x: 120, y: 120 } });
+      await expect(page.getByText("Custom Mountain Point")).toBeVisible();
+      const forecastPeakBtn = page.getByRole("button", { name: "Forecast this peak" });
+      await expect(forecastPeakBtn).toBeVisible();
+      await forecastPeakBtn.click();
+
+      await expect(page.getByText("Global Point Forecast")).toBeVisible();
+    }
   });
 
   test("Saving a mountain in ResortHeader persists across reload and appears under Compare -> Saved", async ({
@@ -392,6 +482,24 @@ test.describe("Cirque Web E2E", () => {
 
     await skillHeader.getByRole("button").click();
     await expect(skillHeader).toHaveAttribute("aria-sort", "ascending");
+
+    await expect(
+      page.getByRole("heading", { name: "Historical Storm Replay" }),
+    ).toBeVisible();
+    const stormButton = page.locator('button[aria-controls="storm-replay-jan-2023-ar"]');
+    await expect(stormButton).toBeVisible();
+    await expect(stormButton).toContainText("Jan 2023 Atmospheric River");
+    await expect(stormButton).toHaveAttribute("aria-expanded", "false");
+
+    await stormButton.click();
+    await expect(stormButton).toHaveAttribute("aria-expanded", "true");
+
+    const stormDetail = page.locator("#storm-replay-jan-2023-ar");
+    await expect(stormDetail).toBeVisible();
+    await expect(stormDetail.getByText(/Cirque beat Raw GFS by/)).toBeVisible();
+    await expect(stormDetail.getByText(/Cirque beat Raw ECMWF by/)).toBeVisible();
+    await expect(stormDetail.getByText(/Cirque beat Raw HRRR by/)).toBeVisible();
+    await expect(stormDetail.getByText(/Little Cottonwood Canyon/)).toBeVisible();
   });
 
   test("Units and theme toggles update UI and persist across reload", async ({

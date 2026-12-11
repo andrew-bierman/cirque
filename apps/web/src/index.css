@@ -364,10 +364,20 @@
   border-radius: 9999px;
 }
 
-/* Leaflet map pins, tooltips, and theme-matched controls */
-.cirque-map-pin-wrapper {
+/* MapLibre 3D map pins, SNOTEL markers, popups, and theme-matched controls */
+.cirque-map-pin-wrapper,
+.cirque-snotel-pin-wrapper {
   background: transparent;
   border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.cirque-map-pin-wrapper:focus-visible,
+.cirque-snotel-pin-wrapper:focus-visible {
+  outline: 2px solid var(--cirque-glacier);
+  outline-offset: 2px;
+  border-radius: 9999px;
 }
 
 .cirque-map-pin {
@@ -381,15 +391,14 @@
   line-height: 1.25;
   white-space: nowrap;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
-  transform: translate(-50%, -50%);
   transition:
     transform 120ms ease,
     box-shadow 120ms ease;
 }
 
-.cirque-map-pin:hover,
+.cirque-map-pin-wrapper:hover .cirque-map-pin,
 .cirque-map-pin-selected {
-  transform: translate(-50%, -50%) scale(1.06);
+  transform: scale(1.06);
   box-shadow: 0 6px 18px rgba(2, 132, 199, 0.42);
 }
 
@@ -403,43 +412,80 @@
   opacity: 0.94;
 }
 
-.leaflet-container {
+.cirque-snotel-pin {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background-color: #0d9488;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.38);
+  transition: transform 120ms ease;
+}
+
+.cirque-snotel-pin-wrapper:hover .cirque-snotel-pin {
+  transform: scale(1.18);
+}
+
+.maplibregl-map {
   background: var(--cirque-surface-subtle);
   font-family: var(--font-sans);
 }
 
-.leaflet-tooltip {
-  background: var(--cirque-surface-elevated);
-  color: var(--cirque-ink);
-  border: 1px solid var(--cirque-border-strong);
-  border-radius: 10px;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
-  padding: 6px 10px;
+.maplibregl-popup {
+  z-index: 20;
 }
 
-.leaflet-tooltip-top::before {
-  border-top-color: var(--cirque-border-strong);
-}
-
-.leaflet-popup-content-wrapper {
+.maplibregl-popup-content {
   background: var(--cirque-surface-elevated);
   color: var(--cirque-ink);
   border: 1px solid var(--cirque-border-strong);
   border-radius: 14px;
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.24);
+  padding: 10px 12px;
+  font-family: var(--font-sans);
 }
 
-.leaflet-popup-tip {
-  background: var(--cirque-surface-elevated);
-  border: 1px solid var(--cirque-border-strong);
+.maplibregl-popup-anchor-top .maplibregl-popup-tip {
+  border-bottom-color: var(--cirque-surface-elevated);
 }
 
-.leaflet-container a.leaflet-popup-close-button {
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--cirque-surface-elevated);
+}
+
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--cirque-surface-elevated);
+}
+
+.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--cirque-surface-elevated);
+}
+
+.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--cirque-surface-elevated);
+}
+
+.maplibregl-popup-close-button {
   color: var(--cirque-ink-muted);
+  padding: 4px 8px;
+  font-size: 16px;
+  line-height: 1;
 }
 
-.leaflet-container a.leaflet-popup-close-button:hover {
+.maplibregl-popup-close-button:hover {
   color: var(--cirque-ink);
+  background: transparent;
+}
+
+.cirque-maplibre-tooltip .maplibregl-popup-content {
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .cirque-custom-crosshair {
@@ -507,28 +553,32 @@
   outline-offset: 2px;
 }
 
-.leaflet-bar a {
+.maplibregl-ctrl-group {
   background-color: var(--cirque-surface);
-  color: var(--cirque-ink);
-  border-bottom-color: var(--cirque-border);
+  border: 1px solid var(--cirque-border-strong);
+  box-shadow: var(--cirque-glass-pill-shadow);
 }
 
-.leaflet-bar a:hover {
+.maplibregl-ctrl-group button + button {
+  border-top-color: var(--cirque-border);
+}
+
+.maplibregl-ctrl-group button:hover {
   background-color: var(--cirque-surface-subtle);
-  color: var(--cirque-ink);
 }
 
-.leaflet-control-attribution {
-  background: color-mix(in srgb, var(--cirque-surface) 82%, transparent);
+.dark .maplibregl-ctrl-icon,
+[data-theme="dark"] .maplibregl-ctrl-icon {
+  filter: invert(0.92);
+}
+
+.maplibregl-ctrl-attrib {
+  background: color-mix(in srgb, var(--cirque-surface) 84%, transparent);
   color: var(--cirque-ink-muted);
 }
 
-.leaflet-control-attribution a {
+.maplibregl-ctrl-attrib a {
   color: var(--cirque-glacier);
-}
-
-.cirque-basemap-dark {
-  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
 }
 
 @media (prefers-reduced-motion: reduce) {
