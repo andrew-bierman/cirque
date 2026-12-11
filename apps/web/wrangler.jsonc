@@ -1,6 +1,12 @@
 {
   "name": "cirque-web",
   "compatibility_date": "2025-03-01",
+  "workers_dev": true,
+  "preview_urls": true,
+  "routes": [
+    { "pattern": "cirque.ski", "custom_domain": true },
+    { "pattern": "www.cirque.ski", "custom_domain": true }
+  ],
   "assets": {
     "directory": "dist",
     "not_found_handling": "single-page-application"

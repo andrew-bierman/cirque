@@ -7,50 +7,64 @@ public struct ResortDetailView: View {
     @Bindable private var store: ResortStore
     @State private var alertsExpanded = false
     @State private var atmosphericChartMode: AtmosphericChartMode = .tempChill
+    @State private var didScrollToInitialCharts = false
+    private let initialFocusCharts: Bool
 
-    public init(store: ResortStore) {
+    public init(store: ResortStore, initialFocusCharts: Bool = false) {
         self.store = store
+        self.initialFocusCharts = initialFocusCharts
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let forecast = store.currentForecast {
-                    let band = forecast.bands[store.selectedBand]
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let forecast = store.currentForecast {
+                        let band = forecast.bands[store.selectedBand]
 
-                    if store.usingOfflineFallback {
-                        offlineBanner
+                        if store.usingOfflineFallback {
+                            offlineBanner
+                        }
+
+                        if !store.alerts.isEmpty {
+                            weatherAlertsBanner(alerts: store.alerts)
+                        }
+
+                        heroHeader(forecast: forecast, band: band)
+                        elevationPicker(
+                            resort: store.activePointLocation == nil ? store.selectedResort : nil,
+                            forecast: forecast
+                        )
+                        bentoMetricsGrid(forecast: forecast, band: band)
+                        mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
+                        snowfallChartSection(band: band)
+                            .id("charts")
+                        atmosphericChartSection(band: band)
+                        hourlyStripSection(band: band)
+                        elevationComparisonSection(forecast: forecast)
+                        dailyForecastSection(band: band)
+                        modelComparisonSection(models: forecast.models)
+                        snotelObservationsSection(observations: store.currentObservations)
+                        provenanceFooter(provenance: forecast.provenance)
+                    } else {
+                        ContentUnavailableView(
+                            "No Forecast Available",
+                            systemImage: "cloud.snow",
+                            description: Text("Pull to refresh or check your connection to Cirque API.")
+                        )
+                        .padding(.top, 48)
                     }
-
-                    if !store.alerts.isEmpty {
-                        weatherAlertsBanner(alerts: store.alerts)
-                    }
-
-                    heroHeader(forecast: forecast, band: band)
-                    elevationPicker(
-                        resort: store.activePointLocation == nil ? store.selectedResort : nil,
-                        forecast: forecast
-                    )
-                    bentoMetricsGrid(forecast: forecast, band: band)
-                    mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
-                    snowfallChartSection(band: band)
-                    atmosphericChartSection(band: band)
-                    hourlyStripSection(band: band)
-                    elevationComparisonSection(forecast: forecast)
-                    dailyForecastSection(band: band)
-                    modelComparisonSection(models: forecast.models)
-                    snotelObservationsSection(observations: store.currentObservations)
-                    provenanceFooter(provenance: forecast.provenance)
-                } else {
-                    ContentUnavailableView(
-                        "No Forecast Available",
-                        systemImage: "cloud.snow",
-                        description: Text("Pull to refresh or check your connection to Cirque API.")
-                    )
-                    .padding(.top, 48)
+                }
+                .padding()
+            }
+            .task(id: store.currentForecast?.resortSlug) {
+                guard initialFocusCharts, !didScrollToInitialCharts, store.currentForecast != nil else { return }
+                didScrollToInitialCharts = true
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation(.none) {
+                    proxy.scrollTo("charts", anchor: .top)
                 }
             }
-            .padding()
         }
         .background {
             if let forecast = store.currentForecast {

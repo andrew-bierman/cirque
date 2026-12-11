@@ -633,7 +633,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByText("Data Not Collected")).toBeVisible();
     await expect(page.getByText("NSPrivacyTracking = false")).toBeVisible();
     await expect(
-      page.getByText("https://cirque-api.abbierman101.workers.dev"),
+      page.getByText("https://api.cirque.ski"),
     ).toBeVisible();
 
     const noHorizontalOverflow = await page.evaluate(

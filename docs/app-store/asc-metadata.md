@@ -32,8 +32,8 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
   ski,snow,powder,weather,forecast,mountain,resort,avalanche,snowfall,alpine,backcountry,conditions
   ```
 
-- **Marketing URL**: `https://cirque-web.abbierman101.workers.dev/about`
-- **Privacy Policy URL**: `https://cirque-web.abbierman101.workers.dev/privacy`
+- **Marketing URL**: `https://cirque.ski/about`
+- **Privacy Policy URL**: `https://cirque.ski/privacy`
 - **Support URL**: `https://github.com/andrew-bierman/cirque`
 
 ### Description
@@ -73,7 +73,7 @@ PRIVATE BY DESIGN
 Thank you for reviewing Cirque!
 
 - No login or account is required. All forecast, map, compare, accuracy, and alert views are immediately accessible upon launch.
-- Forecast data is fetched anonymously over HTTPS from the Cirque API (https://cirque-api.abbierman101.workers.dev). Bundled offline forecast fixtures are included in the app so all screens and widgets render reliably even if the device is offline.
+- Forecast data is fetched anonymously over HTTPS from the Cirque API (https://api.cirque.ski). Bundled offline forecast fixtures are included in the app so all screens and widgets render reliably even if the device is offline.
 - Location access (NSLocationWhenInUseUsageDescription) is optional and used strictly on-device on the Snow Map to highlight nearby ski resorts; no location data is transmitted to external servers.
 - The app includes a WidgetKit extension ("Cirque Snow Widgets") supporting Small, Medium, and Lock Screen Rectangular (iOS) widgets.
 ```

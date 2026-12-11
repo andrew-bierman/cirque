@@ -1,4 +1,5 @@
 import CirqueCore
+import Foundation
 import SwiftUI
 
 public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
@@ -62,11 +63,49 @@ private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+private enum CirqueScreenshotTarget {
+    case section(CirqueSection, focusCharts: Bool = false)
+
+    static func resolve(
+        defaults: UserDefaults = .standard,
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> CirqueScreenshotTarget? {
+        let raw: String? = {
+            if let value = defaults.string(forKey: "CirqueScreenshotScreen"), !value.isEmpty {
+                return value
+            }
+            if let idx = arguments.firstIndex(of: "-CirqueScreenshotScreen"),
+               arguments.indices.contains(idx + 1) {
+                return arguments[idx + 1]
+            }
+            return nil
+        }()
+
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "forecast":
+            return .section(.forecast)
+        case "charts":
+            return .section(.forecast, focusCharts: true)
+        case "map":
+            return .section(.map)
+        case "compare":
+            return .section(.compare)
+        case "accuracy":
+            return .section(.accuracy)
+        case "alerts":
+            return .section(.alerts)
+        default:
+            return nil
+        }
+    }
+}
+
 public struct CirqueRootView: View {
     @State private var store: ResortStore
     @State private var selectedSection: CirqueSection? = .forecast
     @State private var activeTab: CirqueSection = .forecast
     @State private var hasLoaded = false
+    private let initialFocusCharts: Bool
 
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -74,6 +113,16 @@ public struct CirqueRootView: View {
 
     public init(store: ResortStore = ResortStore()) {
         _store = State(initialValue: store)
+        if let target = CirqueScreenshotTarget.resolve() {
+            switch target {
+            case .section(let section, let focusCharts):
+                _selectedSection = State(initialValue: section)
+                _activeTab = State(initialValue: section)
+                self.initialFocusCharts = focusCharts
+            }
+        } else {
+            self.initialFocusCharts = false
+        }
     }
 
     public var body: some View {
@@ -109,7 +158,7 @@ public struct CirqueRootView: View {
     private var compactTabView: some View {
         TabView(selection: $activeTab) {
             NavigationStack {
-                ResortDetailView(store: store)
+                ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
                     .toolbar { sharedToolbarContent }
                     .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
                     .searchSuggestions {
@@ -275,7 +324,7 @@ public struct CirqueRootView: View {
     private func detailContent(for section: CirqueSection) -> some View {
         switch section {
         case .forecast:
-            ResortDetailView(store: store)
+            ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
         case .map:
             ResortMapView(store: store) { slug in
                 Task {

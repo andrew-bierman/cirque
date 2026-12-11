@@ -6,14 +6,14 @@
 
 [![Cirque CI](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-bierman/cirque/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Live Web App](https://img.shields.io/badge/Live-Cirque%20Web-0284c7)](https://cirque-web.abbierman101.workers.dev)
-[![Edge API](https://img.shields.io/badge/API-Cloudflare%20Workers-f38020)](https://cirque-api.abbierman101.workers.dev/v1/health)
+[![Live Web App](https://img.shields.io/badge/Live-cirque.ski-0284c7)](https://cirque.ski)
+[![Edge API](https://img.shields.io/badge/API-api.cirque.ski-f38020)](https://api.cirque.ski/v1/health)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/andrew-bierman/cirque/blob/main/apps/engine/colab/multi_station_joint_quantile_train.ipynb)
 
 **Cirque** is a free, open-source mountain weather and snowfall forecasting platform backed by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and transparent historical SNOTEL verification.
 
-- **Live Web App:** https://cirque-web.abbierman101.workers.dev
-- **Live Edge API:** https://cirque-api.abbierman101.workers.dev/v1/health
+- **Live Web App:** https://cirque.ski
+- **Live Edge API:** https://api.cirque.ski/v1/health
 
 ---
 
@@ -236,7 +236,8 @@ xcodegen generate && open Cirque.xcodeproj
 - [x] FATMAP-style 3D MapLibre GL terrain: Winter 3D relief, Slope Angle (`30°–45°`), Aspect (N/S), Live Snow Line, Ski Runs, SNOTEL pins & RainViewer radar
 - [x] Versioned local persistence (Jotai), Playwright E2E suite & Cloudflare `workerd` integration tests
 - [ ] Full TanStack Start SSR + semantic per-mountain routes (`/forecast/$slug`, `/map`, `/compare`, `/accuracy`) with dynamic OpenGraph previews
-- [ ] Custom domain launch & all-season summer alpine mode (thunderstorm/lightning cutoffs, summit wind, SNOTEL trail meltout)
+- [x] Custom domain launch (`cirque.ski` & `api.cirque.ski`)
+- [ ] All-season summer alpine mode (thunderstorm/lightning cutoffs, summit wind, SNOTEL trail meltout)
 
 ### Native Apple Apps (iOS / iPadOS / macOS)
 - [x] Native SwiftUI app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) with Swift Charts & MapKit snow pins
