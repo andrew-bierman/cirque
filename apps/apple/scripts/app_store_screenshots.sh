@@ -32,15 +32,16 @@ usage() {
 Usage: $0 [options]
 
 Generates Cirque.xcodeproj via xcodegen, builds Cirque_iOS for iOS Simulator,
-boots the newest available Pro Max iPhone simulator (iPhone 17 Pro Max ->
-iPhone 16 Pro Max -> any Pro Max -> any iPhone), installs and launches Cirque,
-captures raw PNGs, and frames them via frame_asc_screenshots.py.
+boots the newest available simulator for each requested iOS/iPadOS target
+(e.g., iPhone 17/16 Pro Max for iphone-6-9, iPad Pro/Air 13-inch for ipad-13),
+installs and launches Cirque, captures raw PNGs, and frames them via
+frame_asc_screenshots.py.
 
 Options:
   --udid <id>            Target a specific simulator UDID
   --targets <list>       Target key(s) from screenshots.json (default: iphone-6-9; or 'all')
   --configuration <cfg>  Xcode build configuration (default: Debug)
-  --settle-seconds <n>   Wait seconds after launching before capture (default: 4)
+  --settle-seconds <n>   Wait seconds after launching before capture (default: 10)
   --interactive          Pause before each slide so you can navigate manually in Simulator
   --skip-build           Skip xcodegen + xcodebuild (reuse existing .app or --skip-capture)
   --skip-capture         Skip simulator boot/install/capture and only run framing
@@ -90,7 +91,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-mkdir -p "$BUILD_ROOT/tmp" "$BUILD_ROOT/pip-cache" "$DERIVED_DATA" "$RAW_DIR/iphone-6-9" "$FRAMED_DIR"
+mkdir -p "$BUILD_ROOT/tmp" "$BUILD_ROOT/pip-cache" "$DERIVED_DATA" "$RAW_DIR" "$FRAMED_DIR"
 export TMPDIR="$BUILD_ROOT/tmp"
 export PIP_CACHE_DIR="$BUILD_ROOT/pip-cache"
 
@@ -113,10 +114,36 @@ ensure_pillow_python() {
   echo "$VENV_DIR/bin/python"
 }
 
+resolve_sim_targets() {
+  python3 -c '
+import json, sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+targets_arg = sys.argv[2].strip()
+targets = spec.get("targets", {})
+
+if targets_arg.lower() == "all":
+    selected = list(targets.keys())
+else:
+    selected = [t.strip() for t in targets_arg.split(",") if t.strip()]
+    unknown = [t for t in selected if t not in targets]
+    if unknown:
+        print(f"Unknown target(s): {unknown}", file=sys.stderr)
+        sys.exit(2)
+
+for key in selected:
+    family = str(targets[key].get("device_family", "")).lower()
+    if family in ("iphone", "ipad"):
+        print(f"{key}\t{family}")
+' "$SPEC_PATH" "$TARGETS"
+}
+
 select_simulator_udid() {
+  local device_family="${1:-iphone}"
   xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
 
+device_family = sys.argv[1].lower()
 data = json.load(sys.stdin)
 candidates = []
 
@@ -134,16 +161,28 @@ for runtime_id, devices in data.get("devices", {}).items():
         if not dev.get("isAvailable", False):
             continue
         name = dev.get("name", "")
-        if "iPhone" not in name:
-            continue
-        if "iPhone 17 Pro Max" in name:
-            tier = 4
-        elif "iPhone 16 Pro Max" in name:
-            tier = 3
-        elif "Pro Max" in name:
-            tier = 2
+        if device_family == "ipad":
+            if "iPad" not in name:
+                continue
+            if "iPad Pro 13-inch" in name:
+                tier = 4
+            elif "iPad Air 13-inch" in name:
+                tier = 3
+            elif "13-inch" in name or "12.9-inch" in name:
+                tier = 2
+            else:
+                tier = 1
         else:
-            tier = 1
+            if "iPhone" not in name:
+                continue
+            if "iPhone 17 Pro Max" in name:
+                tier = 4
+            elif "iPhone 16 Pro Max" in name:
+                tier = 3
+            elif "Pro Max" in name:
+                tier = 2
+            else:
+                tier = 1
         booted = 1 if dev.get("state") == "Booted" else 0
         candidates.append((tier, ver, booted, name, dev["udid"]))
 
@@ -153,7 +192,7 @@ if not candidates:
 candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]), reverse=True)
 best = candidates[0]
 print(f"{best[4]}\t{best[3]}")
-'
+' "$device_family"
 }
 
 if [[ "$SKIP_CAPTURE" -eq 0 ]]; then
@@ -164,22 +203,19 @@ if [[ "$SKIP_CAPTURE" -eq 0 ]]; then
     fi
   done
 
-  if [[ -z "$UDID" ]]; then
-    if ! selected="$(select_simulator_udid)"; then
-      echo "Error: no available iPhone simulator found via xcrun simctl." >&2
-      exit 1
+  SIM_TARGET_ROWS="$(resolve_sim_targets)"
+  if [[ -n "$UDID" ]]; then
+    SIM_TARGET_COUNT="$(printf '%s\n' "$SIM_TARGET_ROWS" | grep -c . || true)"
+    if [[ "$SIM_TARGET_COUNT" -ne 1 ]]; then
+      echo "Error: --udid requires exactly one iPhone/iPad target in --targets (got $SIM_TARGET_COUNT)." >&2
+      exit 2
     fi
-    UDID="${selected%%$'\t'*}"
-    SIM_NAME="${selected#*$'\t'}"
-    BUILD_DEST="generic/platform=iOS Simulator"
-    echo "Selected simulator: $SIM_NAME ($UDID)"
-  else
-    SIM_NAME="UDID $UDID"
     BUILD_DEST="id=$UDID"
-    echo "Using specified simulator: $UDID"
+  else
+    BUILD_DEST="generic/platform=iOS Simulator"
   fi
 
-  if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  if [[ "$SKIP_BUILD" -eq 0 && -n "$SIM_TARGET_ROWS" ]]; then
     echo "Generating Xcode project from $APPLE_DIR/project.yml..."
     xcodegen generate --spec "$APPLE_DIR/project.yml"
 
@@ -193,60 +229,81 @@ if [[ "$SKIP_CAPTURE" -eq 0 ]]; then
       CODE_SIGNING_ALLOWED=NO
   fi
 
-  APP_PATH="$DERIVED_DATA/Build/Products/${CONFIGURATION}-iphonesimulator/Cirque.app"
-  if [[ ! -d "$APP_PATH" ]]; then
-    APP_PATH="$(find "$DERIVED_DATA/Build/Products" -maxdepth 3 -name "Cirque.app" -print -quit || true)"
-  fi
-  if [[ -z "$APP_PATH" || ! -d "$APP_PATH" ]]; then
-    echo "Error: built Cirque.app not found under $DERIVED_DATA/Build/Products" >&2
-    exit 1
-  fi
+  if [[ -n "$SIM_TARGET_ROWS" ]]; then
+    APP_PATH="$DERIVED_DATA/Build/Products/${CONFIGURATION}-iphonesimulator/Cirque.app"
+    if [[ ! -d "$APP_PATH" ]]; then
+      APP_PATH="$(find "$DERIVED_DATA/Build/Products" -maxdepth 3 -name "Cirque.app" -print -quit || true)"
+    fi
+    if [[ -z "$APP_PATH" || ! -d "$APP_PATH" ]]; then
+      echo "Error: built Cirque.app not found under $DERIVED_DATA/Build/Products" >&2
+      exit 1
+    fi
 
-  echo "Booting simulator $SIM_NAME ($UDID)..."
-  xcrun simctl boot "$UDID" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$UDID" -b
-
-  xcrun simctl status_bar "$UDID" override \
-    --time "9:41" \
-    --dataNetwork wifi \
-    --wifiMode active \
-    --wifiBars 3 \
-    --cellularMode active \
-    --cellularBars 4 \
-    --batteryState charged \
-    --batteryLevel 100 >/dev/null 2>&1 || true
-
-  echo "Installing $APP_PATH..."
-  xcrun simctl install "$UDID" "$APP_PATH"
-
-  SLIDE_ROWS="$(python3 -c '
+    SLIDE_ROWS="$(python3 -c '
 import json, sys
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 for s in spec["slides"]:
     print("\t".join((s["id"], s["filename"], s["title"])))
 ' "$SPEC_PATH")"
 
-  FIRST_CAPTURE=1
-  while IFS=$'\t' read -r slide_id filename title; do
-    [[ -z "$slide_id" ]] && continue
-    raw_out="$RAW_DIR/iphone-6-9/$filename"
+    while IFS=$'\t' read -r target_key device_family; do
+      [[ -z "$target_key" ]] && continue
+      mkdir -p "$RAW_DIR/$target_key"
 
-    if [[ "$FIRST_CAPTURE" -eq 1 || "$INTERACTIVE" -eq 0 ]]; then
-      xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-      xcrun simctl launch "$UDID" "$BUNDLE_ID" -CirqueScreenshotScreen "$slide_id" >/dev/null
-      sleep "$SETTLE_SECONDS"
-      FIRST_CAPTURE=0
-    fi
+      if [[ -z "$UDID" ]]; then
+        if ! selected="$(select_simulator_udid "$device_family")"; then
+          echo "Error: no available $device_family simulator found via xcrun simctl." >&2
+          exit 1
+        fi
+        TARGET_UDID="${selected%%$'\t'*}"
+        SIM_NAME="${selected#*$'\t'}"
+        echo "Selected $target_key simulator: $SIM_NAME ($TARGET_UDID)"
+      else
+        TARGET_UDID="$UDID"
+        SIM_NAME="UDID $UDID"
+        echo "Using specified simulator for $target_key: $TARGET_UDID"
+      fi
 
-    if [[ "$INTERACTIVE" -eq 1 ]]; then
-      echo ""
-      echo "Navigate Simulator to [$slide_id] ($title), then press Enter to capture $filename..."
-      read -r _ </dev/tty
-    fi
+      echo "Booting simulator $SIM_NAME ($TARGET_UDID)..."
+      xcrun simctl boot "$TARGET_UDID" >/dev/null 2>&1 || true
+      xcrun simctl bootstatus "$TARGET_UDID" -b
 
-    echo "Capturing $slide_id -> $raw_out"
-    xcrun simctl io "$UDID" screenshot "$raw_out"
-  done <<< "$SLIDE_ROWS"
+      xcrun simctl status_bar "$TARGET_UDID" override \
+        --time "9:41" \
+        --dataNetwork wifi \
+        --wifiMode active \
+        --wifiBars 3 \
+        --cellularMode active \
+        --cellularBars 4 \
+        --batteryState charged \
+        --batteryLevel 100 >/dev/null 2>&1 || true
+
+      echo "Installing $APP_PATH on $TARGET_UDID..."
+      xcrun simctl install "$TARGET_UDID" "$APP_PATH"
+
+      FIRST_CAPTURE=1
+      while IFS=$'\t' read -r slide_id filename title; do
+        [[ -z "$slide_id" ]] && continue
+        raw_out="$RAW_DIR/$target_key/$filename"
+
+        if [[ "$FIRST_CAPTURE" -eq 1 || "$INTERACTIVE" -eq 0 ]]; then
+          xcrun simctl terminate "$TARGET_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+          xcrun simctl launch "$TARGET_UDID" "$BUNDLE_ID" -CirqueScreenshotScreen "$slide_id" >/dev/null
+          sleep "$SETTLE_SECONDS"
+          FIRST_CAPTURE=0
+        fi
+
+        if [[ "$INTERACTIVE" -eq 1 ]]; then
+          echo ""
+          echo "Navigate Simulator ($SIM_NAME) to [$slide_id] ($title), then press Enter to capture $filename..."
+          read -r _ </dev/tty
+        fi
+
+        echo "Capturing $target_key/$slide_id -> $raw_out"
+        xcrun simctl io "$TARGET_UDID" screenshot "$raw_out"
+      done <<< "$SLIDE_ROWS"
+    done <<< "$SIM_TARGET_ROWS"
+  fi
 fi
 
 PY_BIN="$(ensure_pillow_python)"
