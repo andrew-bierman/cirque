@@ -5,6 +5,16 @@ import type { ReactNode } from "react";
 
 export type EditorialRoutePath = "/" | "/about" | "/privacy" | "/compare" | "/map" | "/accuracy";
 
+export type EditorialFooterLink =
+  | { label: string; to: EditorialRoutePath; external?: false }
+  | {
+      label: string;
+      to: "/forecast/$slug";
+      params: { slug: string };
+      external?: false;
+    }
+  | { label: string; href: string; external: true };
+
 export interface EditorialNavLink {
   label: string;
   to: EditorialRoutePath;
@@ -13,10 +23,7 @@ export interface EditorialNavLink {
 export interface EditorialChromeProps {
   children: ReactNode;
   secondaryNavLink?: EditorialNavLink;
-  footerLinks: ReadonlyArray<
-    | { label: string; to: EditorialRoutePath; external?: false }
-    | { label: string; href: string; external: true }
-  >;
+  footerLinks: ReadonlyArray<EditorialFooterLink>;
 }
 
 /** Shared minimal non-sticky header and footer shell for Cirque editorial pages. */
@@ -68,7 +75,8 @@ export function EditorialChrome({
             </button>
 
             <Link
-              to="/"
+              to="/forecast/$slug"
+              params={{ slug: "alta" }}
               className="inline-flex h-9 items-center rounded-full bg-ink px-4 text-xs font-medium text-surface shadow-xs transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:text-sm"
             >
               Open App
@@ -94,6 +102,15 @@ export function EditorialChrome({
                 >
                   {item.label}
                 </a>
+              ) : "params" in item ? (
+                <Link
+                  key={item.label}
+                  to={item.to}
+                  params={item.params}
+                  className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                >
+                  {item.label}
+                </Link>
               ) : (
                 <Link
                   key={item.label}

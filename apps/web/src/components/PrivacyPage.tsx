@@ -4,7 +4,11 @@ import { Card } from "@/components/ui/card";
 const GITHUB_URL = "https://github.com/andrew-bierman/cirque";
 
 const PRIVACY_FOOTER_LINKS = [
-  { label: "Open Forecast", to: "/" as const },
+  {
+    label: "Open Forecast",
+    to: "/forecast/$slug" as const,
+    params: { slug: "alta" },
+  },
   { label: "About Cirque", to: "/about" as const },
   { label: "GitHub", href: GITHUB_URL, external: true as const },
 ];
