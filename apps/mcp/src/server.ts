@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 const DEFAULT_API = "https://api.cirque.ski";
+const MAX_API_BYTES = 512 * 1024;
+const MAX_RESULT_BYTES = 32 * 1024;
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const identifier = z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const obj = z.object({}).catchall(z.unknown());
@@ -19,12 +21,46 @@ function apiOrigin(value: string): URL {
   return base;
 }
 
-function output(value: JsonObject, isError = false) {
+function output(value: JsonObject, isError = false, serialized = JSON.stringify(value)) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    content: [{ type: "text" as const, text: serialized }],
     structuredContent: value,
     ...(isError ? { isError: true } : {}),
   };
+}
+
+function boundedOutput(value: JsonObject, onOversized: () => ReturnType<typeof output>) {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return onOversized();
+  }
+  return new TextEncoder().encode(serialized).byteLength > MAX_RESULT_BYTES
+    ? onOversized()
+    : output(value, false, serialized);
+}
+
+async function readApiBody(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_API_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /** Thin adapter. Travel freshness and regulatory status belong to Cirque's API, not MCP. */
@@ -44,7 +80,10 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       });
       source.retrievedAt = new Date().toISOString();
       if (!res.ok) return { source, reason: res.status === 404 ? "not_found" : "upstream_unavailable" } as const;
-      const payload: unknown = await res.json();
+      if (!res.body) return { source, reason: "invalid_response" } as const;
+      const text = await readApiBody(res.body);
+      if (text === null) return { source, reason: "response_too_large" } as const;
+      const payload: unknown = JSON.parse(text);
       const parsed = obj.safeParse(collection && Array.isArray(payload) ? { results: payload } : collection ? null : payload);
       if (!parsed.success) return { source, reason: "invalid_response" } as const;
       return { source, data: parsed.data } as const;
@@ -54,7 +93,9 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   }
 
   function result({ source, data, reason }: { source: JsonObject; data?: JsonObject; reason?: string }) {
-    return data ? output({ source, data }) : output({ status: "unknown", reason, source }, true);
+    return data
+      ? boundedOutput({ source, data }, () => output({ status: "unknown", reason: "response_too_large", source }, true))
+      : output({ status: "unknown", reason, source }, true);
   }
 
   server.registerTool(
@@ -116,19 +157,20 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         const parsed = obj.safeParse(v);
         return parsed.success && typeof parsed.data.status === "string";
       };
-      if (data && obj.safeParse(data.corridor).success && typeof data.checkedAt === "string" &&
-        hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure)) {
-        return output({ source: res.source, data });
-      }
-      return output({
+      const unknown = (reason: string) => ({
         status: "unknown",
-        reason: res.reason ?? "invalid_response",
+        reason,
         corridor: { id: corridor },
         road: { status: "unknown" },
         traction: { status: "unknown" },
         closure: { status: "unknown" },
         source: res.source,
       });
+      if (data && obj.safeParse(data.corridor).success && typeof data.checkedAt === "string" &&
+        hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure)) {
+        return boundedOutput({ source: res.source, data }, () => output(unknown("response_too_large")));
+      }
+      return output(unknown(res.reason ?? "invalid_response"));
     },
   );
 

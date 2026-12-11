@@ -5,14 +5,29 @@ import { after, before, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { unstable_dev } from "wrangler";
 
+const checkedAt = "2026-12-11T21:00:00Z";
+const requests = [];
 const api = createServer((req, res) => {
+  requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
   res.setHeader("content-type", "application/json");
   if (req.url === "/v1/resorts/search?q=Alta") {
     res.end(JSON.stringify([{ slug: "alta" }]));
+  } else if (req.url === "/v1/resorts/alta/forecast") {
+    res.end(JSON.stringify({
+      resortSlug: "alta", briefing: { summary: "Model forecast" },
+      provenance: { generatedAt: checkedAt }, bands: { summit: { hourly: [1] } },
+    }));
+  } else if (req.url === "/v1/resorts/alta/observations") {
+    res.end(JSON.stringify({ resortSlug: "alta", stations: [], updatedAt: checkedAt }));
+  } else if (req.url === "/v1/resorts/search?q=Large") {
+    res.end(JSON.stringify([{ name: "雪".repeat(12_000) }]));
+  } else if (req.url === "/v1/travel/corridors/oversized") {
+    res.write('{"padding":"');
+    res.end("a".repeat(513 * 1024) + '"}');
   } else if (req.url === "/v1/travel/corridors/little-cottonwood-canyon") {
     const source = { url: "https://example.com/report", updatedAt: null };
     res.end(JSON.stringify({
-      corridor: { id: "little-cottonwood-canyon" }, checkedAt: "2026-12-11T21:00:00Z",
+      corridor: { id: "little-cottonwood-canyon" }, checkedAt,
       road: { status: "unknown", source }, traction: { status: "unknown", source },
       closure: { status: "unknown", source },
     }));
@@ -36,12 +51,14 @@ before(async () => {
 });
 after(async () => {
   await worker?.stop();
-  await new Promise((resolve, reject) => api.close((err) => err ? reject(err) : resolve()));
+  if (api.listening) {
+    await new Promise((resolve, reject) => api.close((err) => err ? reject(err) : resolve()));
+  }
 });
 
 const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 
-test("real Worker: SDK connects, lists and calls both shared read-only tool types", async () => {
+test("real Worker: SDK lists and calls the four read-only tools through the fixture API", async () => {
   const client = new Client({ name: "cirque-worker-test", version: "0.1.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
@@ -51,6 +68,12 @@ test("real Worker: SDK connects, lists and calls both shared read-only tool type
     const search = await client.callTool({ name: "search_resorts", arguments: { query: "Alta" } });
 
     assert.deepEqual(search.structuredContent.data.results, [{ slug: "alta" }]);
+    const forecast = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "alta" } });
+    assert.deepEqual(forecast.structuredContent.data, {
+      resortSlug: "alta", briefing: { summary: "Model forecast" }, provenance: { generatedAt: checkedAt },
+    });
+    const observations = await client.callTool({ name: "get_resort_observations", arguments: { resort: "alta" } });
+    assert.equal(observations.structuredContent.data.updatedAt, checkedAt);
     const travel = await client.callTool({
       name: "get_travel_corridor", arguments: { corridor: "little-cottonwood-canyon" },
     });
@@ -60,6 +83,23 @@ test("real Worker: SDK connects, lists and calls both shared read-only tool type
       name: "get_travel_corridor", arguments: { corridor: "unmapped" },
     });
     assert.equal(absent.structuredContent.traction.status, "unknown");
+    assert.deepEqual(requests, [
+      "/v1/resorts/search?q=Alta",
+      "/v1/resorts/alta/forecast",
+      "/v1/resorts/alta/observations",
+      "/v1/travel/corridors/little-cottonwood-canyon",
+      "/v1/travel/corridors/unmapped",
+    ].map((url) => ({ method: "GET", url, authorization: undefined })));
+    const large = await client.callTool({ name: "search_resorts", arguments: { query: "Large" } });
+    assert.equal(large.isError, true);
+    assert.equal(large.structuredContent.reason, "response_too_large");
+    const oversized = await client.callTool({
+      name: "get_travel_corridor", arguments: { corridor: "oversized" },
+    });
+    assert.equal(oversized.structuredContent.reason, "response_too_large");
+    for (const field of ["road", "traction", "closure"]) {
+      assert.deepEqual(oversized.structuredContent[field], { status: "unknown" });
+    }
   } finally {
     await client.close();
   }
