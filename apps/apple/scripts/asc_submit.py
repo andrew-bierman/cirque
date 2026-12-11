@@ -294,8 +294,18 @@ def ensure_free_pricing(client: ASCClient, app_id: str) -> None:
             raise
 
     if existing:
-        print(f"App price schedule already exists ({existing.get('id')})")
-        return
+        schedule_id = existing.get("id") or app_id
+        manual_prices = client.request(
+            "GET", f"/appPriceSchedules/{schedule_id}/manualPrices"
+        ).get("data", [])
+        if manual_prices:
+            print(
+                f"App price schedule already has {len(manual_prices)} manual price(s) ({schedule_id})"
+            )
+            return
+        print(
+            f"App price schedule {schedule_id} has no manual prices; setting Free ($0 {FREE_PRICE_TERRITORY})..."
+        )
 
     next_path: str | None = (
         f"/apps/{app_id}/appPricePoints?filter[territory]={FREE_PRICE_TERRITORY}&limit=20"
