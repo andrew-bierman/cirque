@@ -1,0 +1,62 @@
+name: SemVer Auto Bump & Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: semver-bump-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump-and-release:
+    name: Bump Pre-1.0 Version & Publish Release
+    if: github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, '🔖 Release v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Compute and apply next pre-1.0 version
+        id: bump
+        env:
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: bun scripts/bump-version.mjs --subject "$HEAD_COMMIT_MESSAGE"
+
+      - name: Commit version bump, tag, and push to main
+        env:
+          NEW_VERSION: ${{ steps.bump.outputs.NEW_VERSION }}
+          TAG: ${{ steps.bump.outputs.TAG }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            package.json \
+            packages/contracts/package.json \
+            apps/api/package.json \
+            apps/web/package.json \
+            apps/api/wrangler.toml \
+            apps/engine/pyproject.toml
+          git commit -m "🔖 Release ${TAG}"
+          git tag -a "${TAG}" -m "🔖 Release ${TAG}"
+          git push origin main "${TAG}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.bump.outputs.TAG }}
+        run: |
+          gh release create "${TAG}" \
+            --title "${TAG}" \
+            --generate-notes \
+            --prerelease
