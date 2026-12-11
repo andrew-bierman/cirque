@@ -182,6 +182,13 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
     ).toBeVisible();
 
+    const shareButton = page.getByRole("button", { name: "Share" });
+    await expect(shareButton).toBeVisible();
+    await shareButton.click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+
+    await expect(page.getByTestId("wind-slab-advisory")).toHaveCount(0);
+
     const bandGroup = page.getByRole("group", { name: "Elevation band" });
     const baseBtn = bandGroup.getByRole("button", { name: /base/i });
     const midBtn = bandGroup.getByRole("button", { name: /mid/i });
@@ -358,6 +365,95 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByRole("tab", { name: /favorites/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /favorite/i })).toHaveCount(0);
     await expect(page.getByText(/favorites/i)).toHaveCount(0);
+
+    const thresholdGroup = page.getByRole("group", { name: "48h snow threshold" });
+    await expect(thresholdGroup).toBeVisible();
+    const allThresholdBtn = thresholdGroup.getByRole("button", { name: "All" });
+    const sixInBtn = thresholdGroup.getByRole("button", { name: '6"+' });
+    const twelveInBtn = thresholdGroup.getByRole("button", { name: '12"+' });
+    await expect(allThresholdBtn).toHaveAttribute("aria-pressed", "true");
+    await sixInBtn.click();
+    await expect(sixInBtn).toHaveAttribute("aria-pressed", "true");
+    await twelveInBtn.click();
+    await expect(twelveInBtn).toHaveAttribute("aria-pressed", "true");
+    await allThresholdBtn.click();
+    await expect(allThresholdBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("Compare powder threshold filter filters rows in both Imperial and Metric units, and Forecast shows wind-slab advisory", async ({
+    page,
+  }) => {
+    const compareFixtures = getFixtureCompare();
+    const customCompare = [
+      {
+        ...compareFixtures[0],
+        slug: "alta",
+        name: "Alta Ski Area",
+        snow48h: { p10Cm: 32, p50Cm: 42, p90Cm: 54 },
+      },
+      {
+        ...compareFixtures[1],
+        slug: "chamonix",
+        name: "Chamonix-Mont-Blanc",
+        snow48h: { p10Cm: 14, p50Cm: 20, p90Cm: 28 },
+      },
+      {
+        ...compareFixtures[2],
+        slug: "st-anton",
+        name: "St. Anton am Arlberg",
+        snow48h: { p10Cm: 4, p50Cm: 8, p90Cm: 12 },
+      },
+    ];
+
+    if (!isExternalBaseUrl) {
+      await page.route("**/v1/compare", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(customCompare),
+        });
+      });
+    }
+
+    await page.goto("/compare");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+    ).toBeVisible();
+
+    const thresholdGroup = page.getByRole("group", { name: "48h snow threshold" });
+    const rows = page.locator("tbody tr");
+    if (!isExternalBaseUrl) {
+      await expect(rows).toHaveCount(3);
+      await thresholdGroup.getByRole("button", { name: '6"+' }).click();
+      await expect(rows).toHaveCount(2);
+      await expect(page.locator("tbody")).not.toContainText("St. Anton am Arlberg");
+
+      await thresholdGroup.getByRole("button", { name: '12"+' }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator("tbody")).toContainText("Alta Ski Area");
+
+      await page.getByRole("button", { name: "Toggle imperial or metric units" }).click();
+      const fifteenCmBtn = thresholdGroup.getByRole("button", { name: "15cm+" });
+      const thirtyCmBtn = thresholdGroup.getByRole("button", { name: "30cm+" });
+      await expect(fifteenCmBtn).toBeVisible();
+      await expect(thirtyCmBtn).toHaveAttribute("aria-pressed", "true");
+      await expect(rows).toHaveCount(1);
+
+      await fifteenCmBtn.click();
+      await expect(rows).toHaveCount(2);
+
+      await thresholdGroup.getByRole("button", { name: "All" }).click();
+      await expect(rows).toHaveCount(3);
+    }
+
+    await page.goto("/forecast/whistler-blackcomb");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Whistler Blackcomb" }),
+    ).toBeVisible();
+    const advisory = page.getByTestId("wind-slab-advisory");
+    await expect(advisory).toBeVisible();
+    await expect(advisory).toContainText("Wind-Slab Advisory");
+    await expect(advisory).toContainText("Rapid storm-slab loading");
   });
 
   test("Map tab renders 3D MapLibre terrain (or WebGL fallback), layer toggles, and global presets", async ({
