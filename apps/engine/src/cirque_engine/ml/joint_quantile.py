@@ -396,6 +396,7 @@ class EdgeModelV3:
     slr_wind_penalty: float = 0.09
     slr_lake_effect_boost: float = 2.4
     windward_orographic_gain: float = 0.18
+    mlp: dict[str, Any] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -564,6 +565,7 @@ class EdgeModelV3:
             "slrWindPenalty": round(float(self.slr_wind_penalty), 5),
             "slrLakeEffectBoost": round(float(self.slr_lake_effect_boost), 5),
             "windwardOrographicGain": round(float(self.windward_orographic_gain), 5),
+            **({"mlp": self.mlp} if self.mlp is not None else {}),
             "calibration": {
                 "sweBlendWeight": round(float(self.swe_blend_weight), 5),
                 "slrBlendWeight": round(float(self.slr_blend_weight), 5),
@@ -598,6 +600,7 @@ class EdgeModelV3:
             slr_wind_penalty=float(data.get("slrWindPenalty", 0.09)),
             slr_lake_effect_boost=float(data.get("slrLakeEffectBoost", 2.4)),
             windward_orographic_gain=float(data.get("windwardOrographicGain", 0.18)),
+            mlp=dict(data["mlp"]) if isinstance(data.get("mlp"), Mapping) else None,
             metadata=dict(data.get("metadata") or {}),
         )
 
