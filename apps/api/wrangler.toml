@@ -11,7 +11,7 @@ routes = [
 
 [vars]
 ENVIRONMENT = "production"
-ENGINE_VERSION = "0.3.0"
+ENGINE_VERSION = "0.3.1"
 ML_MODEL_VERSION = "slr-rf-lgbm-v1"
 
 [triggers]
