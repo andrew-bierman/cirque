@@ -1,0 +1,3 @@
+[tools]
+"github:oven-sh/bun" = "canary"
+uv = "latest"
