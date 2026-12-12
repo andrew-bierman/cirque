@@ -1,4 +1,4 @@
-import { SnowQualityBadge } from "@/components/SnowQualityBadge";
+import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";

@@ -29,7 +29,7 @@ export function isChunkLoadError(err: unknown): boolean {
   return CHUNK_LOAD_ERROR_PATTERN.test(message);
 }
 
-function tryChunkReload(): boolean {
+export function tryChunkReload(): boolean {
   if (typeof window === "undefined") {
     return false;
   }
@@ -46,7 +46,7 @@ function tryChunkReload(): boolean {
   return true;
 }
 
-function DefaultRouterErrorComponent({ error }: { error: unknown }) {
+export function DefaultRouterErrorComponent({ error }: { error: unknown }) {
   const chunkError = isChunkLoadError(error);
 
   useEffect(() => {

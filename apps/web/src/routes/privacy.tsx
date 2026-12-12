@@ -1,4 +1,4 @@
-import PrivacyPage from "@/components/PrivacyPage";
+import PrivacyPage from "@/components/privacy-page";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/privacy")({

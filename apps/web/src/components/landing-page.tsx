@@ -3,8 +3,8 @@ import {
   TopographicSectionDivider,
   useAlpineParallax,
 } from "@/components/alpine-parallax-scene";
-import { EditorialChrome } from "@/components/EditorialChrome";
-import { CIRQUE_GITHUB_URL } from "@/components/SiteFooter";
+import { EditorialChrome } from "@/components/editorial-chrome";
+import { CIRQUE_GITHUB_URL } from "@/components/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";

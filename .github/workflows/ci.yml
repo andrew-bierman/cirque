@@ -46,6 +46,12 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Check filenames
+        run: bun run check:filenames
+
+      - name: React Doctor
+        run: bun run doctor
+
       - name: Typecheck
         run: bun run typecheck
 

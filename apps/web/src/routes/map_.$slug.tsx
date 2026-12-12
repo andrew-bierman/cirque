@@ -1,4 +1,4 @@
-import App from "@/App";
+import App from "@/app";
 import { getResortBySlug } from "@cirque/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 

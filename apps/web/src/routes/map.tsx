@@ -1,4 +1,4 @@
-import App from "@/App";
+import App from "@/app";
 import { validateResortContextSearch } from "@/lib/search-params";
 import { createFileRoute } from "@tanstack/react-router";
 

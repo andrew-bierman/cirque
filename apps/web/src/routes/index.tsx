@@ -1,4 +1,4 @@
-import LandingPage from "@/components/LandingPage";
+import LandingPage from "@/components/landing-page";
 import { loadDefaultToDashboard } from "@/lib/preferences";
 import { validateCirqueSearch } from "@/lib/search-params";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";

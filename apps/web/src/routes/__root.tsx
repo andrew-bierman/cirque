@@ -7,8 +7,10 @@ import {
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import appCss from "../index.css?url";
+import { DefaultRouterErrorComponent } from "../router";
 
 const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem("cirque.user-state");var theme=null;if(raw){var parsed=JSON.parse(raw);if(parsed&&parsed.preferences&&(parsed.preferences.theme==="dark"||parsed.preferences.theme==="light")){theme=parsed.preferences.theme;}}if(!theme){var legacy=localStorage.getItem("cirque.theme");if(legacy==="dark"||legacy==="light"){theme=legacy;}}if(!theme&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){theme="dark";}if(!theme){theme="light";}var root=document.documentElement;root.classList.remove("dark","light");root.classList.add(theme);root.dataset.theme=theme;}catch(e){}})();`;
+const CHUNK_PRELOAD_SCRIPT = `(function(){if(typeof window==="undefined")return;window.addEventListener("vite:preloadError",function(e){e.preventDefault();try{var k="cirque:chunk-reload";var prev=window.sessionStorage.getItem(k);if(prev&&Date.now()-Number(prev)<15000)return;window.sessionStorage.setItem(k,String(Date.now()));}catch(err){}window.location.reload();});})();`;
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -48,9 +50,10 @@ export const Route = createRootRouteWithContext<{
       },
       { rel: "stylesheet", href: appCss },
     ],
-    scripts: [{ children: THEME_INIT_SCRIPT }],
+    scripts: [{ children: THEME_INIT_SCRIPT }, { children: CHUNK_PRELOAD_SCRIPT }],
   }),
   component: RootComponent,
+  errorComponent: DefaultRouterErrorComponent,
 });
 
 function RootComponent() {
