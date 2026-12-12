@@ -3,6 +3,7 @@ import { Elysia, status } from "elysia";
 import { createAccuracyRouter } from "./routes/accuracy";
 import { createAlertsRouter } from "./routes/alerts";
 import { createCompareRouter } from "./routes/compare";
+import { createDashboardRouter } from "./routes/dashboard";
 import { createForecastRouter } from "./routes/forecast";
 import { createHealthRouter } from "./routes/health";
 import { createObservationsRouter } from "./routes/observations";
@@ -103,6 +104,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           "/v1/resorts/:slug/alerts",
           "/v1/forecast/point",
           "/v1/compare",
+          "/v1/dashboard",
           "/v1/accuracy",
           "/v1/accuracy/ledger",
         ],
@@ -117,6 +119,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
       .use(createAlertsRouter(deps))
       .use(createPointForecastRouter(deps))
       .use(createCompareRouter(deps))
+      .use(createDashboardRouter(deps))
       .use(createAccuracyRouter())
   );
 }

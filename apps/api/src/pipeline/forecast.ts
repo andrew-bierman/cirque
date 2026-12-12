@@ -7,6 +7,7 @@ import {
   type ElevationBandKey,
   type ForecastResponse,
   ForecastResponseSchema,
+  type HourlyHighlights,
   type HourlyPoint,
   type ModelBreakdown,
   type Resort,
@@ -451,6 +452,75 @@ function buildDailySummaryText(
   return `${roundTo(snowCm, 0)} cm of ${qualityLabel}${slrNote} ${windNote}`;
 }
 
+export function computeHourlyHighlights(hourly: HourlyPoint[]): HourlyHighlights {
+  const window = hourly.slice(0, 168);
+  if (window.length === 0) {
+    return {
+      peakSnowHour: null,
+      peakGustHour: null,
+      minTempC: 0,
+      maxTempC: 0,
+      minSnowLineM: null,
+      maxSnowLineM: null,
+      total24hSnowCm: 0,
+      total72hSnowCm: 0,
+      total7dSnowCm: 0,
+    };
+  }
+
+  let peakSnow: HourlyPoint | null = null;
+  let peakGust: HourlyPoint | null = null;
+  let minTempC = window[0].tempC;
+  let maxTempC = window[0].tempC;
+  let minSnowLineM = window[0].snowLineM;
+  let maxSnowLineM = window[0].snowLineM;
+  let total24hSnowCm = 0;
+  let total72hSnowCm = 0;
+  let total7dSnowCm = 0;
+
+  for (let i = 0; i < window.length; i++) {
+    const pt = window[i];
+    if (pt.snowfallCm > 0 && (!peakSnow || pt.snowfallCm > peakSnow.snowfallCm)) {
+      peakSnow = pt;
+    }
+    if (pt.windGustKph > 0 && (!peakGust || pt.windGustKph > peakGust.windGustKph)) {
+      peakGust = pt;
+    }
+    if (pt.tempC < minTempC) minTempC = pt.tempC;
+    if (pt.tempC > maxTempC) maxTempC = pt.tempC;
+    if (pt.snowLineM < minSnowLineM) minSnowLineM = pt.snowLineM;
+    if (pt.snowLineM > maxSnowLineM) maxSnowLineM = pt.snowLineM;
+
+    if (i < 24) total24hSnowCm += pt.snowfallCm;
+    if (i < 72) total72hSnowCm += pt.snowfallCm;
+    total7dSnowCm += pt.snowfallCm;
+  }
+
+  return {
+    peakSnowHour: peakSnow
+      ? {
+          time: peakSnow.time,
+          snowfallCm: peakSnow.snowfallCm,
+          slr: peakSnow.slr,
+        }
+      : null,
+    peakGustHour: peakGust
+      ? {
+          time: peakGust.time,
+          windGustKph: peakGust.windGustKph,
+          windKph: peakGust.windKph,
+        }
+      : null,
+    minTempC: roundTo(minTempC, 1),
+    maxTempC: roundTo(maxTempC, 1),
+    minSnowLineM: Math.round(minSnowLineM),
+    maxSnowLineM: Math.round(maxSnowLineM),
+    total24hSnowCm: roundTo(total24hSnowCm, 1),
+    total72hSnowCm: roundTo(total72hSnowCm, 1),
+    total7dSnowCm: roundTo(total7dSnowCm, 1),
+  };
+}
+
 function buildBandForecast(params: {
   band: ElevationBand;
   times: string[];
@@ -664,6 +734,7 @@ function buildBandForecast(params: {
       powderScore,
       hourly,
       daily,
+      hourlyHighlights: computeHourlyHighlights(hourly),
     },
     perModelTotals,
   };
