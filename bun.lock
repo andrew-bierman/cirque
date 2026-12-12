@@ -12,10 +12,12 @@
     },
     "apps/api": {
       "name": "@cirque/api",
-      "version": "0.1.0",
+      "version": "0.5.1",
       "dependencies": {
         "@cirque/contracts": "workspace:*",
         "@elysiajs/cors": "^1.4.3",
+        "@elysiajs/openapi": "^1.4.17",
+        "@elysiajs/server-timing": "^1.4.1",
         "drizzle-orm": "^0.45.4",
         "elysia": "^1.4.32",
         "zod": "^3.24.2",
@@ -32,7 +34,7 @@
     },
     "apps/web": {
       "name": "@cirque/web",
-      "version": "0.1.0",
+      "version": "0.5.1",
       "dependencies": {
         "@cirque/api": "workspace:*",
         "@cirque/contracts": "workspace:*",
@@ -68,7 +70,7 @@
     },
     "packages/contracts": {
       "name": "@cirque/contracts",
-      "version": "0.1.0",
+      "version": "0.5.1",
       "dependencies": {
         "zod": "^3.24.2",
       },
@@ -150,6 +152,10 @@
     "@elysiajs/cors": ["@elysiajs/cors@1.4.3", "", { "peerDependencies": { "elysia": ">= 1.4.0" } }, "sha512-UgsFfmR50A46QBa4WumJuLNA5yTTrNTyfegpI1BjA+i/PlrkWd15QWqeOzlvqD2P4AZdIty9zUTuRDSSs0XJNA=="],
 
     "@elysiajs/eden": ["@elysiajs/eden@1.4.9", "", { "peerDependencies": { "elysia": ">=1.4.19" } }, "sha512-3CKVD4ycVjB8nCNssfmhnUuq3SzSHkUES3v5PNCFr9LxIrx39/HVRAZ8z2sLxrFqzUs48dCBZaxoZzJ5UUVHDA=="],
+
+    "@elysiajs/openapi": ["@elysiajs/openapi@1.4.17", "", { "peerDependencies": { "@sinclair/typebox": ">= 0.34.0 < 1", "elysia": ">= 1.4.0", "typescript": ">= 5.0.0" } }, "sha512-xEZP8TyJV6CULyzO7nnEAdoSwWdd6Yx5f7gMmFYHwaY/McfVAxP+TCxluCxQ7PTpdsTa65LKfILhBXxO5onRHQ=="],
+
+    "@elysiajs/server-timing": ["@elysiajs/server-timing@1.4.1", "", { "peerDependencies": { "elysia": ">= 1.4.0" } }, "sha512-S87H2Mnd1p2T7fkeiuGy7za0u4Xq5cRnBIQ5q7lIspkROIUsZBwjVIsazW8GvK4h75V39GhzLOcFjjrGEpUPwg=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 

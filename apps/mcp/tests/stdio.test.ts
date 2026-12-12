@@ -22,6 +22,27 @@ const fixtures: Record<string, unknown> = {
   "/v1/travel/corridors/little-cottonwood-canyon": corridor,
   "/v1/travel/corridors/big-cottonwood-canyon": {},
   "/v1/resorts/broken/observations": "not a JSON object",
+  "/v1/dashboard": {
+    generatedAt: checkedAt,
+    engineVersion: "0.5.1",
+    leaders: [{ slug: "alta", name: "Alta" }, { slug: "snowbird", name: "Snowbird" }],
+    totalResortsTracked: 40,
+    activeStormCount: 2,
+    maxSnow7dCm: 42.5,
+    topResortSlug: "alta",
+    summaryHeadline: "2 active storms (>=15 cm 7d) across 40 tracked resorts; Alta leads with 42.5 cm.",
+  },
+  "/v1/dashboard?slugs=alta%2Csnowbird&limit=1": {
+    generatedAt: checkedAt,
+    engineVersion: "0.5.1",
+    leaders: [{ slug: "alta", name: "Alta" }],
+    totalResortsTracked: 2,
+    activeStormCount: 1,
+    maxSnow7dCm: 42.5,
+    topResortSlug: "alta",
+    summaryHeadline: "1 active storm (>=15 cm 7d) across 2 tracked resorts; Alta leads with 42.5 cm.",
+  },
+  "/v1/dashboard?slugs=broken": { unexpected: true },
 };
 let api: ReturnType<typeof Bun.serve>;
 let client: Client;
@@ -51,10 +72,10 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists the four read-only tools", async () => {
+test("stdio negotiates and lists the five read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
-    "get_resort_forecast", "get_resort_observations", "get_travel_corridor", "search_resorts",
+    "get_resort_forecast", "get_resort_observations", "get_snow_dashboard", "get_travel_corridor", "search_resorts",
   ]);
   expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
 });
@@ -115,4 +136,37 @@ test("unsafe route identifiers never reach the backend", async () => {
     expect(result.isError).toBe(true);
   }
   expect(requests).toHaveLength(count);
+});
+
+test("get_snow_dashboard fetches /v1/dashboard with optional slugs (string or array) and limit", async () => {
+  const defaultRes = await client.callTool({ name: "get_snow_dashboard", arguments: {} });
+  expect((defaultRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
+    topResortSlug: "alta",
+    totalResortsTracked: 40,
+  });
+
+  const arrayRes = await client.callTool({
+    name: "get_snow_dashboard",
+    arguments: { slugs: ["alta", "snowbird"], limit: 1 },
+  });
+  expect((arrayRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
+    totalResortsTracked: 2,
+    leaders: [{ slug: "alta", name: "Alta" }],
+  });
+
+  const csvRes = await client.callTool({
+    name: "get_snow_dashboard",
+    arguments: { slugs: "alta, snowbird", limit: 1 },
+  });
+  expect((csvRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
+    totalResortsTracked: 2,
+    leaders: [{ slug: "alta", name: "Alta" }],
+  });
+
+  const malformed = await client.callTool({
+    name: "get_snow_dashboard",
+    arguments: { slugs: "broken" },
+  });
+  expect(malformed.isError).toBe(true);
+  expect(malformed.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
 });

@@ -11,6 +11,7 @@ import type { RuntimeDeps } from "../types";
 import { fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
+import { resolveEngineVersion } from "../version";
 
 const DEFAULT_DASHBOARD_LIMIT = 20;
 const ACTIVE_STORM_THRESHOLD_CM = 15;
@@ -90,7 +91,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
 
       const payload: DashboardResponse = DashboardResponseSchema.parse({
         generatedAt,
-        engineVersion: env.ENGINE_VERSION ?? "0.1.0",
+        engineVersion: resolveEngineVersion(env),
         mlModelVersion: env.ML_MODEL_VERSION ?? SLR_MODEL_WEIGHTS.version,
         leaders,
         totalResortsTracked,

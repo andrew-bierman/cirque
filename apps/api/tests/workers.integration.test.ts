@@ -4,6 +4,7 @@ import { ForecastResponseSchema } from "@cirque/contracts";
 import { type D1Migration, SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import apiPackageJson from "../package.json";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
@@ -271,5 +272,29 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       "https://cirque-api.local/v1/accuracy/ledger?resort=nonexistent-peak",
     );
     expect(missingResortRes.status).toBe(404);
+  });
+
+  it("serves OpenAPI spec, Scalar UI at /openapi, and Server-Timing headers in workerd", async () => {
+    const uiRes = await SELF.fetch("https://cirque-api.local/openapi");
+    expect(uiRes.status).toBe(200);
+    expect(uiRes.headers.get("content-type")).toContain("text/html");
+
+    const specRes = await SELF.fetch("https://cirque-api.local/openapi/json");
+    expect(specRes.status).toBe(200);
+    const spec = (await specRes.json()) as {
+      openapi: string;
+      info: { title: string; version: string; license?: { name?: string } };
+      paths: Record<string, unknown>;
+    };
+    expect(spec.openapi).toMatch(/^3\./);
+    expect(spec.info.title).toBe("Cirque API");
+    expect(spec.info.version).toBe(apiPackageJson.version);
+    expect(spec.info.license?.name).toBe("GPL-3.0-or-later");
+
+    const healthRes = await SELF.fetch("https://cirque-api.local/v1/health");
+    expect(healthRes.status).toBe(200);
+    const serverTimingHeader = healthRes.headers.get("server-timing");
+    expect(serverTimingHeader).toBeTruthy();
+    expect(serverTimingHeader).toContain("dur=");
   });
 });

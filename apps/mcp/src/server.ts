@@ -174,5 +174,49 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     },
   );
 
+  server.registerTool(
+    "get_snow_dashboard",
+    {
+      description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders.",
+      inputSchema: z.object({
+        slugs: z
+          .union([
+            z
+              .string()
+              .trim()
+              .min(1)
+              .max(1000)
+              .refine(
+                (value) => {
+                  const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
+                  return parts.length > 0 && parts.every((part) => identifier.safeParse(part).success);
+                },
+                { message: "slugs must be a comma-separated list of valid resort identifiers" },
+              ),
+            z.array(identifier).min(1).max(40),
+          ])
+          .optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      }),
+      annotations: readOnly,
+    },
+    async ({ slugs, limit }) => {
+      const query: Record<string, string> = {};
+      if (slugs !== undefined) {
+        query.slugs = Array.isArray(slugs)
+          ? slugs.join(",")
+          : slugs.split(",").map((s) => s.trim()).filter(Boolean).join(",");
+      }
+      if (limit !== undefined) {
+        query.limit = String(limit);
+      }
+      const res = await get("/v1/dashboard", query);
+      if (res.data && (!Array.isArray(res.data.leaders) || typeof res.data.generatedAt !== "string")) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
+    },
+  );
+
   return server;
 }

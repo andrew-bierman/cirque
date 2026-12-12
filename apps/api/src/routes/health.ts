@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { getRequestRuntime } from "./runtime";
+import { resolveEngineVersion } from "../version";
 
 export function createHealthRouter() {
   return new Elysia({ prefix: "/v1/health", aot: false }).get("/", () => {
@@ -11,7 +12,7 @@ export function createHealthRouter() {
     return {
       status: "ok" as const,
       service: "cirque-api",
-      version: env.ENGINE_VERSION ?? "0.1.0",
+      version: resolveEngineVersion(env),
       mlModelVersion: env.ML_MODEL_VERSION ?? "slr-rf-lgbm-v1",
       timestamp: new Date().toISOString(),
       dataSources: [

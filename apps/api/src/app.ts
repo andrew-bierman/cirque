@@ -1,4 +1,6 @@
 import { cors } from "@elysiajs/cors";
+import { openapi } from "@elysiajs/openapi";
+import { serverTiming } from "@elysiajs/server-timing";
 import { Elysia, status } from "elysia";
 import { createAccuracyRouter } from "./routes/accuracy";
 import { createAlertsRouter } from "./routes/alerts";
@@ -13,6 +15,7 @@ import { type ExecutionContextLike, runWithRequestRuntime } from "./routes/runti
 import { createSearchRouter } from "./routes/search";
 import { createTravelRouter } from "./routes/travel";
 import type { Env, RuntimeDeps } from "./types";
+import { API_PACKAGE_VERSION } from "./version";
 
 const RATE_WINDOW_MS = 60_000;
 const DYNAMIC_LIMIT = 60;
@@ -58,7 +61,24 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           origin: "*",
           methods: ["GET", "HEAD", "OPTIONS"],
           allowedHeaders: ["Content-Type", "Authorization", "If-None-Match"],
-          exposeHeaders: ["ETag", "Cache-Control"],
+          exposeHeaders: ["ETag", "Cache-Control", "Server-Timing"],
+        }),
+      )
+      .use(serverTiming({ enabled: true }))
+      .use(
+        openapi({
+          documentation: {
+            info: {
+              title: "Cirque API",
+              version: API_PACKAGE_VERSION,
+              description:
+                "Ensemble mountain snow forecasting, station observations, and canyon travel intelligence API.",
+              license: {
+                name: "GPL-3.0-or-later",
+                url: "https://www.gnu.org/licenses/gpl-3.0.html",
+              },
+            },
+          },
         }),
       )
       .onBeforeHandle({ as: "global" }, ({ path, request, set }) => {
@@ -131,6 +151,20 @@ export interface CirqueWorkerApp {
   request(input: string | Request, init?: RequestInit, env?: Env): Promise<Response>;
 }
 
+function withServerTiming(response: Response, startMs: number): Response {
+  if (response.headers.has("Server-Timing")) {
+    return response;
+  }
+  const durationMs = Math.max(0, performance.now() - startMs).toFixed(2);
+  const headers = new Headers(response.headers);
+  headers.set("Server-Timing", `total;dur=${durationMs}`);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
   const elysia = createElysiaApp(deps);
 
@@ -139,6 +173,7 @@ export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
     env: Env = {},
     executionCtx?: ExecutionContextLike,
   ): Promise<Response> {
+    const startMs = performance.now();
     if (request.method === "HEAD") {
       const getRequest = new Request(request.url, {
         method: "GET",
@@ -154,6 +189,10 @@ export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
       } else {
         await response.body?.cancel();
       }
+      if (!headers.has("Server-Timing")) {
+        const durationMs = Math.max(0, performance.now() - startMs).toFixed(2);
+        headers.set("Server-Timing", `total;dur=${durationMs}`);
+      }
       return new Response(null, {
         status: response.status,
         statusText: response.statusText,
@@ -161,7 +200,10 @@ export function createApp(deps?: RuntimeDeps): CirqueWorkerApp {
       });
     }
 
-    return runWithRequestRuntime({ env, executionCtx }, () => elysia.handle(request));
+    const response = await runWithRequestRuntime({ env, executionCtx }, () =>
+      elysia.handle(request),
+    );
+    return withServerTiming(response, startMs);
   }
 
   async function request(

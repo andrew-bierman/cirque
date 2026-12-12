@@ -16,6 +16,7 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { z } from "zod";
+import apiPackageJson from "../package.json";
 import { createApp } from "../src/app";
 import {
   EDGE_SW_CACHE_CONTROL,
@@ -373,11 +374,18 @@ describe("@cirque/api routes", () => {
       bindings: { d1: boolean; r2: boolean; cacheApi: boolean };
     };
     expect(body.status).toBe("ok");
-    expect(body.version).toBe("0.1.0");
+    expect(body.version).toBe(apiPackageJson.version);
     expect(Number.isNaN(Date.parse(body.timestamp))).toBe(false);
     expect(body.dataSources.length).toBeGreaterThan(0);
     expect(body.bindings.d1).toBe(false);
     expect(body.bindings.r2).toBe(false);
+
+    const overrideRes = await app.request("/v1/health", undefined, {
+      ENGINE_VERSION: "0.9.9-override",
+    });
+    expect(overrideRes.status).toBe(200);
+    const overrideBody = (await overrideRes.json()) as { version: string };
+    expect(overrideBody.version).toBe("0.9.9-override");
   });
 
   it("GET /v1/resorts returns catalog and supports ?region= filter", async () => {
@@ -1660,5 +1668,34 @@ describe("@cirque/api routes", () => {
 
     const badSlugsRes = await app.request("/v1/dashboard?slugs=unknown-resort");
     expect(badSlugsRes.status).toBe(404);
+  });
+
+  it("serves OpenAPI spec, Scalar UI at /openapi, and Server-Timing headers", async () => {
+    const app = createApp();
+
+    const uiRes = await app.request("/openapi");
+    expect(uiRes.status).toBe(200);
+    expect(uiRes.headers.get("content-type")).toContain("text/html");
+    const uiHtml = await uiRes.text();
+    expect(uiHtml.toLowerCase()).toContain("scalar");
+
+    const specRes = await app.request("/openapi/json");
+    expect(specRes.status).toBe(200);
+    const spec = (await specRes.json()) as {
+      openapi: string;
+      info: { title: string; version: string; license?: { name?: string } };
+      paths: Record<string, unknown>;
+    };
+    expect(spec.openapi).toMatch(/^3\./);
+    expect(spec.info.title).toBe("Cirque API");
+    expect(spec.info.version).toBe(apiPackageJson.version);
+    expect(spec.info.license?.name).toBe("GPL-3.0-or-later");
+    expect(Object.keys(spec.paths).length).toBeGreaterThan(0);
+
+    const healthRes = await app.request("/v1/health");
+    expect(healthRes.status).toBe(200);
+    const serverTimingHeader = healthRes.headers.get("server-timing");
+    expect(serverTimingHeader).toBeTruthy();
+    expect(serverTimingHeader).toContain("dur=");
   });
 });
