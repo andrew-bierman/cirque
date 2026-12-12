@@ -254,9 +254,10 @@ test.describe("Cirque Web E2E", () => {
       .getByRole("banner")
       .getByRole("tab")
       .allTextContents();
-    expect(navLabels).toEqual(["Forecast", "Dashboard", "Map", "Compare", "Accuracy"]);
+    expect(navLabels).toEqual(["Dashboard", "Forecast", "Map", "Compare"]);
 
     const footerNav = page.getByRole("navigation", { name: "Footer navigation" });
+    await expect(footerNav.getByRole("link", { name: "Accuracy" })).toBeVisible();
     await expect(footerNav.getByRole("link", { name: "About" })).toBeVisible();
     await expect(footerNav.getByRole("link", { name: "Privacy" })).toBeVisible();
     await expect(footerNav.getByRole("link", { name: "GitHub" })).toBeVisible();
@@ -275,17 +276,25 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
     ).toBeVisible();
     await expect(
-      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
-    ).toHaveValue("mt-superior");
+      page.getByRole("banner").locator("select"),
+    ).toHaveCount(0);
 
     await forecastTab.click();
     await expect(page).toHaveURL(/\/forecast\/mt-superior/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
     ).toBeVisible();
+    await expect(
+      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
+    ).toHaveValue("mt-superior");
 
     await page.goto("/?resort=alta&tab=map");
     await expect(page).toHaveURL(/\/map\/alta/);
+    await expect(
+      page.getByRole("banner").locator("select"),
+    ).toHaveCount(0);
+    await page.getByRole("tab", { name: "Forecast" }).click();
+    await expect(page).toHaveURL(/\/forecast\/alta/);
     await expect(
       page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
     ).toHaveValue("alta");
@@ -593,7 +602,10 @@ test.describe("Cirque Web E2E", () => {
     page,
   }) => {
     await page.goto("/forecast/alta");
-    await page.getByRole("tab", { name: "Accuracy" }).click();
+    await page
+      .getByRole("navigation", { name: "Footer navigation" })
+      .getByRole("link", { name: "Accuracy" })
+      .click();
     await expect(page).toHaveURL(/\/accuracy$/);
 
     await expect(
@@ -853,6 +865,9 @@ test.describe("Cirque Web E2E", () => {
 
     await page.goto("/map/jackson-hole");
     await expect(page).toHaveTitle(/Jackson Hole 3D Snow Map — Cirque/);
+    await expect(page.getByRole("banner").locator("select")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Forecast" }).click();
+    await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
     await expect(
       page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
     ).toHaveValue("jackson-hole");
@@ -937,6 +952,39 @@ test.describe("Cirque Web E2E", () => {
       const externalOrigin = new URL(process.env.PLAYWRIGHT_BASE_URL!).origin;
       for (const apiUrl of apiUrls) {
         expect(new URL(apiUrl).origin).not.toBe(externalOrigin);
+      }
+    }
+  });
+
+  test("Top header is strictly single-row (<= 64px) without location dropdown at desktop (1280x800) and mobile (390x844)", async ({
+    page,
+  }) => {
+    const viewports = [
+      { name: "desktop", width: 1280, height: 800 },
+      { name: "mobile", width: 390, height: 844 },
+    ];
+    const routes = ["/", "/forecast/alta", "/dashboard", "/compare", "/accuracy"];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+
+      for (const routePath of routes) {
+        await page.goto(routePath);
+        const header = page.getByRole("banner");
+        await expect(header).toBeVisible();
+        await expect(header.locator("select")).toHaveCount(0);
+
+        const box = await header.boundingBox();
+        expect(box, `${vp.name} header boundingBox on ${routePath}`).not.toBeNull();
+        expect(
+          box!.height,
+          `${vp.name} header height on ${routePath} was ${box!.height}px`,
+        ).toBeLessThanOrEqual(64);
+
+        const noHorizontalOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+        );
+        expect(noHorizontalOverflow).toBe(true);
       }
     }
   });

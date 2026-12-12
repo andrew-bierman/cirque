@@ -3,11 +3,10 @@ import type { AppTab } from "@/lib/search-params";
 import { cn } from "@/lib/utils";
 
 export const PRIMARY_NAV_ITEMS: ReadonlyArray<{ value: AppTab; label: string }> = [
-  { value: "forecast", label: "Forecast" },
   { value: "dashboard", label: "Dashboard" },
+  { value: "forecast", label: "Forecast" },
   { value: "map", label: "Map" },
   { value: "compare", label: "Compare" },
-  { value: "accuracy", label: "Accuracy" },
 ];
 
 export interface PrimaryNavPillProps {
@@ -27,14 +26,14 @@ export function PrimaryNavPill({
   className,
 }: PrimaryNavPillProps) {
   const pillClasses = cn(
-    "cirque-glass-pill glass-surface grid w-full grid-cols-5 items-center gap-0.5 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto sm:gap-1 dark:border-border dark:bg-surface-subtle/85",
+    "cirque-glass-pill glass-surface inline-flex max-w-full items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:gap-1 sm:overflow-visible dark:border-border dark:bg-surface-subtle/85",
     className,
   );
 
   const items = PRIMARY_NAV_ITEMS.map((item) => {
     const active = activeTab === item.value;
     const itemClassName = cn(
-      "inline-flex items-center justify-center rounded-full px-1 py-1 text-[11px] tracking-[-0.01em] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:px-2.5 sm:text-xs sm:tracking-normal lg:px-3",
+      "inline-flex shrink-0 items-center justify-center rounded-full px-2 py-1 text-[11px] tracking-[-0.01em] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:px-2.5 sm:text-xs sm:tracking-normal lg:px-3",
       active
         ? "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40 dark:shadow-[0_1px_6px_rgba(2,6,23,0.35),inset_0_1px_0_rgba(186,230,253,0.18)]"
         : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",

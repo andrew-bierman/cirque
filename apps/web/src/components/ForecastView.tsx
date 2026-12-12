@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { SavedMountain } from "@/lib/store";
 import type { UnitSystem } from "@/lib/units";
 import type {
   BandForecast,
@@ -39,6 +40,12 @@ export interface ForecastViewProps {
   alerts: WeatherAlert[];
   observations?: ObservationsResponse;
   observationsLoading: boolean;
+  resorts?: Resort[];
+  selectedSlug?: string;
+  onSelectResort?: (slug: string) => void;
+  savedMountains?: SavedMountain[];
+  onSelectSavedMountain?: (mountain: SavedMountain) => void;
+  activePointId?: string;
 }
 
 export function ForecastSkeleton() {
@@ -84,6 +91,12 @@ export function ForecastView({
   alerts,
   observations,
   observationsLoading,
+  resorts,
+  selectedSlug,
+  onSelectResort,
+  savedMountains,
+  onSelectSavedMountain,
+  activePointId,
 }: ForecastViewProps) {
   if (isError) {
     return (
@@ -161,6 +174,13 @@ export function ForecastView({
           unit={unit}
           isSaved={isSaved}
           onToggleSave={onToggleSave}
+          resorts={resorts}
+          selectedSlug={selectedSlug}
+          onSelectResort={onSelectResort}
+          savedMountains={savedMountains}
+          onSelectSavedMountain={onSelectSavedMountain}
+          activePointId={activePointId}
+          pointLocationName={pointLocation?.name}
         />
       </div>
 

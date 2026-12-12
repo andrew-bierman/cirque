@@ -402,14 +402,10 @@ export function App({
       )}
     >
       <TopBar
-        resorts={resorts}
         selectedSlug={activeResort.slug}
-        onSelectResort={handleSelectResort}
         onSelectLocation={handleSelectLocation}
         savedMountains={effectiveSavedMountains}
         onSelectSavedMountain={handleSelectSavedMountain}
-        activePointId={activePointId}
-        pointLocationName={pointLocation?.name}
         unit={effectiveUnit}
         onToggleUnit={handleToggleUnit}
         theme={effectiveTheme}
@@ -467,6 +463,12 @@ export function App({
             alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
             observations={pointLocation ? undefined : observationsQuery.data?.data}
             observationsLoading={!pointLocation && observationsQuery.isPending}
+            resorts={resorts}
+            selectedSlug={activeResort.slug}
+            onSelectResort={handleSelectResort}
+            savedMountains={effectiveSavedMountains}
+            onSelectSavedMountain={handleSelectSavedMountain}
+            activePointId={activePointId}
           />
         )}
 

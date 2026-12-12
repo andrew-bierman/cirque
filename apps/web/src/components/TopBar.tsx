@@ -1,29 +1,24 @@
 import { PrimaryNavPill } from "@/components/PrimaryNavPill";
 import { Badge } from "@/components/ui/badge";
-import { Select } from "@/components/ui/select";
 import { searchLocations } from "@/lib/api";
 import type { AppTab } from "@/lib/search-params";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { Resort, SearchLocationResult } from "@cirque/contracts";
+import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Bookmark, Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 export type { AppTab };
 
 export interface TopBarProps {
-  resorts: Resort[];
   selectedSlug: string;
-  onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
   savedMountains: SavedMountain[];
   onSelectSavedMountain: (mountain: SavedMountain) => void;
-  activePointId?: string;
-  pointLocationName?: string;
   unit: UnitSystem;
   onToggleUnit: () => void;
   theme: ThemeMode;
@@ -33,17 +28,11 @@ export interface TopBarProps {
   isOfflinePreview: boolean;
 }
 
-const POINT_SENTINEL = "__point__";
-
 export function TopBar({
-  resorts,
   selectedSlug,
-  onSelectResort,
   onSelectLocation,
   savedMountains,
   onSelectSavedMountain,
-  activePointId,
-  pointLocationName,
   unit,
   onToggleUnit,
   theme,
@@ -51,18 +40,6 @@ export function TopBar({
   activeTab,
   isOfflinePreview,
 }: TopBarProps) {
-  const { resortOptions, backcountryOptions } = useMemo(() => {
-    const resortList: Resort[] = [];
-    const backcountryList: Resort[] = [];
-    for (const resort of resorts) {
-      if (resort.region.toLowerCase().includes("backcountry")) {
-        backcountryList.push(resort);
-      } else {
-        resortList.push(resort);
-      }
-    }
-    return { resortOptions: resortList, backcountryOptions: backcountryList };
-  }, [resorts]);
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -173,144 +150,69 @@ export function TopBar({
     }
   };
 
-  const matchedSavedPoint = useMemo(() => {
-    if (!pointLocationName || !activePointId) {
-      return undefined;
-    }
-    return savedMountains.find(
-      (m): m is Extract<SavedMountain, { kind: "point" }> =>
-        m.kind === "point" && m.id === activePointId,
-    );
-  }, [activePointId, pointLocationName, savedMountains]);
-
-  const selectorValue = matchedSavedPoint
-    ? `saved-point:${matchedSavedPoint.id}`
-    : pointLocationName
-      ? POINT_SENTINEL
-      : selectedSlug;
-
-  const renderResortSelector = (wrapperClassName: string) => (
-    <Select
-      aria-label="Select resort or backcountry peak"
-      value={selectorValue}
-      onChange={(e) => {
-        const value = e.target.value;
-        if (value === POINT_SENTINEL) return;
-        if (value.startsWith("saved-point:")) {
-          const pointId = value.slice("saved-point:".length);
-          const found = savedMountains.find(
-            (m): m is Extract<SavedMountain, { kind: "point" }> =>
-              m.kind === "point" && m.id === pointId,
-          );
-          if (found) {
-            onSelectSavedMountain(found);
-          }
-          return;
-        }
-        onSelectResort(value);
-      }}
-      wrapperClassName={wrapperClassName}
-      className="h-9 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3.5 text-xs font-medium transition-colors duration-150 hover:bg-surface sm:text-sm lg:text-xs xl:text-sm dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
-    >
-      {pointLocationName && !matchedSavedPoint && (
-        <option value={POINT_SENTINEL} disabled>
-          Point: {pointLocationName}
-        </option>
-      )}
-      {savedMountains.length > 0 && (
-        <optgroup label="Saved (this device)">
-          {savedMountains.map((m) =>
-            m.kind === "curated" ? (
-              <option key={`saved-${m.slug}`} value={m.slug}>
-                {m.name} ({m.country})
-              </option>
-            ) : (
-              <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
-                {m.name}
-                {m.country ? ` (${m.country})` : ""}
-              </option>
-            ),
-          )}
-        </optgroup>
-      )}
-      <optgroup label="Resorts">
-        {resortOptions.map((r) => (
-          <option key={r.slug} value={r.slug}>
-            {r.name} ({r.country})
-          </option>
-        ))}
-      </optgroup>
-      {backcountryOptions.length > 0 && (
-        <optgroup label="Backcountry">
-          {backcountryOptions.map((r) => (
-            <option key={r.slug} value={r.slug}>
-              {r.name} ({r.country})
-            </option>
-          ))}
-        </optgroup>
-      )}
-    </Select>
-  );
-
   return (
     <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-border dark:bg-surface/80 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_1px_12px_rgba(2,6,23,0.35)]">
-      <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6 lg:py-0">
-        <div className="flex flex-col gap-2 lg:h-14 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
-          {/* Row 1 (<lg) / Left & Right Zones (lg+) */}
-          <div className="flex items-center justify-between gap-2 lg:contents">
-            {/* Zone 1 (Left): Logo + Cirque wordmark + Resort/Backcountry selector */}
-            <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
-              <Link
-                to="/"
-                className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+      <div className="mx-auto max-w-6xl px-3 sm:px-6">
+        <div className="flex h-14 items-center justify-between gap-2 sm:gap-3 lg:gap-4">
+          {/* Left: Logo + Cirque wordmark + offline indicator */}
+          <div className="flex shrink-0 items-center gap-2">
+            <Link
+              to="/"
+              className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+            >
+              <img
+                src="/cirque-icon.png"
+                alt="Cirque"
+                className="h-7 w-7 rounded-lg shadow-2xs ring-1 ring-black/15 sm:h-8 sm:w-8 dark:ring-white/15"
+              />
+              <span className="hidden text-base font-semibold tracking-tight text-ink sm:inline">
+                Cirque
+              </span>
+            </Link>
+
+            {isOfflinePreview && (
+              <span
+                className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber"
+                title="Offline preview fixture active"
+                aria-label="Offline preview fixture active"
+              />
+            )}
+          </div>
+
+          {/* Center: 5-tab PrimaryNavPill */}
+          <div className="flex min-w-0 flex-1 justify-center">
+            <PrimaryNavPill
+              activeTab={activeTab}
+              forecastSlug={selectedSlug || "alta"}
+              useTabSemantics
+              ariaLabel="Cirque views"
+            />
+          </div>
+
+          {/* Right: Spotlight search trigger + Utility pill */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div ref={searchContainerRef} className="relative">
+              <button
+                ref={searchTriggerRef}
+                type="button"
+                onClick={() => setIsSearchOpen((prev) => !prev)}
+                aria-expanded={isSearchOpen}
+                aria-haspopup="dialog"
+                aria-label="Search mountains worldwide"
+                className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier md:h-9 md:w-auto md:px-3 dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
               >
-                <img
-                  src="/cirque-icon.png"
-                  alt="Cirque"
-                  className="h-8 w-8 rounded-lg shadow-2xs ring-1 ring-black/15 dark:ring-white/15"
+                <Search
+                  className="h-3.5 w-3.5 shrink-0 text-ink-secondary"
+                  aria-hidden="true"
                 />
-                <span className="text-base font-semibold tracking-tight text-ink">
-                  Cirque
-                </span>
-              </Link>
-
-              {isOfflinePreview && (
-                <span
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber"
-                  title="Offline preview fixture active"
-                  aria-label="Offline preview fixture active"
-                />
-              )}
-
-              <div className="hidden lg:block lg:w-40 xl:w-48">
-                {renderResortSelector("w-full")}
-              </div>
-            </div>
-
-            {/* Zone 3 (Right): Spotlight search trigger + Utility pill */}
-            <div className="flex shrink-0 items-center gap-2 lg:order-3">
-              <div ref={searchContainerRef} className="relative">
-                <button
-                  ref={searchTriggerRef}
-                  type="button"
-                  onClick={() => setIsSearchOpen((prev) => !prev)}
-                  aria-expanded={isSearchOpen}
-                  aria-haspopup="dialog"
-                  aria-label="Search mountains worldwide"
-                  className="inline-flex h-9 items-center gap-2 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
+                <span className="hidden md:inline">Search</span>
+                <kbd
+                  aria-hidden="true"
+                  className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
                 >
-                  <Search
-                    className="h-3.5 w-3.5 shrink-0 text-ink-secondary"
-                    aria-hidden="true"
-                  />
-                  <span>Search</span>
-                  <kbd
-                    aria-hidden="true"
-                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
-                  >
-                    ⌘K
-                  </kbd>
-                </button>
+                  ⌘K
+                </kbd>
+              </button>
 
                 {isSearchOpen && (
                   <div
@@ -466,13 +368,13 @@ export function TopBar({
               <div
                 role="group"
                 aria-label="Display preferences"
-                className="inline-flex h-9 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs dark:border-border dark:bg-surface-subtle/85 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.1)]"
+                className="inline-flex h-8 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs sm:h-9 dark:border-border dark:bg-surface-subtle/85 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.1)]"
               >
                 <button
                   type="button"
                   onClick={onToggleUnit}
                   aria-label="Toggle imperial or metric units"
-                  className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-ink tabular-nums transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:hover:bg-surface-elevated"
+                  className="inline-flex h-7 items-center rounded-full px-2 text-[11px] font-medium text-ink tabular-nums transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:px-2.5 sm:text-xs dark:hover:bg-surface-elevated"
                 >
                   {unit === "imperial" ? "°F/in" : "°C/cm"}
                 </button>
@@ -497,22 +399,6 @@ export function TopBar({
               </div>
             </div>
           </div>
-
-            {/* Row 2 (<lg): Selector + 5-tab pill / Zone 2 (Center) on lg+ */}
-            <div className="flex flex-wrap items-center justify-between gap-2 lg:order-2 lg:contents">
-              <div className="min-w-0 flex-1 sm:flex-none sm:w-52 lg:hidden">
-                {renderResortSelector("w-full")}
-              </div>
-
-              <PrimaryNavPill
-                activeTab={activeTab}
-                forecastSlug={selectedSlug || "alta"}
-                useTabSemantics
-                ariaLabel="Cirque views"
-                className="lg:order-2 lg:shrink-0"
-              />
-            </div>
-        </div>
       </div>
     </header>
   );

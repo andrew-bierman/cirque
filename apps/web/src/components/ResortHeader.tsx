@@ -1,6 +1,8 @@
 import { SnowQualityBadge } from "@/components/SnowQualityBadge";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { Select } from "@/components/ui/select";
+import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
   formatElevation,
@@ -27,7 +29,7 @@ import {
   Snowflake,
   Wind,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export interface ResortHeaderProps {
   resort: Resort;
@@ -37,7 +39,16 @@ export interface ResortHeaderProps {
   unit: UnitSystem;
   isSaved?: boolean;
   onToggleSave?: () => void;
+  resorts?: Resort[];
+  selectedSlug?: string;
+  onSelectResort?: (slug: string) => void;
+  savedMountains?: SavedMountain[];
+  onSelectSavedMountain?: (mountain: SavedMountain) => void;
+  activePointId?: string;
+  pointLocationName?: string;
 }
+
+const POINT_SENTINEL = "__point__";
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
 
@@ -134,9 +145,45 @@ export function ResortHeader({
   unit,
   isSaved = false,
   onToggleSave,
+  resorts = [],
+  selectedSlug = resort.slug,
+  onSelectResort,
+  savedMountains = [],
+  onSelectSavedMountain,
+  activePointId,
+  pointLocationName,
 }: ResortHeaderProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { resortOptions, backcountryOptions } = useMemo(() => {
+    const resortList: Resort[] = [];
+    const backcountryList: Resort[] = [];
+    for (const item of resorts) {
+      if (item.region.toLowerCase().includes("backcountry")) {
+        backcountryList.push(item);
+      } else {
+        resortList.push(item);
+      }
+    }
+    return { resortOptions: resortList, backcountryOptions: backcountryList };
+  }, [resorts]);
+
+  const matchedSavedPoint = useMemo(() => {
+    if (!pointLocationName || !activePointId) {
+      return undefined;
+    }
+    return savedMountains.find(
+      (m): m is Extract<SavedMountain, { kind: "point" }> =>
+        m.kind === "point" && m.id === activePointId,
+    );
+  }, [activePointId, pointLocationName, savedMountains]);
+
+  const selectorValue = matchedSavedPoint
+    ? `saved-point:${matchedSavedPoint.id}`
+    : pointLocationName
+      ? POINT_SENTINEL
+      : selectedSlug;
 
   useEffect(() => {
     return () => {
@@ -190,7 +237,69 @@ export function ResortHeader({
             <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
               {forecast.resortName}
             </h1>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {resorts.length > 0 && onSelectResort && (
+                <Select
+                  aria-label="Select resort or backcountry peak"
+                  value={selectorValue}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (value === POINT_SENTINEL) return;
+                    if (value.startsWith("saved-point:")) {
+                      const pointId = value.slice("saved-point:".length);
+                      const found = savedMountains.find(
+                        (m): m is Extract<SavedMountain, { kind: "point" }> =>
+                          m.kind === "point" && m.id === pointId,
+                      );
+                      if (found && onSelectSavedMountain) {
+                        onSelectSavedMountain(found);
+                      }
+                      return;
+                    }
+                    onSelectResort(value);
+                  }}
+                  wrapperClassName="w-44 sm:w-52"
+                  className="h-8 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3 text-xs font-medium transition-colors duration-150 hover:bg-surface dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
+                >
+                  {pointLocationName && !matchedSavedPoint && (
+                    <option value={POINT_SENTINEL} disabled>
+                      Point: {pointLocationName}
+                    </option>
+                  )}
+                  {savedMountains.length > 0 && (
+                    <optgroup label="Saved (this device)">
+                      {savedMountains.map((m) =>
+                        m.kind === "curated" ? (
+                          <option key={`saved-${m.slug}`} value={m.slug}>
+                            {m.name} ({m.country})
+                          </option>
+                        ) : (
+                          <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
+                            {m.name}
+                            {m.country ? ` (${m.country})` : ""}
+                          </option>
+                        ),
+                      )}
+                    </optgroup>
+                  )}
+                  <optgroup label="Resorts">
+                    {resortOptions.map((r) => (
+                      <option key={r.slug} value={r.slug}>
+                        {r.name} ({r.country})
+                      </option>
+                    ))}
+                  </optgroup>
+                  {backcountryOptions.length > 0 && (
+                    <optgroup label="Backcountry">
+                      {backcountryOptions.map((r) => (
+                        <option key={r.slug} value={r.slug}>
+                          {r.name} ({r.country})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </Select>
+              )}
               {onToggleSave && (
                 <button
                   type="button"
