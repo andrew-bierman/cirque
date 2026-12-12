@@ -145,8 +145,11 @@ public final class ResortStore {
     public var forecasts: [String: ForecastResponse] = [:]
     public var observations: [String: ObservationsResponse] = [:]
     public var compareItems: [CompareResortItem] = []
+    public var dashboard: DashboardResponse?
     public var accuracyScorecard: AccuracyScorecard?
     public var alerts: [WeatherAlert] = []
+    public var forecastCachedAt: [String: Date] = [:]
+    public var dashboardCachedAt: Date?
 
     public var isLoading: Bool = false
     public var isSearching: Bool = false
@@ -159,13 +162,16 @@ public final class ResortStore {
 
     private let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
+    private let diskCache: ForecastDiskCache
 
     public init(
         apiClient: CirqueAPIClient = CirqueAPIClient(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        diskCache: ForecastDiskCache = ForecastDiskCache()
     ) {
         self.apiClient = apiClient
         self.defaults = defaults
+        self.diskCache = diskCache
 
         self.selectedResortSlug = defaults.string(forKey: DefaultsKey.selectedResort) ?? "alta"
         if let rawBand = defaults.string(forKey: DefaultsKey.selectedBand),
@@ -215,6 +221,33 @@ public final class ResortStore {
             return nil
         }
         return observations[selectedResortSlug]
+    }
+
+    public var currentForecastCachedAt: Date? {
+        if activePointLocation != nil {
+            return nil
+        }
+        return forecastCachedAt[selectedResortSlug]
+    }
+
+    public static func formatCachedAge(since date: Date, now: Date = Date()) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        if elapsed < 60 {
+            return "<1m ago"
+        } else if elapsed < 3600 {
+            return "\(elapsed / 60)m ago"
+        } else if elapsed < 86_400 {
+            return "\(elapsed / 3600)h ago"
+        } else {
+            return "\(elapsed / 86_400)d ago"
+        }
+    }
+
+    public func offlineStatusLabel(for cachedAt: Date?, now: Date = Date()) -> String {
+        if let cachedAt {
+            return "Offline · Cached \(Self.formatCachedAge(since: cachedAt, now: now))"
+        }
+        return "Offline · Bundled preview"
     }
 
     public var activeDisplayName: String {
@@ -273,26 +306,49 @@ public final class ResortStore {
             async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
             async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
             async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
+            async let fetchedDashboard = fetchDashboardSafely()
 
-            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts) = try await (
+            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts, liveDashboard) = try await (
                 fetchedResorts,
                 fetchedCompare,
                 fetchedAccuracy,
                 fetchedForecast,
                 fetchedObservations,
-                fetchedAlerts
+                fetchedAlerts,
+                fetchedDashboard
             )
             self.resorts = liveResorts
             self.compareItems = liveCompare
             self.accuracyScorecard = liveAccuracy
             self.forecasts[selectedResortSlug] = liveForecast
+            self.forecastCachedAt[selectedResortSlug] = nil
             self.observations[selectedResortSlug] = liveObservations
             self.alerts = liveAlerts
             self.usingOfflineFallback = false
+
+            try? await diskCache.saveForecast(liveForecast, for: selectedResortSlug)
+            if let liveDashboard {
+                self.dashboard = liveDashboard
+                self.dashboardCachedAt = nil
+                try? await diskCache.saveDashboard(liveDashboard)
+            } else if let cachedDashboard = await diskCache.loadDashboard() {
+                self.dashboard = cachedDashboard.dashboard
+                self.dashboardCachedAt = cachedDashboard.cachedAt
+            } else if self.dashboard == nil, !liveCompare.isEmpty {
+                self.dashboard = CirqueFixtures.sampleDashboard(from: liveCompare)
+            }
         } catch {
             self.usingOfflineFallback = true
             self.lastError = error.localizedDescription
             self.alerts = []
+            if let cachedForecast = await diskCache.loadForecast(for: selectedResortSlug) {
+                self.forecasts[selectedResortSlug] = cachedForecast.forecast
+                self.forecastCachedAt[selectedResortSlug] = cachedForecast.cachedAt
+            }
+            if let cachedDashboard = await diskCache.loadDashboard() {
+                self.dashboard = cachedDashboard.dashboard
+                self.dashboardCachedAt = cachedDashboard.cachedAt
+            }
             if resorts.isEmpty {
                 seedBundledFixtures()
             }
@@ -331,15 +387,45 @@ public final class ResortStore {
             async let alertsTask = fetchAlertsSafely(slug: slug)
             let (liveForecast, liveObs, liveAlerts) = try await (forecastTask, obsTask, alertsTask)
             forecasts[slug] = liveForecast
+            forecastCachedAt[slug] = nil
             observations[slug] = liveObs
             alerts = liveAlerts
             usingOfflineFallback = false
+            try? await diskCache.saveForecast(liveForecast, for: slug)
         } catch {
             usingOfflineFallback = true
             lastError = error.localizedDescription
             alerts = []
+            if let cached = await diskCache.loadForecast(for: slug) {
+                forecasts[slug] = cached.forecast
+                forecastCachedAt[slug] = cached.cachedAt
+            }
             if observations[slug] == nil, let resort = resorts.first(where: { $0.slug == slug }) {
                 observations[slug] = CirqueFixtures.sampleObservations(for: resort)
+            }
+        }
+    }
+
+    public func refreshDashboard() async {
+        isLoading = true
+        lastError = nil
+        defer { isLoading = false }
+
+        do {
+            let liveDashboard = try await apiClient.fetchDashboard()
+            self.dashboard = liveDashboard
+            self.dashboardCachedAt = nil
+            self.usingOfflineFallback = false
+            try? await diskCache.saveDashboard(liveDashboard)
+        } catch {
+            self.usingOfflineFallback = true
+            self.lastError = error.localizedDescription
+            if let cached = await diskCache.loadDashboard() {
+                self.dashboard = cached.dashboard
+                self.dashboardCachedAt = cached.cachedAt
+            } else if self.dashboard == nil, !compareItems.isEmpty {
+                self.dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
+                self.dashboardCachedAt = nil
             }
         }
     }
@@ -412,6 +498,10 @@ public final class ResortStore {
         }
     }
 
+    private func fetchDashboardSafely() async -> DashboardResponse? {
+        try? await apiClient.fetchDashboard()
+    }
+
     public func requestNotificationAuthorization() async -> Bool {
         #if canImport(UserNotifications)
         do {
@@ -457,6 +547,9 @@ public final class ResortStore {
             if !resorts.isEmpty, compareItems.isEmpty {
                 self.compareItems = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: altaForecast)
             }
+        }
+        if dashboard == nil, !compareItems.isEmpty {
+            self.dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
         }
         if let scorecard = try? CirqueFixtures.loadAccuracyScorecard() {
             self.accuracyScorecard = scorecard

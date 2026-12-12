@@ -209,4 +209,167 @@ struct CirqueCoreTests {
         #expect(alta.id == "alta")
         #expect(alta.isCurated == true)
     }
+
+    @Test("Decodes HourlyHighlights with populated and nullable fields")
+    func decodesHourlyHighlights() throws {
+        let json = """
+        {
+          "peakSnowHour": {
+            "time": "2026-12-10T12:00:00Z",
+            "snowfallCm": 4.8,
+            "slr": 16.5
+          },
+          "peakGustHour": {
+            "time": "2026-12-10T15:00:00Z",
+            "windGustKph": 64.0,
+            "windKph": 42.0
+          },
+          "minTempC": -14.2,
+          "maxTempC": -5.1,
+          "minSnowLineM": 1650.0,
+          "maxSnowLineM": 2100.0,
+          "total24hSnowCm": 22.5,
+          "total72hSnowCm": 48.0,
+          "total7dSnowCm": 74.3
+        }
+        """
+        let highlights = try JSONDecoder().decode(HourlyHighlights.self, from: Data(json.utf8))
+        #expect(highlights.peakSnowHour?.snowfallCm == 4.8)
+        #expect(highlights.peakSnowHour?.slr == 16.5)
+        #expect(highlights.peakGustHour?.windGustKph == 64.0)
+        #expect(highlights.minTempC == -14.2)
+        #expect(highlights.maxTempC == -5.1)
+        #expect(highlights.minSnowLineM == 1650.0)
+        #expect(highlights.maxSnowLineM == 2100.0)
+        #expect(highlights.total24hSnowCm == 22.5)
+        #expect(highlights.total72hSnowCm == 48.0)
+        #expect(highlights.total7dSnowCm == 74.3)
+
+        let nullableJson = """
+        {
+          "peakSnowHour": null,
+          "peakGustHour": null,
+          "minTempC": -4.0,
+          "maxTempC": 2.0,
+          "minSnowLineM": null,
+          "maxSnowLineM": null,
+          "total24hSnowCm": 0.0,
+          "total72hSnowCm": 0.0,
+          "total7dSnowCm": 0.0
+        }
+        """
+        let empty = try JSONDecoder().decode(HourlyHighlights.self, from: Data(nullableJson.utf8))
+        #expect(empty.peakSnowHour == nil)
+        #expect(empty.peakGustHour == nil)
+        #expect(empty.minSnowLineM == nil)
+        #expect(empty.maxSnowLineM == nil)
+    }
+
+    @Test("Decodes DashboardResponse JSON")
+    func decodesDashboardResponse() throws {
+        let json = """
+        {
+          "generatedAt": "2026-12-10T06:00:00Z",
+          "engineVersion": "0.6.0",
+          "mlModelVersion": "cirque_ml_v1",
+          "leaders": [
+            {
+              "slug": "alta",
+              "name": "Alta Ski Area",
+              "region": "Utah Wasatch",
+              "country": "US",
+              "midElevationM": 2945,
+              "snow24h": { "p10Cm": 12.0, "p50Cm": 18.2, "p90Cm": 24.5 },
+              "snow48h": { "p10Cm": 20.0, "p50Cm": 28.0, "p90Cm": 36.0 },
+              "snow7d": { "p10Cm": 35.0, "p50Cm": 52.4, "p90Cm": 68.0 },
+              "avgSlr24h": 15.2,
+              "snowQuality": "blower",
+              "powderScore": 9.1,
+              "confidencePct": 86,
+              "currentTempC": -9.5,
+              "windHoldRisk": "low"
+            }
+          ],
+          "totalResortsTracked": 32,
+          "activeStormCount": 6,
+          "maxSnow7dCm": 52.4,
+          "topResortSlug": "alta",
+          "summaryHeadline": "6 active storms (>=15 cm 7d) across 32 tracked resorts; Alta Ski Area leads with 52.4 cm."
+        }
+        """
+        let dashboard = try JSONDecoder().decode(DashboardResponse.self, from: Data(json.utf8))
+        #expect(dashboard.totalResortsTracked == 32)
+        #expect(dashboard.activeStormCount == 6)
+        #expect(dashboard.maxSnow7dCm == 52.4)
+        #expect(dashboard.topResortSlug == "alta")
+        #expect(dashboard.leaders.count == 1)
+        #expect(dashboard.leaders.first?.slug == "alta")
+        #expect(dashboard.leaders.first?.snowQuality == .blower)
+    }
+
+    @Test("ForecastDiskCache round-trips forecast and dashboard payloads")
+    func diskCacheRoundTrip() async throws {
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let testDir = cachesBase.appendingPathComponent("cirque-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: testDir) }
+
+        let cache = ForecastDiskCache(directoryURL: testDir)
+        let forecast = try CirqueFixtures.loadAltaForecast()
+        let cachedDate = Date(timeIntervalSince1970: 1_765_344_000)
+
+        try await cache.saveForecast(forecast, for: "alta", cachedAt: cachedDate)
+        let loadedForecast = await cache.loadForecast(for: "alta")
+        #expect(loadedForecast?.forecast == forecast)
+        #expect(loadedForecast?.cachedAt == cachedDate)
+        #expect(await cache.loadForecast(for: "nonexistent") == nil)
+
+        let resorts = try CirqueFixtures.loadResorts()
+        let compare = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: forecast)
+        let dashboard = CirqueFixtures.sampleDashboard(from: compare)
+        try await cache.saveDashboard(dashboard, cachedAt: cachedDate)
+
+        let loadedDashboard = await cache.loadDashboard()
+        #expect(loadedDashboard?.dashboard == dashboard)
+        #expect(loadedDashboard?.cachedAt == cachedDate)
+
+        try await cache.clearAll()
+        #expect(await cache.loadForecast(for: "alta") == nil)
+        #expect(await cache.loadDashboard() == nil)
+    }
+
+    @Test("ResortStore falls back to ForecastDiskCache and formats offline age")
+    @MainActor
+    func resortStoreOfflineFallback() async throws {
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let testDir = cachesBase.appendingPathComponent("cirque-store-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: testDir) }
+
+        let cache = ForecastDiskCache(directoryURL: testDir)
+        let forecast = try CirqueFixtures.loadAltaForecast()
+        let resorts = try CirqueFixtures.loadResorts()
+        let compare = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: forecast)
+        let dashboard = CirqueFixtures.sampleDashboard(from: compare)
+
+        let now = Date(timeIntervalSince1970: 1_765_351_200)
+        let twoHoursAgo = now.addingTimeInterval(-7200)
+        try await cache.saveForecast(forecast, for: "alta", cachedAt: twoHoursAgo)
+        try await cache.saveDashboard(dashboard, cachedAt: twoHoursAgo)
+
+        let suiteName = "cirque-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let unreachableClient = CirqueAPIClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+        let store = ResortStore(apiClient: unreachableClient, defaults: defaults, diskCache: cache)
+
+        await store.loadInitialData()
+
+        #expect(store.usingOfflineFallback == true)
+        #expect(store.forecasts["alta"] == forecast)
+        #expect(store.forecastCachedAt["alta"] == twoHoursAgo)
+        #expect(store.dashboard == dashboard)
+        #expect(store.dashboardCachedAt == twoHoursAgo)
+        #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2h ago")
+        #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Bundled preview")
+    }
 }
