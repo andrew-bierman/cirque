@@ -14,11 +14,20 @@ import { useState } from "react";
 export interface DailyForecastListProps {
   daily: DailySummary[];
   unit: UnitSystem;
+  selectedDate?: string | null;
+  onSelectDay?: (date: string | null) => void;
+  availableHourlyDates?: Set<string>;
 }
 
 type HorizonWindow = "7d" | "all";
 
-export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
+export function DailyForecastList({
+  daily,
+  unit,
+  selectedDate = null,
+  onSelectDay,
+  availableHourlyDates,
+}: DailyForecastListProps) {
   const [horizon, setHorizon] = useState<HorizonWindow>("7d");
   const hasExtended = daily.length > 7;
   const visibleDays = horizon === "7d" ? daily.slice(0, 7) : daily;
@@ -39,6 +48,7 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
           <CardTitle>{visibleDays.length}-Day Snowfall Outlook</CardTitle>
           <CardDescription className="tabular-nums">
             {formatSnow(totalSnowCm, unit)} expected total • p50 with p10–p90 range bars
+            {onSelectDay ? " • Tap a day for hourly" : ""}
           </CardDescription>
         </div>
 
@@ -73,16 +83,30 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
             const p90Pct = Math.max(p50Pct, Math.min(100, (day.snow.p90Cm / maxSnowP90Cm) * 100));
             const rangeWidthPct = day.snow.p90Cm > 0.2 ? Math.max(6, p90Pct - p10Pct) : 0;
 
-            return (
-              <div
-                key={day.date}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-5 py-3 sm:grid-cols-[9.5rem_minmax(0,1fr)_10.5rem] sm:px-6"
-              >
+            const isHourlyAvailable =
+              Boolean(onSelectDay) && (!availableHourlyDates || availableHourlyDates.has(day.date));
+            const isSelected = Boolean(isHourlyAvailable && selectedDate === day.date);
+
+            const rowClassName = cn(
+              "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-5 py-3 text-left transition-colors sm:grid-cols-[9.5rem_minmax(0,1fr)_10.5rem] sm:px-6",
+              isHourlyAvailable && "cursor-pointer hover:bg-surface-subtle/55 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-glacier",
+              isSelected && "bg-glacier-soft/55 hover:bg-glacier-soft/75 dark:bg-glacier/14 dark:hover:bg-glacier/20",
+            );
+
+            const rowContent = (
+              <>
                 {/* Day & Quality */}
                 <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start">
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-2">
-                      <span className="text-sm font-semibold text-ink">{day.dayName}</span>
+                      <span
+                        className={cn(
+                          "text-sm font-semibold",
+                          isSelected ? "text-glacier" : "text-ink",
+                        )}
+                      >
+                        {day.dayName}
+                      </span>
                       <span className="text-[11px] text-ink-muted tabular-nums">{day.date}</span>
                       {idx >= 7 && (
                         <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
@@ -156,6 +180,27 @@ export function DailyForecastList({ daily, unit }: DailyForecastListProps) {
                     {formatSnowInterval(day.snow, unit)}
                   </span>
                 </div>
+              </>
+            );
+
+            if (isHourlyAvailable && onSelectDay) {
+              return (
+                <button
+                  key={day.date}
+                  type="button"
+                  aria-pressed={isSelected}
+                  data-daily-date={day.date}
+                  onClick={() => onSelectDay(isSelected ? null : day.date)}
+                  className={rowClassName}
+                >
+                  {rowContent}
+                </button>
+              );
+            }
+
+            return (
+              <div key={day.date} className={rowClassName}>
+                {rowContent}
               </div>
             );
           })}

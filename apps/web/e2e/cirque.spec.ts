@@ -263,6 +263,76 @@ test.describe("Cirque Web E2E", () => {
     await expect(footerNav.getByRole("link", { name: "GitHub" })).toBeVisible();
   });
 
+  test("168h hourly horizon switching, metric lenses, and 7-day to hourly drilldown", async ({
+    page,
+  }) => {
+    await page.goto("/forecast/alta");
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    const hourlyCard = page.getByTestId("hourly-strip");
+    const horizonGroup = hourlyCard.getByRole("group", { name: "Hourly horizon" });
+    const hourCards = hourlyCard.locator("[data-hour-time]");
+
+    // Defaults to 24h (not 48h).
+    await expect(horizonGroup.getByRole("button", { name: "24h" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(hourCards).toHaveCount(24);
+
+    // Switch 24h -> 72h -> 7d (168h).
+    await horizonGroup.getByRole("button", { name: "72h" }).click();
+    await expect(horizonGroup.getByRole("button", { name: "72h" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(hourCards).toHaveCount(72);
+
+    await horizonGroup.getByRole("button", { name: "7d" }).click();
+    await expect(horizonGroup.getByRole("button", { name: "7d" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(hourCards).toHaveCount(168);
+
+    // SnowfallChart in Model Spread tab is synced to 7d.
+    await expect(
+      page
+        .getByRole("tablist", { name: "Snowfall chart horizon" })
+        .getByRole("tab", { name: "7d" }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    // Metric lens switching updates the hourly view and inspector bar remains visible.
+    const lensGroup = hourlyCard.getByRole("group", { name: "Hourly metric lens" });
+    await lensGroup.getByRole("button", { name: "Temp" }).click();
+    await expect(lensGroup.getByRole("button", { name: "Temp" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await lensGroup.getByRole("button", { name: "Detail" }).click();
+    await expect(hourlyCard.getByTestId("hourly-inspector")).toBeVisible();
+
+    // Click a day row in the 7-day forecast list to drill into that day's hourly breakdown.
+    const dayRows = page.locator("[data-daily-date]");
+    await expect(dayRows.nth(2)).toBeVisible();
+    await dayRows.nth(2).click();
+    await expect(dayRows.nth(2)).toHaveAttribute("aria-pressed", "true");
+
+    // HourlyStrip now shows that single day's hours (<= 24) and a clear-filter pill.
+    const drilledCount = await hourCards.count();
+    expect(drilledCount).toBeGreaterThan(0);
+    expect(drilledCount).toBeLessThanOrEqual(24);
+
+    const clearDayPill = hourlyCard.getByRole("button", { name: /Clear .* filter/ });
+    await expect(clearDayPill).toBeVisible();
+    await clearDayPill.click();
+    await expect(dayRows.nth(2)).toHaveAttribute("aria-pressed", "false");
+    await expect(hourCards).toHaveCount(168);
+  });
+
   test("TanStack Router semantic deep-linking and legacy redirect preserves resort and transitions tab", async ({
     page,
   }) => {

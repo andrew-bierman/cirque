@@ -13,6 +13,7 @@ import { SnowpackCard } from "@/components/SnowpackCard";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { ForecastHorizon } from "@/lib/hourly";
 import {
   type UnitSystem,
   formatElevation,
@@ -41,6 +42,8 @@ export interface ForecastTelemetryTabsProps {
   observations?: ObservationsResponse;
   observationsLoading: boolean;
   alerts: WeatherAlert[];
+  horizon?: ForecastHorizon;
+  onHorizonChange?: (horizon: ForecastHorizon) => void;
 }
 
 type TelemetryTabKey = "models" | "snowpack" | "wind" | "physics";
@@ -80,6 +83,8 @@ export function ForecastTelemetryTabs({
   observations,
   observationsLoading,
   alerts,
+  horizon,
+  onHorizonChange,
 }: ForecastTelemetryTabsProps) {
   const [activeTab, setActiveTab] = useState<TelemetryTabKey>("models");
   const activeTabMeta = TELEMETRY_TABS.find((t) => t.value === activeTab) ?? TELEMETRY_TABS[0];
@@ -160,7 +165,14 @@ export function ForecastTelemetryTabs({
           <TabsContent value="models" className="space-y-8">
             <ModelComparison models={forecast.models} unit={unit} embedded />
             <div className="border-t border-border/70 pt-6">
-              <SnowfallChart band={band} timezone={forecast.timezone} unit={unit} embedded />
+              <SnowfallChart
+                band={band}
+                timezone={forecast.timezone}
+                unit={unit}
+                embedded
+                horizon={horizon}
+                onHorizonChange={onHorizonChange}
+              />
             </div>
           </TabsContent>
 
