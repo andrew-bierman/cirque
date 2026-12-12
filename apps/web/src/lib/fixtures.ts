@@ -4,6 +4,7 @@ import {
   type BandForecast,
   type CompareResortItem,
   type DailySummary,
+  type DashboardResponse,
   type ElevationBandKey,
   type ForecastResponse,
   type HourlyPoint,
@@ -589,6 +590,37 @@ export function getFixtureCompare(): CompareResortItem[] {
       windHoldRisk: profile.windHoldRisk,
     };
   });
+}
+
+export function getFixtureDashboard(): DashboardResponse {
+  const items = getFixtureCompare();
+  const leaders = [...items].sort((a, b) => {
+    const snowDiff = b.snow7d.p50Cm - a.snow7d.p50Cm;
+    if (snowDiff !== 0) return snowDiff;
+    const scoreDiff = b.powderScore - a.powderScore;
+    if (scoreDiff !== 0) return scoreDiff;
+    return a.name.localeCompare(b.name);
+  });
+  const topResort = leaders[0];
+  const activeStormCount = items.filter((item) => item.snow7d.p50Cm >= 15).length;
+  const maxSnow7dCm = topResort ? Math.round(topResort.snow7d.p50Cm * 10) / 10 : 0;
+  const summaryHeadline = topResort
+    ? activeStormCount === 0
+      ? `Quiet pattern across ${items.length} tracked resorts; max 7d forecast ${maxSnow7dCm} cm at ${topResort.name}.`
+      : `${activeStormCount === 1 ? "1 active storm" : `${activeStormCount} active storms`} (>=15 cm 7d) across ${items.length} tracked resorts; ${topResort.name} leads with ${maxSnow7dCm} cm.`
+    : "No resorts tracked.";
+
+  return {
+    generatedAt: "2026-12-10T04:00:00Z",
+    engineVersion: "0.8.4-fixture",
+    mlModelVersion: "cirque-slr-v1",
+    leaders,
+    totalResortsTracked: items.length,
+    activeStormCount,
+    maxSnow7dCm,
+    topResortSlug: topResort?.slug ?? null,
+    summaryHeadline,
+  };
 }
 
 export function getFixtureAccuracy(): AccuracyScorecard {

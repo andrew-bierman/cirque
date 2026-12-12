@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bookmark, Loader2, MapPin, Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
@@ -49,6 +50,7 @@ export function TopBar({
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchResultsScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -110,6 +112,20 @@ export function TopBar({
 
   const searchResults = searchQuery.data ?? [];
   const hasSearchQuery = searchInput.trim().length >= 2;
+
+  const searchVirtualizer = useVirtualizer({
+    count: searchResults.length,
+    getScrollElement: () => searchResultsScrollRef.current,
+    estimateSize: () => 56,
+    overscan: 6,
+    initialRect: { width: 340, height: 288 },
+  });
+
+  useEffect(() => {
+    if (highlightIndex >= 0 && highlightIndex < searchResults.length) {
+      searchVirtualizer.scrollToIndex(highlightIndex, { align: "auto" });
+    }
+  }, [highlightIndex, searchResults.length, searchVirtualizer]);
 
   const closeSpotlight = (restoreFocus = false) => {
     setIsSearchOpen(false);
@@ -263,7 +279,7 @@ export function TopBar({
                       )}
                     </div>
 
-                    <div className="max-h-72 overflow-y-auto p-1.5">
+                    <div ref={searchResultsScrollRef} className="max-h-72 overflow-y-auto p-1.5">
                       {!hasSearchQuery ? (
                         savedMountains.length > 0 ? (
                           <div className="space-y-2 px-2.5 py-2.5">
@@ -319,46 +335,63 @@ export function TopBar({
                           No peaks found for “{debouncedQuery}”
                         </div>
                       ) : (
-                        <div className="space-y-0.5">
-                          {searchResults.map((loc, idx) => (
-                            <button
-                              key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
-                              type="button"
-                              onClick={() => handleChooseResult(loc)}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                                idx === highlightIndex
-                                  ? "bg-glacier-soft text-ink ring-1 ring-inset ring-glacier/30"
-                                  : "hover:bg-surface-subtle/80 dark:hover:bg-surface-elevated/70",
-                              )}
-                            >
-                              <div className="flex min-w-0 items-start gap-2">
-                                <MapPin
-                                  className={cn(
-                                    "mt-0.5 h-3.5 w-3.5 shrink-0",
-                                    loc.isCurated ? "text-glacier" : "text-ink-muted",
-                                  )}
-                                  aria-hidden="true"
-                                />
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-semibold text-ink">
-                                    {loc.name}
-                                  </p>
-                                  <p className="truncate text-[11px] text-ink-muted tabular-nums">
-                                    {loc.region}
-                                    {loc.country ? `, ${loc.country}` : ""} •{" "}
-                                    {formatElevation(loc.elevationM, unit)}
-                                  </p>
-                                </div>
-                              </div>
-                              <Badge
-                                variant={loc.isCurated ? "glacier" : "secondary"}
-                                className="shrink-0 text-[11px]"
+                        <div
+                          className="relative w-full"
+                          style={{ height: `${searchVirtualizer.getTotalSize()}px` }}
+                        >
+                          {searchVirtualizer.getVirtualItems().map((virtualRow) => {
+                            const loc = searchResults[virtualRow.index];
+                            if (!loc) return null;
+                            const idx = virtualRow.index;
+                            return (
+                              <button
+                                key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
+                                ref={searchVirtualizer.measureElement}
+                                data-index={idx}
+                                type="button"
+                                onClick={() => handleChooseResult(loc)}
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  left: 0,
+                                  width: "100%",
+                                  transform: `translateY(${virtualRow.start}px)`,
+                                }}
+                                className={cn(
+                                  "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                                  idx === highlightIndex
+                                    ? "bg-glacier-soft text-ink ring-1 ring-inset ring-glacier/30"
+                                    : "hover:bg-surface-subtle/80 dark:hover:bg-surface-elevated/70",
+                                )}
                               >
-                                {loc.isCurated ? "Curated" : "Point"}
-                              </Badge>
-                            </button>
-                          ))}
+                                <div className="flex min-w-0 items-start gap-2">
+                                  <MapPin
+                                    className={cn(
+                                      "mt-0.5 h-3.5 w-3.5 shrink-0",
+                                      loc.isCurated ? "text-glacier" : "text-ink-muted",
+                                    )}
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-xs font-semibold text-ink">
+                                      {loc.name}
+                                    </p>
+                                    <p className="truncate text-[11px] text-ink-muted tabular-nums">
+                                      {loc.region}
+                                      {loc.country ? `, ${loc.country}` : ""} •{" "}
+                                      {formatElevation(loc.elevationM, unit)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <Badge
+                                  variant={loc.isCurated ? "glacier" : "secondary"}
+                                  className="shrink-0 text-[11px]"
+                                >
+                                  {loc.isCurated ? "Curated" : "Point"}
+                                </Badge>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

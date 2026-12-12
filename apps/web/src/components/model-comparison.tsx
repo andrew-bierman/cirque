@@ -103,7 +103,7 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
 }
 
 export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
-  const [horizon, setHorizon] = useState<HorizonKey>("48h");
+  const [horizon, setHorizon] = useState<HorizonKey>("24h");
   const maxVal = Math.max(1, ...models.map((m) => getHorizonValue(m, horizon)));
   const snowLabel = snowUnitLabel(unit);
   const consensusModel = models.find((m) => m.modelId.includes("cirque")) ?? models[0];
@@ -243,7 +243,7 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3.5 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
                   <span className="text-ink-muted">
                     24h:{" "}
                     <strong className="font-medium text-ink">
@@ -262,22 +262,6 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
                       {formatSnow(model.snow7dCm, unit)}
                     </strong>
                   </span>
-                  <span
-                    className={cn(
-                      "min-w-[4.5rem] text-right font-semibold",
-                      isConsensus
-                        ? "text-glacier"
-                        : activeDeltaCm > 0
-                          ? "text-alpine"
-                          : activeDeltaCm < 0
-                            ? "text-amber"
-                            : "text-ink-secondary",
-                    )}
-                  >
-                    {isConsensus
-                      ? "Baseline"
-                      : `${formatSignedSnowDelta(activeDeltaCm, unit)} (${horizon})`}
-                  </span>
                 </div>
               </div>
 
@@ -291,9 +275,25 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
                     style={{ width: `${pct}%` }}
                   />
                 </div>
-                <span className="w-14 text-right text-sm font-semibold text-ink tabular-nums">
-                  {formatSnow(valCm, unit)}
-                </span>
+                <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                  <span
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                      isConsensus
+                        ? "border-glacier/30 bg-glacier-soft text-glacier"
+                        : activeDeltaCm > 0
+                          ? "border-alpine/30 bg-alpine/10 text-alpine"
+                          : activeDeltaCm < 0
+                            ? "border-amber/30 bg-amber/10 text-amber"
+                            : "border-border bg-surface-subtle text-ink-muted",
+                    )}
+                  >
+                    {isConsensus ? "Baseline" : formatSignedSnowDelta(activeDeltaCm, unit)}
+                  </span>
+                  <span className="w-12 text-right text-sm font-semibold text-ink">
+                    {formatSnow(valCm, unit)}
+                  </span>
+                </div>
               </div>
             </div>
           );

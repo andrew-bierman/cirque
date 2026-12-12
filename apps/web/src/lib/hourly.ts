@@ -107,7 +107,7 @@ export function deriveHourlyDays(hourly: HourlyPoint[], timezone: string): Hourl
     }
   }
 
-  return days;
+  return days.slice(0, 7);
 }
 
 export function getHorizonHours(horizon: ForecastHorizon): number {

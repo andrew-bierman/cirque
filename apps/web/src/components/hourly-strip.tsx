@@ -18,7 +18,7 @@ import {
   formatWind,
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { HourlyPoint } from "@cirque/contracts";
+import type { HourlyHighlights, HourlyPoint } from "@cirque/contracts";
 import { ChevronLeft, ChevronRight, Snowflake, Thermometer, Wind, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
@@ -33,6 +33,7 @@ const METRIC_LENSES: ReadonlyArray<{ value: HourlyMetricLens; label: string }> =
 
 export interface HourlyStripProps {
   hourly: HourlyPoint[];
+  hourlyHighlights?: HourlyHighlights;
   timezone: string;
   unit: UnitSystem;
   horizon?: ForecastHorizon;
@@ -43,6 +44,7 @@ export interface HourlyStripProps {
 
 export function HourlyStrip({
   hourly,
+  hourlyHighlights,
   timezone,
   unit,
   horizon: controlledHorizon,
@@ -194,6 +196,48 @@ export function HourlyStrip({
               ? `${activeDaySummary.count}h breakdown • ${formatSnow(totalSliceSnowCm, unit)} expected`
               : `Next ${horizon === "7d" ? `7 days (${slice.length}h)` : horizon} • ${formatSnow(totalSliceSnowCm, unit)} total`}
           </CardDescription>
+          {hourlyHighlights && (
+            <div
+              data-testid="hourly-highlights"
+              className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted tabular-nums"
+            >
+              {hourlyHighlights.peakSnowHour && (
+                <span>
+                  Peak snow{" "}
+                  <strong className="font-semibold text-ink">
+                    {formatHourWithDay(hourlyHighlights.peakSnowHour.time, timezone)}
+                  </strong>{" "}
+                  ({formatSnow(hourlyHighlights.peakSnowHour.snowfallCm, unit)}/hr ·{" "}
+                  {formatSlr(hourlyHighlights.peakSnowHour.slr)})
+                </span>
+              )}
+              {hourlyHighlights.peakGustHour && (
+                <span>
+                  Peak gust{" "}
+                  <strong className="font-semibold text-ink">
+                    {formatWind(hourlyHighlights.peakGustHour.windGustKph, unit)}
+                  </strong>
+                </span>
+              )}
+              <span>
+                Range{" "}
+                <strong className="font-semibold text-ink">
+                  {formatTemp(hourlyHighlights.minTempC, unit)} –{" "}
+                  {formatTemp(hourlyHighlights.maxTempC, unit)}
+                </strong>
+              </span>
+              {hourlyHighlights.minSnowLineM !== null &&
+                hourlyHighlights.maxSnowLineM !== null && (
+                  <span>
+                    Snow line{" "}
+                    <strong className="font-semibold text-ink">
+                      {formatElevation(hourlyHighlights.minSnowLineM, unit)}–
+                      {formatElevation(hourlyHighlights.maxSnowLineM, unit)}
+                    </strong>
+                  </span>
+                )}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

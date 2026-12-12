@@ -11,12 +11,14 @@ import {
   fetchAccuracy,
   fetchAlerts,
   fetchCompare,
+  fetchDashboard,
   fetchForecast,
   fetchObservations,
   fetchPointForecast,
   fetchResorts,
 } from "@/lib/api";
 import { pointLocationToResort } from "@/lib/fixtures";
+import { formatCachedAgeLabel, useOnlineStatus } from "@/lib/query-persistence";
 import {
   type SavedMountain,
   createSavedPointId,
@@ -41,7 +43,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, WifiOff } from "lucide-react";
 import { type ReactNode, Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { isChunkLoadError, tryChunkReload } from "./router";
 
@@ -207,6 +209,13 @@ export function App({
     staleTime: 1000 * 60 * 10,
   });
 
+  const dashboardQuery = useQuery({
+    queryKey: ["dashboard"],
+    queryFn: ({ signal }) => fetchDashboard({ signal }),
+    enabled: activeTab === "dashboard",
+    staleTime: 1000 * 60 * 5,
+  });
+
   const accuracyQuery = useQuery({
     queryKey: ["accuracy", activeResort.region],
     queryFn: ({ signal }) => fetchAccuracy(undefined, { signal }),
@@ -308,12 +317,13 @@ export function App({
     });
   };
 
-  const forecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
+  const rawForecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
+  const forecast = isHydrated ? rawForecast : undefined;
   const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  const forecastIsPending = pointLocation
-    ? pointForecastQuery.isPending
-    : curatedForecastQuery.isPending;
+  const forecastIsPending =
+    !isHydrated ||
+    (pointLocation ? pointForecastQuery.isPending : curatedForecastQuery.isPending);
 
   const displayResort: Resort = useMemo(() => {
     if (!pointLocation) {
@@ -345,17 +355,37 @@ export function App({
     };
   }, [activeResort, forecast, pointLocation]);
 
+  const isOnline = useOnlineStatus();
+
   const isOfflinePreview = Boolean(
-    curatedForecastQuery.data?.fromFallback ||
+    !isOnline ||
+      curatedForecastQuery.data?.fromFallback ||
       compareQuery.data?.fromFallback ||
+      dashboardQuery.data?.fromFallback ||
       accuracyQuery.data?.fromFallback ||
       resortsQuery.data?.fromFallback ||
       forecast?.provenance.cacheStatus === "fallback",
   );
 
+  const latestDataUpdatedAt = Math.max(
+    curatedForecastQuery.dataUpdatedAt,
+    pointForecastQuery.dataUpdatedAt,
+    dashboardQuery.dataUpdatedAt,
+    compareQuery.dataUpdatedAt,
+    accuracyQuery.dataUpdatedAt,
+    resortsQuery.dataUpdatedAt,
+  );
+  const offlineStatusLabel = !isOnline
+    ? `Offline · ${formatCachedAgeLabel(latestDataUpdatedAt)}`
+    : null;
+
+  const effectiveOfflinePreview = isHydrated && isOfflinePreview;
+  const effectiveOfflineStatusLabel = isHydrated ? offlineStatusLabel : null;
   const activeBandForecast = forecast?.bands[selectedBand];
 
-  const skyClass = getAtmosphericSkyClass(activeTab, forecast, activeBandForecast);
+  const skyClass = isHydrated
+    ? getAtmosphericSkyClass(activeTab, forecast, activeBandForecast)
+    : "alpine-sky-clear";
 
   return (
     <div
@@ -374,22 +404,38 @@ export function App({
         theme={effectiveTheme}
         onToggleTheme={handleToggleTheme}
         activeTab={activeTab}
-        isOfflinePreview={isOfflinePreview}
+        isOfflinePreview={effectiveOfflinePreview}
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {effectiveOfflineStatusLabel && (
+          <div className="mb-4 flex justify-end">
+            <div
+              role="status"
+              data-testid="offline-status-indicator"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber/35 bg-amber/10 px-3 py-1 text-xs font-medium text-ink-secondary tabular-nums"
+            >
+              <WifiOff className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+              <span>{effectiveOfflineStatusLabel}</span>
+            </div>
+          </div>
+        )}
         {activeTab === "dashboard" && (
           <DashboardView
             resorts={resorts}
-            compareItems={compareQuery.data?.data ?? []}
-            isLoading={compareQuery.isPending}
-            isError={compareQuery.isError}
+            dashboard={isHydrated ? dashboardQuery.data?.data : undefined}
+            compareItems={isHydrated ? (compareQuery.data?.data ?? []) : []}
+            isLoading={!isHydrated || (dashboardQuery.isPending && compareQuery.isPending)}
+            isError={dashboardQuery.isError && compareQuery.isError}
             errorMessage={
-              compareQuery.error instanceof Error
-                ? compareQuery.error.message
-                : undefined
+              dashboardQuery.error instanceof Error
+                ? dashboardQuery.error.message
+                : compareQuery.error instanceof Error
+                  ? compareQuery.error.message
+                  : undefined
             }
             onRetry={() => {
+              void dashboardQuery.refetch();
               void compareQuery.refetch();
             }}
             unit={effectiveUnit}
@@ -489,8 +535,8 @@ export function App({
             </Card>
           ) : (
             <CompareView
-              items={compareQuery.data?.data ?? []}
-              isLoading={compareQuery.isPending}
+              items={isHydrated ? (compareQuery.data?.data ?? []) : []}
+              isLoading={!isHydrated || compareQuery.isPending}
               unit={effectiveUnit}
               selectedSlug={activeResort.slug}
               onSelectResort={handleSelectResort}

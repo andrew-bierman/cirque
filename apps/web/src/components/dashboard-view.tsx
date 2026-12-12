@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getCirqueCollections } from "@/lib/collections";
 import { loadDefaultToDashboard, saveDefaultToDashboard } from "@/lib/preferences";
 import type { SavedMountain } from "@/lib/store";
 import {
@@ -14,7 +15,9 @@ import {
   formatSnowInterval,
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { CompareResortItem, Resort } from "@cirque/contracts";
+import type { CompareResortItem, DashboardResponse, Resort } from "@cirque/contracts";
+import { useLiveQuery } from "@tanstack/react-db";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   AlertCircle,
@@ -32,6 +35,7 @@ export type DashboardSortKey = "snow48h" | "snow24h" | "snow7d" | "powderScore";
 
 export interface DashboardViewProps {
   resorts: Resort[];
+  dashboard?: DashboardResponse;
   compareItems: CompareResortItem[];
   isLoading: boolean;
   isError?: boolean;
@@ -70,6 +74,7 @@ export function sortDashboardResorts(
 
 export function DashboardView({
   resorts,
+  dashboard,
   compareItems,
   isLoading,
   isError = false,
@@ -83,6 +88,28 @@ export function DashboardView({
   const [scope, setScope] = useState<DashboardScope>("featured");
   const [sortBy, setSortBy] = useState<DashboardSortKey>("snow48h");
   const [defaultToDashboard, setDefaultToDashboard] = useState(false);
+
+  const queryClient = useQueryClient();
+  const collections = useMemo(() => getCirqueCollections(queryClient), [queryClient]);
+  const liveCompareQuery = useLiveQuery((q) =>
+    q.from({ resort: collections.compareResorts }),
+  );
+  const liveLeadersQuery = useLiveQuery((q) =>
+    q.from({ leader: collections.dashboardLeaders }),
+  );
+
+  const effectiveCompareItems = useMemo(() => {
+    if (liveCompareQuery.data && liveCompareQuery.data.length > 0) {
+      return liveCompareQuery.data;
+    }
+    if (compareItems.length > 0) {
+      return compareItems;
+    }
+    if (liveLeadersQuery.data && liveLeadersQuery.data.length > 0) {
+      return liveLeadersQuery.data;
+    }
+    return dashboard?.leaders ?? [];
+  }, [compareItems, dashboard?.leaders, liveCompareQuery.data, liveLeadersQuery.data]);
 
   useEffect(() => {
     setDefaultToDashboard(loadDefaultToDashboard());
@@ -112,11 +139,11 @@ export function DashboardView({
 
   const compareBySlug = useMemo(() => {
     const map = new Map<string, CompareResortItem>();
-    for (const item of compareItems) {
+    for (const item of effectiveCompareItems) {
       map.set(item.slug, item);
     }
     return map;
-  }, [compareItems]);
+  }, [effectiveCompareItems]);
 
   const quickJumpResorts = useMemo(() => {
     const featured = resorts.filter((r) => r.featured);
@@ -124,7 +151,14 @@ export function DashboardView({
   }, [resorts]);
 
   const rankedItems = useMemo(() => {
-    const scoped = compareItems.filter((item) => {
+    const sourceItems =
+      scope === "featured" &&
+      liveLeadersQuery.data &&
+      liveLeadersQuery.data.length > 0 &&
+      effectiveCompareItems.length === 0
+        ? liveLeadersQuery.data
+        : effectiveCompareItems;
+    const scoped = sourceItems.filter((item) => {
       if (scope === "featured") {
         return featuredSlugs.has(item.slug);
       }
@@ -134,7 +168,14 @@ export function DashboardView({
       return true;
     });
     return sortDashboardResorts(scoped, sortBy);
-  }, [compareItems, featuredSlugs, savedCuratedSlugs, scope, sortBy]);
+  }, [
+    effectiveCompareItems,
+    featuredSlugs,
+    liveLeadersQuery.data,
+    savedCuratedSlugs,
+    scope,
+    sortBy,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -145,7 +186,9 @@ export function DashboardView({
             Mountain Forecast Dashboard
           </h1>
           <p className="text-xs text-ink-muted tabular-nums sm:text-sm">
-            {featuredSlugs.size} featured resorts · {resorts.length} tracked peaks · Elevation-calibrated consensus
+            {dashboard
+              ? `${featuredSlugs.size} featured resorts · ${dashboard.totalResortsTracked} tracked · ${dashboard.activeStormCount} active ${dashboard.activeStormCount === 1 ? "storm" : "storms"}`
+              : `${featuredSlugs.size} featured resorts · ${resorts.length} tracked peaks · Elevation-calibrated consensus`}
           </p>
         </div>
 
@@ -267,7 +310,7 @@ export function DashboardView({
                     {(
                       [
                         { key: "featured", label: `Featured (${featuredSlugs.size})` },
-                        { key: "all", label: `All (${compareItems.length})` },
+                        { key: "all", label: `All (${effectiveCompareItems.length})` },
                         { key: "saved", label: `Saved (${savedCuratedSlugs.size})` },
                       ] as const
                     ).map((opt) => {

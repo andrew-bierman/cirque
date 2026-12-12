@@ -3,6 +3,7 @@ import {
   type AccuracyScorecard,
   type AlertsResponse,
   type CompareResortItem,
+  type DashboardResponse,
   type ForecastResponse,
   type ObservationsResponse,
   RESORTS_CATALOG,
@@ -14,6 +15,7 @@ import {
   getFixtureAccuracy,
   getFixtureAlerts,
   getFixtureCompare,
+  getFixtureDashboard,
   getFixtureForecast,
   getFixtureObservations,
   getFixturePointForecast,
@@ -220,6 +222,15 @@ export async function fetchCompare(
     ? result.data
     : (result.data.resorts ?? result.data.items ?? []);
   return { data: list, fromFallback: result.fromFallback };
+}
+
+export async function fetchDashboard(
+  options?: FetchClientOptions,
+): Promise<ApiResult<DashboardResponse>> {
+  return requestJson<DashboardResponse>("/v1/dashboard", {
+    ...options,
+    fallback: () => getFixtureDashboard(),
+  });
 }
 
 export async function fetchAccuracy(
