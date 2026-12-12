@@ -97,7 +97,7 @@ export function MlHoldoutLeaderboard({
                     Model
                   </th>
                   <th scope="col" className="px-3 py-3 text-right">
-                    MAE
+                    Holdout MAE
                   </th>
                   <th scope="col" className="px-3 py-3 text-right">
                     CRPS
