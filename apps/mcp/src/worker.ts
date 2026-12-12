@@ -1,0 +1,73 @@
+import { createMcpHandler } from "agents/mcp/server";
+import { createCirqueServer } from "./server";
+
+type Env = {
+  CIRQUE_API_ORIGIN?: string;
+  MCP_RATE_LIMITER: { limit(input: { key: string }): Promise<{ success: boolean }> };
+};
+
+const MAX_BODY_BYTES = 16 * 1024;
+
+function error(status: number, message: string, headers?: HeadersInit): Response {
+  return Response.json({ error: message }, { status, headers });
+}
+
+async function readBody(request: Request): Promise<unknown | Response> {
+  const length = request.headers.get("content-length");
+  if ((length !== null && Number(length) > MAX_BODY_BYTES)) {
+    return error(413, "MCP request is too large");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return error(400, "Missing JSON-RPC body");
+
+  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (total + value.length > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return error(413, "MCP request is too large");
+      }
+      bytes.set(value, total);
+      total += value.length;
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, total)));
+  } catch {
+    return error(400, "Invalid JSON-RPC body");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname !== "/mcp") return error(404, "Not found");
+
+    const origin = request.headers.get("origin");
+    if (origin && origin !== url.origin) return error(403, "Origin not allowed");
+
+    if (request.method !== "POST") return error(405, "Use MCP Streamable HTTP POST", { Allow: "POST" });
+    if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
+      return error(415, "Use application/json");
+    }
+
+    // Only trust Cloudflare's edge-populated client address. The local shared key keeps
+    // emulator runs bounded too. This quota is approximate and per Cloudflare location.
+    const key = request.headers.get("cf-connecting-ip") ?? "unknown";
+    if (!(await env.MCP_RATE_LIMITER.limit({ key })).success) {
+      return error(429, "Rate limit exceeded", { "Retry-After": "60" });
+    }
+
+    const parsedBody = await readBody(request);
+    if (parsedBody instanceof Response) return parsedBody;
+    // One read-only message per request; don't permit a single inbound request to fan out.
+    if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+      return error(400, "Send one JSON-RPC message per request");
+    }
+
+    return createMcpHandler(() => createCirqueServer(env.CIRQUE_API_ORIGIN)).fetch(request, { parsedBody });
+  },
+};

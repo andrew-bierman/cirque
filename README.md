@@ -14,6 +14,7 @@
 
 - **Live Web App:** https://cirque.ski
 - **Live Edge API:** https://api.cirque.ski/v1/health
+- **Read-only MCP:** [Cloudflare Worker, local setup, and tools](apps/mcp/README.md)
 
 ---
 
