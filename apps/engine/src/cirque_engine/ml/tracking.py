@@ -94,7 +94,7 @@ def render_leaderboard_markdown(runs_dir: Path | str, output_path: Path | str) -
         "Chronological holdout benchmarks (`2024-25` winter, zero future leakage).",
         "",
         "| Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | "
-        "80% Cov | Raw ERA5 MAE |",
+        "80% Cov | Raw NWP MAE |",
         "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |",
     ]
 
@@ -105,6 +105,8 @@ def render_leaderboard_markdown(runs_dir: Path | str, output_path: Path | str) -
             models.get("ERA5-Land Snowfall (raw)")
             or models.get("ERA5 3D + Kuchera (raw)")
             or models.get("ERA5 Reanalysis (raw)")
+            or models.get("NOAA HRRR 3km + Kuchera (raw)")
+            or models.get("NOAA HRRR 3km ASNOW (raw)")
             or {}
         )
         lines.append(

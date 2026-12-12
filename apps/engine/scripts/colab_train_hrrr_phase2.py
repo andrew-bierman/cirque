@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""Phase 2: Train Cirque on real 3km operational NOAA HRRR Zarr + 8-state USDA SNOTEL."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import math
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+import pandas as pd
+import s3fs
+import zarr
+from pyproj import CRS, Transformer
+
+from cirque_engine.ingest.historical import (
+    MAX_SLR,
+    MIN_DELTA_SNOW_CM,
+    MIN_DELTA_SWE_MM,
+    MIN_SLR,
+    WASATCH_STATIONS,
+    HistoricalDataClient,
+    HistoricalStation,
+    _parse_snotel_daily_series,
+    cool_season_for_date,
+)
+from cirque_engine.ml.joint_quantile import (
+    EdgeModelV3,
+    JointQuantileFeatures,
+    apply_conformal_quantile_calibration,
+    evaluate_probabilistic_skill,
+    export_edge_model_v3,
+    extract_slr_feature_vector,
+    extract_swe_feature_vector,
+    fit_conformal_quantile_offset,
+    predict_joint_quantile_snow,
+)
+from cirque_engine.ml.tracking import (
+    DatasetManifest,
+    ExperimentRun,
+    save_dataset_manifest,
+    save_experiment_run,
+    sha256_file,
+)
+from cirque_engine.physics.snow_quality import kuchera_slr
+from cirque_engine.resorts import load_resorts
+
+AWDB_STATIONS_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/stations"
+TARGET_STATES: tuple[str, ...] = ("UT", "CO", "WY", "MT", "ID", "CA", "WA", "OR")
+HRRR_CRS = CRS.from_proj4(
+    "+proj=lcc +lat_1=38.5 +lat_2=38.5 +lat_0=38.5 +lon_0=-97.5 +R=6371229 +units=m +no_defs"
+)
+
+
+def _select_stations(awdb_rows: list[dict[str, Any]], max_stations: int) -> list[HistoricalStation]:
+    """Select active :SNTL stations balanced across all 8 Western US ski states."""
+    selected: dict[str, HistoricalStation] = {st.station_id: st for st in WASATCH_STATIONS}
+    for resort in load_resorts():
+        for s in resort.stations:
+            if s.network != "SNOTEL" or not s.station_id.endswith(":SNTL"):
+                continue
+            if s.station_id not in selected:
+                selected[s.station_id] = HistoricalStation(
+                    station_id=s.station_id,
+                    name=s.name,
+                    resort_slug=resort.slug,
+                    latitude=s.latitude,
+                    longitude=s.longitude,
+                    elevation_m=s.elevation_m,
+                    aspect_deg=340.0,
+                    slope_deg=24.0,
+                )
+
+    by_state: dict[str, list[HistoricalStation]] = {st: [] for st in TARGET_STATES}
+    for item in awdb_rows:
+        triplet = str(item.get("stationTriplet") or "")
+        state = str(item.get("stateCode") or "")
+        if state not in by_state or not triplet.endswith(":SNTL") or triplet in selected:
+            continue
+        lat, lon, elev_ft = item.get("latitude"), item.get("longitude"), item.get("elevation")
+        if lat is None or lon is None or elev_ft is None:
+            continue
+        elev_m = float(elev_ft) * 0.3048
+        if elev_m < 1700.0:
+            continue
+        by_state[state].append(
+            HistoricalStation(
+                station_id=triplet,
+                name=str(item.get("name") or triplet),
+                resort_slug=f"{state.lower()}-{triplet.split(':')[0]}",
+                latitude=float(lat),
+                longitude=float(lon),
+                elevation_m=round(elev_m, 1),
+                aspect_deg=330.0,
+                slope_deg=22.0,
+            )
+        )
+
+    for lst in by_state.values():
+        lst.sort(key=lambda s: s.elevation_m, reverse=True)
+
+    idx = 0
+    while len(selected) < max_stations:
+        added = False
+        for state in TARGET_STATES:
+            if idx < len(by_state[state]):
+                cand = by_state[state][idx]
+                if cand.station_id not in selected:
+                    selected[cand.station_id] = cand
+                    added = True
+                    if len(selected) >= max_stations:
+                        break
+        if not added:
+            break
+        idx += 1
+    return list(selected.values())[:max_stations]
+
+
+async def _fetch_snotel(
+    start_season: int, end_season: int, max_stations: int
+) -> tuple[list[HistoricalStation], list[dict[str, Any]]]:
+    snotel_begin = date(start_season - 1, 10, 31)
+    end_dt = date(end_season, 4, 30)
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(
+            AWDB_STATIONS_URL, params={"networkCds": "SNTL", "activeOnly": "true"}
+        )
+        resp.raise_for_status()
+        stations = _select_stations(resp.json(), max_stations=max_stations)
+        print(f"Selected {len(stations)} :SNTL stations across {TARGET_STATES}", flush=True)
+        fetcher = HistoricalDataClient(client=client, timeout_s=60.0)
+        payload: list[dict[str, Any]] = []
+        for i in range(0, len(stations), 15):
+            payload.extend(
+                await fetcher.fetch_snotel_daily(stations[i : i + 15], snotel_begin, end_dt)
+            )
+        print(f"Fetched USDA SNOTEL records for {len(payload)} stations", flush=True)
+    return stations, payload
+
+
+def _read_hrrr_day(
+    day: date,
+    events: list[tuple[int, float, float, float, float | None]],
+    stations: list[HistoricalStation],
+    iy_list: list[int],
+    ix_list: list[int],
+    hrrr_elevs: list[float],
+) -> list[dict[str, Any]]:
+    """Fetch 3km operational HRRR 00z 24h forecast fields for one storm day."""
+    fs = s3fs.S3FileSystem(anon=True)
+    ymd = day.strftime("%Y%m%d")
+    base = f"hrrrzarr/sfc/{ymd}/{ymd}_00z_fcst.zarr"
+    if not fs.exists(f"{base}/surface/APCP_acc_fcst/surface/APCP_acc_fcst"):
+        return []
+
+    def _arr(subpath: str) -> Any:
+        leaf = subpath.split("/")[1]
+        return zarr.open(s3fs.S3Map(f"{base}/{subpath}", s3=fs, check=False), mode="r")[leaf]
+
+    try:
+        apcp_a = _arr("surface/APCP_acc_fcst/surface")
+        asnow_a = _arr("surface/ASNOW_acc_fcst/surface")
+        t2m_a = _arr("2m_above_ground/TMP/2m_above_ground")
+        rh_a = _arr("2m_above_ground/RH/2m_above_ground")
+        t700_a = _arr("700mb/TMP/700mb")
+        u700_a = _arr("700mb/UGRD/700mb")
+        v700_a = _arr("700mb/VGRD/700mb")
+        t500_a = _arr("500mb/TMP/500mb")
+    except Exception:
+        return []
+
+    # Group station indices by 150x150 spatial chunk so each S3 tile is fetched once
+    rows: list[dict[str, Any]] = []
+    season = cool_season_for_date(day)
+    if season is None:
+        return []
+
+    for s_idx, delta_swe_mm, delta_snow_cm, obs_slr, tobs_c in events:
+        iy, ix = iy_list[s_idx], ix_list[s_idx]
+        st = stations[s_idx]
+        try:
+            apcp_24 = max(0.0, float(apcp_a[23, iy, ix]))
+            apcp_12 = max(0.0, float(apcp_a[11, iy, ix]))
+            asnow_24_cm = max(0.0, float(asnow_a[23, iy, ix]) * 100.0)
+            t2m_c = float(t2m_a[12, iy, ix]) - 273.15
+            rh_pct = float(np.clip(float(rh_a[12, iy, ix]), 15.0, 100.0))
+            temp_700 = float(t700_a[12, iy, ix]) - 273.15
+            temp_500 = float(t500_a[12, iy, ix]) - 273.15
+            u700 = float(u700_a[12, iy, ix])
+            v700 = float(v700_a[12, iy, ix])
+        except Exception:
+            continue
+        if not all(
+            math.isfinite(v) for v in (apcp_24, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
+        ):
+            continue
+
+        temp_c = (
+            0.5 * float(tobs_c) + 0.5 * t2m_c
+            if (tobs_c is not None and -45.0 <= float(tobs_c) <= 20.0)
+            else t2m_c
+        )
+        ridge_wind_kph = math.hypot(u700, v700) * 3.6
+        wind_dir_deg = (math.degrees(math.atan2(-u700, -v700)) + 360.0) % 360.0
+        wind_align = math.cos(math.radians(wind_dir_deg - st.aspect_deg))
+        elev_anom = float(st.elevation_m - hrrr_elevs[s_idx])
+        moisture = float(np.clip((rh_pct - 55.0) / 35.0, 0.2, 1.0))
+        dgz_frac = float(np.clip(math.exp(-(((temp_700 + 14.5) / 4.5) ** 2)) * moisture, 0.0, 1.0))
+        state = st.station_id.split(":")[1] if ":" in st.station_id else "UT"
+        nw_flow = max(0.0, math.cos(math.radians(wind_dir_deg - 315.0)))
+        lake_sig = (
+            float(np.clip((-temp_700 - 8.0) / 10.0, 0.0, 1.0) * nw_flow) if state == "UT" else 0.0
+        )
+
+        # Spread proxy from first-12h vs second-12h storm intensity
+        p_second_half = max(0.0, apcp_24 - apcp_12)
+        spread_mm = max(1.0, abs(apcp_12 - p_second_half) * 0.5 + 0.15 * apcp_24)
+        kuchera = kuchera_slr(t2m_c, rh_pct, ridge_wind_kph, temp_500)
+
+        rows.append(
+            {
+                "date": day.isoformat(),
+                "season": season,
+                "state": state,
+                "station_id": st.station_id,
+                "station_name": st.name,
+                "elevation_m": st.elevation_m,
+                "hrrr_elev_m": round(hrrr_elevs[s_idx], 1),
+                "elevation_anomaly_m": round(elev_anom, 1),
+                "slope_deg": st.slope_deg,
+                "aspect_deg": st.aspect_deg,
+                "nwp_p10_swe_mm": round(max(0.0, apcp_24 - 0.8 * spread_mm), 3),
+                "nwp_p50_swe_mm": round(apcp_24, 3),
+                "nwp_p90_swe_mm": round(apcp_24 + 0.9 * spread_mm, 3),
+                "nwp_model_spread_mm": round(spread_mm, 3),
+                "temp_c": round(temp_c, 2),
+                "rh_pct": round(rh_pct, 1),
+                "temp_700mb_c": round(temp_700, 2),
+                "temp_500mb_c": round(temp_500, 2),
+                "dgz_fraction": round(dgz_frac, 4),
+                "ridge_wind_kph": round(ridge_wind_kph, 2),
+                "wind_dir_deg": round(wind_dir_deg, 1),
+                "windward_alignment": round(wind_align, 4),
+                "lake_effect_signal": round(lake_sig, 4),
+                "obs_swe_mm": round(delta_swe_mm, 2),
+                "obs_slr": round(obs_slr, 2),
+                "obs_snow_cm": round(delta_snow_cm, 2),
+                "hrrr_asnow_cm": round(asnow_24_cm, 2),
+                "hrrr_kuchera_cm": round((apcp_24 * kuchera) / 10.0, 2),
+                "hrrr_10to1_cm": round(apcp_24, 2),
+            }
+        )
+    return rows
+
+
+def _build_hrrr_dataset(
+    stations: list[HistoricalStation],
+    snotel_payload: list[dict[str, Any]],
+    start_season: int,
+    end_season: int,
+    workers: int = 8,
+) -> pd.DataFrame:
+    fs = s3fs.S3FileSystem(anon=True)
+    grid = zarr.open(
+        s3fs.S3Map("hrrrzarr/grid/HRRR_chunk_index.zarr", s3=fs, check=False), mode="r"
+    )
+    gx, gy = grid["x"][:], grid["y"][:]
+    tf = Transformer.from_crs("EPSG:4326", HRRR_CRS, always_xy=True)
+
+    iy_list: list[int] = []
+    ix_list: list[int] = []
+    for st in stations:
+        px, py = tf.transform(st.longitude, st.latitude)
+        ix_list.append(int(np.argmin(np.abs(gx - px))))
+        iy_list.append(int(np.argmin(np.abs(gy - py))))
+
+    hgt_arr = zarr.open(
+        s3fs.S3Map(
+            "hrrrzarr/sfc/20250115/20250115_00z_fcst.zarr/surface/HGT/surface",
+            s3=fs,
+            check=False,
+        ),
+        mode="r",
+    )["HGT"]
+    hrrr_elevs = [float(hgt_arr[0, iy_list[i], ix_list[i]]) for i in range(len(stations))]
+
+    snotel_by_id = {str(item.get("stationTriplet")): item for item in snotel_payload}
+    events_by_day: dict[date, list[tuple[int, float, float, float, float | None]]] = {}
+    for s_idx, st in enumerate(stations):
+        raw = snotel_by_id.get(st.station_id)
+        if not raw:
+            continue
+        parsed = _parse_snotel_daily_series(raw)
+        wteq, snwd, tobs = parsed["WTEQ"], parsed["SNWD"], parsed["TOBS"]
+        for d in sorted(wteq.keys()):
+            season = cool_season_for_date(d)
+            if season is None or not (start_season <= season <= end_season):
+                continue
+            prev_d = d - timedelta(days=1)
+            if prev_d not in wteq or prev_d not in snwd or d not in snwd:
+                continue
+            dswe = float(wteq[d] - wteq[prev_d])
+            dsnw = float(snwd[d] - snwd[prev_d])
+            if dswe < MIN_DELTA_SWE_MM or dsnw < MIN_DELTA_SNOW_CM:
+                continue
+            slr = (dsnw * 10.0) / dswe
+            if not (MIN_SLR <= slr <= MAX_SLR):
+                continue
+            events_by_day.setdefault(d, []).append((s_idx, dswe, dsnw, slr, tobs.get(d)))
+
+    days = sorted(events_by_day.keys())
+    print(f"Fetching 3km HRRR 00z forecasts for {len(days)} storm days...", flush=True)
+    all_rows: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {
+            pool.submit(
+                _read_hrrr_day, d, events_by_day[d], stations, iy_list, ix_list, hrrr_elevs
+            ): d
+            for d in days
+        }
+        for i, fut in enumerate(as_completed(futs), start=1):
+            all_rows.extend(fut.result())
+            if i % 60 == 0 or i == len(days):
+                print(
+                    f"  HRRR Zarr progress: {i}/{len(days)} days -> {len(all_rows)} rows",
+                    flush=True,
+                )
+    return pd.DataFrame(all_rows)
+
+
+def _df_to_features(df: pd.DataFrame) -> list[JointQuantileFeatures]:
+    cols = [
+        "nwp_p10_swe_mm",
+        "nwp_p50_swe_mm",
+        "nwp_p90_swe_mm",
+        "nwp_model_spread_mm",
+        "temp_c",
+        "temp_700mb_c",
+        "dgz_fraction",
+        "ridge_wind_kph",
+        "windward_alignment",
+        "elevation_anomaly_m",
+        "slope_deg",
+        "aspect_deg",
+        "lake_effect_signal",
+    ]
+    return [JointQuantileFeatures(*row) for row in df[cols].itertuples(index=False, name=None)]
+
+
+def _baseline_records(df: pd.DataFrame, col: str, spread: float = 0.25) -> list[dict[str, float]]:
+    obs = df["obs_snow_cm"].to_numpy()
+    vals = df[col].to_numpy()
+    return [
+        {
+            "observed_snow_cm": float(obs[i]),
+            "snow_p10_cm": float(max(0.0, vals[i] * (1.0 - spread))),
+            "snow_p50_cm": float(max(0.0, vals[i])),
+            "snow_p90_cm": float(max(0.0, vals[i] * (1.0 + spread))),
+        }
+        for i in range(len(df))
+    ]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Phase 2: 3km HRRR Zarr + 8-state SNOTEL trainer.")
+    parser.add_argument("--start-season", type=int, default=2023)
+    parser.add_argument("--end-season", type=int, default=2025)
+    parser.add_argument("--max-stations", type=int, default=48)
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--parquet", type=Path, default=None)
+    parser.add_argument("--fetch-only", action="store_true")
+    parser.add_argument("--out-dir", type=Path, default=Path("artifacts"))
+    args = parser.parse_args()
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    if args.parquet is not None:
+        df = pd.read_parquet(args.parquet)
+    else:
+        stations, snotel_payload = asyncio.run(
+            _fetch_snotel(args.start_season, args.end_season, args.max_stations)
+        )
+        df = _build_hrrr_dataset(
+            stations, snotel_payload, args.start_season, args.end_season, workers=args.workers
+        )
+    if df.empty:
+        raise RuntimeError("No joined SNOTEL + HRRR 3km rows produced")
+
+    dataset_id = "snotel_hrrr_3km_v1"
+    parquet_path = args.out_dir / f"{dataset_id}.parquet"
+    df.to_parquet(parquet_path, index=False)
+    ds_sha = sha256_file(parquet_path)
+
+    manifest = DatasetManifest(
+        dataset_id=dataset_id,
+        created_at_utc=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        source="usda-nrcs-snotel+noaa-hrrr-3km-00z-fcst-zarr",
+        seasons=sorted(int(s) for s in df["season"].unique()),
+        states=sorted(str(s) for s in df["state"].unique()),
+        station_count=int(df["station_id"].nunique()),
+        row_count=int(len(df)),
+        r2_key=f"datasets/{dataset_id}.parquet",
+        size_bytes=int(parquet_path.stat().st_size),
+        sha256=ds_sha,
+        columns=list(df.columns),
+    )
+    save_dataset_manifest(manifest, args.out_dir)
+    if args.fetch_only:
+        print(f"Saved {parquet_path} ({len(df)} rows)", flush=True)
+        return
+
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from catboost import CatBoostRegressor
+
+    train_df = df[df["season"] <= 2023].copy()
+    val_df = df[df["season"] == 2024].copy()
+    holdout_df = df[df["season"] == 2025].copy()
+    if train_df.empty or val_df.empty or holdout_df.empty:
+        raise RuntimeError(
+            f"Incomplete split: train={len(train_df)}, val={len(val_df)}, holdout={len(holdout_df)}"
+        )
+
+    train_feats = _df_to_features(train_df)
+    val_feats = _df_to_features(val_df)
+    holdout_feats = _df_to_features(holdout_df)
+
+    edge_v3 = EdgeModelV3().fit(
+        train_feats,
+        train_df["obs_swe_mm"].to_numpy(),
+        train_df["obs_slr"].to_numpy(),
+        n_estimators=28,
+        max_depth=3,
+        num_leaves=6,
+    )
+    val_preds = [predict_joint_quantile_snow(f, weights=edge_v3) for f in val_feats]
+    conformal_q = fit_conformal_quantile_offset(
+        val_df["obs_snow_cm"].to_numpy(),
+        [p["snow_p10_cm"] for p in val_preds],
+        [p["snow_p90_cm"] for p in val_preds],
+        target_coverage=0.80,
+    )
+    obs_holdout = holdout_df["obs_snow_cm"].to_numpy()
+    edge_records = []
+    for i, f in enumerate(holdout_feats):
+        p = predict_joint_quantile_snow(f, weights=edge_v3)
+        p10, p50, p90 = apply_conformal_quantile_calibration(
+            p["snow_p10_cm"], p["snow_p50_cm"], p["snow_p90_cm"], conformal_q
+        )
+        edge_records.append(
+            {
+                "observed_snow_cm": float(obs_holdout[i]),
+                "snow_p10_cm": p10,
+                "snow_p50_cm": p50,
+                "snow_p90_cm": p90,
+            }
+        )
+
+    X_tr = np.vstack([extract_swe_feature_vector(f) for f in train_feats])
+    X_va = np.vstack([extract_swe_feature_vector(f) for f in val_feats])
+    X_te = np.vstack([extract_swe_feature_vector(f) for f in holdout_feats])
+
+    cb_swe = CatBoostRegressor(
+        loss_function="MultiQuantile:alpha=0.1,0.5,0.9",
+        iterations=600,
+        depth=6,
+        learning_rate=0.05,
+        task_type="CPU",
+        thread_count=-1,
+        verbose=0,
+        random_seed=42,
+    ).fit(X_tr, train_df["obs_swe_mm"].to_numpy(), eval_set=(X_va, val_df["obs_swe_mm"].to_numpy()))
+    cb_swe_tr = np.maximum(0.0, cb_swe.predict(X_tr)[:, 1])
+    cb_swe_va = np.maximum(0.0, cb_swe.predict(X_va)[:, 1])
+    cb_swe_te = cb_swe.predict(X_te)
+
+    X_tr_slr = np.vstack(
+        [extract_slr_feature_vector(f, float(cb_swe_tr[i])) for i, f in enumerate(train_feats)]
+    )
+    X_va_slr = np.vstack(
+        [extract_slr_feature_vector(f, float(cb_swe_va[i])) for i, f in enumerate(val_feats)]
+    )
+    X_te_slr = np.vstack(
+        [
+            extract_slr_feature_vector(f, float(max(0.0, cb_swe_te[i, 1])))
+            for i, f in enumerate(holdout_feats)
+        ]
+    )
+    cb_slr = CatBoostRegressor(
+        loss_function="MultiQuantile:alpha=0.1,0.5,0.9",
+        iterations=600,
+        depth=6,
+        learning_rate=0.05,
+        task_type="CPU",
+        thread_count=-1,
+        verbose=0,
+        random_seed=42,
+    ).fit(
+        X_tr_slr, train_df["obs_slr"].to_numpy(), eval_set=(X_va_slr, val_df["obs_slr"].to_numpy())
+    )
+    cb_slr_te = np.clip(cb_slr.predict(X_te_slr), 1.0, 26.0)
+    cb_records = [
+        {
+            "observed_snow_cm": float(obs_holdout[i]),
+            "snow_p10_cm": s10,
+            "snow_p50_cm": s50,
+            "snow_p90_cm": s90,
+        }
+        for i in range(len(holdout_df))
+        for s10, s50, s90 in [
+            sorted(
+                (
+                    max(0.0, float(cb_swe_te[i, 0]) * float(cb_slr_te[i, 0]) / 10.0),
+                    max(0.0, float(cb_swe_te[i, 1]) * float(cb_slr_te[i, 1]) / 10.0),
+                    max(0.0, float(cb_swe_te[i, 2]) * float(cb_slr_te[i, 2]) / 10.0),
+                )
+            )
+        ]
+    ]
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+    torch.manual_seed(42)
+    mean_x = X_tr.mean(axis=0, keepdims=True)
+    std_x = np.maximum(X_tr.std(axis=0, keepdims=True), 1e-6)
+    x_tr_t = torch.tensor((X_tr - mean_x) / std_x, dtype=torch.float32, device=device)
+    y_tr_t = torch.tensor(train_df["obs_snow_cm"].to_numpy(), dtype=torch.float32, device=device)
+    x_va_t = torch.tensor((X_va - mean_x) / std_x, dtype=torch.float32, device=device)
+    y_va_np = val_df["obs_snow_cm"].to_numpy()
+    x_te_t = torch.tensor((X_te - mean_x) / std_x, dtype=torch.float32, device=device)
+
+    mlp = nn.Sequential(
+        nn.Linear(X_tr.shape[1], 64),
+        nn.LayerNorm(64),
+        nn.GELU(),
+        nn.Linear(64, 32),
+        nn.LayerNorm(32),
+        nn.GELU(),
+        nn.Linear(32, 3),
+    ).to(device)
+    opt = torch.optim.AdamW(mlp.parameters(), lr=3e-3, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=300)
+    alphas = torch.tensor([0.1, 0.5, 0.9], dtype=torch.float32, device=device)
+    best_val, best_state = float("inf"), copy.deepcopy(mlp.state_dict())
+    for _ in range(300):
+        mlp.train()
+        opt.zero_grad()
+        r = mlp(x_tr_t)
+        q10 = F.softplus(r[:, 0])
+        q50 = q10 + F.softplus(r[:, 1])
+        q90 = q50 + F.softplus(r[:, 2])
+        err = y_tr_t.unsqueeze(1) - torch.stack([q10, q50, q90], dim=1)
+        loss = torch.maximum(alphas * err, (alphas - 1.0) * err).mean()
+        loss.backward()
+        opt.step()
+        sched.step()
+        mlp.eval()
+        with torch.no_grad():
+            rv = mlp(x_va_t)
+            vq10 = F.softplus(rv[:, 0])
+            vq50 = vq10 + F.softplus(rv[:, 1])
+            vq90 = vq50 + F.softplus(rv[:, 2])
+            verr = torch.tensor(y_va_np, dtype=torch.float32, device=device).unsqueeze(
+                1
+            ) - torch.stack([vq10, vq50, vq90], dim=1)
+            vl = float(torch.maximum(alphas * verr, (alphas - 1.0) * verr).mean().item())
+            if vl < best_val:
+                best_val, best_state = vl, copy.deepcopy(mlp.state_dict())
+
+    mlp.load_state_dict(best_state)
+    mlp.eval()
+    with torch.no_grad():
+        rv = mlp(x_va_t)
+        vq10 = F.softplus(rv[:, 0])
+        vq50 = vq10 + F.softplus(rv[:, 1])
+        vq90 = vq50 + F.softplus(rv[:, 2])
+        mlp_va_np = torch.stack([vq10, vq50, vq90], dim=1).cpu().numpy()
+        rt = mlp(x_te_t)
+        mq10 = F.softplus(rt[:, 0])
+        mq50 = mq10 + F.softplus(rt[:, 1])
+        mq90 = mq50 + F.softplus(rt[:, 2])
+        mlp_np = torch.stack([mq10, mq50, mq90], dim=1).cpu().numpy()
+
+    mlp_q = fit_conformal_quantile_offset(
+        y_va_np, mlp_va_np[:, 0], mlp_va_np[:, 2], target_coverage=0.80
+    )
+    mlp_records = []
+    for i in range(len(holdout_df)):
+        mp10, mp50, mp90 = apply_conformal_quantile_calibration(
+            float(mlp_np[i, 0]), float(mlp_np[i, 1]), float(mlp_np[i, 2]), mlp_q
+        )
+        mlp_records.append(
+            {
+                "observed_snow_cm": float(obs_holdout[i]),
+                "snow_p10_cm": mp10,
+                "snow_p50_cm": mp50,
+                "snow_p90_cm": mp90,
+            }
+        )
+
+    edge_v3.mlp = {
+        "inputMean": [round(float(v), 4) for v in mean_x[0]],
+        "inputStd": [round(max(1e-3, float(v)), 4) for v in std_x[0]],
+        "conformalOffsetCm": round(float(mlp_q), 4),
+        "layers": [
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[0].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[0].bias.detach().cpu().numpy()],
+                "lnWeight": [round(float(w), 4) for w in mlp[1].weight.detach().cpu().numpy()],
+                "lnBias": [round(float(b), 4) for b in mlp[1].bias.detach().cpu().numpy()],
+            },
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[3].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[3].bias.detach().cpu().numpy()],
+                "lnWeight": [round(float(w), 4) for w in mlp[4].weight.detach().cpu().numpy()],
+                "lnBias": [round(float(b), 4) for b in mlp[4].bias.detach().cpu().numpy()],
+            },
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[6].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[6].bias.detach().cpu().numpy()],
+            },
+        ],
+    }
+
+    models_bench = {
+        f"Cirque PyTorch Quantile MLP ({device.type.upper()})": evaluate_probabilistic_skill(
+            mlp_records
+        ),
+        "Cirque CatBoost MultiQuantile": evaluate_probabilistic_skill(cb_records),
+        "Cirque EdgeModelV3 (LGBM+Conformal)": evaluate_probabilistic_skill(edge_records),
+        "NOAA HRRR 3km ASNOW (raw)": evaluate_probabilistic_skill(
+            _baseline_records(holdout_df, "hrrr_asnow_cm")
+        ),
+        "NOAA HRRR 3km + Kuchera (raw)": evaluate_probabilistic_skill(
+            _baseline_records(holdout_df, "hrrr_kuchera_cm")
+        ),
+        "NOAA HRRR 3km 10:1 (raw)": evaluate_probabilistic_skill(
+            _baseline_records(holdout_df, "hrrr_10to1_cm")
+        ),
+    }
+
+    lro_metrics: dict[str, dict[str, float]] = {}
+    for state in TARGET_STATES:
+        tr_sub, te_sub = df[df["state"] != state], df[df["state"] == state]
+        if len(tr_sub) < 100 or len(te_sub) < 40:
+            continue
+        m_sub = EdgeModelV3().fit(
+            _df_to_features(tr_sub),
+            tr_sub["obs_swe_mm"].to_numpy(),
+            tr_sub["obs_slr"].to_numpy(),
+            n_estimators=28,
+            max_depth=3,
+            num_leaves=6,
+        )
+        te_obs = te_sub["obs_snow_cm"].to_numpy()
+        te_recs = [
+            {
+                "observed_snow_cm": float(te_obs[i]),
+                "snow_p10_cm": p["snow_p10_cm"],
+                "snow_p50_cm": p["snow_p50_cm"],
+                "snow_p90_cm": p["snow_p90_cm"],
+            }
+            for i, p in enumerate(
+                predict_joint_quantile_snow(f, weights=m_sub) for f in _df_to_features(te_sub)
+            )
+        ]
+        lro_metrics[state] = evaluate_probabilistic_skill(te_recs)
+
+    edge_v3.metadata.update(
+        {
+            "trainingDataSource": manifest.source,
+            "datasetId": manifest.dataset_id,
+            "datasetSha256": ds_sha,
+            "hardware": gpu_name,
+            "states": manifest.states,
+            "stationCount": manifest.station_count,
+            "rowCount": manifest.row_count,
+            "conformalOffsetCm": round(float(conformal_q), 4),
+            "holdoutBenchmark": models_bench["Cirque EdgeModelV3 (LGBM+Conformal)"],
+        }
+    )
+
+    weights_path = export_edge_model_v3(args.out_dir / "edge_model_v3.json", edge_v3)
+    run_id = f"run-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-hrrr3km"
+    try:
+        git_sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], text=True
+        ).strip()
+    except Exception:
+        git_sha = "unknown"
+
+    run = ExperimentRun(
+        run_id=run_id,
+        created_at_utc=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        git_sha=git_sha,
+        hardware=gpu_name,
+        dataset_id=manifest.dataset_id,
+        dataset_sha256=ds_sha,
+        split={"train": len(train_df), "val": len(val_df), "holdout": len(holdout_df)},
+        hyperparameters={"n_estimators": 28, "max_depth": 3, "mlp_epochs": 300},
+        models=models_bench,
+        leave_region_out=lro_metrics,
+        artifact_r2_key="models/edge_model_v3.json",
+        artifact_size_bytes=int(weights_path.stat().st_size),
+        artifact_sha256=sha256_file(weights_path),
+    )
+    save_experiment_run(run, args.out_dir)
+    (args.out_dir / "run_record.json").write_text(
+        (args.out_dir / f"{run_id}.json").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    print(
+        f"\n=== 2024-25 3km NOAA HRRR Operational Holdout ({manifest.station_count} stations, "
+        f"{manifest.states}, {manifest.row_count} storms, {len(holdout_df)} holdout) ==="
+    )
+    for name, m in sorted(models_bench.items(), key=lambda kv: kv[1]["crps_cm"]):
+        print(
+            f"  {name:38s} | MAE={m['mae_cm']:.2f}cm | RMSE={m['rmse_cm']:.2f}cm "
+            f'| CRPS={m["crps_cm"]:.2f}cm | Brier12"={m["brier_12in"]:.4f} '
+            f"| Cov80%={m['coverage_80pct']:.3f}"
+        )
+    print(
+        f"\nExported {weights_path} ({weights_path.stat().st_size / 1024:.2f} KB) | Run: {run_id}"
+    )
+
+
+if __name__ == "__main__":
+    main()
