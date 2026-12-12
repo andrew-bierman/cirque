@@ -1,0 +1,45 @@
+# Cirque Engineering Standards
+
+Cirque is an open-source (`GPL-3.0-or-later` code & weights, `CC-BY-SA-4.0` datasets) mountain weather & snowfall forecasting platform.
+
+## 1. Cross-Surface Parity (Mandatory)
+
+Cirque ships across four surfaces that share one contract:
+
+- **`packages/contracts` + `apps/api`** (`https://api.cirque.ski`)
+- **`apps/web`** (`https://cirque.ski`)
+- **`apps/apple`** (iOS, iPadOS, macOS SwiftUI)
+- **`apps/mcp`** (`https://cirque-mcp.abbierman101.workers.dev/mcp`)
+
+Any new endpoint, contract field, or core product screen/feature **must** keep all affected surfaces in sync in the same PR or an immediately chained follow-up PR. Never leave `apps/apple` or `apps/mcp` silently behind.
+
+## 2. API-First View Models (`apps/api` + `packages/contracts`)
+
+- Keep physics, ensemble blending, `EdgeModelV3` ML inference, rankings, and summaries (`GET /v1/dashboard`, `hourlyHighlights`) in `apps/api` so Web, Apple, and MCP stay thin and consistent.
+- Read `ENGINE_VERSION` from `apps/api/package.json` (`apps/api/src/version.ts`); never duplicate it in `apps/api/wrangler.toml`.
+- Keep OpenAPI + Scalar (`/openapi`, `/openapi/json`) and `Server-Timing` working on every route.
+
+## 3. Web Standards (`apps/web`)
+
+- **Single-row, zero-CLS header**: Keep `<header>` strictly `h-14` across all viewports using a balanced 3-column grid (`sm:grid-cols-[1fr_auto_1fr]`), fixed-width `SettingsPopover`, and `scrollbar-gutter: stable`. Separate global screens (`/dashboard`, `/map`, `/compare`) from location screens (`/forecast/$slug`).
+- **Kebab-case filenames** for all new TS/TSX modules (except TanStack Router special files such as `__root.tsx`, `$slug.tsx`, `routeTree.gen.ts`).
+- **TanStack-first stack**: `@tanstack/react-start`, `router` (with route loaders), `query`, `table`, `db`, `virtual`, plus `jotai` for client preferences. Do not write raw IndexedDB boilerplate.
+- Preserve stale-deploy chunk-reload recovery (`vite:preloadError` + `defaultErrorComponent` in `apps/web/src/router.tsx`).
+
+## 4. Apple Standards (`apps/apple`)
+
+- Keep `CirqueCore` `Codable` models synced with `packages/contracts`.
+- Maintain `ForecastDiskCache` offline fallback for flaky mountain service.
+- Verify `Apple SwiftUI (macOS 15)` CI passes (`swift test`, `swift build`, iOS + macOS `xcodebuild`).
+
+## 5. Cloudflare & Cost Guardrails
+
+- Keep root `package.json` `packageManager` at `bun@1.4.4` (`engines.bun >= 1.4.4`) for Cloudflare Workers Builds tool setup, while `mise.toml` pins `github:oven-sh/bun = "canary"` locally and `scripts/cf-build.sh` upgrades to canary on Workers Builds (`SKIP_DEPENDENCY_INSTALL=true`).
+- Keep `[previews]` blocks in `apps/api/wrangler.toml` and `apps/web/wrangler.jsonc` so PR preview builds deploy cleanly.
+- Keep Workers Logs & OTel Traces `head_sampling_rate` conservative (`<= 0.5` logs, `<= 0.1` traces) to stay within included quotas ($0 extra cost).
+
+## 6. ML & Data Standards (`apps/engine`)
+
+- Train and verify on real meteorological ground truth only (USDA SNOTEL + ERA5 / NOAA HRRR 3 km Zarr); never ship synthetic-only weights.
+- Store Parquets and `< 200 KB` live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
+- Always shut down Colab GPUs immediately after runs (`colab stop --all && colab sessions` → 0 active).
