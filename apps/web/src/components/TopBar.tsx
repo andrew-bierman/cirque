@@ -35,6 +35,7 @@ export interface TopBarProps {
 const POINT_SENTINEL = "__point__";
 
 const NAV_TABS: ReadonlyArray<{ value: AppTab; label: string }> = [
+  { value: "dashboard", label: "Dashboard" },
   { value: "forecast", label: "Forecast" },
   { value: "compare", label: "Compare" },
   { value: "map", label: "Map" },
@@ -504,25 +505,25 @@ export function TopBar({
             </div>
           </div>
 
-          {/* Row 2 (<lg): Selector + 4-tab pill / Zone 2 (Center) on lg+ */}
-          <div className="flex flex-wrap items-center justify-between gap-2 lg:order-2 lg:contents">
-            <div className="min-w-0 flex-1 sm:flex-none sm:w-52 lg:hidden">
-              {renderResortSelector("w-full")}
-            </div>
+            {/* Row 2 (<lg): Selector + 5-tab pill / Zone 2 (Center) on lg+ */}
+            <div className="flex flex-wrap items-center justify-between gap-2 lg:order-2 lg:contents">
+              <div className="min-w-0 flex-1 sm:flex-none sm:w-52 lg:hidden">
+                {renderResortSelector("w-full")}
+              </div>
 
-            <div
-              role="tablist"
-              aria-label="Cirque views"
-              className="cirque-glass-pill glass-surface grid w-full grid-cols-4 items-center gap-1 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto lg:order-2 lg:shrink-0 dark:border-border dark:bg-surface-subtle/85"
-            >
-              {NAV_TABS.map((tab) => {
-                const active = activeTab === tab.value;
-                const tabClassName = cn(
-                  "inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier lg:px-3",
-                  active
-                    ? "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40 dark:shadow-[0_1px_6px_rgba(2,6,23,0.35),inset_0_1px_0_rgba(186,230,253,0.18)]"
-                    : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",
-                );
+              <div
+                role="tablist"
+                aria-label="Cirque views"
+                className="cirque-glass-pill glass-surface grid w-full grid-cols-5 items-center gap-0.5 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto sm:gap-1 lg:order-2 lg:shrink-0 dark:border-border dark:bg-surface-subtle/85"
+              >
+                {NAV_TABS.map((tab) => {
+                  const active = activeTab === tab.value;
+                  const tabClassName = cn(
+                    "inline-flex items-center justify-center gap-1 rounded-full px-1.5 py-1 text-[11px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:gap-1.5 sm:px-2.5 sm:text-xs lg:px-3",
+                    active
+                      ? "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40 dark:shadow-[0_1px_6px_rgba(2,6,23,0.35),inset_0_1px_0_rgba(186,230,253,0.18)]"
+                      : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",
+                  );
 
                 if (tab.value === "forecast") {
                   return (

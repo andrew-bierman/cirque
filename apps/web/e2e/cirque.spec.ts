@@ -745,7 +745,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", {
         level: 2,
-        name: "Built for Apple platforms and the open web.",
+        name: "Open-source telemetry and SNOTEL verification.",
       }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: /GitHub \(GPL v3\)/i })).toBeVisible();
@@ -841,6 +841,7 @@ test.describe("Cirque Web E2E", () => {
   }) => {
     const routes: Array<{ path: string; titleFragment: string }> = [
       { path: "/", titleFragment: "Cirque — Mountain Snow Forecasts, Calibrated by Elevation" },
+      { path: "/dashboard", titleFragment: "Dashboard — Cirque" },
       { path: "/forecast/alta", titleFragment: "Alta Ski Area Snow Forecast — Cirque" },
       { path: "/compare", titleFragment: "Powder Chase Comparison — Cirque" },
       { path: "/map", titleFragment: "3D Winter Snow Map — Cirque" },

@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 
-export type EditorialRoutePath = "/" | "/about" | "/privacy" | "/compare" | "/map" | "/accuracy";
+export type EditorialRoutePath = "/" | "/dashboard" | "/about" | "/privacy" | "/compare" | "/map" | "/accuracy";
 
 export type EditorialFooterLink =
   | { label: string; to: EditorialRoutePath; external?: false }
@@ -51,6 +51,13 @@ export function EditorialChrome({
           </Link>
 
           <nav aria-label="Page navigation" className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+            <Link
+              to="/dashboard"
+              className="rounded-lg px-2 py-1 text-xs font-medium text-ink-secondary transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:text-sm"
+            >
+              Dashboard
+            </Link>
+
             {secondaryNavLink && (
               <Link
                 to={secondaryNavLink.to}
