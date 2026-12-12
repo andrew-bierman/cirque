@@ -23,10 +23,12 @@ import {
   classifySnowQuality,
   computeApparentTempC,
   computeBandWindKph,
+  computeEffectiveLapseRateCPerKm,
   computeLapseAdjustedTempC,
   computeLearnedSlr,
   computeOrographicPrecipMm,
   computePowderScore,
+  computeRidgeWindScourFactor,
   computeSnowFraction,
   computeSnowLineM,
   computeWetBulbTempC,
@@ -157,6 +159,8 @@ interface RawModelSeries {
   windGustKph: Array<number | null>;
   windDirDeg: Array<number | null>;
   freezingLevelM: Array<number | null>;
+  temp850mbC?: Array<number | null>;
+  temp700mbC?: Array<number | null>;
 }
 
 interface BandHourModelOutput {
@@ -174,6 +178,8 @@ interface BandHourModelOutput {
   cloudCoverPct: number;
   visibilityM: number;
   snowFraction: number;
+  isInversion: boolean;
+  scourFactor: number;
 }
 
 function isWithinConus(lat: number, lon: number): boolean {
@@ -285,7 +291,21 @@ function computeModelHourForBand(
   const windDirDeg = clamp(series.windDirDeg[hourIdx] ?? 290, 0, 360);
   const freezingLevelM = series.freezingLevelM[hourIdx] ?? band.elevationM - rawTemp / 0.0065;
 
-  const tempC = computeLapseAdjustedTempC(rawTemp, gridElevM, band.elevationM, rhPct, gridPrecip);
+  const temp850mbC = series.temp850mbC?.[hourIdx];
+  const temp700mbC = series.temp700mbC?.[hourIdx];
+  const { isInversion } = computeEffectiveLapseRateCPerKm({
+    gridTempC: rawTemp,
+    rhPct,
+    precipMm: gridPrecip,
+    windKph: gridWind,
+    temp850mbC,
+    temp700mbC,
+  });
+  const tempC = computeLapseAdjustedTempC(rawTemp, gridElevM, band.elevationM, rhPct, gridPrecip, {
+    windKph: gridWind,
+    temp850mbC,
+    temp700mbC,
+  });
   const windKph = computeBandWindKph(
     gridWind,
     gridElevM,
@@ -308,9 +328,12 @@ function computeModelHourForBand(
     precipMm,
     snowFraction,
   });
-  // 1 mm SWE = 0.1 cm liquid depth * SLR -> snowfall cm
+  // 1 mm SWE = 0.1 cm liquid depth * SLR -> snowfall cm, attenuated for ridge wind-scour
+  const scourFactor = computeRidgeWindScourFactor(band.key, windGustKph);
   const snowfallCm =
-    precipMm > 0 && snowFraction > 0.05 ? roundTo(precipMm * 0.1 * snowFraction * slr, 2) : 0;
+    precipMm > 0 && snowFraction > 0.05
+      ? roundTo(precipMm * 0.1 * snowFraction * slr * scourFactor, 2)
+      : 0;
 
   return {
     snowfallCm,
@@ -333,6 +356,8 @@ function computeModelHourForBand(
       Math.max(150, series.visibilityM[hourIdx] ?? (snowfallCm > 1.0 ? 800 : 16000)),
     ),
     snowFraction,
+    isInversion,
+    scourFactor,
   };
 }
 
@@ -543,6 +568,9 @@ function buildBandForecast(params: {
     perModelTotals.set(m.spec.modelId, { snow24hCm: 0, snow48hCm: 0, snow7dCm: 0 });
   }
 
+  let hasScour24h = false;
+  let hasInversion24h = false;
+
   for (let i = 0; i < times.length; i++) {
     const time = times[i];
     const outputs: Array<{ modelId: string; weight: number; out: BandHourModelOutput }> = [];
@@ -550,6 +578,10 @@ function buildBandForecast(params: {
     for (const model of models) {
       const out = computeModelHourForBand(model, i, gridElevM, band);
       if (!out) continue;
+      if (i < 24) {
+        if (out.scourFactor < 1 && out.snowfallCm > 0) hasScour24h = true;
+        if (out.isInversion) hasInversion24h = true;
+      }
       const weight = getHorizonModelWeight(model.spec.modelId, model.spec.baseWeight, i + 1);
       outputs.push({ modelId: model.spec.modelId, weight, out });
 
@@ -719,6 +751,14 @@ function buildBandForecast(params: {
     dayIdx++;
   }
 
+  const microclimateNotes: string[] = [];
+  if (band.key === "summit" && hasScour24h) {
+    microclimateNotes.push("Ridge wind-scour & leeward loading active (summit gusts > 55 kph).");
+  }
+  if (hasInversion24h && (band.key === "base" || band.key === "summit")) {
+    microclimateNotes.push("Cold-pool valley inversion lapse damping active.");
+  }
+
   return {
     forecast: {
       band: band.key as ElevationBandKey,
@@ -736,6 +776,7 @@ function buildBandForecast(params: {
       hourly,
       daily,
       hourlyHighlights: computeHourlyHighlights(hourly),
+      ...(microclimateNotes.length > 0 ? { microclimateNote: microclimateNotes.join(" ") } : {}),
     },
     perModelTotals,
   };
@@ -826,7 +867,9 @@ function buildBriefing(params: {
     mid.daily[0] !== undefined
       ? Math.round((mid.daily[0].snowLineMinM + mid.daily[0].snowLineMaxM) / 2)
       : resort.bands.base.elevationM;
-  const snowQualityNote = `${slrNote}; snow line near ${avgSnowLine.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.`;
+  const windScourNote =
+    maxSummitGust > 55 ? " Ridge wind-scour/leeward loading expected above treeline." : "";
+  const snowQualityNote = `${slrNote}; snow line near ${avgSnowLine.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
 
   return {
     headline,
@@ -1061,6 +1104,8 @@ export async function generateResortForecast(
       "wind_gusts_10m",
       "wind_direction_10m",
       "freezing_level_height",
+      "temperature_850hPa",
+      "temperature_700hPa",
     ].join(","),
   );
   url.searchParams.set("models", candidateModels.map((m) => m.openMeteoId).join(","));
@@ -1154,6 +1199,18 @@ export async function generateResortForecast(
         freezingLevelM: getNumericSeries(
           hourly,
           "freezing_level_height",
+          spec.openMeteoId,
+          stringTimes.length,
+        ).slice(anchorIdx, anchorIdx + 360),
+        temp850mbC: getNumericSeries(
+          hourly,
+          "temperature_850hPa",
+          spec.openMeteoId,
+          stringTimes.length,
+        ).slice(anchorIdx, anchorIdx + 360),
+        temp700mbC: getNumericSeries(
+          hourly,
+          "temperature_700hPa",
           spec.openMeteoId,
           stringTimes.length,
         ).slice(anchorIdx, anchorIdx + 360),

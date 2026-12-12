@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
-import { ForecastResponseSchema } from "@cirque/contracts";
+import { ForecastResponseSchema, LiveVerificationSummarySchema } from "@cirque/contracts";
 import { type D1Migration, SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -296,5 +296,28 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     const serverTimingHeader = healthRes.headers.get("server-timing");
     expect(serverTimingHeader).toBeTruthy();
     expect(serverTimingHeader).toContain("dur=");
+  });
+
+  it("serves GET /v1/accuracy/live-summary backed by Miniflare D1 verification_scores with ETag headers", async () => {
+    const res = await SELF.fetch("https://cirque-api.local/v1/accuracy/live-summary");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("ETag")).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(res.headers.get("Cache-Control")).toBe(EDGE_SW_CACHE_CONTROL);
+
+    const summary = LiveVerificationSummarySchema.parse(await res.json());
+    expect(summary.source).toBe("d1");
+    expect(summary.sampleCount).toBeGreaterThanOrEqual(1);
+    expect(summary.lastVerifiedAt).toBeTruthy();
+
+    const cirque = summary.models.find((m) => m.modelId === "cirque");
+    expect(cirque).toBeDefined();
+    expect(cirque?.maeCm).toBeGreaterThanOrEqual(0);
+    expect(cirque?.crpsCm).toBeGreaterThanOrEqual(0);
+    expect(cirque?.coverage80pct).toBeGreaterThanOrEqual(0);
+    expect(cirque?.brier12in).toBeGreaterThanOrEqual(0);
+
+    const ecmwf = summary.models.find((m) => m.modelId === "ecmwf_ifs");
+    expect(ecmwf).toBeDefined();
+    expect(ecmwf?.coverage80pct).toBeNull();
   });
 });

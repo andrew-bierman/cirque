@@ -5,6 +5,9 @@ import {
   AlertsResponseSchema,
   type ForecastResponse,
   ForecastResponseSchema,
+  type LiveModelVerification,
+  type LiveVerificationSummary,
+  LiveVerificationSummarySchema,
   type ObservationsResponse,
   ObservationsResponseSchema,
 } from "@cirque/contracts";
@@ -18,6 +21,7 @@ import {
   verificationScores,
   verificationSnapshots,
 } from "../db/schema";
+import { roundTo } from "../pipeline/physics";
 import type { Env } from "../types";
 
 interface MemoryEntry<T> {
@@ -623,6 +627,161 @@ export async function getVerificationLedger(
       scores: [],
       totalArchived: 0,
       source: "empty",
+    };
+  }
+}
+
+const MODEL_DISPLAY_NAMES: Record<string, string> = {
+  cirque: "Cirque Edge ML v3",
+  ecmwf_ifs: "ECMWF IFS",
+  noaa_hrrr: "NOAA HRRR",
+  noaa_nbm: "NOAA NBM",
+  dwd_icon: "DWD ICON",
+  noaa_gfs: "NOAA GFS",
+  msc_gem: "GEM Regional",
+  meteofrance_arome: "Météo-France AROME/ARPEGE",
+  jma_msm: "JMA GSM/MSM",
+};
+
+const THRESHOLD_12IN_CM = 30.48;
+
+function estimateExceedanceProb(threshold: number, p10: number, p50: number, p90: number): number {
+  if (threshold <= p10) return 0.95;
+  if (threshold <= p50) {
+    const span = Math.max(0.01, p50 - p10);
+    return 0.9 - 0.4 * ((threshold - p10) / span);
+  }
+  if (threshold <= p90) {
+    const span = Math.max(0.01, p90 - p50);
+    return 0.5 - 0.4 * ((threshold - p50) / span);
+  }
+  const tailScale = Math.max(2, p90 - p50);
+  return Math.max(0, Math.min(0.1, 0.1 * Math.exp(-(threshold - p90) / tailScale)));
+}
+
+/**
+ * Aggregates live WeatherBench-style verification metrics from D1 `verification_scores`
+ * joined with `forecast_ledger`, returning an empty summary when D1 is unbound or empty.
+ */
+export async function getLiveVerificationSummary(env: Env): Promise<LiveVerificationSummary> {
+  if (!env.DB) {
+    return {
+      sampleCount: 0,
+      lastVerifiedAt: null,
+      source: "empty",
+      models: [],
+    };
+  }
+
+  try {
+    const db = createDb(env.DB);
+    const rows = await db
+      .select({
+        observedSnowCm: verificationScores.observedSnowCm,
+        cirqueErrorCm: verificationScores.cirqueErrorCm,
+        crpsCm: verificationScores.crpsCm,
+        withinP10P90: verificationScores.withinP10P90,
+        rawModelErrorsJson: verificationScores.rawModelErrorsJson,
+        scoredAt: verificationScores.scoredAt,
+        cirqueP10Cm: forecastLedger.cirqueP10Cm,
+        cirqueP50Cm: forecastLedger.cirqueP50Cm,
+        cirqueP90Cm: forecastLedger.cirqueP90Cm,
+      })
+      .from(verificationScores)
+      .leftJoin(forecastLedger, eq(verificationScores.ledgerId, forecastLedger.id))
+      .orderBy(desc(verificationScores.scoredAt))
+      .limit(5000);
+
+    if (rows.length === 0) {
+      return {
+        sampleCount: 0,
+        lastVerifiedAt: null,
+        source: "d1",
+        models: [],
+      };
+    }
+
+    let cirqueAbsErrSum = 0;
+    let cirqueCrpsSum = 0;
+    let cirqueCoverageSum = 0;
+    let cirqueBrierSum = 0;
+
+    const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
+
+    for (const row of rows) {
+      const obs = Number(row.observedSnowCm);
+      const cirqueErr = Number(row.cirqueErrorCm);
+      const crps = Number(row.crpsCm);
+      const covered = row.withinP10P90 ? 1 : 0;
+      const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
+
+      cirqueAbsErrSum += Math.abs(cirqueErr);
+      cirqueCrpsSum += crps;
+      cirqueCoverageSum += covered;
+
+      const p12 =
+        row.cirqueP10Cm !== null && row.cirqueP50Cm !== null && row.cirqueP90Cm !== null
+          ? estimateExceedanceProb(
+              THRESHOLD_12IN_CM,
+              Number(row.cirqueP10Cm),
+              Number(row.cirqueP50Cm),
+              Number(row.cirqueP90Cm),
+            )
+          : obs + cirqueErr >= THRESHOLD_12IN_CM
+            ? 1
+            : 0;
+      cirqueBrierSum += (p12 - y12) ** 2;
+
+      const rawErrors = parseNumericRecord(row.rawModelErrorsJson);
+      for (const [modelId, errCm] of Object.entries(rawErrors)) {
+        const entry = rawAgg.get(modelId) ?? { count: 0, absErrSum: 0, brierSum: 0 };
+        const modelTotalCm = obs + errCm;
+        const pModel12 = modelTotalCm >= THRESHOLD_12IN_CM ? 1 : 0;
+        entry.count += 1;
+        entry.absErrSum += Math.abs(errCm);
+        entry.brierSum += (pModel12 - y12) ** 2;
+        rawAgg.set(modelId, entry);
+      }
+    }
+
+    const n = rows.length;
+    const cirqueMetric: LiveModelVerification = {
+      modelId: "cirque",
+      displayName: MODEL_DISPLAY_NAMES.cirque,
+      sampleCount: n,
+      maeCm: roundTo(cirqueAbsErrSum / n, 2),
+      crpsCm: roundTo(cirqueCrpsSum / n, 3),
+      coverage80pct: roundTo(cirqueCoverageSum / n, 3),
+      brier12in: roundTo(cirqueBrierSum / n, 4),
+    };
+
+    const rawMetrics: LiveModelVerification[] = Array.from(rawAgg.entries())
+      .map(([modelId, agg]) => {
+        const mae = roundTo(agg.absErrSum / agg.count, 2);
+        return {
+          modelId,
+          displayName: MODEL_DISPLAY_NAMES[modelId] ?? modelId,
+          sampleCount: agg.count,
+          maeCm: mae,
+          crpsCm: mae,
+          coverage80pct: null,
+          brier12in: roundTo(agg.brierSum / agg.count, 4),
+        };
+      })
+      .sort((a, b) => a.maeCm - b.maeCm);
+
+    return LiveVerificationSummarySchema.parse({
+      sampleCount: n,
+      lastVerifiedAt: rows[0]?.scoredAt ?? null,
+      source: "d1",
+      models: [cirqueMetric, ...rawMetrics],
+    });
+  } catch {
+    return {
+      sampleCount: 0,
+      lastVerifiedAt: null,
+      source: "empty",
+      models: [],
     };
   }
 }

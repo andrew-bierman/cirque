@@ -135,6 +135,7 @@ export const BandForecastSchema = z.object({
   hourly: z.array(HourlyPointSchema),
   daily: z.array(DailySummarySchema),
   hourlyHighlights: HourlyHighlightsSchema.optional(),
+  microclimateNote: z.string().optional(),
 });
 export type BandForecast = z.infer<typeof BandForecastSchema>;
 

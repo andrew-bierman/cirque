@@ -66,8 +66,57 @@ export function computeApparentTempC(tempC: number, windKph: number, rhPct: numb
   return roundTo(tempC + 0.33 * e - 0.7 * (windKph / 3.6) - 4.0, 1);
 }
 
+export interface LapseRateOptions {
+  windKph?: number;
+  temp850mbC?: number | null;
+  temp700mbC?: number | null;
+}
+
 /**
- * Elevation-adjusted air temperature using moisture-modulated lapse rate.
+ * Computes effective elevation lapse rate, damping or inverting the standard
+ * -5.9/-6.8 C/km gradient during upper-air thermal inversions or calm dry cold pools.
+ */
+export function computeEffectiveLapseRateCPerKm(params: {
+  gridTempC: number;
+  rhPct: number;
+  precipMm: number;
+  windKph?: number;
+  temp850mbC?: number | null;
+  temp700mbC?: number | null;
+}): { lapseRateCPerKm: number; isInversion: boolean } {
+  // Saturated / precipitating columns cool closer to moist adiabatic (~5.9 C/km)
+  const isMoist = params.precipMm > 0.1 || params.rhPct >= 85;
+  const baseLapse = isMoist ? -5.9 : -6.8;
+
+  const upperCandidates = [params.temp850mbC, params.temp700mbC].filter(
+    (t): t is number => typeof t === "number" && Number.isFinite(t),
+  );
+  const warmestUpperC = upperCandidates.length > 0 ? Math.max(...upperCandidates) : null;
+  const inversionStrengthC =
+    warmestUpperC !== null ? Math.max(0, warmestUpperC - params.gridTempC) : 0;
+
+  if (inversionStrengthC > 0 && params.precipMm <= 0.2) {
+    const invertedLapse = clamp(baseLapse + inversionStrengthC * 1.8, baseLapse, 3.5);
+    return { lapseRateCPerKm: roundTo(invertedLapse, 2), isInversion: true };
+  }
+
+  if (
+    params.windKph !== undefined &&
+    Number.isFinite(params.windKph) &&
+    params.windKph < 15 &&
+    params.precipMm <= 0.1 &&
+    params.gridTempC <= 0
+  ) {
+    const calmFactor = clamp((15 - params.windKph) / 15, 0, 1);
+    const dampedLapse = baseLapse * (1 - 0.65 * calmFactor);
+    return { lapseRateCPerKm: roundTo(dampedLapse, 2), isInversion: calmFactor >= 0.35 };
+  }
+
+  return { lapseRateCPerKm: baseLapse, isInversion: false };
+}
+
+/**
+ * Elevation-adjusted air temperature using moisture- and inversion-modulated lapse rate.
  */
 export function computeLapseAdjustedTempC(
   gridTempC: number,
@@ -75,12 +124,30 @@ export function computeLapseAdjustedTempC(
   bandElevM: number,
   rhPct: number,
   precipMm: number,
+  options?: LapseRateOptions,
 ): number {
   const deltaKm = (bandElevM - gridElevM) / 1000;
-  // Saturated / precipitating columns cool closer to moist adiabatic (~5.8 C/km)
-  const isMoist = precipMm > 0.1 || rhPct >= 85;
-  const lapseRateCPerKm = isMoist ? -5.9 : -6.8;
+  const { lapseRateCPerKm } = computeEffectiveLapseRateCPerKm({
+    gridTempC,
+    rhPct,
+    precipMm,
+    windKph: options?.windKph,
+    temp850mbC: options?.temp850mbC,
+    temp700mbC: options?.temp700mbC,
+  });
   return roundTo(gridTempC + deltaKm * lapseRateCPerKm, 1);
+}
+
+/**
+ * Bounded ridge wind-scour attenuation (0.78–0.95) for exposed summit snow
+ * accumulation when wind gusts exceed 55 kph.
+ */
+export function computeRidgeWindScourFactor(bandKey: string, windGustKph: number): number {
+  if (bandKey !== "summit" || !Number.isFinite(windGustKph) || windGustKph <= 55) {
+    return 1.0;
+  }
+  const excess = clamp((windGustKph - 55) / 50, 0, 1);
+  return roundTo(0.95 - excess * (0.95 - 0.78), 3);
 }
 
 /**
