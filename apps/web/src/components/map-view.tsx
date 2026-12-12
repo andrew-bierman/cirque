@@ -733,7 +733,7 @@ export function MapView({
   const [regionPreset, setRegionPreset] = useState<RegionPreset>(
     () => selectedTarget?.preset ?? "all",
   );
-  const [webglUnavailable, setWebglUnavailable] = useState(() => !supportsWebGL());
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersOverlayRef = useRef<HTMLDivElement | null>(null);
@@ -1280,7 +1280,7 @@ export function MapView({
     ctaButton.type = "button";
     ctaButton.className = "cirque-map-popup-cta";
     ctaButton.textContent = "Forecast this peak";
-    ctaButton.addEventListener("click", (event) => {
+    const handleCtaClick = (event: MouseEvent) => {
       event.stopPropagation();
       onSelectLocationRef.current({
         name: `Peak ${lat.toFixed(2)}°, ${lng.toFixed(2)}°`,
@@ -1292,7 +1292,8 @@ export function MapView({
         timezone: "auto",
         isCurated: false,
       });
-    });
+    };
+    ctaButton.addEventListener("click", handleCtaClick);
 
     popupEl.append(titleEl, coordsEl, inspectorEl, ctaButton);
 
@@ -1313,11 +1314,12 @@ export function MapView({
       .setDOMContent(popupEl)
       .addTo(map);
 
-    popup.on("close", () => {
+    const handlePopupClose = () => {
       if (isActive) {
         setClickedPoint(null);
       }
-    });
+    };
+    popup.on("close", handlePopupClose);
 
     customMarkerRef.current = marker;
     customPopupRef.current = popup;
@@ -1340,6 +1342,8 @@ export function MapView({
     return () => {
       isActive = false;
       abortController.abort();
+      ctaButton.removeEventListener("click", handleCtaClick);
+      popup.off("close", handlePopupClose);
       marker.remove();
       popup.remove();
       if (customMarkerRef.current === marker) {
@@ -1366,6 +1370,7 @@ export function MapView({
     }
 
     const created: Marker[] = [];
+    const pinCleanups: Array<() => void> = [];
 
     for (const obs of observations) {
       const coords = stationCoordsById.get(obs.stationId.toUpperCase());
@@ -1404,10 +1409,12 @@ export function MapView({
         </div>`,
       );
 
-      btn.addEventListener("click", (event) => {
+      const handlePinClick = (event: MouseEvent) => {
         event.stopPropagation();
         popup.setLngLat([coords.longitude, coords.latitude]).addTo(map);
-      });
+      };
+      btn.addEventListener("click", handlePinClick);
+      pinCleanups.push(() => btn.removeEventListener("click", handlePinClick));
 
       const marker = new Marker({
         element: btn,
@@ -1418,6 +1425,7 @@ export function MapView({
 
       const originalRemove = marker.remove.bind(marker);
       marker.remove = () => {
+        btn.removeEventListener("click", handlePinClick);
         popup.remove();
         return originalRemove();
       };
@@ -1428,6 +1436,9 @@ export function MapView({
     snotelMarkersRef.current = created;
 
     return () => {
+      for (const cleanup of pinCleanups) {
+        cleanup();
+      }
       for (const m of created) {
         m.remove();
       }

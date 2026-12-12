@@ -1,4 +1,4 @@
-import { MlHoldoutLeaderboard } from "@/components/MlHoldoutLeaderboard";
+import { MlHoldoutLeaderboard } from "@/components/ml-holdout-leaderboard";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";

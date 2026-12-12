@@ -1,8 +1,8 @@
-import { AlertsBanner } from "@/components/AlertsBanner";
-import { DailyForecastList } from "@/components/DailyForecastList";
-import { ForecastTelemetryTabs } from "@/components/ForecastTelemetryTabs";
-import { HourlyStrip } from "@/components/HourlyStrip";
-import { ResortHeader } from "@/components/ResortHeader";
+import { AlertsBanner } from "@/components/alerts-banner";
+import { DailyForecastList } from "@/components/daily-forecast-list";
+import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
+import { HourlyStrip } from "@/components/hourly-strip";
+import { ResortHeader } from "@/components/resort-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";

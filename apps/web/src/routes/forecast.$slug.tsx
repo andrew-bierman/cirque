@@ -1,4 +1,4 @@
-import App from "@/App";
+import App from "@/app";
 import { fetchForecast, getEnvApiBaseUrl } from "@/lib/api";
 import {
   pointLocationFromForecastSearch,

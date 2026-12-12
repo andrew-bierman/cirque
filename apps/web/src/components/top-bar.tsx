@@ -1,5 +1,5 @@
-import { PrimaryNavPill } from "@/components/PrimaryNavPill";
-import { SettingsPopover } from "@/components/SettingsPopover";
+import { PrimaryNavPill } from "@/components/primary-nav-pill";
+import { SettingsPopover } from "@/components/settings-popover";
 import { Badge } from "@/components/ui/badge";
 import { searchLocations } from "@/lib/api";
 import type { AppTab } from "@/lib/search-params";

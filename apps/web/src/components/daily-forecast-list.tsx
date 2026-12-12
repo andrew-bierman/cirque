@@ -1,4 +1,4 @@
-import { SnowQualityBadge } from "@/components/SnowQualityBadge";
+import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {

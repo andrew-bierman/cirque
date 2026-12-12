@@ -1,8 +1,11 @@
-import { ForecastView } from "@/components/ForecastView";
-import { SiteFooter } from "@/components/SiteFooter";
-import { type AppTab, TopBar } from "@/components/TopBar";
+import { AccuracyDashboard } from "@/components/accuracy-dashboard";
+import { CompareView } from "@/components/compare-view";
+import { DashboardView } from "@/components/dashboard-view";
+import { ForecastView } from "@/components/forecast-view";
+import { SiteFooter } from "@/components/site-footer";
+import { type AppTab, TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   fetchAccuracy,
@@ -39,24 +42,30 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { AlertCircle } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { type ReactNode, Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { isChunkLoadError, tryChunkReload } from "./router";
 
 const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
 
-const LazyDashboardView = lazy(() =>
-  import("@/components/DashboardView").then((mod) => ({ default: mod.DashboardView })),
-);
+function lazyWithReload<P extends object>(
+  loader: () => Promise<{ default: (props: P) => ReactNode }>,
+) {
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch (err) {
+      if (isChunkLoadError(err) && tryChunkReload()) {
+        await new Promise<void>(() => {});
+      }
+      throw err;
+    }
+  });
+}
 
-const LazyMapView = lazy(() =>
-  import("@/components/MapView").then((mod) => ({ default: mod.MapView })),
-);
+type MapViewProps = Parameters<typeof import("@/components/map-view").MapView>[0];
 
-const LazyCompareView = lazy(() =>
-  import("@/components/CompareView").then((mod) => ({ default: mod.CompareView })),
-);
-
-const LazyAccuracyDashboard = lazy(() =>
-  import("@/components/AccuracyDashboard").then((mod) => ({ default: mod.AccuracyDashboard })),
+const LazyMapView = lazyWithReload<MapViewProps>(() =>
+  import("@/components/map-view").then((mod) => ({ default: mod.MapView })),
 );
 
 export interface AppProps {
@@ -91,52 +100,6 @@ function MapSkeleton() {
         <Skeleton className="h-10 w-48 rounded-full" />
       </div>
       <Skeleton className="h-[580px] w-full rounded-3xl" />
-    </div>
-  );
-}
-
-function CompareSkeleton() {
-  return (
-    <Card>
-      <CardHeader>
-        <Skeleton className="h-6 w-56" />
-        <Skeleton className="h-4 w-80" />
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-14 w-full" />
-      </CardContent>
-    </Card>
-  );
-}
-
-function AccuracySkeleton() {
-  return (
-    <div className="space-y-4">
-      <Skeleton className="h-24 w-full" />
-      <Skeleton className="h-72 w-full" />
-      <Skeleton className="h-64 w-full" />
-    </div>
-  );
-}
-
-function DashboardSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Skeleton className="h-9 w-64" />
-        <Skeleton className="h-9 w-48 rounded-full" />
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {[0, 1, 2, 3, 4, 5].map((idx) => (
-          <Skeleton key={idx} className="h-7 w-24 rounded-full" />
-        ))}
-      </div>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Skeleton className="h-96 lg:col-span-7" />
-        <Skeleton className="h-96 lg:col-span-5" />
-      </div>
     </div>
   );
 }
@@ -416,26 +379,24 @@ export function App({
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {activeTab === "dashboard" && (
-          <Suspense fallback={<DashboardSkeleton />}>
-            <LazyDashboardView
-              resorts={resorts}
-              compareItems={compareQuery.data?.data ?? []}
-              isLoading={compareQuery.isPending}
-              isError={compareQuery.isError}
-              errorMessage={
-                compareQuery.error instanceof Error
-                  ? compareQuery.error.message
-                  : undefined
-              }
-              onRetry={() => {
-                void compareQuery.refetch();
-              }}
-              unit={effectiveUnit}
-              selectedSlug={activeResort.slug}
-              savedMountains={effectiveSavedMountains}
-              onToggleSaveMountain={toggleSavedMountain}
-            />
-          </Suspense>
+          <DashboardView
+            resorts={resorts}
+            compareItems={compareQuery.data?.data ?? []}
+            isLoading={compareQuery.isPending}
+            isError={compareQuery.isError}
+            errorMessage={
+              compareQuery.error instanceof Error
+                ? compareQuery.error.message
+                : undefined
+            }
+            onRetry={() => {
+              void compareQuery.refetch();
+            }}
+            unit={effectiveUnit}
+            selectedSlug={activeResort.slug}
+            savedMountains={effectiveSavedMountains}
+            onToggleSaveMountain={toggleSavedMountain}
+          />
         )}
 
         {activeTab === "forecast" && (
@@ -527,17 +488,15 @@ export function App({
               </CardContent>
             </Card>
           ) : (
-            <Suspense fallback={<CompareSkeleton />}>
-              <LazyCompareView
-                items={compareQuery.data?.data ?? []}
-                isLoading={compareQuery.isPending}
-                unit={effectiveUnit}
-                selectedSlug={activeResort.slug}
-                onSelectResort={handleSelectResort}
-                savedMountains={effectiveSavedMountains}
-                onToggleSaveMountain={toggleSavedMountain}
-              />
-            </Suspense>
+            <CompareView
+              items={compareQuery.data?.data ?? []}
+              isLoading={compareQuery.isPending}
+              unit={effectiveUnit}
+              selectedSlug={activeResort.slug}
+              onSelectResort={handleSelectResort}
+              savedMountains={effectiveSavedMountains}
+              onToggleSaveMountain={toggleSavedMountain}
+            />
           ))}
 
         {activeTab === "accuracy" &&
@@ -558,13 +517,11 @@ export function App({
               </CardContent>
             </Card>
           ) : (
-            <Suspense fallback={<AccuracySkeleton />}>
-              <LazyAccuracyDashboard
-                scorecard={accuracyQuery.data?.data}
-                isLoading={accuracyQuery.isPending}
-                unit={effectiveUnit}
-              />
-            </Suspense>
+            <AccuracyDashboard
+              scorecard={accuracyQuery.data?.data}
+              isLoading={accuracyQuery.isPending}
+              unit={effectiveUnit}
+            />
           ))}
       </main>
 

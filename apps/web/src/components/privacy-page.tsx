@@ -1,5 +1,5 @@
-import { EditorialChrome } from "@/components/EditorialChrome";
-import { CIRQUE_GITHUB_URL } from "@/components/SiteFooter";
+import { EditorialChrome } from "@/components/editorial-chrome";
+import { CIRQUE_GITHUB_URL } from "@/components/site-footer";
 import { Card } from "@/components/ui/card";
 
 const PRIVACY_FACTS: ReadonlyArray<{ label: string; value: string }> = [

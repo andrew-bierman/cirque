@@ -4,13 +4,13 @@ import {
   POWDER_THRESHOLD_OPTIONS,
   filterCompareItems,
   getPowderThresholdLabel,
-} from "../src/components/CompareView";
-import { sortDashboardResorts } from "../src/components/DashboardView";
-import { ML_HOLDOUT_LEADERBOARD } from "../src/components/MlHoldoutLeaderboard";
+} from "../src/components/compare-view";
+import { sortDashboardResorts } from "../src/components/dashboard-view";
+import { ML_HOLDOUT_LEADERBOARD } from "../src/components/ml-holdout-leaderboard";
 import {
   copyForecastUrl,
   getStormSlabAdvisory,
-} from "../src/components/ResortHeader";
+} from "../src/components/resort-header";
 import { getFixtureCompare, getFixtureForecast } from "../src/lib/fixtures";
 import {
   DEFAULT_DASHBOARD_STORAGE_KEY,

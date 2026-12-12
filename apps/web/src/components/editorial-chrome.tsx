@@ -1,6 +1,6 @@
-import { PrimaryNavPill } from "@/components/PrimaryNavPill";
-import { SettingsPopover } from "@/components/SettingsPopover";
-import { SiteFooter } from "@/components/SiteFooter";
+import { PrimaryNavPill } from "@/components/primary-nav-pill";
+import { SettingsPopover } from "@/components/settings-popover";
+import { SiteFooter } from "@/components/site-footer";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 

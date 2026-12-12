@@ -1,15 +1,15 @@
-import { AtmosphericChart } from "@/components/AtmosphericChart";
-import { ElevationProfileChart } from "@/components/ElevationProfileChart";
-import { ModelComparison } from "@/components/ModelComparison";
+import { AtmosphericChart } from "@/components/atmospheric-chart";
+import { ElevationProfileChart } from "@/components/elevation-profile-chart";
+import { ModelComparison } from "@/components/model-comparison";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
   STORM_SLAB_WIND_THRESHOLD_KPH,
   WIND_RISK_VARIANT,
   getStormSlabAdvisory,
-} from "@/components/ResortHeader";
-import { SnowQualityBadge } from "@/components/SnowQualityBadge";
-import { SnowfallChart } from "@/components/SnowfallChart";
-import { SnowpackCard } from "@/components/SnowpackCard";
+} from "@/components/resort-header";
+import { SnowQualityBadge } from "@/components/snow-quality-badge";
+import { SnowfallChart } from "@/components/snowfall-chart";
+import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
