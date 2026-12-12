@@ -1,0 +1,65 @@
+name: Visual QA Gallery
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Surface to capture"
+        type: choice
+        default: "all"
+        options:
+          - all
+          - web
+          - apple
+
+jobs:
+  web-visual-qa:
+    if: github.event.inputs.target == 'all' || github.event.inputs.target == 'web' || github.event.inputs.target == ''
+    name: Web Visual QA (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Playwright Chromium
+        run: cd apps/web && bunx playwright install --with-deps chromium
+
+      - name: Capture Web Visual QA Gallery
+        run: bun run qa:visual:web --out-dir visual-qa-web
+
+      - name: Upload Web Visual QA Gallery
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-qa-web
+          path: visual-qa-web
+          retention-days: 7
+
+  apple-visual-qa:
+    if: github.event.inputs.target == 'all' || github.event.inputs.target == 'apple' || github.event.inputs.target == ''
+    name: Apple Visual QA (iPhone / iPad / macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Capture Apple Visual QA Gallery
+        run: bash apps/apple/scripts/capture_review_screens.sh --out-dir visual-qa-apple --platforms iphone,macos
+
+      - name: Upload Apple Visual QA Gallery
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-qa-apple
+          path: visual-qa-apple
+          retention-days: 7

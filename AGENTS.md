@@ -25,13 +25,14 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 - **Kebab-case filenames** for all new TS/TSX modules (except TanStack Router special files such as `__root.tsx`, `$slug.tsx`, `routeTree.gen.ts`).
 - **TanStack-first stack**: `@tanstack/react-start`, `router` (with route loaders), `query`, `table`, `db`, `virtual`, plus `jotai` for client preferences. Do not write raw IndexedDB boilerplate.
 - Preserve stale-deploy chunk-reload recovery (`vite:preloadError` + `defaultErrorComponent` in `apps/web/src/router.tsx`).
-- **Visual QA Gate**: Any PR touching `apps/web` UI must inspect Playwright screenshots across all affected routes on desktop (`1280x900`) and mobile (`390x844`) in both light and dark modes before merging.
+- **Visual QA Gate**: Any PR touching `apps/web` UI must run `bun run qa:visual:web` and inspect the captured screenshots across all routes (`1280x900` and `390x844`, light & dark) before merging.
 
 ## 4. Apple Standards (`apps/apple`)
 
 - Keep `CirqueCore` `Codable` models synced with `packages/contracts`.
 - Maintain `ForecastDiskCache` offline fallback for flaky mountain service.
 - Verify `Apple SwiftUI (macOS 15)` CI passes (`swift test`, `swift build`, iOS + macOS `xcodebuild`).
+- **Apple Visual QA**: Run `bun run qa:visual:apple` on macOS (or `gh workflow run visual-qa.yml -f target=apple` from Linux) when changing `apps/apple/Sources/CirqueUI/`.
 
 ## 5. Cloudflare & Cost Guardrails
 
