@@ -62,6 +62,30 @@
     inset 0 -1px 0 rgba(15, 23, 42, 0.04),
     0 1px 2px rgba(15, 23, 42, 0.04),
     0 8px 20px -12px rgba(15, 23, 42, 0.12);
+
+  /* Alpine Topographic Parallax Palette — Sunlit Chalk & Slate Glacier */
+  --cirque-alpine-sky: linear-gradient(
+    180deg,
+    #f0f6fb 0%,
+    #e5eff7 38%,
+    #f2f6fa 76%,
+    #f5f7fa 100%
+  );
+  --cirque-alpine-halo: #bae6fd;
+  --cirque-alpine-contour: rgba(14, 116, 144, 0.28);
+  --cirque-alpine-cutline: rgba(15, 23, 42, 0.14);
+  --cirque-alpine-label: rgba(30, 41, 59, 0.72);
+  --cirque-ridge-far: rgba(148, 163, 184, 0.22);
+  --cirque-ridge-far-facet: rgba(255, 255, 255, 0.42);
+  --cirque-ridge-far-stroke: rgba(100, 116, 139, 0.28);
+  --cirque-ridge-mid: rgba(100, 116, 139, 0.24);
+  --cirque-ridge-mid-facet: rgba(226, 232, 240, 0.45);
+  --cirque-ridge-mid-stroke: rgba(3, 105, 161, 0.34);
+  --cirque-ridge-bowl: rgba(226, 232, 240, 0.76);
+  --cirque-ridge-bowl-stroke: rgba(15, 118, 110, 0.32);
+  --cirque-ridge-fore: rgba(51, 65, 85, 0.14);
+  --cirque-ridge-fore-stroke: rgba(15, 23, 42, 0.22);
+  --cirque-snow-crystal: rgba(3, 105, 161, 0.42);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -99,6 +123,30 @@
       inset 0 -1px 0 rgba(2, 6, 23, 0.35),
       0 1px 4px rgba(2, 6, 23, 0.28),
       0 8px 22px -12px rgba(2, 6, 23, 0.5);
+
+    /* Alpine Topographic Parallax Palette — Midnight Alpine & Glacial Cyan */
+    --cirque-alpine-sky: linear-gradient(
+      180deg,
+      #040b16 0%,
+      #07172d 42%,
+      #081b33 78%,
+      #06101f 100%
+    );
+    --cirque-alpine-halo: #38bdf8;
+    --cirque-alpine-contour: rgba(56, 189, 248, 0.3);
+    --cirque-alpine-cutline: rgba(148, 163, 184, 0.2);
+    --cirque-alpine-label: rgba(186, 230, 253, 0.72);
+    --cirque-ridge-far: rgba(30, 58, 95, 0.42);
+    --cirque-ridge-far-facet: rgba(56, 189, 248, 0.12);
+    --cirque-ridge-far-stroke: rgba(56, 189, 248, 0.32);
+    --cirque-ridge-mid: rgba(15, 36, 66, 0.62);
+    --cirque-ridge-mid-facet: rgba(45, 212, 191, 0.12);
+    --cirque-ridge-mid-stroke: rgba(45, 212, 191, 0.36);
+    --cirque-ridge-bowl: rgba(11, 27, 50, 0.78);
+    --cirque-ridge-bowl-stroke: rgba(56, 189, 248, 0.36);
+    --cirque-ridge-fore: rgba(6, 16, 31, 0.9);
+    --cirque-ridge-fore-stroke: rgba(148, 163, 184, 0.28);
+    --cirque-snow-crystal: rgba(186, 230, 253, 0.58);
   }
 }
 
@@ -137,6 +185,30 @@
     inset 0 -1px 0 rgba(2, 6, 23, 0.35),
     0 1px 4px rgba(2, 6, 23, 0.28),
     0 8px 22px -12px rgba(2, 6, 23, 0.5);
+
+  /* Alpine Topographic Parallax Palette — Midnight Alpine & Glacial Cyan */
+  --cirque-alpine-sky: linear-gradient(
+    180deg,
+    #040b16 0%,
+    #07172d 42%,
+    #081b33 78%,
+    #06101f 100%
+  );
+  --cirque-alpine-halo: #38bdf8;
+  --cirque-alpine-contour: rgba(56, 189, 248, 0.3);
+  --cirque-alpine-cutline: rgba(148, 163, 184, 0.2);
+  --cirque-alpine-label: rgba(186, 230, 253, 0.72);
+  --cirque-ridge-far: rgba(30, 58, 95, 0.42);
+  --cirque-ridge-far-facet: rgba(56, 189, 248, 0.12);
+  --cirque-ridge-far-stroke: rgba(56, 189, 248, 0.32);
+  --cirque-ridge-mid: rgba(15, 36, 66, 0.62);
+  --cirque-ridge-mid-facet: rgba(45, 212, 191, 0.12);
+  --cirque-ridge-mid-stroke: rgba(45, 212, 191, 0.36);
+  --cirque-ridge-bowl: rgba(11, 27, 50, 0.78);
+  --cirque-ridge-bowl-stroke: rgba(56, 189, 248, 0.36);
+  --cirque-ridge-fore: rgba(6, 16, 31, 0.9);
+  --cirque-ridge-fore-stroke: rgba(148, 163, 184, 0.28);
+  --cirque-snow-crystal: rgba(186, 230, 253, 0.58);
 }
 
 :root.light,
@@ -614,4 +686,131 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .alpine-parallax-layer,
+  .alpine-depth-card,
+  .alpine-snow-flake {
+    transform: none !important;
+    animation: none !important;
+  }
+}
+
+/* Multi-layer Alpine Topographic Parallax Scene */
+.alpine-parallax-root {
+  --p-scroll: 0;
+  --p-mx: 0;
+  --p-my: 0;
+}
+
+.alpine-scene-sky {
+  background-image: var(--cirque-alpine-sky);
+}
+
+.alpine-scene-bottom-fade {
+  background-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--cirque-canvas) 88%
+  );
+}
+
+.alpine-parallax-layer {
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.alpine-layer-sky-carto {
+  transform: translate3d(
+    calc(var(--p-mx, 0) * -6px),
+    calc(var(--p-scroll, 0) * -14px + var(--p-my, 0) * -4px),
+    0
+  );
+}
+
+.alpine-layer-cutlines {
+  transform: translate3d(
+    0,
+    calc(var(--p-scroll, 0) * -50px),
+    0
+  );
+}
+
+/* 4-tier alpine ridgelines at 0.08x, 0.20x, 0.38x, 0.60x */
+.alpine-layer-spires {
+  transform: translate3d(
+    calc(var(--p-mx, 0) * -10px),
+    calc(var(--p-scroll, 0) * -28.8px + var(--p-my, 0) * -6px),
+    0
+  );
+}
+
+.alpine-layer-couloir {
+  transform: translate3d(
+    calc(var(--p-mx, 0) * -18px),
+    calc(var(--p-scroll, 0) * -72px + var(--p-my, 0) * -10px),
+    0
+  );
+}
+
+.alpine-layer-bowl {
+  transform: translate3d(
+    calc(var(--p-mx, 0) * -28px),
+    calc(var(--p-scroll, 0) * -136.8px + var(--p-my, 0) * -16px),
+    0
+  );
+}
+
+.alpine-layer-timberline {
+  transform: translate3d(
+    calc(var(--p-mx, 0) * -40px),
+    calc(var(--p-scroll, 0) * -216px + var(--p-my, 0) * -22px),
+    0
+  );
+}
+
+.alpine-depth-card {
+  will-change: transform;
+  transform: translate3d(
+    calc(var(--p-mx, 0) * 4px),
+    calc(var(--p-my, 0) * 3px),
+    0
+  );
+}
+
+@keyframes alpine-snow-drift-far {
+  0% {
+    transform: translate3d(0, -14px, 0);
+  }
+  50% {
+    transform: translate3d(12px, 26px, 0);
+  }
+  100% {
+    transform: translate3d(-4px, 68px, 0);
+  }
+}
+
+@keyframes alpine-snow-drift-near {
+  0% {
+    transform: translate3d(0, -18px, 0);
+  }
+  50% {
+    transform: translate3d(-16px, 38px, 0);
+  }
+  100% {
+    transform: translate3d(8px, 92px, 0);
+  }
+}
+
+.alpine-snow-flake {
+  position: absolute;
+  display: block;
+  will-change: transform;
+}
+
+.alpine-snow-flake-far {
+  animation: alpine-snow-drift-far linear infinite;
+}
+
+.alpine-snow-flake-near {
+  animation: alpine-snow-drift-near linear infinite;
 }
