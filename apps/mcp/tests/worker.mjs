@@ -21,6 +21,12 @@ const api = createServer((req, res) => {
     res.end(JSON.stringify({ resortSlug: "alta", stations: [], updatedAt: checkedAt }));
   } else if (req.url === "/v1/resorts/search?q=Large") {
     res.end(JSON.stringify([{ name: "雪".repeat(12_000) }]));
+  } else if (req.url === "/v1/dashboard?slugs=alta%2Csnowbird&limit=2") {
+    res.end(JSON.stringify({
+      generatedAt: checkedAt,
+      leaders: [{ slug: "alta" }, { slug: "snowbird" }],
+      totalResortsTracked: 2,
+    }));
   } else if (req.url === "/v1/travel/corridors/oversized") {
     res.write('{"padding":"');
     res.end("a".repeat(513 * 1024) + '"}');
@@ -58,12 +64,12 @@ after(async () => {
 
 const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 
-test("real Worker: SDK lists and calls the four read-only tools through the fixture API", async () => {
+test("real Worker: SDK lists and calls the five read-only tools through the fixture API", async () => {
   const client = new Client({ name: "cirque-worker-test", version: "0.1.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 4);
+    assert.equal(tools.length, 5);
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
     const search = await client.callTool({ name: "search_resorts", arguments: { query: "Alta" } });
 
@@ -83,12 +89,17 @@ test("real Worker: SDK lists and calls the four read-only tools through the fixt
       name: "get_travel_corridor", arguments: { corridor: "unmapped" },
     });
     assert.equal(absent.structuredContent.traction.status, "unknown");
+    const dashboard = await client.callTool({
+      name: "get_snow_dashboard", arguments: { slugs: ["alta", "snowbird"], limit: 2 },
+    });
+    assert.equal(dashboard.structuredContent.data.totalResortsTracked, 2);
     assert.deepEqual(requests, [
       "/v1/resorts/search?q=Alta",
       "/v1/resorts/alta/forecast",
       "/v1/resorts/alta/observations",
       "/v1/travel/corridors/little-cottonwood-canyon",
       "/v1/travel/corridors/unmapped",
+      "/v1/dashboard?slugs=alta%2Csnowbird&limit=2",
     ].map((url) => ({ method: "GET", url, authorization: undefined })));
     const large = await client.callTool({ name: "search_resorts", arguments: { query: "Large" } });
     assert.equal(large.isError, true);

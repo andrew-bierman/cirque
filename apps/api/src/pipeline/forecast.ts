@@ -14,6 +14,7 @@ import {
   type StormBriefing,
 } from "@cirque/contracts";
 import type { Env, OpenMeteoModelSpec } from "../types";
+import { resolveEngineVersion } from "../version";
 import type { FetcherLike } from "./fetch-types";
 import {
   SLR_MODEL_WEIGHTS,
@@ -1024,7 +1025,7 @@ function assembleForecastResponse(params: {
     models: modelBreakdowns,
     provenance: {
       generatedAt: now.toISOString(),
-      engineVersion: env.ENGINE_VERSION ?? "0.1.0",
+      engineVersion: resolveEngineVersion(env),
       mlModelVersion: env.ML_MODEL_VERSION ?? SLR_MODEL_WEIGHTS.version,
       modelsUsed: modelBreakdowns.map((m) => m.modelId),
       dataSources,

@@ -123,12 +123,6 @@ function main(): void {
     }
 
     replaceInFile(
-      path.join(repoRoot, "apps/api/wrangler.toml"),
-      /^(ENGINE_VERSION\s*=\s*)"[^"]*"/m,
-      `$1"${nextVersion}"`,
-    );
-
-    replaceInFile(
       path.join(repoRoot, "apps/engine/pyproject.toml"),
       /(\[project\][\s\S]*?^version\s*=\s*)"[^"]*"/m,
       `$1"${nextVersion}"`,

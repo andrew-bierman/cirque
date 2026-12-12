@@ -12,7 +12,6 @@ routes = [
 
 [vars]
 ENVIRONMENT = "production"
-ENGINE_VERSION = "0.6.0"
 ML_MODEL_VERSION = "slr-rf-lgbm-v1"
 
 [triggers]
@@ -48,7 +47,6 @@ head_sampling_rate = 0.1
 
 [previews.vars]
 ENVIRONMENT = "preview"
-ENGINE_VERSION = "0.4.3"
 ML_MODEL_VERSION = "slr-rf-lgbm-v1"
 
 [[previews.d1_databases]]

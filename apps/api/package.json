@@ -19,6 +19,8 @@
   "dependencies": {
     "@cirque/contracts": "workspace:*",
     "@elysiajs/cors": "^1.4.3",
+    "@elysiajs/openapi": "^1.4.17",
+    "@elysiajs/server-timing": "^1.4.1",
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.4.32",
     "zod": "^3.24.2"
