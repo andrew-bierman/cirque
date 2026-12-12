@@ -893,4 +893,59 @@ test.describe("Cirque Web E2E", () => {
     const robotsTxt = await robotsRes.text();
     expect(robotsTxt).toContain("Sitemap: https://cirque.ski/sitemap.xml");
   });
+
+  test("App routes never hit TanStack Start 406 'Only HTML requests are supported here' API error", async ({
+    page,
+  }) => {
+    const apiUrls: string[] = [];
+    const htmlOnlyResponses: string[] = [];
+
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.includes("/v1/")) {
+        apiUrls.push(url);
+      }
+    });
+    page.on("response", (res) => {
+      if (res.url().includes("/v1/") && res.status() === 406) {
+        htmlOnlyResponses.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/forecast/alta");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+    await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
+
+    await page.goto("/compare");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+    ).toBeVisible();
+    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
+
+    await page.goto("/accuracy");
+    await expect(
+      page.getByRole("heading", { name: "Model Verification Scorecard" }),
+    ).toBeVisible();
+    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
+
+    await page.goto("/dashboard");
+    await expect(page.getByText("Live Resort Snowfall Rankings")).toBeVisible();
+    await expect(page.getByText("Unable to load live snowfall rankings")).toHaveCount(0);
+    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
+
+    expect(htmlOnlyResponses).toEqual([]);
+    expect(apiUrls.length).toBeGreaterThan(0);
+
+    if (isExternalBaseUrl) {
+      const externalOrigin = new URL(process.env.PLAYWRIGHT_BASE_URL!).origin;
+      for (const apiUrl of apiUrls) {
+        expect(new URL(apiUrl).origin).not.toBe(externalOrigin);
+      }
+    }
+  });
 });

@@ -47,15 +47,49 @@ export interface ApiResult<T> {
   fromFallback: boolean;
 }
 
-export function getEnvApiBaseUrl(): string {
-  const env = (import.meta as { env?: Record<string, string | boolean | undefined> }).env;
-  const raw = typeof env?.VITE_API_URL === "string" ? env.VITE_API_URL : "";
-  return raw.trim().replace(/\/+$/, "");
+export const DEFAULT_PRODUCTION_API_URL = "https://api.cirque.ski";
+
+export interface ApiEnvOptions {
+  envApiUrl?: string;
+  processEnvApiUrl?: string;
+  isProd?: boolean;
 }
 
 export function isProductionRuntime(): boolean {
   const env = (import.meta as { env?: Record<string, string | boolean | undefined> }).env;
   return Boolean(env?.PROD);
+}
+
+export function getEnvApiBaseUrl(options: ApiEnvOptions = {}): string {
+  const env = (import.meta as { env?: Record<string, string | boolean | undefined> }).env;
+  const isProd = options.isProd ?? isProductionRuntime();
+
+  const viteRaw =
+    options.envApiUrl !== undefined
+      ? options.envApiUrl
+      : typeof env?.VITE_API_URL === "string"
+        ? env.VITE_API_URL
+        : "";
+  const normalizedVite = viteRaw.trim().replace(/\/+$/, "");
+  if (normalizedVite) {
+    return normalizedVite;
+  }
+
+  if (isProd) {
+    const processRaw =
+      options.processEnvApiUrl !== undefined
+        ? options.processEnvApiUrl
+        : typeof process !== "undefined" && typeof process.env?.VITE_API_URL === "string"
+          ? process.env.VITE_API_URL
+          : "";
+    const normalizedProcess = processRaw.trim().replace(/\/+$/, "");
+    if (normalizedProcess) {
+      return normalizedProcess;
+    }
+    return DEFAULT_PRODUCTION_API_URL;
+  }
+
+  return "";
 }
 
 export function buildApiUrl(path: string, baseUrl = getEnvApiBaseUrl()): string {
@@ -76,15 +110,26 @@ export function createCirqueRpcClient(
   });
 }
 
+function normalizeApiErrorMessage(rawMessage: string, status: number): string {
+  const trimmed = rawMessage.trim();
+  if (
+    status === 406 &&
+    /only html requests are supported here/i.test(trimmed)
+  ) {
+    return "Cirque weather API is unreachable from this host.";
+  }
+  return trimmed;
+}
+
 async function extractErrorMessage(res: Response): Promise<string> {
   const fallback = res.statusText || `Request failed with status ${res.status}`;
   try {
     const body = (await res.json()) as { error?: unknown; message?: unknown };
     if (typeof body?.message === "string" && body.message.trim()) {
-      return body.message;
+      return normalizeApiErrorMessage(body.message, res.status);
     }
     if (typeof body?.error === "string" && body.error.trim()) {
-      return body.error;
+      return normalizeApiErrorMessage(body.error, res.status);
     }
   } catch {
     // Non-JSON error body; fall through to statusText.
@@ -96,9 +141,11 @@ export async function requestJson<T>(
   path: string,
   options: FetchClientOptions & { fallback?: () => T } = {},
 ): Promise<ApiResult<T>> {
-  const url = buildApiUrl(path, options.baseUrl);
-  const fetchFn = options.fetchImpl ?? fetch;
   const isProd = options.isProd ?? isProductionRuntime();
+  const baseUrl =
+    options.baseUrl !== undefined ? options.baseUrl : getEnvApiBaseUrl({ isProd });
+  const url = buildApiUrl(path, baseUrl);
+  const fetchFn = options.fetchImpl ?? fetch;
   const canFallback = options.allowFixtureFallback ?? !isProd;
 
   let response: Response;
