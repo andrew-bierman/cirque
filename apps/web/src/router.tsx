@@ -1,8 +1,8 @@
-import { QueryClient } from "@tanstack/react-query";
 import { Navigate, createRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
+import { createCirqueQueryClient } from "./lib/query-persistence";
 import { routeTree } from "./routeTree.gen";
 
 const CHUNK_LOAD_ERROR_PATTERN =
@@ -96,14 +96,7 @@ export function getRouter() {
     });
   }
 
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: 1,
-        refetchOnWindowFocus: false,
-      },
-    },
-  });
+  const queryClient = createCirqueQueryClient();
 
   const router = createRouter({
     routeTree,

@@ -213,6 +213,7 @@ export function ForecastView({
         <div ref={hourlySectionRef}>
           <HourlyStrip
             hourly={activeBandForecast.hourly}
+            hourlyHighlights={activeBandForecast.hourlyHighlights}
             timezone={forecast.timezone}
             unit={unit}
             horizon={horizon}

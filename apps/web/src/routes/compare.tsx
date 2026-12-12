@@ -1,9 +1,35 @@
 import App from "@/app";
+import { fetchCompare, getEnvApiBaseUrl } from "@/lib/api";
 import { validateResortContextSearch } from "@/lib/search-params";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/compare")({
   validateSearch: validateResortContextSearch,
+  loader: async ({ context }) => {
+    if (typeof window === "undefined" && !getEnvApiBaseUrl()) {
+      return { count: 0 };
+    }
+    try {
+      const signal =
+        typeof window === "undefined" &&
+        typeof AbortSignal !== "undefined" &&
+        "timeout" in AbortSignal
+          ? AbortSignal.timeout(2500)
+          : undefined;
+      const result = await context.queryClient.ensureQueryData({
+        queryKey: ["compare"],
+        queryFn: () =>
+          fetchCompare({
+            signal,
+            allowFixtureFallback: typeof window !== "undefined" ? undefined : false,
+          }),
+        staleTime: 1000 * 60 * 10,
+      });
+      return { count: result.data.length };
+    } catch {
+      return { count: 0 };
+    }
+  },
   head: () => ({
     meta: [
       { title: "Powder Chase Comparison — Cirque" },

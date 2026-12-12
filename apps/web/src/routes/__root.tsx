@@ -1,13 +1,22 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { persistQueryClient } from "@tanstack/react-query-persist-client";
 import {
   HeadContent,
   Outlet,
   Scripts,
   createRootRouteWithContext,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense, lazy, useEffect } from "react";
 import appCss from "../index.css?url";
+import {
+  QUERY_CACHE_MAX_AGE_MS,
+  createQueryPersister,
+} from "../lib/query-persistence";
 import { DefaultRouterErrorComponent } from "../router";
+
+const LazyTanStackDevtools = import.meta.env.DEV
+  ? lazy(() => import("../components/tanstack-devtools"))
+  : null;
 
 const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem("cirque.user-state");var theme=null;if(raw){var parsed=JSON.parse(raw);if(parsed&&parsed.preferences&&(parsed.preferences.theme==="dark"||parsed.preferences.theme==="light")){theme=parsed.preferences.theme;}}if(!theme){var legacy=localStorage.getItem("cirque.theme");if(legacy==="dark"||legacy==="light"){theme=legacy;}}if(!theme&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){theme="dark";}if(!theme){theme="light";}var root=document.documentElement;root.classList.remove("dark","light");root.classList.add(theme);root.dataset.theme=theme;}catch(e){}})();`;
 const CHUNK_PRELOAD_SCRIPT = `(function(){if(typeof window==="undefined")return;window.addEventListener("vite:preloadError",function(e){e.preventDefault();try{var k="cirque:chunk-reload";var prev=window.sessionStorage.getItem(k);if(prev&&Date.now()-Number(prev)<15000)return;window.sessionStorage.setItem(k,String(Date.now()));}catch(err){}window.location.reload();});})();`;
@@ -58,10 +67,33 @@ export const Route = createRootRouteWithContext<{
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      const persister = createQueryPersister();
+      const [unsub] = persistQueryClient({
+        queryClient,
+        persister,
+        maxAge: QUERY_CACHE_MAX_AGE_MS,
+      });
+      unsubscribe = unsub;
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, [queryClient]);
+
   return (
     <QueryClientProvider client={queryClient}>
       <RootDocument>
         <Outlet />
+        {LazyTanStackDevtools && (
+          <Suspense fallback={null}>
+            <LazyTanStackDevtools />
+          </Suspense>
+        )}
       </RootDocument>
     </QueryClientProvider>
   );

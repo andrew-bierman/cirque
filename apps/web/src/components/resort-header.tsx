@@ -1,7 +1,6 @@
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Select } from "@/components/ui/select";
 import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
@@ -24,6 +23,7 @@ import {
   AlertTriangle,
   Bookmark,
   Check,
+  ChevronDown,
   Compass,
   Share2,
   Snowflake,
@@ -239,66 +239,74 @@ export function ResortHeader({
             </h1>
             <div className="flex flex-wrap items-center gap-1.5">
               {resorts.length > 0 && onSelectResort && (
-                <Select
-                  aria-label="Select resort or backcountry peak"
-                  value={selectorValue}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    if (value === POINT_SENTINEL) return;
-                    if (value.startsWith("saved-point:")) {
-                      const pointId = value.slice("saved-point:".length);
-                      const found = savedMountains.find(
-                        (m): m is Extract<SavedMountain, { kind: "point" }> =>
-                          m.kind === "point" && m.id === pointId,
-                      );
-                      if (found && onSelectSavedMountain) {
-                        onSelectSavedMountain(found);
+                <div className="relative inline-flex items-center">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:bg-surface hover:text-ink dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
+                  >
+                    <span>Switch</span>
+                    <ChevronDown className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  </span>
+                  <select
+                    aria-label="Select resort or backcountry peak"
+                    value={selectorValue}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === POINT_SENTINEL) return;
+                      if (value.startsWith("saved-point:")) {
+                        const pointId = value.slice("saved-point:".length);
+                        const found = savedMountains.find(
+                          (m): m is Extract<SavedMountain, { kind: "point" }> =>
+                            m.kind === "point" && m.id === pointId,
+                        );
+                        if (found && onSelectSavedMountain) {
+                          onSelectSavedMountain(found);
+                        }
+                        return;
                       }
-                      return;
-                    }
-                    onSelectResort(value);
-                  }}
-                  wrapperClassName="w-44 sm:w-52"
-                  className="h-8 rounded-full border-border-strong/75 bg-surface-subtle/80 pr-8 pl-3 text-xs font-medium transition-colors duration-150 hover:bg-surface dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
-                >
-                  {pointLocationName && !matchedSavedPoint && (
-                    <option value={POINT_SENTINEL} disabled>
-                      Point: {pointLocationName}
-                    </option>
-                  )}
-                  {savedMountains.length > 0 && (
-                    <optgroup label="Saved (this device)">
-                      {savedMountains.map((m) =>
-                        m.kind === "curated" ? (
-                          <option key={`saved-${m.slug}`} value={m.slug}>
-                            {m.name} ({m.country})
-                          </option>
-                        ) : (
-                          <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
-                            {m.name}
-                            {m.country ? ` (${m.country})` : ""}
-                          </option>
-                        ),
-                      )}
-                    </optgroup>
-                  )}
-                  <optgroup label="Resorts">
-                    {resortOptions.map((r) => (
-                      <option key={r.slug} value={r.slug}>
-                        {r.name} ({r.country})
+                      onSelectResort(value);
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer rounded-full opacity-0 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                  >
+                    {pointLocationName && !matchedSavedPoint && (
+                      <option value={POINT_SENTINEL} disabled>
+                        Point: {pointLocationName}
                       </option>
-                    ))}
-                  </optgroup>
-                  {backcountryOptions.length > 0 && (
-                    <optgroup label="Backcountry">
-                      {backcountryOptions.map((r) => (
+                    )}
+                    {savedMountains.length > 0 && (
+                      <optgroup label="Saved (this device)">
+                        {savedMountains.map((m) =>
+                          m.kind === "curated" ? (
+                            <option key={`saved-${m.slug}`} value={m.slug}>
+                              {m.name} ({m.country})
+                            </option>
+                          ) : (
+                            <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
+                              {m.name}
+                              {m.country ? ` (${m.country})` : ""}
+                            </option>
+                          ),
+                        )}
+                      </optgroup>
+                    )}
+                    <optgroup label="Resorts">
+                      {resortOptions.map((r) => (
                         <option key={r.slug} value={r.slug}>
                           {r.name} ({r.country})
                         </option>
                       ))}
                     </optgroup>
-                  )}
-                </Select>
+                    {backcountryOptions.length > 0 && (
+                      <optgroup label="Backcountry">
+                        {backcountryOptions.map((r) => (
+                          <option key={r.slug} value={r.slug}>
+                            {r.name} ({r.country})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
               )}
               {onToggleSave && (
                 <button
@@ -457,12 +465,12 @@ export function ResortHeader({
             </p>
           </div>
 
-          {/* 48h Expected Snowfall (Primary Focal Point) */}
+          {/* 24h Expected Snowfall (Primary Focal Point) */}
           <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
                 <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
-                48h Expected Snow
+                24h Expected Snow
               </span>
               {forecast.briefing.powderDayAlert && (
                 <Badge variant="glacier">Powder Day</Badge>
@@ -471,16 +479,16 @@ export function ResortHeader({
 
             <div className="space-y-1">
               <p className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
-                {formatSnow(bandForecast.snow48h.p50Cm, unit)}
+                {formatSnow(bandForecast.snow24h.p50Cm, unit)}
               </p>
               <p className="text-xs text-ink-muted tabular-nums">
-                {formatSnowInterval(bandForecast.snow48h, unit)} expected range (p10–p90)
+                {formatSnowInterval(bandForecast.snow24h, unit)} expected range (p10–p90)
               </p>
             </div>
 
             <p className="text-xs text-ink-secondary tabular-nums">
-              24h: <strong className="font-medium text-ink">{formatSnow(bandForecast.snow24h.p50Cm, unit)}</strong>{" "}
-              <span className="text-ink-muted">({formatSnowInterval(bandForecast.snow24h, unit)})</span>
+              48h: <strong className="font-medium text-ink">{formatSnow(bandForecast.snow48h.p50Cm, unit)}</strong>{" "}
+              <span className="text-ink-muted">({formatSnowInterval(bandForecast.snow48h, unit)})</span>
               <span className="mx-2 text-ink-muted/50" aria-hidden="true">•</span>
               7d: <strong className="font-medium text-ink">{formatSnow(bandForecast.snow7d.p50Cm, unit)}</strong>
             </p>

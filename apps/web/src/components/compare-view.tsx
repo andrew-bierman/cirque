@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { getCirqueCollections } from "@/lib/collections";
 import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { SavedMountain } from "@/lib/store";
 import {
@@ -17,6 +18,8 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { type CompareResortItem, getResortBySlug } from "@cirque/contracts";
+import { useLiveQuery } from "@tanstack/react-db";
+import { useQueryClient } from "@tanstack/react-query";
 import { type SortingState, flexRender } from "@tanstack/react-table";
 import {
   type LegacyColumnDef,
@@ -134,9 +137,19 @@ export function CompareView({
     return slugs;
   }, [savedMountains]);
 
+  const queryClient = useQueryClient();
+  const collections = useMemo(() => getCirqueCollections(queryClient), [queryClient]);
+  const liveCompareQuery = useLiveQuery((q) =>
+    q.from({ resort: collections.compareResorts }),
+  );
+  const sourceItems =
+    liveCompareQuery.data && liveCompareQuery.data.length > 0
+      ? liveCompareQuery.data
+      : items;
+
   const filteredItems = useMemo(
-    () => filterCompareItems(items, regionFilter, powderThreshold, savedCuratedSlugs),
-    [items, powderThreshold, regionFilter, savedCuratedSlugs],
+    () => filterCompareItems(sourceItems, regionFilter, powderThreshold, savedCuratedSlugs),
+    [sourceItems, powderThreshold, regionFilter, savedCuratedSlugs],
   );
 
   const columns = useMemo(

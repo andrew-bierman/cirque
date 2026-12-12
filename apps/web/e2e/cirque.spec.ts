@@ -4,6 +4,7 @@ import {
   getFixtureAccuracy,
   getFixtureAlerts,
   getFixtureCompare,
+  getFixtureDashboard,
   getFixtureForecast,
   getFixtureObservations,
   getFixturePointForecast,
@@ -74,6 +75,14 @@ async function installDeterministicApiMocks(page: Page) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify(getFixtureCompare()),
+      });
+    }
+
+    if (pathname === "/v1/dashboard") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureDashboard()),
       });
     }
 
@@ -1123,5 +1132,42 @@ test.describe("Cirque Web E2E", () => {
     expect(Math.abs(forecastBox.x - homeBox.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(dashboardBox.height - homeBox.height)).toBeLessThanOrEqual(1);
     expect(Math.abs(forecastBox.height - homeBox.height)).toBeLessThanOrEqual(1);
+  });
+
+  test("Dashboard preloads routes on intent and surfaces offline cached indicator when offline", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/dashboard");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+    ).toBeVisible();
+
+    // Wait for throttled Query cache persistence to flush to localStorage.
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => window.localStorage.getItem("cirque.query-cache.v1") !== null);
+      })
+      .toBe(true);
+
+    // Hover & focus Compare link to trigger intent preloading, then go offline and navigate.
+    const fullMatrixLink = page.getByRole("link", { name: "Full Matrix" });
+    await fullMatrixLink.hover();
+    await fullMatrixLink.focus();
+    await page.waitForTimeout(400);
+    await context.setOffline(true);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+
+    await expect(page.getByTestId("offline-status-indicator")).toContainText("Offline · Cached");
+
+    // Navigate to Compare while offline and verify cached data renders.
+    await page.getByRole("link", { name: "Full Matrix" }).click();
+    await expect(page).toHaveURL(/\/compare/);
+    await expect(page.getByTestId("offline-status-indicator")).toContainText("Offline · Cached");
+    await expect(page.getByRole("table")).toBeVisible();
+
+    await context.setOffline(false);
   });
 });
