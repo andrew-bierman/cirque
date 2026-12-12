@@ -47,7 +47,7 @@ def build_multi_station_corpus(
             temp_c = float(rng.uniform(-17.5, 1.5))
             temp_700 = float(temp_c - rng.uniform(1.5, 7.5))
             dgz_frac = float(
-                np.clip(np.exp(-((temp_c + 14.5) / 5.5) ** 2) * rng.uniform(0.7, 1.15), 0.0, 1.0)
+                np.clip(np.exp(-(((temp_c + 14.5) / 5.5) ** 2)) * rng.uniform(0.7, 1.15), 0.0, 1.0)
             )
             ridge_wind = float(rng.uniform(8.0, 78.0))
             wind_dir = float(rng.uniform(220.0, 355.0))
@@ -240,15 +240,15 @@ def main() -> None:
     out_path = export_edge_model_v3(args.output, model)
     size_kb = out_path.stat().st_size / 1024.0
     reloaded = EdgeModelV3.from_json_file(out_path)
-    assert predict_joint_quantile_snow(holdout_feats[0], weights=model) == predict_joint_quantile_snow(
-        holdout_feats[0], weights=reloaded
-    )
+    assert predict_joint_quantile_snow(
+        holdout_feats[0], weights=model
+    ) == predict_joint_quantile_snow(holdout_feats[0], weights=reloaded)
 
     print("=== 2024-25 Chronological Holdout Probabilistic Benchmark ===")
     for name, metrics in sorted(benchmark.items(), key=lambda kv: kv[1]["crps_cm"]):
         print(
             f"  {name:35s} | MAE={metrics['mae_cm']:.2f}cm | RMSE={metrics['rmse_cm']:.2f}cm "
-            f"| CRPS={metrics['crps_cm']:.2f}cm | Brier12\"={metrics['brier_12in']:.4f} "
+            f'| CRPS={metrics["crps_cm"]:.2f}cm | Brier12"={metrics["brier_12in"]:.4f} '
             f"| Cov80%={metrics['coverage_80pct']:.3f}"
         )
     print(f"\nExported {out_path} ({size_kb:.2f} KB < 200 KB) | Round-trip parity: PASS")

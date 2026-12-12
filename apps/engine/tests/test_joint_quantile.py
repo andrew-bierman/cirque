@@ -203,9 +203,7 @@ def test_edge_model_v3_fit_export_roundtrip_and_size(tmp_path: Path) -> None:
         pred_mem = predict_joint_quantile_snow(sample, weights=model)
         pred_disk = predict_joint_quantile_snow(sample, weights=reloaded)
         assert pred_mem == pred_disk
-        assert (
-            0.0 <= pred_disk["swe_p10_mm"] <= pred_disk["swe_p50_mm"] <= pred_disk["swe_p90_mm"]
-        )
+        assert 0.0 <= pred_disk["swe_p10_mm"] <= pred_disk["swe_p50_mm"] <= pred_disk["swe_p90_mm"]
         assert 0.0 <= pred_disk["slr_p10"] <= pred_disk["slr_p50"] <= pred_disk["slr_p90"]
         assert (
             0.0 <= pred_disk["snow_p10_cm"] <= pred_disk["snow_p50_cm"] <= pred_disk["snow_p90_cm"]
@@ -214,9 +212,7 @@ def test_edge_model_v3_fit_export_roundtrip_and_size(tmp_path: Path) -> None:
 
 def test_colab_notebook_is_valid_gpu_json() -> None:
     nb_path = (
-        Path(__file__).resolve().parents[1]
-        / "colab"
-        / "multi_station_joint_quantile_train.ipynb"
+        Path(__file__).resolve().parents[1] / "colab" / "multi_station_joint_quantile_train.ipynb"
     )
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4

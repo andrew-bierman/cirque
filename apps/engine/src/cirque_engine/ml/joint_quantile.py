@@ -359,9 +359,7 @@ def _physics_conditioned_slr(features: JointQuantileFeatures, predicted_swe_mm: 
     frag_penalty = _wind_fragmentation_index(features)
     swe_compaction = min(2.0, max(0.0, (predicted_swe_mm - 18.0) / 30.0) * 1.35)
 
-    conditioned = (
-        (base_kuchera * dgz_mult + lake_boost) * (1.0 - frag_penalty) - swe_compaction
-    )
+    conditioned = (base_kuchera * dgz_mult + lake_boost) * (1.0 - frag_penalty) - swe_compaction
     return max(1.0, min(26.0, conditioned))
 
 
@@ -501,8 +499,12 @@ class EdgeModelV3:
 
         # Calibrate portable scalar edge weights matching EdgeModelV3WeightsSchema
         nwp_p50_arr = np.array([f.nwp_p50_swe_mm for f in features], dtype=np.float64)
-        nwp_spread_arr = np.array([max(0.0, f.nwp_model_spread_mm) for f in features], dtype=np.float64)
-        wind_align_pos = np.array([max(0.0, f.windward_alignment) for f in features], dtype=np.float64)
+        nwp_spread_arr = np.array(
+            [max(0.0, f.nwp_model_spread_mm) for f in features], dtype=np.float64
+        )
+        wind_align_pos = np.array(
+            [max(0.0, f.windward_alignment) for f in features], dtype=np.float64
+        )
         # Joint SWE bias + windward orographic gain: y_swe ~ nwp_p50 * (a + b * max(0, align))
         X_swe_edge = np.column_stack([nwp_p50_arr, nwp_p50_arr * wind_align_pos])
         swe_coef, *_ = np.linalg.lstsq(X_swe_edge, y_swe, rcond=None)
@@ -517,12 +519,21 @@ class EdgeModelV3:
             self.swe_spread_scale = round(float(np.clip(rmse_swe / spread_denom, 0.75, 1.50)), 4)
 
         wind_comp = np.array(
-            [max(0.0, f.ridge_wind_kph - 18.0) * (1.0 + max(0.0, -f.temp_c) / 20.0) for f in features],
+            [
+                max(0.0, f.ridge_wind_kph - 18.0) * (1.0 + max(0.0, -f.temp_c) / 20.0)
+                for f in features
+            ],
             dtype=np.float64,
         )
-        cold_adj = np.array([-0.1 * min(0.0, max(-18.0, f.temp_c)) for f in features], dtype=np.float64)
-        dgz_arr = np.array([float(np.clip(f.dgz_fraction, 0.0, 1.0)) for f in features], dtype=np.float64)
-        lake_arr = np.array([float(np.clip(f.lake_effect_signal, 0.0, 1.0)) for f in features], dtype=np.float64)
+        cold_adj = np.array(
+            [-0.1 * min(0.0, max(-18.0, f.temp_c)) for f in features], dtype=np.float64
+        )
+        dgz_arr = np.array(
+            [float(np.clip(f.dgz_fraction, 0.0, 1.0)) for f in features], dtype=np.float64
+        )
+        lake_arr = np.array(
+            [float(np.clip(f.lake_effect_signal, 0.0, 1.0)) for f in features], dtype=np.float64
+        )
         X_slr_edge = np.column_stack([np.ones(len(features)), dgz_arr, -wind_comp, lake_arr])
         slr_coef, *_ = np.linalg.lstsq(X_slr_edge, y_slr - cold_adj, rcond=None)
         self.slr_base = round(float(np.clip(slr_coef[0], 6.0, 14.0)), 4)
