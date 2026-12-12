@@ -6,6 +6,22 @@ export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";
 const QUANTILE_Z90 = 1.2816;
 const SLR_REL_UNCERTAINTY = 0.12;
 
+export const QuantileMlpLayerSchema = z.object({
+  weight: z.array(z.array(z.number().finite())),
+  bias: z.array(z.number().finite()),
+  lnWeight: z.array(z.number().finite()).optional(),
+  lnBias: z.array(z.number().finite()).optional(),
+});
+
+export const QuantileMlpWeightsSchema = z.object({
+  inputMean: z.array(z.number().finite()).length(14),
+  inputStd: z.array(z.number().finite().min(0)).length(14),
+  conformalOffsetCm: z.number().finite(),
+  layers: z.array(QuantileMlpLayerSchema).min(2),
+});
+
+export type QuantileMlpWeights = z.infer<typeof QuantileMlpWeightsSchema>;
+
 export const EdgeModelV3WeightsSchema = z.object({
   version: z.string().min(1),
   sweBiasSlope: z.number().finite().positive(),
@@ -15,6 +31,7 @@ export const EdgeModelV3WeightsSchema = z.object({
   slrWindPenalty: z.number().finite().min(0),
   slrLakeEffectBoost: z.number().finite().min(0),
   windwardOrographicGain: z.number().finite().min(0),
+  mlp: QuantileMlpWeightsSchema.optional(),
 });
 
 /**
@@ -29,6 +46,7 @@ export interface EdgeModelV3Weights {
   slrWindPenalty: number;
   slrLakeEffectBoost: number;
   windwardOrographicGain: number;
+  mlp?: QuantileMlpWeights;
 }
 
 export const DEFAULT_EDGE_MODEL_V3: EdgeModelV3Weights = {
@@ -95,6 +113,68 @@ export async function loadEdgeModelV3(bucket?: R2Bucket): Promise<EdgeModelV3Wei
   } catch {
     return DEFAULT_EDGE_MODEL_V3;
   }
+}
+
+function softplus(x: number): number {
+  return x > 20 ? x : Math.log1p(Math.exp(x));
+}
+
+function gelu(x: number): number {
+  const c = Math.sqrt(2 / Math.PI);
+  return 0.5 * x * (1 + Math.tanh(c * (x + 0.044715 * x * x * x)));
+}
+
+function layerNorm(vec: number[], weight?: number[], bias?: number[]): number[] {
+  const n = vec.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += vec[i]!;
+  const mean = sum / n;
+  let sq = 0;
+  for (let i = 0; i < n; i++) {
+    const d = vec[i]! - mean;
+    sq += d * d;
+  }
+  const invStd = 1 / Math.sqrt(sq / n + 1e-5);
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const norm = (vec[i]! - mean) * invStd;
+    out[i] = norm * (weight?.[i] ?? 1) + (bias?.[i] ?? 0);
+  }
+  return out;
+}
+
+/**
+ * Pure-TypeScript forward pass for the calibrated monotonic PyTorch Quantile MLP.
+ */
+export function evaluateQuantileMlp(
+  features: readonly number[],
+  mlp: QuantileMlpWeights,
+): { p10Cm: number; p50Cm: number; p90Cm: number } {
+  let x = features.map((v, i) => (v - mlp.inputMean[i]!) / Math.max(1e-6, mlp.inputStd[i]!));
+  for (let l = 0; l < mlp.layers.length; l++) {
+    const layer = mlp.layers[l]!;
+    const out = new Array<number>(layer.bias.length);
+    for (let r = 0; r < layer.weight.length; r++) {
+      const row = layer.weight[r]!;
+      let acc = layer.bias[r]!;
+      for (let c = 0; c < row.length; c++) acc += row[c]! * x[c]!;
+      out[r] = acc;
+    }
+    if (l < mlp.layers.length - 1) {
+      const normed = layerNorm(out, layer.lnWeight, layer.lnBias);
+      x = normed.map(gelu);
+    } else {
+      x = out;
+    }
+  }
+
+  const q10 = softplus(x[0] ?? 0);
+  const q50 = q10 + softplus(x[1] ?? 0);
+  const q90 = q50 + softplus(x[2] ?? 0);
+  const p10Cm = roundTo(Math.max(0, q10 - mlp.conformalOffsetCm), 2);
+  const p50Cm = roundTo(Math.max(p10Cm, q50), 2);
+  const p90Cm = roundTo(Math.max(p50Cm, q90 + mlp.conformalOffsetCm), 2);
+  return { p10Cm, p50Cm, p90Cm };
 }
 
 /**
@@ -180,6 +260,40 @@ export function evaluateEdgeModelV3(
     weights.slrWindPenalty * windCompaction;
 
   const slrP50 = roundTo(clamp(rawSlr * (0.45 + 0.55 * snowFraction), 4.0, 24.0), 2);
+
+  if (weights.mlp) {
+    const spreadMm = Math.max(0, input.precipSpreadMm ?? 0);
+    const p10Swe = Math.max(0, rawPrecipMm - 0.8 * spreadMm);
+    const p90Swe = rawPrecipMm + 0.9 * spreadMm;
+    const aspectRad = (((input.aspectDeg ?? 330) % 360) * Math.PI) / 180;
+    const align =
+      input.windDirDeg !== undefined && input.aspectDeg !== undefined
+        ? Math.cos(((input.windDirDeg - input.aspectDeg) * Math.PI) / 180)
+        : 0.25;
+    const temp700 = input.tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
+    const elevAnom = clamp(elevationM - 2500, -250, 600);
+    const mlpVec = [
+      p10Swe,
+      rawPrecipMm,
+      p90Swe,
+      spreadMm,
+      input.tempC,
+      temp700,
+      dgzProximity,
+      windKph,
+      align,
+      elevAnom,
+      24,
+      Math.sin(aspectRad),
+      Math.cos(aspectRad),
+      lakeFactor,
+    ];
+    const mlpOut = evaluateQuantileMlp(mlpVec, weights.mlp);
+    const snowP50Cm = roundTo(Math.max(0, mlpOut.p50Cm * snowFraction), 2);
+    const snowP10Cm = roundTo(Math.max(0, Math.min(snowP50Cm, mlpOut.p10Cm * snowFraction)), 2);
+    const snowP90Cm = roundTo(Math.max(snowP50Cm, mlpOut.p90Cm * snowFraction), 2);
+    return { sweP10Mm, sweP50Mm, sweP90Mm, slrP50, snowP10Cm, snowP50Cm, snowP90Cm };
+  }
 
   // 1 mm SWE = 0.1 cm liquid depth * SLR * snowFraction
   const snowP50Cm = roundTo(Math.max(0, (sweP50Mm * slrP50 * snowFraction) / 10), 2);

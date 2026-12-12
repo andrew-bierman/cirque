@@ -388,13 +388,14 @@ def main() -> None:
     parser.add_argument("--start-season", type=int, default=2016)
     parser.add_argument("--end-season", type=int, default=2025)
     parser.add_argument("--max-stations", type=int, default=40)
+    parser.add_argument("--dataset-id", type=str, default="snotel_era5_western_us_v2")
     parser.add_argument("--input-parquet", type=Path, default=None)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--out-dir", type=Path, default=Path("artifacts"))
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    dataset_id = "snotel_era5_western_us_v1"
+    dataset_id = args.dataset_id
     parquet_path = args.out_dir / f"{dataset_id}.parquet"
 
     if args.input_parquet is not None:
@@ -555,7 +556,9 @@ def main() -> None:
             }
         )
 
-    # PyTorch CUDA GPU Monotonic Pinball Quantile MLP benchmark
+    # PyTorch CUDA GPU Monotonic Pinball Quantile MLP (14 -> 64 -> 32 -> 3)
+    import copy
+
     import torch.nn as nn
     import torch.nn.functional as F
 
@@ -565,21 +568,27 @@ def main() -> None:
     std_x = np.maximum(X_tr_swe.std(axis=0, keepdims=True), 1e-6)
     x_tr_t = torch.tensor((X_tr_swe - mean_x) / std_x, dtype=torch.float32, device=device)
     y_tr_t = torch.tensor(train_df["obs_snow_cm"].to_numpy(), dtype=torch.float32, device=device)
+    x_va_t = torch.tensor((X_va_swe - mean_x) / std_x, dtype=torch.float32, device=device)
+    y_va_np = val_df["obs_snow_cm"].to_numpy()
     x_te_t = torch.tensor((X_te_swe - mean_x) / std_x, dtype=torch.float32, device=device)
 
     mlp = nn.Sequential(
-        nn.Linear(X_tr_swe.shape[1], 128),
-        nn.LayerNorm(128),
-        nn.GELU(),
-        nn.Linear(128, 64),
+        nn.Linear(X_tr_swe.shape[1], 64),
         nn.LayerNorm(64),
         nn.GELU(),
-        nn.Linear(64, 3),
+        nn.Linear(64, 32),
+        nn.LayerNorm(32),
+        nn.GELU(),
+        nn.Linear(32, 3),
     ).to(device)
     opt = torch.optim.AdamW(mlp.parameters(), lr=3e-3, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=300)
     alphas = torch.tensor([0.1, 0.5, 0.9], dtype=torch.float32, device=device)
-    mlp.train()
-    for _ in range(250):
+    best_val_loss = float("inf")
+    best_state = copy.deepcopy(mlp.state_dict())
+
+    for _ in range(300):
+        mlp.train()
         opt.zero_grad()
         raw = mlp(x_tr_t)
         q10 = F.softplus(raw[:, 0])
@@ -590,24 +599,88 @@ def main() -> None:
         loss = torch.maximum(alphas * err, (alphas - 1.0) * err).mean()
         loss.backward()
         opt.step()
+        sched.step()
 
+        mlp.eval()
+        with torch.no_grad():
+            rv = mlp(x_va_t)
+            vq10 = F.softplus(rv[:, 0])
+            vq50 = vq10 + F.softplus(rv[:, 1])
+            vq90 = vq50 + F.softplus(rv[:, 2])
+            vp = torch.stack([vq10, vq50, vq90], dim=1)
+            verr = torch.tensor(y_va_np, dtype=torch.float32, device=device).unsqueeze(1) - vp
+            vloss = float(torch.maximum(alphas * verr, (alphas - 1.0) * verr).mean().item())
+            if vloss < best_val_loss:
+                best_val_loss = vloss
+                best_state = copy.deepcopy(mlp.state_dict())
+
+    mlp.load_state_dict(best_state)
     mlp.eval()
     with torch.no_grad():
+        rv = mlp(x_va_t)
+        vq10 = F.softplus(rv[:, 0])
+        vq50 = vq10 + F.softplus(rv[:, 1])
+        vq90 = vq50 + F.softplus(rv[:, 2])
+        mlp_va_np = torch.stack([vq10, vq50, vq90], dim=1).cpu().numpy()
+
         raw_te = mlp(x_te_t)
         mq10 = F.softplus(raw_te[:, 0])
         mq50 = mq10 + F.softplus(raw_te[:, 1])
         mq90 = mq50 + F.softplus(raw_te[:, 2])
         mlp_np = torch.stack([mq10, mq50, mq90], dim=1).cpu().numpy()
 
-    mlp_records = [
-        {
-            "observed_snow_cm": float(obs_holdout[i]),
-            "snow_p10_cm": float(mlp_np[i, 0]),
-            "snow_p50_cm": float(mlp_np[i, 1]),
-            "snow_p90_cm": float(mlp_np[i, 2]),
-        }
-        for i in range(len(holdout_df))
-    ]
+    mlp_conformal_q = fit_conformal_quantile_offset(
+        y_va_np,
+        mlp_va_np[:, 0],
+        mlp_va_np[:, 2],
+        target_coverage=0.80,
+    )
+    mlp_records = []
+    for i in range(len(holdout_df)):
+        mp10, mp50, mp90 = apply_conformal_quantile_calibration(
+            float(mlp_np[i, 0]), float(mlp_np[i, 1]), float(mlp_np[i, 2]), mlp_conformal_q
+        )
+        mlp_records.append(
+            {
+                "observed_snow_cm": float(obs_holdout[i]),
+                "snow_p10_cm": mp10,
+                "snow_p50_cm": mp50,
+                "snow_p90_cm": mp90,
+            }
+        )
+
+    edge_v3.mlp = {
+        "inputMean": [round(float(v), 4) for v in mean_x[0]],
+        "inputStd": [round(max(1e-3, float(v)), 4) for v in std_x[0]],
+        "conformalOffsetCm": round(float(mlp_conformal_q), 4),
+        "layers": [
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[0].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[0].bias.detach().cpu().numpy()],
+                "lnWeight": [round(float(w), 4) for w in mlp[1].weight.detach().cpu().numpy()],
+                "lnBias": [round(float(b), 4) for b in mlp[1].bias.detach().cpu().numpy()],
+            },
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[3].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[3].bias.detach().cpu().numpy()],
+                "lnWeight": [round(float(w), 4) for w in mlp[4].weight.detach().cpu().numpy()],
+                "lnBias": [round(float(b), 4) for b in mlp[4].bias.detach().cpu().numpy()],
+            },
+            {
+                "weight": [
+                    [round(float(w), 4) for w in row]
+                    for row in mlp[6].weight.detach().cpu().numpy()
+                ],
+                "bias": [round(float(b), 4) for b in mlp[6].bias.detach().cpu().numpy()],
+            },
+        ],
+    }
 
     models_bench = {
         "Cirque EdgeModelV3 (LGBM+Conformal)": evaluate_probabilistic_skill(edge_records),
