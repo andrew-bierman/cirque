@@ -7,6 +7,7 @@
     "dev": "vite --port 5173",
     "dev:portless": "portless run --name cirque-web vite",
     "build": "bun check && vite build",
+    "cf:build": "bash ../../scripts/cf-build.sh web",
     "typecheck": "bun check",
     "test": "bun test tests",
     "test:e2e": "playwright test"
