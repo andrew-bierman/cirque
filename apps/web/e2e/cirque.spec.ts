@@ -204,21 +204,31 @@ test.describe("Cirque Web E2E", () => {
     await expect(page).toHaveURL(/band=summit/);
     await expect(summitBtn).toHaveAttribute("aria-pressed", "true");
 
-    const atmosphereTab = page.getByRole("tab", { name: "Atmosphere & Wind" });
-    const elevationTab = page.getByRole("tab", { name: "Elevation Profile" });
-    await expect(atmosphereTab).toHaveAttribute("aria-selected", "true");
+    const modelSpreadTab = page.getByRole("tab", { name: "Model Spread" });
+    const snowpackTab = page.getByRole("tab", { name: "Snowpack & SNOTEL" });
+    const windTab = page.getByRole("tab", { name: "Wind & Advisories" });
+    const physicsTab = page.getByRole("tab", { name: "Upper-Air Physics" });
+    await expect(modelSpreadTab).toHaveAttribute("aria-selected", "true");
     await expect(
-      page.getByText("48h temperature, wind chill, ridge gusts, and freezing level"),
+      page.getByText("HRRR, ECMWF, NBM, and GFS spread alongside calibrated p10–p90 trajectory"),
     ).toBeVisible();
 
-    await elevationTab.click();
-    await expect(elevationTab).toHaveAttribute("aria-selected", "true");
+    await snowpackTab.click();
+    await expect(snowpackTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("USDA SNOTEL Ground Truth")).toBeVisible();
+
+    await windTab.click();
+    await expect(windTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("48h Wind & Ridge Gusts")).toBeVisible();
+
+    await physicsTab.click();
+    await expect(physicsTab).toHaveAttribute("aria-selected", "true");
     await expect(
-      page.getByText("Base, mid, and summit snowfall gradient with 48h crystal density (SLR & SWE)"),
+      page.getByText("48h Temperature, Wind Chill & Freezing Level"),
     ).toBeVisible();
 
-    await atmosphereTab.click();
-    await expect(atmosphereTab).toHaveAttribute("aria-selected", "true");
+    await modelSpreadTab.click();
+    await expect(modelSpreadTab).toHaveAttribute("aria-selected", "true");
 
     const noHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -226,7 +236,7 @@ test.describe("Cirque Web E2E", () => {
     expect(noHorizontalOverflow).toBe(true);
   });
 
-  test("Daily forecast rows and multi-model consensus rows expand inline drill-downs", async ({
+  test("7-day snowfall range bars and flat model spread render cleanly without accordions", async ({
     page,
   }) => {
     await page.goto("/forecast/alta");
@@ -235,39 +245,21 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
     ).toBeVisible();
 
-    const firstDayButton = page.locator('button[aria-controls^="daily-detail-"]').first();
-    await expect(firstDayButton).toBeVisible();
-    await expect(firstDayButton).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByText("Multi-Model Consensus Spread")).toBeVisible();
+    await expect(page.getByText("Cirque Consensus ML")).toBeVisible();
+    await expect(page.locator("span", { hasText: /^ECMWF IFS$/ })).toBeVisible();
 
-    await firstDayButton.click();
-    await expect(firstDayButton).toHaveAttribute("aria-expanded", "true");
+    const navLabels = await page
+      .getByRole("banner")
+      .getByRole("tab")
+      .allTextContents();
+    expect(navLabels).toEqual(["Forecast", "Dashboard", "Map", "Compare", "Accuracy"]);
 
-    const dayDetailId = await firstDayButton.getAttribute("aria-controls");
-    expect(dayDetailId).toBeTruthy();
-    const dayDetail = page.locator(`#${dayDetailId}`);
-    await expect(dayDetail).toBeVisible();
-    await expect(dayDetail.getByText("P10–P90 range")).toBeVisible();
-    await expect(dayDetail.getByText("Night / Day")).toBeVisible();
-    await expect(dayDetail.getByText("Snow line")).toBeVisible();
-    await expect(dayDetail.getByText("Ridge wind & gusts")).toBeVisible();
-
-    await firstDayButton.click();
-    await expect(firstDayButton).toHaveAttribute("aria-expanded", "false");
-    await expect(dayDetail).toBeHidden();
-
-    const modelButton = page.locator('button[aria-controls="model-detail-ecmwf_ifs"]');
-    await expect(modelButton).toBeVisible();
-    await expect(modelButton).toHaveAttribute("aria-expanded", "false");
-
-    await modelButton.click();
-    await expect(modelButton).toHaveAttribute("aria-expanded", "true");
-
-    const modelDetail = page.locator("#model-detail-ecmwf_ifs");
-    await expect(modelDetail).toBeVisible();
-    await expect(modelDetail.getByText("Spatial resolution")).toBeVisible();
-    await expect(modelDetail.getByText("Ensemble weight")).toBeVisible();
-    await expect(modelDetail.getByText("24h / 48h / 7d totals")).toBeVisible();
-    await expect(modelDetail.getByText(/Delta vs Cirque/)).toBeVisible();
+    const footerNav = page.getByRole("navigation", { name: "Footer navigation" });
+    await expect(footerNav.getByRole("link", { name: "About" })).toBeVisible();
+    await expect(footerNav.getByRole("link", { name: "Privacy" })).toBeVisible();
+    await expect(footerNav.getByRole("link", { name: "GitHub" })).toBeVisible();
   });
 
   test("TanStack Router semantic deep-linking and legacy redirect preserves resort and transitions tab", async ({
@@ -830,7 +822,7 @@ test.describe("Cirque Web E2E", () => {
     expect(noHorizontalOverflow).toBe(true);
 
     await page
-      .getByRole("navigation", { name: "Page navigation" })
+      .getByRole("navigation", { name: "Footer navigation" })
       .getByRole("link", { name: "About" })
       .click();
     await expect(page).toHaveURL(/\/about$/);

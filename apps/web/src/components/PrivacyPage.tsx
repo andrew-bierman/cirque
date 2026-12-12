@@ -1,17 +1,6 @@
 import { EditorialChrome } from "@/components/EditorialChrome";
+import { CIRQUE_GITHUB_URL } from "@/components/SiteFooter";
 import { Card } from "@/components/ui/card";
-
-const GITHUB_URL = "https://github.com/andrew-bierman/cirque";
-
-const PRIVACY_FOOTER_LINKS = [
-  {
-    label: "Open Forecast",
-    to: "/forecast/$slug" as const,
-    params: { slug: "alta" },
-  },
-  { label: "About Cirque", to: "/about" as const },
-  { label: "GitHub", href: GITHUB_URL, external: true as const },
-];
 
 const PRIVACY_FACTS: ReadonlyArray<{ label: string; value: string }> = [
   { label: "App Store Label", value: "Data Not Collected" },
@@ -22,10 +11,7 @@ const PRIVACY_FACTS: ReadonlyArray<{ label: string; value: string }> = [
 /** Apple-style Privacy Policy page matching docs/app-store/privacy-policy.md. */
 export function PrivacyPage() {
   return (
-    <EditorialChrome
-      secondaryNavLink={{ label: "About", to: "/about" }}
-      footerLinks={PRIVACY_FOOTER_LINKS}
-    >
+    <EditorialChrome>
       <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
         <header className="space-y-4 pb-8">
           <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
@@ -157,7 +143,7 @@ export function PrivacyPage() {
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
               For questions about this privacy policy, open an issue in the{" "}
               <a
-                href={GITHUB_URL}
+                href={CIRQUE_GITHUB_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"

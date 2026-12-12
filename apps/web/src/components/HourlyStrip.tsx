@@ -1,5 +1,5 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { type UnitSystem, formatSlr, formatSnow, formatTemp, formatWind } from "@/lib/units";
+import { type UnitSystem, formatSnow, formatTemp, formatWind } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { HourlyPoint } from "@cirque/contracts";
 import { Snowflake, Wind } from "lucide-react";
@@ -32,10 +32,8 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
         <div>
-          <CardTitle>Hourly Timeline</CardTitle>
-          <CardDescription>
-            Next 24h snowfall, wind, and crystal ratio
-          </CardDescription>
+          <CardTitle>Hourly Forecast</CardTitle>
+          <CardDescription>Next 24h snowfall rate, temperature, and wind</CardDescription>
         </div>
         <span className="text-xs font-medium text-ink-muted tabular-nums">
           {timezone.replace(/_/g, " ")}
@@ -56,7 +54,7 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
               <div
                 key={point.time}
                 className={cn(
-                  "flex min-w-[76px] shrink-0 flex-col items-center justify-between gap-2 rounded-xl border px-2.5 py-2.5 text-center transition-colors duration-150",
+                  "flex min-w-[70px] shrink-0 flex-col items-center justify-between gap-2 rounded-xl border px-2 py-2.5 text-center transition-colors duration-150",
                   isNow && isSnowyHour
                     ? "border-glacier/45 bg-glacier-soft text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-glacier/50 dark:bg-glacier/20 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.22)]"
                     : isNow
@@ -81,7 +79,7 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
                       "h-3.5 w-3.5 transition-opacity duration-150",
                       hasSnow ? "text-glacier" : "text-ink-muted",
                     )}
-                    style={{ opacity: hasSnow ? 0.55 + intensity * 0.45 : 0.45 }}
+                    style={{ opacity: hasSnow ? 0.55 + intensity * 0.45 : 0.4 }}
                     aria-hidden="true"
                   />
                   <span
@@ -98,17 +96,10 @@ export function HourlyStrip({ hourly, timezone, unit }: HourlyStripProps) {
                   {formatTemp(point.tempC, unit)}
                 </span>
 
-                <div className="flex flex-col items-center gap-0.5 text-[11px] text-ink-muted tabular-nums">
-                  <span className="inline-flex items-center gap-1">
-                    <Wind className="h-3 w-3" aria-hidden="true" />
-                    {formatWind(point.windKph, unit)}
-                  </span>
-                  <span>
-                    {point.windGustKph > point.windKph + 4
-                      ? `G ${formatWind(point.windGustKph, unit).replace(/ (mph|kph)/, "")}`
-                      : formatSlr(point.slr)}
-                  </span>
-                </div>
+                <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted tabular-nums">
+                  <Wind className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  {formatWind(point.windKph, unit)}
+                </span>
               </div>
             );
           })}

@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:4173";
+const port = process.env.PLAYWRIGHT_PORT || "4173";
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://127.0.0.1:${port}`;
 const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
 
 export default defineConfig({
@@ -36,8 +37,8 @@ export default defineConfig({
   webServer: isExternalBaseUrl
     ? undefined
     : {
-        command: "bun run dev -- --host 127.0.0.1 --port 4173 --strictPort",
-        url: "http://127.0.0.1:4173",
+        command: `bun run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+        url: `http://127.0.0.1:${port}`,
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
       },

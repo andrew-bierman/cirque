@@ -23,11 +23,8 @@ import {
   Bookmark,
   Check,
   Compass,
-  Layers,
-  Mountain,
   Share2,
   Snowflake,
-  Sparkles,
   Wind,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -44,7 +41,7 @@ export interface ResortHeaderProps {
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
 
-const WIND_RISK_VARIANT = {
+export const WIND_RISK_VARIANT = {
   low: "alpine",
   moderate: "amber",
   high: "rose",
@@ -129,29 +126,6 @@ export function formatBriefingHeadline(
     : `Dry conditions at ${bandLabel} with ${formatSnow(bandForecast.snow7d.p50Cm, unit)} in the 7-day outlook.`;
 }
 
-export function formatBriefingSnowQualityNote(
-  bandForecast: BandForecast,
-  snowLineM: number,
-  windHoldRisk: ForecastResponse["briefing"]["windHoldRisk"],
-  unit: UnitSystem,
-  options?: { includeSnowLine?: boolean },
-): string {
-  const qualityLabel =
-    bandForecast.snowQuality === "dry"
-      ? "snow"
-      : getSnowQualityMeta(bandForecast.snowQuality).label.toLowerCase();
-  const slrPrefix =
-    bandForecast.avgSlr24h >= 8
-      ? `${formatSlr(bandForecast.avgSlr24h)} SLR ${qualityLabel}`
-      : bandForecast.snowQuality === "dry"
-        ? "Settled pack with dry surface snow"
-        : `Settled ${qualityLabel} surface`;
-  if (options?.includeSnowLine === false) {
-    return `${slrPrefix} with ${windHoldRisk} ridge wind hold risk.`;
-  }
-  return `${slrPrefix}; snow line near ${formatElevation(snowLineM, unit)} with ${windHoldRisk} ridge wind hold risk.`;
-}
-
 export function ResortHeader({
   resort,
   forecast,
@@ -198,32 +172,6 @@ export function ResortHeader({
     currentHour?.snowLineM ??
     today?.snowLineMinM ??
     forecast.bands.base.elevationM;
-  const freezingLevelM = currentHour?.freezingLevelM;
-  const snowLineContext =
-    snowLineM <= forecast.bands.base.elevationM
-      ? "Below base, all-mountain snow"
-      : snowLineM <= forecast.bands.mid.elevationM
-        ? "Between base & mid-mountain"
-        : snowLineM <= forecast.bands.summit.elevationM
-          ? "Upper mountain snow only"
-          : "Above summit elevation";
-
-  const maxGustKph = Math.max(
-    bandForecast.currentWindKph,
-    currentHour?.windGustKph ?? 0,
-    today?.gustMaxKph ?? 0,
-  );
-
-  const slrNote =
-    bandForecast.avgSlr24h >= 15
-      ? "Very dry blower powder"
-      : bandForecast.avgSlr24h >= 11
-        ? "Light powder"
-        : bandForecast.avgSlr24h >= 8
-          ? "Cohesive base snow"
-          : bandForecast.avgSlr24h > 0
-            ? "Heavy wet snow"
-            : "Little new snow";
 
   const powderTier =
     bandForecast.powderScore >= 9
@@ -238,59 +186,50 @@ export function ResortHeader({
     <section className="space-y-4">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
               {forecast.resortName}
             </h1>
-            <Badge
-              variant={bandForecast.powderScore >= 8 ? "glacier" : "secondary"}
-              className="px-3 py-1 text-xs font-semibold tabular-nums"
-            >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              Powder Score {bandForecast.powderScore.toFixed(1)} / 10
-            </Badge>
-            <SnowQualityBadge
-              quality={bandForecast.snowQuality}
-              className="px-3 py-1"
-            />
-            {onToggleSave && (
+            <div className="flex items-center gap-1.5">
+              {onToggleSave && (
+                <button
+                  type="button"
+                  onClick={onToggleSave}
+                  aria-pressed={isSaved}
+                  title="Saved locally on this device"
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                    isSaved
+                      ? "border-glacier/40 bg-glacier-soft text-glacier"
+                      : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+                  )}
+                >
+                  <Bookmark
+                    className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                    aria-hidden="true"
+                  />
+                  <span>{isSaved ? "Saved" : "Save"}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onToggleSave}
-                aria-pressed={isSaved}
-                title="Saved locally on this device"
+                onClick={handleShare}
+                title="Copy forecast link"
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                  isSaved
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                  copied
                     ? "border-glacier/40 bg-glacier-soft text-glacier"
                     : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
                 )}
               >
-                <Bookmark
-                  className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
-                  aria-hidden="true"
-                />
-                <span>{isSaved ? "Saved" : "Save"}</span>
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{copied ? "Copied" : "Share"}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleShare}
-              title="Copy forecast link"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                copied
-                  ? "border-glacier/40 bg-glacier-soft text-glacier"
-                  : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
-              )}
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{copied ? "Copied" : "Share"}</span>
-            </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -371,204 +310,85 @@ export function ResortHeader({
             </div>
           </div>
           <span className="text-[11px] font-medium text-ink-secondary">
-            Backcountry: evaluate leeward wind-loaded slopes carefully.
+            Evaluate leeward wind-loaded slopes carefully.
           </span>
         </div>
       )}
 
-      {/* Unified Hero Surface */}
+      {/* Calm Apple Weather-style Hero Surface */}
       <Card className="rounded-3xl">
         <div className="grid divide-y divide-border/70 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-          {/* Primary Temp + Accumulation */}
-          <div className="space-y-6 p-5 sm:p-6 lg:col-span-7">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
-              <div className="flex items-baseline gap-4">
-                <span className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
-                  {formatTemp(bandForecast.currentTempC, unit)}
-                </span>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-ink tabular-nums">
-                    {activeBandMeta.label} •{" "}
-                    {formatElevation(
-                      bandForecast.elevationM,
-                      unit,
-                      bandForecast.elevationFt,
-                    )}
+          {/* Current Conditions */}
+          <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-ink-muted">Current Conditions</span>
+              <SnowQualityBadge quality={bandForecast.snowQuality} compact />
+            </div>
+
+            <div className="flex items-baseline gap-4">
+              <span className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+                {formatTemp(bandForecast.currentTempC, unit)}
+              </span>
+              <div className="space-y-1 text-xs text-ink-secondary tabular-nums">
+                {today && (
+                  <p className="font-medium text-ink">
+                    H: {formatTemp(today.tempMaxC, unit)} &nbsp; L:{" "}
+                    {formatTemp(today.tempMinC, unit)}
                   </p>
-                  {today && (
-                    <p className="text-xs text-ink-muted tabular-nums">
-                      H: {formatTemp(today.tempMaxC, unit)} &nbsp; L:{" "}
-                      {formatTemp(today.tempMinC, unit)}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="text-right">
-                <p className="text-xs font-medium text-ink-muted">Overnight</p>
-                <p className="text-2xl font-light tracking-tight text-glacier tabular-nums">
-                  {formatSnow(bandForecast.snowOvernightCm, unit)}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 divide-x divide-border/70">
-              <div className="space-y-1 pr-3 sm:pr-5">
-                <p className="text-xs font-medium text-ink-muted">24h Snow</p>
-                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
-                  {formatSnow(bandForecast.snow24h.p50Cm, unit)}
-                </p>
-                <p className="text-xs text-ink-muted tabular-nums">
-                  {formatSnowInterval(bandForecast.snow24h, unit)}
-                </p>
-              </div>
-
-              <div className="space-y-1 px-3 sm:px-5">
-                <p className="text-xs font-medium text-ink-muted">48h Snow</p>
-                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
-                  {formatSnow(bandForecast.snow48h.p50Cm, unit)}
-                </p>
-                <p className="text-xs text-ink-muted tabular-nums">
-                  {formatSnowInterval(bandForecast.snow48h, unit)}
-                </p>
-              </div>
-
-              <div className="space-y-1 pl-3 sm:pl-5">
-                <p className="text-xs font-medium text-ink-muted">7d Total</p>
-                <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-4xl">
-                  {formatSnow(bandForecast.snow7d.p50Cm, unit)}
-                </p>
-                <p className="text-xs text-ink-muted tabular-nums">
-                  {formatSnowInterval(bandForecast.snow7d, unit)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Storm Briefing */}
-          <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="inline-flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-ink">
-                  <Layers
-                    className="h-4 w-4 text-glacier"
-                    aria-hidden="true"
-                  />
-                  Storm Briefing
-                </h2>
-                {forecast.briefing.powderDayAlert && (
-                  <Badge variant="glacier">Powder Day Alert</Badge>
                 )}
+                <p className="text-ink-muted">
+                  Wind {formatWind(bandForecast.currentWindKph, unit)}
+                </p>
               </div>
-              <p className="text-sm font-medium leading-snug text-ink sm:text-base">
-                {formatBriefingHeadline(
-                  bandForecast,
-                  activeBandMeta.label,
-                  unit,
-                )}
-              </p>
-              <p className="text-xs leading-relaxed text-ink-muted">
-                {formatBriefingSnowQualityNote(
-                  bandForecast,
-                  snowLineM,
-                  forecast.briefing.windHoldRisk,
-                  unit,
-                )}
-              </p>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
-              <div className="text-ink-secondary">
-                <span className="text-ink-muted">Peak window: </span>
-                <span className="font-medium text-ink">
-                  {forecast.briefing.bestWindow}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant={WIND_RISK_VARIANT[forecast.briefing.windHoldRisk]}
-                >
-                  <Wind className="h-3 w-3" aria-hidden="true" />
-                  Wind hold: {forecast.briefing.windHoldRisk}
-                </Badge>
-                <Badge variant="outline" className="tabular-nums">
-                  {forecast.briefing.modelAgreementPct}% agreement
-                </Badge>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Hairline-divided Secondary Metrics Strip */}
-        <div className="grid grid-cols-2 border-t border-border/70 lg:grid-cols-4">
-          <div className="flex flex-col justify-between gap-2 p-4 sm:px-6 sm:py-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-              <Mountain
-                className="h-3.5 w-3.5 text-glacier"
-                aria-hidden="true"
-              />
-              <span>Snow Line</span>
-            </div>
-            <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
+            <p className="text-xs text-ink-muted tabular-nums">
+              Overnight {formatSnow(bandForecast.snowOvernightCm, unit)} • Snow line{" "}
               {formatElevation(snowLineM, unit)}
             </p>
-            <div className="space-y-0.5 text-xs text-ink-muted">
-              <p className="text-ink-secondary">{snowLineContext}</p>
-              {freezingLevelM !== undefined && (
-                <p className="tabular-nums">
-                  Freezing lvl: {formatElevation(freezingLevelM, unit)}
-                </p>
+          </div>
+
+          {/* 48h Expected Snowfall (Primary Focal Point) */}
+          <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+                48h Expected Snow
+              </span>
+              {forecast.briefing.powderDayAlert && (
+                <Badge variant="glacier">Powder Day</Badge>
               )}
             </div>
-          </div>
 
-          <div className="flex flex-col justify-between gap-2 border-l border-border/70 p-4 sm:px-6 sm:py-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-              <Wind className="h-3.5 w-3.5 text-alpine" aria-hidden="true" />
-              <span>Wind &amp; Gusts</span>
-            </div>
-            <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
-              {formatWind(bandForecast.currentWindKph, unit)}
-            </p>
-            <div className="space-y-0.5 text-xs text-ink-muted">
-              <p className="text-ink-secondary tabular-nums">
-                Gusts up to {formatWind(maxGustKph, unit)}
+            <div className="space-y-1">
+              <p className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+                {formatSnow(bandForecast.snow48h.p50Cm, unit)}
               </p>
-              <p className="capitalize">
-                Hold risk: {forecast.briefing.windHoldRisk}
+              <p className="text-xs text-ink-muted tabular-nums">
+                {formatSnowInterval(bandForecast.snow48h, unit)} expected range (p10–p90)
               </p>
             </div>
+
+            <p className="text-xs text-ink-secondary tabular-nums">
+              24h: <strong className="font-medium text-ink">{formatSnow(bandForecast.snow24h.p50Cm, unit)}</strong>{" "}
+              <span className="text-ink-muted">({formatSnowInterval(bandForecast.snow24h, unit)})</span>
+              <span className="mx-2 text-ink-muted/50" aria-hidden="true">•</span>
+              7d: <strong className="font-medium text-ink">{formatSnow(bandForecast.snow7d.p50Cm, unit)}</strong>
+            </p>
           </div>
 
-          <div className="flex flex-col justify-between gap-2 border-t border-border/70 p-4 sm:px-6 sm:py-4 lg:border-t-0 lg:border-l">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-              <Snowflake
-                className="h-3.5 w-3.5 text-powder"
-                aria-hidden="true"
-              />
-              <span>SLR &amp; Snow Quality</span>
+          {/* Powder Score */}
+          <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-ink-muted">Powder Score</span>
+              <span className="text-xs font-medium text-glacier">{powderTier}</span>
             </div>
-            <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
-              {formatSlr(bandForecast.avgSlr24h)}
-            </p>
-            <div className="flex flex-col items-start gap-1 text-xs text-ink-muted">
-              <SnowQualityBadge quality={bandForecast.snowQuality} compact />
-              <p>{slrNote}</p>
-            </div>
-          </div>
 
-          <div className="flex flex-col justify-between gap-2 border-t border-l border-border/70 p-4 sm:px-6 sm:py-4 lg:border-t-0">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-              <Sparkles className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-              <span>Powder Score</span>
-            </div>
-            <p className="text-2xl font-light tracking-tight text-ink tabular-nums sm:text-3xl">
-              {bandForecast.powderScore.toFixed(1)}
-              <span className="ml-1 text-sm font-normal text-ink-muted">
-                / 10
-              </span>
-            </p>
-            <div className="space-y-1.5">
+            <div className="space-y-2.5">
+              <p className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+                {bandForecast.powderScore.toFixed(1)}
+                <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
+              </p>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
@@ -577,10 +397,27 @@ export function ResortHeader({
                   }}
                 />
               </div>
-              <p className="text-xs text-ink-secondary tabular-nums">
-                {powderTier} • {forecast.briefing.modelAgreementPct}% consensus
-              </p>
             </div>
+
+            <p className="text-xs text-ink-muted tabular-nums">
+              {formatSlr(bandForecast.avgSlr24h)} SLR • {forecast.briefing.modelAgreementPct}% agreement
+            </p>
+          </div>
+        </div>
+
+        {/* Quiet Briefing Line */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 px-5 py-3.5 text-xs sm:px-6">
+          <p className="font-medium text-ink-secondary">
+            {formatBriefingHeadline(bandForecast, activeBandMeta.label, unit)}
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5 text-ink-muted">
+            <span>
+              Peak: <strong className="font-medium text-ink">{forecast.briefing.bestWindow}</strong>
+            </span>
+            <Badge variant={WIND_RISK_VARIANT[forecast.briefing.windHoldRisk]} className="capitalize">
+              <Wind className="h-3 w-3" aria-hidden="true" />
+              Wind hold: {forecast.briefing.windHoldRisk}
+            </Badge>
           </div>
         </div>
       </Card>
