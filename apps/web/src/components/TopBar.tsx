@@ -1,4 +1,5 @@
 import { PrimaryNavPill } from "@/components/PrimaryNavPill";
+import { SettingsPopover } from "@/components/SettingsPopover";
 import { Badge } from "@/components/ui/badge";
 import { searchLocations } from "@/lib/api";
 import type { AppTab } from "@/lib/search-params";
@@ -9,7 +10,7 @@ import { cn } from "@/lib/utils";
 import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Bookmark, Loader2, MapPin, Moon, Search, Sun, X } from "lucide-react";
+import { Bookmark, Loader2, MapPin, Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 export type { AppTab };
@@ -153,9 +154,9 @@ export function TopBar({
   return (
     <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-border dark:bg-surface/80 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_1px_12px_rgba(2,6,23,0.35)]">
       <div className="mx-auto max-w-6xl px-3 sm:px-6">
-        <div className="flex h-14 items-center justify-between gap-2 sm:gap-3 lg:gap-4">
+        <div className="flex h-14 items-center justify-between gap-2 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 lg:gap-4">
           {/* Left: Logo + Cirque wordmark + offline indicator */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 sm:justify-self-start">
             <Link
               to="/"
               className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
@@ -179,8 +180,8 @@ export function TopBar({
             )}
           </div>
 
-          {/* Center: 5-tab PrimaryNavPill */}
-          <div className="flex min-w-0 flex-1 justify-center">
+          {/* Center: PrimaryNavPill */}
+          <div className="flex min-w-0 flex-1 justify-center sm:flex-none sm:justify-self-center">
             <PrimaryNavPill
               activeTab={activeTab}
               forecastSlug={selectedSlug || "alta"}
@@ -189,8 +190,8 @@ export function TopBar({
             />
           </div>
 
-          {/* Right: Spotlight search trigger + Utility pill */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Right: Spotlight search trigger + fixed-width Settings popover */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 sm:justify-self-end">
             <div ref={searchContainerRef} className="relative">
               <button
                 ref={searchTriggerRef}
@@ -365,38 +366,20 @@ export function TopBar({
                 )}
               </div>
 
-              <div
-                role="group"
-                aria-label="Display preferences"
-                className="inline-flex h-8 items-center rounded-full border border-border-strong/75 bg-surface-subtle/80 p-0.5 shadow-2xs sm:h-9 dark:border-border dark:bg-surface-subtle/85 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.1)]"
-              >
-                <button
-                  type="button"
-                  onClick={onToggleUnit}
-                  aria-label="Toggle imperial or metric units"
-                  className="inline-flex h-7 items-center rounded-full px-2 text-[11px] font-medium text-ink tabular-nums transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:px-2.5 sm:text-xs dark:hover:bg-surface-elevated"
-                >
-                  {unit === "imperial" ? "°F/in" : "°C/cm"}
-                </button>
-                <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-strong" />
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  aria-label={
-                    theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+              <SettingsPopover
+                unit={unit}
+                onChangeUnit={(next) => {
+                  if (next !== unit) {
+                    onToggleUnit();
                   }
-                  title={
-                    theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+                }}
+                theme={theme}
+                onChangeTheme={(next) => {
+                  if (next !== theme) {
+                    onToggleTheme();
                   }
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors duration-150 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:hover:bg-surface-elevated"
-                >
-                  {theme === "dark" ? (
-                    <Sun className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-                  ) : (
-                    <Moon className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
+                }}
+              />
             </div>
           </div>
       </div>

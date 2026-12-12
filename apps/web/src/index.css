@@ -147,6 +147,7 @@
 @layer base {
   html {
     font-family: var(--font-sans);
+    scrollbar-gutter: stable;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
