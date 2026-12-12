@@ -1,5 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FORECAST_HORIZONS, type ForecastHorizon, getHorizonHours } from "@/lib/hourly";
 import { type UnitSystem, cmToIn, elevationUnitLabel, mToFt, snowUnitLabel } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
 import { useMemo, useState } from "react";
@@ -21,9 +22,11 @@ export interface SnowfallChartProps {
   timezone: string;
   unit: UnitSystem;
   embedded?: boolean;
+  horizon?: ForecastHorizon;
+  onHorizonChange?: (horizon: ForecastHorizon) => void;
 }
 
-type ChartWindow = "hourly" | "daily";
+type ChartWindow = ForecastHorizon | "daily";
 
 interface ChartDatum {
   label: string;
@@ -31,6 +34,7 @@ interface ChartDatum {
   p50: number;
   p90: number;
   spread: number;
+  cumulative: number;
   snowLine: number;
 }
 
@@ -39,8 +43,24 @@ function roundMetric(n: number, decimals = 1): number {
   return Math.round(n * factor) / factor;
 }
 
-export function SnowfallChart({ band, timezone, unit, embedded = false }: SnowfallChartProps) {
-  const [windowMode, setWindowMode] = useState<ChartWindow>("hourly");
+export function SnowfallChart({
+  band,
+  timezone,
+  unit,
+  embedded = false,
+  horizon: controlledHorizon,
+  onHorizonChange,
+}: SnowfallChartProps) {
+  const [internalWindow, setInternalWindow] = useState<ChartWindow>("24h");
+  const windowMode: ChartWindow =
+    internalWindow === "daily" ? "daily" : (controlledHorizon ?? internalWindow);
+
+  const handleWindowChange = (next: ChartWindow) => {
+    setInternalWindow(next);
+    if (next !== "daily" && onHorizonChange) {
+      onHorizonChange(next);
+    }
+  };
   const snowLabel = snowUnitLabel(unit);
   const elevLabel = elevationUnitLabel(unit);
 
@@ -53,11 +73,14 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
       roundMetric(unit === "imperial" ? cmToIn(cm) : cm, unit === "imperial" ? 2 : 1);
     const convertElev = (m: number) => Math.round(unit === "imperial" ? mToFt(m) : m);
 
-    if (windowMode === "hourly") {
-      return band.hourly.slice(0, 36).map((h, idx) => {
+    if (windowMode !== "daily") {
+      const hours = getHorizonHours(windowMode);
+      let runningCm = 0;
+      return band.hourly.slice(0, hours).map((h, idx) => {
         const p10 = convertSnow(h.snowP10Cm);
         const p50 = convertSnow(h.snowfallCm);
         const p90 = convertSnow(h.snowP90Cm);
+        runningCm += h.snowfallCm;
         let label = `${idx}h`;
         try {
           label = new Intl.DateTimeFormat("en-US", {
@@ -74,31 +97,43 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
           p50,
           p90,
           spread: roundMetric(Math.max(0, p90 - p10), 2),
+          cumulative: convertSnow(runningCm),
           snowLine: convertElev(h.snowLineM),
         };
       });
     }
 
+    let runningDailyCm = 0;
     return band.daily.map((d) => {
       const p10 = convertSnow(d.snow.p10Cm);
       const p50 = convertSnow(d.snow.p50Cm);
       const p90 = convertSnow(d.snow.p90Cm);
+      runningDailyCm += d.snow.p50Cm;
       return {
         label: d.dayName,
         p10,
         p50,
         p90,
         spread: roundMetric(Math.max(0, p90 - p10), 2),
+        cumulative: convertSnow(runningDailyCm),
         snowLine: convertElev((d.snowLineMinM + d.snowLineMaxM) / 2),
       };
     });
   }, [band.daily, band.hourly, timezone, unit, windowMode]);
 
+  const totalCumulative = data[data.length - 1]?.cumulative ?? 0;
+
   const windowTabs = (
-    <Tabs value={windowMode} onValueChange={(v) => setWindowMode(v as ChartWindow)}>
-      <TabsList>
-        <TabsTrigger value="hourly">36h Hourly</TabsTrigger>
-        <TabsTrigger value="daily">{band.daily.length}d Daily</TabsTrigger>
+    <Tabs value={windowMode} onValueChange={(v) => handleWindowChange(v as ChartWindow)}>
+      <TabsList aria-label="Snowfall chart horizon">
+        {FORECAST_HORIZONS.map((opt) => (
+          <TabsTrigger key={opt.value} value={opt.value} className="px-2.5 py-1 text-xs tabular-nums">
+            {opt.label}
+          </TabsTrigger>
+        ))}
+        <TabsTrigger value="daily" className="px-2.5 py-1 text-xs tabular-nums">
+          {band.daily.length}d Daily
+        </TabsTrigger>
       </TabsList>
     </Tabs>
   );
@@ -134,7 +169,7 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
               tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
               axisLine={false}
               tickLine={false}
-              minTickGap={22}
+              minTickGap={windowMode === "7d" ? 36 : 22}
             />
             <YAxis
               yAxisId="snow"
@@ -143,6 +178,7 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
               tickLine={false}
               unit={unit === "imperial" ? '"' : " cm"}
             />
+            <YAxis yAxisId="cumul" hide domain={[0, "dataMax + 1"]} />
             <YAxis
               yAxisId="elev"
               orientation="right"
@@ -169,6 +205,9 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
                     `${payload.p50} ${snowLabel} (p10–p90: ${payload.p10}–${payload.p90} ${snowLabel})`,
                     "Expected Snow",
                   ];
+                }
+                if (name === "cumulative" && payload) {
+                  return [`${payload.cumulative} ${snowLabel}`, "Cumulative Total"];
                 }
                 if (name === "snowLine") {
                   return [`${Number(value).toLocaleString()} ${elevLabel}`, "Snow Line"];
@@ -199,7 +238,17 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
               dataKey="p50"
               fill="var(--cirque-glacier)"
               radius={[4, 4, 0, 0]}
-              maxBarSize={26}
+              maxBarSize={windowMode === "7d" ? 8 : windowMode === "72h" ? 14 : 26}
+            />
+            <Line
+              yAxisId="cumul"
+              type="monotone"
+              dataKey="cumulative"
+              stroke="var(--cirque-glacier)"
+              strokeWidth={1.75}
+              strokeDasharray="4 3"
+              dot={false}
+              activeDot={{ r: 3.5 }}
             />
             <Line
               yAxisId="elev"
@@ -225,6 +274,10 @@ export function SnowfallChart({ band, timezone, unit, embedded = false }: Snowfa
         <span className="inline-flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
           Expected p50 ({snowLabel})
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <span className="h-0.5 w-4 border-t-2 border-dashed border-glacier" />
+          Cumulative ({totalCumulative} {snowLabel})
         </span>
         <span className="inline-flex items-center gap-2">
           <span className="h-2.5 w-4 rounded-xs bg-glacier/25" />

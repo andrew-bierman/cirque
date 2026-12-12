@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { type ForecastHorizon, deriveHourlyDays } from "@/lib/hourly";
 import type { SavedMountain } from "@/lib/store";
 import type { UnitSystem } from "@/lib/units";
 import type {
@@ -19,6 +20,7 @@ import type {
   WeatherAlert,
 } from "@cirque/contracts";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 
 export interface ForecastViewProps {
   resort: Resort;
@@ -98,6 +100,28 @@ export function ForecastView({
   onSelectSavedMountain,
   activePointId,
 }: ForecastViewProps) {
+  const [horizon, setHorizon] = useState<ForecastHorizon>("24h");
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const hourlySectionRef = useRef<HTMLDivElement>(null);
+
+  const availableHourlyDates = useMemo(() => {
+    if (!forecast || !activeBandForecast) return new Set<string>();
+    return new Set(
+      deriveHourlyDays(activeBandForecast.hourly, forecast.timezone).map((d) => d.date),
+    );
+  }, [activeBandForecast, forecast]);
+
+  const handleHorizonChange = (next: ForecastHorizon) => {
+    setHorizon(next);
+    setSelectedDate(null);
+  };
+
+  const handleDailyDrilldown = (date: string | null) => {
+    setSelectedDate(date);
+    if (date) {
+      hourlySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  };
   if (isError) {
     return (
       <Card className="border-rose/30">
@@ -186,12 +210,24 @@ export function ForecastView({
 
       {/* 2. Middle At-a-Glance: Hourly Strip + 7-Day Snowfall Range Bars */}
       <section aria-label="At-a-glance forecast" className="space-y-5">
-        <HourlyStrip
-          hourly={activeBandForecast.hourly}
-          timezone={forecast.timezone}
+        <div ref={hourlySectionRef}>
+          <HourlyStrip
+            hourly={activeBandForecast.hourly}
+            timezone={forecast.timezone}
+            unit={unit}
+            horizon={horizon}
+            onHorizonChange={handleHorizonChange}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+          />
+        </div>
+        <DailyForecastList
+          daily={activeBandForecast.daily}
           unit={unit}
+          selectedDate={selectedDate}
+          onSelectDay={handleDailyDrilldown}
+          availableHourlyDates={availableHourlyDates}
         />
-        <DailyForecastList daily={activeBandForecast.daily} unit={unit} />
       </section>
 
       {/* 3. Deep-Dive Telemetry: Crisp Segmented Tabs */}
@@ -204,6 +240,8 @@ export function ForecastView({
           observations={pointLocation ? undefined : observations}
           observationsLoading={!pointLocation && observationsLoading}
           alerts={pointLocation ? [] : alerts}
+          horizon={horizon}
+          onHorizonChange={handleHorizonChange}
         />
       </section>
     </div>

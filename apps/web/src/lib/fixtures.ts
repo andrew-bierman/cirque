@@ -280,12 +280,21 @@ function buildHourly(
   const baseMidM = resort.bands.mid.elevationM;
   const snowLineBase = Math.max(200, baseMidM - 650);
 
-  const curve = [
+  const initial48Curve = [
     0.2, 0.5, 0.9, 1.4, 2.0, 2.5, 2.8, 2.4, 2.1, 1.8, 1.5, 1.1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.1, 0.1,
     0.2, 0.4, 0.6, 0.5, 0.3, 0.2, 0.4, 0.8, 1.2, 1.5, 1.3, 1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0, 0.0,
     0.1, 0.2, 0.3, 0.4, 0.3, 0.2, 0.1, 0.0, 0.0, 0.0,
   ];
-  const raw24Sum = curve.slice(0, 24).reduce((acc, v) => acc + v, 0);
+  const dayStormWeights = [0.18, 0.06, 0.28, 0.34, 0.22];
+  const extended120Curve = Array.from({ length: 120 }, (_, offset) => {
+    const dayIdx = Math.floor(offset / 24);
+    const hourOfDay = offset % 24;
+    const baseWeight = dayStormWeights[dayIdx] ?? 0.1;
+    const pulse = Math.max(0, Math.sin(((hourOfDay - 2) / 24) * Math.PI * 2) * 0.7 + 0.5);
+    return Number((baseWeight * pulse * 2.2).toFixed(2));
+  });
+  const curve = [...initial48Curve, ...extended120Curve];
+  const raw24Sum = initial48Curve.slice(0, 24).reduce((acc, v) => acc + v, 0);
   const scale = (profile.snow24hMidCm * bandMult) / raw24Sum;
 
   const anchor = Date.UTC(2026, 11, 10, 0, 0, 0);
