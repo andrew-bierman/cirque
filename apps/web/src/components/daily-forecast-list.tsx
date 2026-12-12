@@ -107,7 +107,10 @@ export function DailyForecastList({
                       >
                         {day.dayName}
                       </span>
-                      <span className="text-[11px] text-ink-muted tabular-nums">{day.date}</span>
+                      <span className="shrink-0 whitespace-nowrap text-[11px] text-ink-muted tabular-nums">
+                        <span className="hidden sm:inline">{day.date.slice(0, 5)}</span>
+                        {day.date.slice(5)}
+                      </span>
                       {idx >= 7 && (
                         <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
                           Ext

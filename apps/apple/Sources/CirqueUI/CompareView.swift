@@ -20,7 +20,7 @@ public enum CompareRegionFilter: String, CaseIterable, Identifiable {
 
 public struct CompareView: View {
     @Bindable private var store: ResortStore
-    @State private var sortBy: CompareSortOption = .snow48h
+    @State private var sortBy: CompareSortOption = .snow24h
     @State private var regionFilter: CompareRegionFilter = .all
     private let onSelectResort: ((String) -> Void)?
 

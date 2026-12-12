@@ -338,10 +338,10 @@ export function CompareView({
         </div>
 
         <Tabs value={regionFilter} onValueChange={(v) => setRegionFilter(v as RegionFilter)}>
-          <TabsList className="flex-wrap">
+          <TabsList className="flex-wrap sm:flex-nowrap">
             <TabsTrigger
               value="all"
-              className="tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+              className="whitespace-nowrap tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
               All ({items.length})
             </TabsTrigger>
@@ -349,14 +349,14 @@ export function CompareView({
               <TabsTrigger
                 key={key}
                 value={key}
-                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+                className="whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
               >
                 {label}
               </TabsTrigger>
             ))}
             <TabsTrigger
               value="saved"
-              className="tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+              className="whitespace-nowrap tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
               Saved ({savedCuratedSlugs.size})
             </TabsTrigger>
@@ -431,7 +431,109 @@ export function CompareView({
         </CardHeader>
 
         <CardContent className="px-0 pb-2">
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Cards */}
+          <div className="divide-y divide-border border-t border-border md:hidden">
+            {rows.length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-ink-muted">
+                {regionFilter === "saved" && savedCuratedSlugs.size === 0
+                  ? "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally."
+                  : powderThreshold !== "all"
+                    ? "No mountains match the selected region and 48h snowfall threshold."
+                    : "No resorts match the selected region filter."}
+              </div>
+            ) : (
+              rows.map((row) => {
+                const item = row.original;
+                const isSelected = item.slug === selectedSlug;
+                const isSaved = savedCuratedSlugs.has(item.slug);
+                return (
+                  <div
+                    key={row.id}
+                    className={cn(
+                      "flex items-start gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/60",
+                      isSelected && "bg-glacier-soft/35",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-label={`Save ${item.name} locally`}
+                      aria-pressed={isSaved}
+                      onClick={() =>
+                        onToggleSaveMountain({
+                          kind: "curated",
+                          slug: item.slug,
+                          name: item.name,
+                          region: item.region,
+                          country: item.country,
+                        })
+                      }
+                      className={cn(
+                        "mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
+                        isSaved
+                          ? "border-glacier/40 bg-glacier-soft text-glacier"
+                          : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+                      )}
+                    >
+                      <Bookmark
+                        className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectResort(item.slug)}
+                      className="min-w-0 flex-1 cursor-pointer space-y-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier rounded-lg"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-ink">{item.name}</p>
+                          <p className="truncate text-xs text-ink-secondary tabular-nums">
+                            {item.region} • Mid {formatElevation(item.midElevationM, unit)}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <SnowQualityBadge quality={item.snowQuality} compact />
+                          <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
+                            {item.powderScore.toFixed(1)}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <dl className="grid grid-cols-4 gap-2 text-xs tabular-nums">
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">24h</dt>
+                          <dd className="font-semibold text-ink">
+                            {formatSnow(item.snow24h.p50Cm, unit)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">48h</dt>
+                          <dd className="font-semibold text-ink">
+                            {formatSnow(item.snow48h.p50Cm, unit)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">7d</dt>
+                          <dd className="font-medium text-ink">
+                            {formatSnow(item.snow7d.p50Cm, unit)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">SLR / Temp</dt>
+                          <dd className="font-medium text-ink-secondary">
+                            {formatSlr(item.avgSlr24h)} · {formatTemp(item.currentTempC, unit)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[780px] border-collapse text-left text-sm">
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (

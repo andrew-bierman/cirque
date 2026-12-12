@@ -239,6 +239,7 @@ export function SnowfallChart({
               fill="var(--cirque-glacier)"
               radius={[4, 4, 0, 0]}
               maxBarSize={windowMode === "7d" ? 8 : windowMode === "72h" ? 14 : 26}
+              isAnimationActive={false}
             />
             <Line
               yAxisId="cumul"
@@ -249,6 +250,7 @@ export function SnowfallChart({
               strokeDasharray="4 3"
               dot={false}
               activeDot={{ r: 3.5 }}
+              isAnimationActive={false}
             />
             <Line
               yAxisId="elev"
@@ -258,6 +260,7 @@ export function SnowfallChart({
               strokeWidth={2}
               dot={false}
               activeDot={{ r: 4 }}
+              isAnimationActive={false}
             />
             <ReferenceLine
               yAxisId="elev"

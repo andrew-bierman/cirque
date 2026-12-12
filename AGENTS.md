@@ -25,6 +25,7 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 - **Kebab-case filenames** for all new TS/TSX modules (except TanStack Router special files such as `__root.tsx`, `$slug.tsx`, `routeTree.gen.ts`).
 - **TanStack-first stack**: `@tanstack/react-start`, `router` (with route loaders), `query`, `table`, `db`, `virtual`, plus `jotai` for client preferences. Do not write raw IndexedDB boilerplate.
 - Preserve stale-deploy chunk-reload recovery (`vite:preloadError` + `defaultErrorComponent` in `apps/web/src/router.tsx`).
+- **Visual QA Gate**: Any PR touching `apps/web` UI must inspect Playwright screenshots across all affected routes on desktop (`1280x900`) and mobile (`390x844`) in both light and dark modes before merging.
 
 ## 4. Apple Standards (`apps/apple`)
 

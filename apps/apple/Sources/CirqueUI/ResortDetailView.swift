@@ -25,7 +25,7 @@ public struct ResortDetailView: View {
     @Bindable private var store: ResortStore
     @State private var alertsExpanded = false
     @State private var atmosphericChartMode: AtmosphericChartMode = .tempChill
-    @State private var hourlyHorizon: HourlyHorizon = .h48
+    @State private var hourlyHorizon: HourlyHorizon = .h24
     @State private var selectedHourlyDay: String?
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
@@ -585,7 +585,7 @@ public struct ResortDetailView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(
-                    "48h Atmospheric Profile",
+                    "\(hourlyHorizon.rawValue) Atmospheric Profile",
                     systemImage: atmosphericChartMode == .tempChill ? "thermometer.medium" : "wind"
                 )
                 .font(.headline)
@@ -604,7 +604,7 @@ public struct ResortDetailView: View {
             .labelsHidden()
 
             if points.isEmpty {
-                Text("No 48-hour atmospheric data available.")
+                Text("No \(hourlyHorizon.rawValue) atmospheric data available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if atmosphericChartMode == .tempChill {
@@ -824,7 +824,7 @@ public struct ResortDetailView: View {
         }
         let activeBand = forecast.bands[store.selectedBand]
         let slrPoints = atmosphericPoints(for: activeBand)
-        let slr48hAvg = slrPoints.isEmpty
+        let slrHorizonAvg = slrPoints.isEmpty
             ? activeBand.avgSlr24h
             : slrPoints.map(\.slr).reduce(0.0, +) / Double(slrPoints.count)
 
@@ -874,10 +874,14 @@ public struct ResortDetailView: View {
             Divider()
 
             HStack {
-                Label("\(store.selectedBand.title) SLR Trend (48h)", systemImage: "sparkles")
+                Label("\(store.selectedBand.title) SLR Trend (\(hourlyHorizon.rawValue))", systemImage: "sparkles")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(String(format: "24h %.1f:1 · 48h %.1f:1", activeBand.avgSlr24h, slr48hAvg))
+                Text(
+                    hourlyHorizon == .h24
+                        ? String(format: "24h avg %.1f:1", activeBand.avgSlr24h)
+                        : String(format: "24h %.1f:1 · %@ %.1f:1", activeBand.avgSlr24h, hourlyHorizon.rawValue, slrHorizonAvg)
+                )
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.cyan)
                     .contentTransition(.numericText())
