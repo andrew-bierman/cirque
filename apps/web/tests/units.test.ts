@@ -1,14 +1,19 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import type { SearchLocationResult } from "@cirque/contracts";
 import { createStore } from "jotai";
 import {
   ApiError,
+  DEFAULT_PRODUCTION_API_URL,
   buildApiUrl,
   createCirqueRpcClient,
   fetchAccuracy,
   fetchAlerts,
   fetchForecast,
   fetchPointForecast,
+  fetchResorts,
+  getEnvApiBaseUrl,
   requestJson,
   searchLocations,
 } from "../src/lib/api";
@@ -340,6 +345,93 @@ describe("api client", () => {
 
     const relativeRpc = createCirqueRpcClient("", { fetchImpl: okFetch });
     expect(relativeRpc.v1.resorts["~path"]).toBe("/v1/resorts");
+  });
+
+  test("getEnvApiBaseUrl defaults to https://api.cirque.ski in production and preserves relative /v1 in local dev", () => {
+    expect(DEFAULT_PRODUCTION_API_URL).toBe("https://api.cirque.ski");
+    expect(
+      getEnvApiBaseUrl({
+        envApiUrl: "",
+        processEnvApiUrl: "",
+        isProd: true,
+      }),
+    ).toBe("https://api.cirque.ski");
+
+    expect(
+      getEnvApiBaseUrl({
+        envApiUrl: "",
+        processEnvApiUrl: "https://edge-api.cirque.ski/",
+        isProd: true,
+      }),
+    ).toBe("https://edge-api.cirque.ski");
+
+    expect(
+      getEnvApiBaseUrl({
+        envApiUrl: "https://staging-api.cirque.ski/",
+        processEnvApiUrl: "https://edge-api.cirque.ski/",
+        isProd: true,
+      }),
+    ).toBe("https://staging-api.cirque.ski");
+
+    expect(
+      getEnvApiBaseUrl({
+        envApiUrl: "",
+        processEnvApiUrl: "https://api.cirque.ski",
+        isProd: false,
+      }),
+    ).toBe("");
+
+    expect(
+      getEnvApiBaseUrl({
+        envApiUrl: "http://127.0.0.1:8787/",
+        isProd: false,
+      }),
+    ).toBe("http://127.0.0.1:8787");
+  });
+
+  test("production requests resolve to https://api.cirque.ski instead of same-origin /v1/*", async () => {
+    const requestedUrls: string[] = [];
+    const prodFetch = (async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    await fetchResorts({ fetchImpl: prodFetch, isProd: true });
+    expect(requestedUrls).toEqual(["https://api.cirque.ski/v1/resorts"]);
+  });
+
+  test("production build env and Wrangler worker config pin VITE_API_URL to https://api.cirque.ski", () => {
+    const webRoot = path.resolve(import.meta.dir, "..");
+    const envProd = readFileSync(path.join(webRoot, ".env.production"), "utf8");
+    expect(envProd).toContain("VITE_API_URL=https://api.cirque.ski");
+
+    const wrangler = JSON.parse(readFileSync(path.join(webRoot, "wrangler.jsonc"), "utf8")) as {
+      vars?: Record<string, string>;
+    };
+    expect(wrangler.vars?.VITE_API_URL).toBe("https://api.cirque.ski");
+  });
+
+  test("requestJson never surfaces raw TanStack Start 406 'Only HTML requests are supported here' text", async () => {
+    const htmlOnlyFetch = (async () =>
+      new Response(JSON.stringify({ error: "Only HTML requests are supported here" }), {
+        status: 406,
+        statusText: "Not Acceptable",
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    await expect(
+      requestJson("/v1/compare", {
+        baseUrl: "https://cirque.ski",
+        fetchImpl: htmlOnlyFetch,
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 406,
+      message: "Cirque weather API is unreachable from this host.",
+    });
   });
 });
 
