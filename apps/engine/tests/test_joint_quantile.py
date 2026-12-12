@@ -188,6 +188,15 @@ def test_edge_model_v3_fit_export_roundtrip_and_size(tmp_path: Path) -> None:
     raw_json = json.loads(out_file.read_text(encoding="utf-8"))
     assert raw_json["r2Key"] == "models/edge_model_v3.json"
     assert raw_json["version"] == "cirque-joint-quantile-v3"
+    for pos_key in ("sweBiasSlope", "sweSpreadScale", "slrBase"):
+        assert raw_json[pos_key] > 0
+    for nonneg_key in (
+        "slrDgzBoost",
+        "slrWindPenalty",
+        "slrLakeEffectBoost",
+        "windwardOrographicGain",
+    ):
+        assert raw_json[nonneg_key] >= 0
 
     reloaded = EdgeModelV3.from_json_file(out_file)
     for sample in feats[:10]:

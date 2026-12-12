@@ -391,6 +391,13 @@ class EdgeModelV3:
     slr_spread_joint_scale: float = 0.78
     snow_calibration_scale: float = 1.0
     snow_calibration_offset_cm: float = 0.0
+    swe_bias_slope: float = 1.04
+    swe_spread_scale: float = 1.15
+    slr_base: float = 9.2
+    slr_dgz_boost: float = 5.8
+    slr_wind_penalty: float = 0.09
+    slr_lake_effect_boost: float = 2.4
+    windward_orographic_gain: float = 0.18
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -492,6 +499,37 @@ class EdgeModelV3:
             model.fit(X_slr, slr_residuals)
             self.slr_trees[label] = _dump_lgbm_trees(model)
 
+        # Calibrate portable scalar edge weights matching EdgeModelV3WeightsSchema
+        nwp_p50_arr = np.array([f.nwp_p50_swe_mm for f in features], dtype=np.float64)
+        nwp_spread_arr = np.array([max(0.0, f.nwp_model_spread_mm) for f in features], dtype=np.float64)
+        wind_align_pos = np.array([max(0.0, f.windward_alignment) for f in features], dtype=np.float64)
+        # Joint SWE bias + windward orographic gain: y_swe ~ nwp_p50 * (a + b * max(0, align))
+        X_swe_edge = np.column_stack([nwp_p50_arr, nwp_p50_arr * wind_align_pos])
+        swe_coef, *_ = np.linalg.lstsq(X_swe_edge, y_swe, rcond=None)
+        bias_slope = float(np.clip(swe_coef[0], 0.75, 1.35))
+        oro_gain = float(np.clip(swe_coef[1] / max(0.5, bias_slope), 0.0, 0.45))
+        self.swe_bias_slope = round(bias_slope, 4)
+        self.windward_orographic_gain = round(oro_gain, 4)
+
+        spread_denom = float(np.mean(nwp_spread_arr))
+        if spread_denom > 1e-6:
+            rmse_swe = float(np.sqrt(np.mean((y_swe - pred_swe_p50) ** 2)))
+            self.swe_spread_scale = round(float(np.clip(rmse_swe / spread_denom, 0.75, 1.50)), 4)
+
+        wind_comp = np.array(
+            [max(0.0, f.ridge_wind_kph - 18.0) * (1.0 + max(0.0, -f.temp_c) / 20.0) for f in features],
+            dtype=np.float64,
+        )
+        cold_adj = np.array([-0.1 * min(0.0, max(-18.0, f.temp_c)) for f in features], dtype=np.float64)
+        dgz_arr = np.array([float(np.clip(f.dgz_fraction, 0.0, 1.0)) for f in features], dtype=np.float64)
+        lake_arr = np.array([float(np.clip(f.lake_effect_signal, 0.0, 1.0)) for f in features], dtype=np.float64)
+        X_slr_edge = np.column_stack([np.ones(len(features)), dgz_arr, -wind_comp, lake_arr])
+        slr_coef, *_ = np.linalg.lstsq(X_slr_edge, y_slr - cold_adj, rcond=None)
+        self.slr_base = round(float(np.clip(slr_coef[0], 6.0, 14.0)), 4)
+        self.slr_dgz_boost = round(float(np.clip(slr_coef[1], 0.0, 10.0)), 4)
+        self.slr_wind_penalty = round(float(np.clip(slr_coef[2], 0.0, 0.25)), 4)
+        self.slr_lake_effect_boost = round(float(np.clip(slr_coef[3], 0.0, 6.0)), 4)
+
         self.metadata = {
             **self.metadata,
             "nTrainSamples": len(features),
@@ -508,6 +546,13 @@ class EdgeModelV3:
             "slrFeatures": list(self.slr_features),
             "sweTrees": self.swe_trees,
             "slrTrees": self.slr_trees,
+            "sweBiasSlope": round(float(self.swe_bias_slope), 5),
+            "sweSpreadScale": round(float(self.swe_spread_scale), 5),
+            "slrBase": round(float(self.slr_base), 5),
+            "slrDgzBoost": round(float(self.slr_dgz_boost), 5),
+            "slrWindPenalty": round(float(self.slr_wind_penalty), 5),
+            "slrLakeEffectBoost": round(float(self.slr_lake_effect_boost), 5),
+            "windwardOrographicGain": round(float(self.windward_orographic_gain), 5),
             "calibration": {
                 "sweBlendWeight": round(float(self.swe_blend_weight), 5),
                 "slrBlendWeight": round(float(self.slr_blend_weight), 5),
@@ -535,6 +580,13 @@ class EdgeModelV3:
             slr_spread_joint_scale=float(cal.get("slrSpreadJointScale", 0.78)),
             snow_calibration_scale=float(cal.get("snowCalibrationScale", 1.0)),
             snow_calibration_offset_cm=float(cal.get("snowCalibrationOffsetCm", 0.0)),
+            swe_bias_slope=float(data.get("sweBiasSlope", 1.04)),
+            swe_spread_scale=float(data.get("sweSpreadScale", 1.15)),
+            slr_base=float(data.get("slrBase", 9.2)),
+            slr_dgz_boost=float(data.get("slrDgzBoost", 5.8)),
+            slr_wind_penalty=float(data.get("slrWindPenalty", 0.09)),
+            slr_lake_effect_boost=float(data.get("slrLakeEffectBoost", 2.4)),
+            windward_orographic_gain=float(data.get("windwardOrographicGain", 0.18)),
             metadata=dict(data.get("metadata") or {}),
         )
 
