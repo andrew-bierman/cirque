@@ -1,0 +1,166 @@
+{
+  "run_id": "run-20261212-072358-hrrr3km-p3a",
+  "created_at_utc": "2026-12-12T07:23:58.711252Z",
+  "git_sha": "a961d91",
+  "hardware": "NVIDIA L4",
+  "dataset_id": "snotel_hrrr_3km_v2",
+  "dataset_sha256": "3d3f40f8021841a8624d4cd9c7e57f199ec1dc3e84c4f377730e6b9a331589ad",
+  "split": {
+    "train": 20127,
+    "val": 6632,
+    "holdout": 6763
+  },
+  "hyperparameters": {
+    "n_estimators": 28,
+    "max_depth": 3,
+    "mlp_epochs": 450,
+    "physics_features": [
+      "upwind_lift_15km_m",
+      "barrier_shadow_45km_m",
+      "ivt_proxy",
+      "lapse_rate_c_per_km"
+    ]
+  },
+  "models": {
+    "Cirque PyTorch Quantile MLP (CUDA)": {
+      "mae_cm": 4.4614,
+      "rmse_cm": 6.7305,
+      "bias_cm": -1.425,
+      "crps_cm": 2.8502,
+      "brier_6in": 0.1285,
+      "brier_12in": 0.0266,
+      "coverage_80pct": 0.8081
+    },
+    "Cirque Physics-18 PyTorch Residual Quantile MLP (CUDA)": {
+      "mae_cm": 4.4954,
+      "rmse_cm": 6.6876,
+      "bias_cm": -1.1603,
+      "crps_cm": 2.8529,
+      "brier_6in": 0.1288,
+      "brier_12in": 0.0255,
+      "coverage_80pct": 0.8067
+    },
+    "Cirque CatBoost MultiQuantile (18-feature)": {
+      "mae_cm": 4.4307,
+      "rmse_cm": 6.4832,
+      "bias_cm": -0.8671,
+      "crps_cm": 3.3318,
+      "brier_6in": 0.1284,
+      "brier_12in": 0.0256,
+      "coverage_80pct": 0.9728
+    },
+    "Cirque EdgeModelV3 (LGBM+Conformal)": {
+      "mae_cm": 5.0243,
+      "rmse_cm": 7.2843,
+      "bias_cm": -0.5591,
+      "crps_cm": 3.5169,
+      "brier_6in": 0.1345,
+      "brier_12in": 0.0317,
+      "coverage_80pct": 0.8112
+    },
+    "NOAA HRRR 3km ASNOW (raw)": {
+      "mae_cm": 7.3968,
+      "rmse_cm": 11.045,
+      "bias_cm": 3.0371,
+      "crps_cm": 5.918,
+      "brier_6in": 0.1982,
+      "brier_12in": 0.0628,
+      "coverage_80pct": 0.2049
+    },
+    "NOAA HRRR 3km + Kuchera (raw)": {
+      "mae_cm": 7.1901,
+      "rmse_cm": 10.6065,
+      "bias_cm": 2.8229,
+      "crps_cm": 5.7559,
+      "brier_6in": 0.1951,
+      "brier_12in": 0.0607,
+      "coverage_80pct": 0.2159
+    },
+    "NOAA HRRR 3km 10:1 (raw)": {
+      "mae_cm": 7.341,
+      "rmse_cm": 11.4826,
+      "bias_cm": 2.7269,
+      "crps_cm": 5.897,
+      "brier_6in": 0.186,
+      "brier_12in": 0.0652,
+      "coverage_80pct": 0.2094
+    }
+  },
+  "leave_region_out": {
+    "UT": {
+      "mae_cm": 6.3093,
+      "rmse_cm": 9.0095,
+      "bias_cm": -0.2993,
+      "crps_cm": 4.4672,
+      "brier_6in": 0.1765,
+      "brier_12in": 0.0531,
+      "coverage_80pct": 0.9502
+    },
+    "CO": {
+      "mae_cm": 5.1661,
+      "rmse_cm": 7.6113,
+      "bias_cm": 1.0429,
+      "crps_cm": 3.7596,
+      "brier_6in": 0.1261,
+      "brier_12in": 0.0347,
+      "coverage_80pct": 0.9632
+    },
+    "WY": {
+      "mae_cm": 4.6961,
+      "rmse_cm": 6.7775,
+      "bias_cm": -0.6178,
+      "crps_cm": 3.418,
+      "brier_6in": 0.1301,
+      "brier_12in": 0.0234,
+      "coverage_80pct": 0.9742
+    },
+    "MT": {
+      "mae_cm": 3.8235,
+      "rmse_cm": 5.6424,
+      "bias_cm": -0.584,
+      "crps_cm": 2.9287,
+      "brier_6in": 0.0958,
+      "brier_12in": 0.0156,
+      "coverage_80pct": 0.9829
+    },
+    "ID": {
+      "mae_cm": 4.3001,
+      "rmse_cm": 6.0488,
+      "bias_cm": -0.9401,
+      "crps_cm": 3.2412,
+      "brier_6in": 0.126,
+      "brier_12in": 0.0191,
+      "coverage_80pct": 0.9783
+    },
+    "CA": {
+      "mae_cm": 7.5235,
+      "rmse_cm": 11.3157,
+      "bias_cm": -1.7976,
+      "crps_cm": 5.367,
+      "brier_6in": 0.1605,
+      "brier_12in": 0.0804,
+      "coverage_80pct": 0.9636
+    },
+    "WA": {
+      "mae_cm": 5.4282,
+      "rmse_cm": 7.8363,
+      "bias_cm": -1.125,
+      "crps_cm": 4.0345,
+      "brier_6in": 0.1505,
+      "brier_12in": 0.0493,
+      "coverage_80pct": 0.9709
+    },
+    "OR": {
+      "mae_cm": 4.7867,
+      "rmse_cm": 6.8685,
+      "bias_cm": -0.5707,
+      "crps_cm": 3.6463,
+      "brier_6in": 0.1373,
+      "brier_12in": 0.0336,
+      "coverage_80pct": 0.9834
+    }
+  },
+  "artifact_r2_key": "models/edge_model_v3.json",
+  "artifact_size_bytes": 105280,
+  "artifact_sha256": "4bc9c64b3955082f016b5d6e00622c8999f5b030a0f93d06bfdea1028d4da670"
+}
