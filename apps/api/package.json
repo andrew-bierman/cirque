@@ -11,7 +11,7 @@
     "dev:portless": "portless run --name cirque-api wrangler dev",
     "build": "bun check",
     "typecheck": "bun check",
-    "test": "bun test tests/api.test.ts",
+    "test": "bun test tests/api.test.ts tests/travel.test.ts",
     "test:workers": "vitest run",
     "deploy": "wrangler deploy"
   },

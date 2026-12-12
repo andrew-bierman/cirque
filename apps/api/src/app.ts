@@ -10,6 +10,7 @@ import { createPointForecastRouter } from "./routes/point-forecast";
 import { createResortsRouter } from "./routes/resorts";
 import { type ExecutionContextLike, runWithRequestRuntime } from "./routes/runtime";
 import { createSearchRouter } from "./routes/search";
+import { createTravelRouter } from "./routes/travel";
 import type { Env, RuntimeDeps } from "./types";
 
 const RATE_WINDOW_MS = 60_000;
@@ -94,6 +95,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         docs: "/v1/health",
         endpoints: [
           "/v1/health",
+          "/v1/travel/corridors/:id",
           "/v1/resorts",
           "/v1/resorts/search",
           "/v1/resorts/:slug/forecast",
@@ -106,6 +108,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         ],
       }))
       .use(createHealthRouter())
+      .use(createTravelRouter(deps))
       // Mount /v1/resorts/search before /:slug routes so "search" is never matched as a slug
       .use(createSearchRouter(deps))
       .use(createResortsRouter())
