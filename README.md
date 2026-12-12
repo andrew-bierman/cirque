@@ -10,7 +10,7 @@
 [![Edge API](https://img.shields.io/badge/API-api.cirque.ski-f38020)](https://api.cirque.ski/v1/health)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/andrew-bierman/cirque/blob/main/apps/engine/colab/multi_station_joint_quantile_train.ipynb)
 
-**Cirque** is a free, open-source mountain weather and snowfall forecast app powered by multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and historical SNOTEL verification.
+**Cirque** is a free, open-source mountain weather and snowfall forecast app using multi-model NWP consensus, learned snow-to-liquid ratio (SLR) and precipitation bias correction, calibrated `p10–p90` uncertainty intervals, and historical SNOTEL verification.
 
 - **Live Web App:** https://cirque.ski
 - **Live Edge API:** https://api.cirque.ski/v1/health
@@ -49,9 +49,28 @@
 
 ---
 
-## Real Historical Verification (2024–2025 Wasatch SNOTEL Holdout)
+## ML Benchmarks & Experiment Tracking
 
-Trained chronologically on **2019–2023** and validated on **2023–2024** real USDA NRCS SNOTEL + Open-Meteo ERA5 storm observations (`1,380` total storm rows), then evaluated strictly out-of-sample on **205 unseen 2024–2025 storms**:
+All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
+
+### 10-Winter Multi-State Benchmark (2016–2025, 2024–25 Holdout)
+
+Evaluated on [`snotel_era5_western_us_v1`](apps/engine/experiments/datasets/snotel_era5_western_us_v1.json) (`4,180` storm rows across `10` winters from `10` USDA NRCS SNOTEL stations in `ID`, `MT`, `UT`, and `WY` paired with Open-Meteo ERA5-Land reanalysis; `3,315` train / `443` validation / `422` `2024–25` holdout rows, run [`run-20261212-012203-era5-10yr`](apps/engine/experiments/runs/run-20261212-012203-era5-10yr.json) on NVIDIA L4):
+
+| Model | MAE (cm) | RMSE (cm) | Bias (cm) | CRPS (cm) | Brier (6") | 80% Cov |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque PyTorch Quantile MLP (GPU)** | 4.61 | 6.45 | -0.54 | **2.90** | 0.1217 | 76.5% |
+| **Cirque CatBoost MultiQuantile** | **4.38** | **6.10** | -0.89 | 3.34 | **0.1208** | 96.9% |
+| **Cirque EdgeModelV3 (LGBM + Conformal)** | 4.53 | 6.29 | **+0.23** | 3.34 | 0.1235 | **78.4%** |
+| ERA5 10:1 (raw) | 4.99 | 7.00 | -2.96 | 4.16 | 0.1580 | 25.1% |
+| ERA5 + Kuchera (raw) | 5.25 | 7.30 | -2.41 | 4.37 | 0.1695 | 23.9% |
+| ERA5-Land Snowfall (raw) | 5.97 | 8.38 | -5.29 | 5.35 | 0.2054 | 14.5% |
+
+`EdgeModelV3` exports to `models/edge_model_v3.json` (`79,562` bytes) in Cloudflare R2 for edge inference on Cloudflare Workers.
+
+### Wasatch Operational NWP Holdout (2024–2025, Consensus ML v2)
+
+Trained chronologically on **2019–2023** and validated on **2023–2024** Wasatch USDA NRCS SNOTEL + Open-Meteo ERA5 storm observations (`1,380` total storm rows), then evaluated out-of-sample on **205 unseen 2024–2025 storms**:
 
 | Model | MAE (cm) | RMSE (cm) | Bias (cm) | SLR MAE | Brier (15 cm) | Skill vs Raw |
 |---|---:|---:|---:|---:|---:|---:|
@@ -228,7 +247,7 @@ xcodegen generate && open Cirque.xcodeproj
 - [x] Real USDA SNOTEL + ERA5 chronological out-of-sample verification (`+10%` skill vs raw NWP)
 - [x] Automated 3-hour D1 SNOTEL verification ledger scorer & Historical Storm Replay UI
 - [x] Phase 3 multi-station joint quantile Colab GPU notebook (`800+` SNOTEL stations + HRRR Zarr)
-- [ ] Execute Phase 3 Colab L4/A100 GPU training run & publish `edge_model_v3.json` weights to Cloudflare R2
+- [x] Execute Phase 3 Colab L4/A100 GPU training run & publish `edge_model_v3.json` weights to Cloudflare R2
 - [ ] Phase 4 kilometer-scale spatial downscaling (`Earth2Studio CorrDiff` / `TopoPyScale`)
 
 ### Web App & 3D Terrain Maps
