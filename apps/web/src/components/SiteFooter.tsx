@@ -22,6 +22,12 @@ export function SiteFooter({ metaLeft, metaRight, className }: SiteFooterProps) 
 
         <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-5">
           <Link
+            to="/accuracy"
+            className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            Accuracy
+          </Link>
+          <Link
             to="/about"
             className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
           >
