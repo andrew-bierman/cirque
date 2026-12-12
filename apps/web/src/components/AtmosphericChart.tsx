@@ -29,6 +29,7 @@ export interface AtmosphericChartProps {
   timezone: string;
   unit: UnitSystem;
   embedded?: boolean;
+  lockedMode?: AtmosphericMode;
 }
 
 type AtmosphericMode = "temp" | "wind";
@@ -147,8 +148,10 @@ export function AtmosphericChart({
   timezone,
   unit,
   embedded = false,
+  lockedMode,
 }: AtmosphericChartProps) {
-  const [mode, setMode] = useState<AtmosphericMode>("temp");
+  const [selectedMode, setSelectedMode] = useState<AtmosphericMode>(lockedMode ?? "temp");
+  const mode = lockedMode ?? selectedMode;
   const tempUnit = tempUnitLabel(unit);
   const windUnit = windUnitLabel(unit);
   const freezingThreshold = unit === "imperial" ? 32 : 0;
@@ -199,8 +202,8 @@ export function AtmosphericChart({
     };
   }, [band.elevationM, band.hourly, timezone, unit]);
 
-  const modeSelector = (
-    <Tabs value={mode} onValueChange={(v) => setMode(v as AtmosphericMode)}>
+  const modeSelector = lockedMode ? null : (
+    <Tabs value={mode} onValueChange={(v) => setSelectedMode(v as AtmosphericMode)}>
       <TabsList className="flex-wrap">
         <TabsTrigger value="temp" className="px-2.5 text-xs sm:px-3">
           Temperature &amp; Wind Chill
@@ -216,10 +219,17 @@ export function AtmosphericChart({
     <>
       {embedded && (
         <div className="mb-4 flex flex-col gap-2.5 border-b border-border/60 pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-ink-muted tabular-nums">
-            Freezing level {formatElevationSpan(stats.minFreezeM, stats.maxFreezeM, unit)} • Snow
-            line {formatElevationSpan(stats.minSnowLineM, stats.maxSnowLineM, unit)}
-          </p>
+          <div>
+            <h3 className="text-sm font-semibold text-ink">
+              {mode === "wind"
+                ? "48h Wind & Ridge Gusts"
+                : "48h Temperature, Wind Chill & Freezing Level"}
+            </h3>
+            <p className="text-xs text-ink-muted tabular-nums">
+              Freezing level {formatElevationSpan(stats.minFreezeM, stats.maxFreezeM, unit)} • Snow
+              line {formatElevationSpan(stats.minSnowLineM, stats.maxSnowLineM, unit)}
+            </p>
+          </div>
           {modeSelector}
         </div>
       )}

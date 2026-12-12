@@ -1,14 +1,6 @@
-import { AlertsBanner } from "@/components/AlertsBanner";
-import { DailyForecastList } from "@/components/DailyForecastList";
-import { HourlyStrip } from "@/components/HourlyStrip";
-import { ModelComparison } from "@/components/ModelComparison";
-import { MountainReportCard } from "@/components/MountainReportCard";
-import { MountainTelemetrySection } from "@/components/MountainTelemetrySection";
-import { ResortHeader } from "@/components/ResortHeader";
-import { SnowfallChart } from "@/components/SnowfallChart";
-import { SnowpackCard } from "@/components/SnowpackCard";
+import { ForecastView } from "@/components/ForecastView";
+import { SiteFooter } from "@/components/SiteFooter";
 import { type AppTab, TopBar } from "@/components/TopBar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,9 +36,9 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 
 const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
@@ -89,31 +81,6 @@ function getAtmosphericSkyClass(
     return "alpine-sky-storm";
   }
   return "alpine-sky-clear";
-}
-
-function ForecastSkeleton() {
-  return (
-    <div className="space-y-8 sm:space-y-10">
-      <div className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-2">
-            <Skeleton className="h-10 w-72" />
-            <Skeleton className="h-4 w-56" />
-          </div>
-          <Skeleton className="h-12 w-72 rounded-full" />
-        </div>
-        <Skeleton className="h-72 w-full rounded-3xl" />
-      </div>
-      <div className="space-y-4">
-        <Skeleton className="h-36 w-full" />
-        <div className="grid gap-5 lg:grid-cols-12">
-          <Skeleton className="h-80 lg:col-span-7" />
-          <Skeleton className="h-80 lg:col-span-5" />
-        </div>
-      </div>
-      <Skeleton className="h-80 w-full" />
-    </div>
-  );
 }
 
 function MapSkeleton() {
@@ -475,172 +442,33 @@ export function App({
           </Suspense>
         )}
 
-        {activeTab === "forecast" &&
-          (forecastIsError ? (
-            <Card className="border-rose/30">
-              <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
-                <div className="flex items-start gap-3">
-                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
-                  <div>
-                    <p className="text-sm font-semibold text-ink">
-                      Unable to load forecast for {displayResort.name}
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      {forecastError instanceof Error
-                        ? forecastError.message
-                        : "Unexpected API error"}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {pointLocation && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleSelectResort(activeResort.slug)}
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      Back to {activeResort.name}
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch()
-                    }
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Retry
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ) : forecastIsPending || !forecast || !activeBandForecast ? (
-            <ForecastSkeleton />
-          ) : (
-            <div className="space-y-8 sm:space-y-10">
-              {/* Section 1: Hero */}
-              <div className="space-y-4">
-                {pointLocation ? (
-                  <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-2 text-ink">
-                      <Badge variant="glacier">
-                        <MapPin className="h-3 w-3" aria-hidden="true" />
-                        Global Point Forecast
-                      </Badge>
-                      <span className="text-ink-secondary tabular-nums">
-                        {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
-                      </span>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleSelectResort(activeResort.slug)}
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      Return to {activeResort.name}
-                    </Button>
-                  </div>
-                ) : (
-                  <AlertsBanner
-                    alerts={alertsQuery.data?.alerts ?? []}
-                    timezone={forecast.timezone}
-                  />
-                )}
-
-                <ResortHeader
-                  resort={displayResort}
-                  forecast={forecast}
-                  selectedBand={selectedBand}
-                  onSelectBand={handleSelectBand}
-                  unit={effectiveUnit}
-                  isSaved={isCurrentSaved}
-                  onToggleSave={() => toggleSavedMountain(activeSavedTarget)}
-                />
-              </div>
-
-              {/* Section 2: Forecast Timeline Bento */}
-              <section aria-label="Forecast timeline" className="space-y-4 sm:space-y-5">
-                <HourlyStrip
-                  hourly={activeBandForecast.hourly}
-                  timezone={forecast.timezone}
-                  unit={effectiveUnit}
-                />
-
-                <div className="grid items-stretch gap-5 lg:grid-cols-12">
-                  <div className="min-w-0 lg:col-span-7">
-                    <SnowfallChart
-                      band={activeBandForecast}
-                      timezone={forecast.timezone}
-                      unit={effectiveUnit}
-                    />
-                  </div>
-                  <div className="min-w-0 lg:col-span-5">
-                    <DailyForecastList daily={activeBandForecast.daily} unit={effectiveUnit} />
-                  </div>
-                </div>
-              </section>
-
-              {/* Section 3: Mountain Telemetry — Progressive Disclosure */}
-              <section aria-label="Mountain telemetry">
-                <MountainTelemetrySection
-                  forecast={forecast}
-                  band={activeBandForecast}
-                  selectedBand={selectedBand}
-                  unit={effectiveUnit}
-                />
-              </section>
-
-              {/* Section 4: Storm Briefing & Verification Context */}
-              <section aria-label="Storm briefing and verification" className="space-y-4 sm:space-y-5">
-                <MountainReportCard
-                  forecast={forecast}
-                  selectedBand={selectedBand}
-                  unit={effectiveUnit}
-                  observations={pointLocation ? undefined : observationsQuery.data?.data?.stations}
-                  alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
-                />
-
-                <div className="grid items-stretch gap-5 lg:grid-cols-12">
-                  <div className="min-w-0 lg:col-span-7">
-                    <ModelComparison models={forecast.models} unit={effectiveUnit} />
-                  </div>
-                  <div className="min-w-0 lg:col-span-5">
-                    <SnowpackCard
-                      observations={pointLocation ? undefined : observationsQuery.data?.data}
-                      isLoading={!pointLocation && observationsQuery.isPending}
-                      unit={effectiveUnit}
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-ink-muted">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
-                  <nav aria-label="Footer links" className="flex items-center gap-3">
-                    <Link
-                      to="/about"
-                      className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-                    >
-                      About Cirque
-                    </Link>
-                    <Link
-                      to="/privacy"
-                      className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-                    >
-                      Privacy
-                    </Link>
-                  </nav>
-                </div>
-                <span className="tabular-nums">
-                  {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion} •{" "}
-                  cache: {forecast.provenance.cacheStatus}
-                </span>
-              </footer>
-            </div>
-          ))}
+        {activeTab === "forecast" && (
+          <ForecastView
+            resort={displayResort}
+            activeResortSlug={activeResort.slug}
+            activeResortName={activeResort.name}
+            forecast={forecast}
+            activeBandForecast={activeBandForecast}
+            selectedBand={selectedBand}
+            onSelectBand={handleSelectBand}
+            onReturnToResort={handleSelectResort}
+            onRetry={() =>
+              void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
+            }
+            isPending={forecastIsPending}
+            isError={forecastIsError}
+            errorMessage={
+              forecastError instanceof Error ? forecastError.message : undefined
+            }
+            pointLocation={pointLocation}
+            unit={effectiveUnit}
+            isSaved={isCurrentSaved}
+            onToggleSave={() => toggleSavedMountain(activeSavedTarget)}
+            alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
+            observations={pointLocation ? undefined : observationsQuery.data?.data}
+            observationsLoading={!pointLocation && observationsQuery.isPending}
+          />
+        )}
 
         {activeTab === "map" &&
           (compareQuery.isError ? (
@@ -737,6 +565,22 @@ export function App({
             </Suspense>
           ))}
       </main>
+
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <SiteFooter
+          metaRight={
+            activeTab === "forecast" && forecast ? (
+              <>
+                <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
+                <span>
+                  {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion} • cache:{" "}
+                  {forecast.provenance.cacheStatus}
+                </span>
+              </>
+            ) : undefined
+          }
+        />
+      </div>
     </div>
   );
 }

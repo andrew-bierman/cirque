@@ -1,4 +1,5 @@
-import { EditorialChrome, type EditorialFooterLink } from "@/components/EditorialChrome";
+import { EditorialChrome } from "@/components/EditorialChrome";
+import { CIRQUE_GITHUB_URL } from "@/components/SiteFooter";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,23 +13,12 @@ import { useAtomValue } from "jotai";
 import { ArrowRight, ArrowUpRight, Compass, Mountain } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-const GITHUB_URL = "https://github.com/andrew-bierman/cirque";
-
 const QUICK_JUMP_RESORTS: ReadonlyArray<{ label: string; slug: string }> = [
   { label: "Alta", slug: "alta" },
   { label: "Jackson Hole", slug: "jackson-hole" },
   { label: "Mt. Superior", slug: "mt-superior" },
   { label: "Chamonix", slug: "chamonix" },
   { label: "Niseko", slug: "niseko" },
-];
-
-const LANDING_FOOTER_LINKS: ReadonlyArray<EditorialFooterLink> = [
-  { label: "Dashboard", to: "/dashboard" },
-  { label: "Open Forecast", to: "/forecast/$slug", params: { slug: "alta" } },
-  { label: "3D Map", to: "/map" },
-  { label: "Accuracy", to: "/accuracy" },
-  { label: "Privacy Policy", to: "/privacy" },
-  { label: "GitHub", href: GITHUB_URL, external: true },
 ];
 
 type ElevationStageKey = "base" | "mid" | "summit";
@@ -293,7 +283,7 @@ export function LandingPage() {
   const railScale = 0.05 + effectiveProgress * 0.95;
 
   return (
-    <EditorialChrome footerLinks={LANDING_FOOTER_LINKS}>
+    <EditorialChrome>
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0"
@@ -770,7 +760,7 @@ export function LandingPage() {
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <a
-                  href={GITHUB_URL}
+                  href={CIRQUE_GITHUB_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"

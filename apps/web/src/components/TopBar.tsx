@@ -1,3 +1,4 @@
+import { PrimaryNavPill } from "@/components/PrimaryNavPill";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
 import { searchLocations } from "@/lib/api";
@@ -33,14 +34,6 @@ export interface TopBarProps {
 }
 
 const POINT_SENTINEL = "__point__";
-
-const NAV_TABS: ReadonlyArray<{ value: AppTab; label: string }> = [
-  { value: "dashboard", label: "Dashboard" },
-  { value: "forecast", label: "Forecast" },
-  { value: "compare", label: "Compare" },
-  { value: "map", label: "Map" },
-  { value: "accuracy", label: "Accuracy" },
-];
 
 export function TopBar({
   resorts,
@@ -289,7 +282,7 @@ export function TopBar({
                 />
               )}
 
-              <div className="hidden lg:block lg:w-44 xl:w-52">
+              <div className="hidden lg:block lg:w-40 xl:w-48">
                 {renderResortSelector("w-full")}
               </div>
             </div>
@@ -313,7 +306,7 @@ export function TopBar({
                   <span>Search</span>
                   <kbd
                     aria-hidden="true"
-                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted sm:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
+                    className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
                   >
                     ⌘K
                   </kbd>
@@ -511,49 +504,14 @@ export function TopBar({
                 {renderResortSelector("w-full")}
               </div>
 
-              <div
-                role="tablist"
-                aria-label="Cirque views"
-                className="cirque-glass-pill glass-surface grid w-full grid-cols-5 items-center gap-0.5 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 sm:inline-flex sm:w-auto sm:gap-1 lg:order-2 lg:shrink-0 dark:border-border dark:bg-surface-subtle/85"
-              >
-                {NAV_TABS.map((tab) => {
-                  const active = activeTab === tab.value;
-                  const tabClassName = cn(
-                    "inline-flex items-center justify-center gap-1 rounded-full px-1.5 py-1 text-[11px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier sm:gap-1.5 sm:px-2.5 sm:text-xs lg:px-3",
-                    active
-                      ? "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40 dark:shadow-[0_1px_6px_rgba(2,6,23,0.35),inset_0_1px_0_rgba(186,230,253,0.18)]"
-                      : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",
-                  );
-
-                if (tab.value === "forecast") {
-                  return (
-                    <Link
-                      key={tab.value}
-                      role="tab"
-                      aria-selected={active}
-                      to="/forecast/$slug"
-                      params={{ slug: selectedSlug || "alta" }}
-                      className={tabClassName}
-                    >
-                      {tab.label}
-                    </Link>
-                  );
-                }
-
-                return (
-                  <Link
-                    key={tab.value}
-                    role="tab"
-                    aria-selected={active}
-                    to={`/${tab.value}`}
-                    className={tabClassName}
-                  >
-                    {tab.label}
-                  </Link>
-                );
-              })}
+              <PrimaryNavPill
+                activeTab={activeTab}
+                forecastSlug={selectedSlug || "alta"}
+                useTabSemantics
+                ariaLabel="Cirque views"
+                className="lg:order-2 lg:shrink-0"
+              />
             </div>
-          </div>
         </div>
       </div>
     </header>
