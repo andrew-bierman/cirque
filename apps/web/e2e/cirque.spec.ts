@@ -414,6 +414,7 @@ test.describe("Cirque Web E2E", () => {
 
   test("Compare tab renders sortable TanStack Table without Favorites", async ({
     page,
+    isMobile,
   }) => {
     await page.goto("/forecast/alta");
     await page.getByRole("tab", { name: "Compare" }).click();
@@ -423,23 +424,29 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
     ).toBeVisible();
 
-    const rows = page.locator("tbody tr");
-    await expect(rows.first()).toBeVisible();
-    expect(await rows.count()).toBeGreaterThan(5);
+    if (isMobile) {
+      await expect(page.getByText("Alta Ski Area").first()).toBeVisible();
+      await page.getByRole("button", { name: "24h Snow" }).click();
+      await expect(page.getByText("Alta Ski Area").first()).toBeVisible();
+    } else {
+      const rows = page.locator("tbody tr");
+      await expect(rows.first()).toBeVisible();
+      expect(await rows.count()).toBeGreaterThan(5);
 
-    const powderScoreHeader = page.locator("thead th", {
-      hasText: "Powder Score",
-    });
-    await expect(powderScoreHeader).toHaveAttribute("aria-sort", "descending");
+      const powderScoreHeader = page.locator("thead th", {
+        hasText: "Powder Score",
+      });
+      await expect(powderScoreHeader).toHaveAttribute("aria-sort", "descending");
 
-    const snow24hHeader = page.locator("thead th", { hasText: "24h" });
-    await expect(snow24hHeader).toHaveAttribute("aria-sort", "none");
+      const snow24hHeader = page.locator("thead th", { hasText: "24h" });
+      await expect(snow24hHeader).toHaveAttribute("aria-sort", "none");
 
-    await snow24hHeader.getByRole("button").click();
-    await expect(snow24hHeader).toHaveAttribute("aria-sort", "descending");
+      await snow24hHeader.getByRole("button").click();
+      await expect(snow24hHeader).toHaveAttribute("aria-sort", "descending");
 
-    await snow24hHeader.getByRole("button").click();
-    await expect(snow24hHeader).toHaveAttribute("aria-sort", "ascending");
+      await snow24hHeader.getByRole("button").click();
+      await expect(snow24hHeader).toHaveAttribute("aria-sort", "ascending");
+    }
 
     await expect(page.getByRole("tab", { name: /wasatch/i })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /favorites/i })).toHaveCount(0);
@@ -684,6 +691,7 @@ test.describe("Cirque Web E2E", () => {
 
   test("Accuracy tab renders verification scorecard and sortable model table", async ({
     page,
+    isMobile,
   }) => {
     await page.goto("/forecast/alta");
     await page
@@ -697,21 +705,25 @@ test.describe("Cirque Web E2E", () => {
     ).toBeVisible();
     await expect(page.getByText("Cirque ML 48h MAE")).toBeVisible();
 
-    const rows = page.locator("tbody tr");
-    await expect(rows.first()).toBeVisible();
-    expect(await rows.count()).toBeGreaterThanOrEqual(3);
+    if (isMobile) {
+      await expect(page.getByText("ML Ensemble").first()).toBeVisible();
+    } else {
+      const rows = page.locator("tbody tr");
+      await expect(rows.first()).toBeVisible();
+      expect(await rows.count()).toBeGreaterThanOrEqual(3);
 
-    const maeHeader = page.locator("thead th", { hasText: /^MAE$/ });
-    await expect(maeHeader).toHaveAttribute("aria-sort", "ascending");
+      const maeHeader = page.locator("thead th", { hasText: /^MAE$/ });
+      await expect(maeHeader).toHaveAttribute("aria-sort", "ascending");
 
-    const skillHeader = page.locator("thead th", { hasText: "Skill vs Raw" });
-    await expect(skillHeader).toHaveAttribute("aria-sort", "none");
+      const skillHeader = page.locator("thead th", { hasText: "Skill vs Raw" });
+      await expect(skillHeader).toHaveAttribute("aria-sort", "none");
 
-    await skillHeader.getByRole("button").click();
-    await expect(skillHeader).toHaveAttribute("aria-sort", "descending");
+      await skillHeader.getByRole("button").click();
+      await expect(skillHeader).toHaveAttribute("aria-sort", "descending");
 
-    await skillHeader.getByRole("button").click();
-    await expect(skillHeader).toHaveAttribute("aria-sort", "ascending");
+      await skillHeader.getByRole("button").click();
+      await expect(skillHeader).toHaveAttribute("aria-sort", "ascending");
+    }
 
     await expect(
       page.getByRole("heading", { name: "Historical Storm Replay" }),
@@ -1018,6 +1030,7 @@ test.describe("Cirque Web E2E", () => {
 
   test("App routes never hit TanStack Start 406 'Only HTML requests are supported here' API error", async ({
     page,
+    isMobile,
   }) => {
     const apiUrls: string[] = [];
     const htmlOnlyResponses: string[] = [];
@@ -1044,20 +1057,28 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
     ).toBeVisible();
-    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(
+      isMobile ? page.getByText("Alta Ski Area").first() : page.locator("tbody tr").first(),
+    ).toBeVisible();
     await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
 
     await page.goto("/accuracy");
     await expect(
       page.getByRole("heading", { name: "Model Verification Scorecard" }),
     ).toBeVisible();
-    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(
+      isMobile
+        ? page.getByText("ML Ensemble").first()
+        : page.locator("tbody tr").first(),
+    ).toBeVisible();
     await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
 
     await page.goto("/dashboard");
     await expect(page.getByText("Live Resort Snowfall Rankings")).toBeVisible();
     await expect(page.getByText("Unable to load live snowfall rankings")).toHaveCount(0);
-    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(
+      isMobile ? page.getByText("Alta Ski Area").first() : page.locator("tbody tr").first(),
+    ).toBeVisible();
     await expect(page.getByText(/Only HTML requests are supported here/i)).toHaveCount(0);
 
     expect(htmlOnlyResponses).toEqual([]);
@@ -1137,6 +1158,7 @@ test.describe("Cirque Web E2E", () => {
   test("Dashboard preloads routes on intent and surfaces offline cached indicator when offline", async ({
     page,
     context,
+    isMobile,
   }) => {
     await page.goto("/dashboard");
     await expect(
@@ -1166,7 +1188,9 @@ test.describe("Cirque Web E2E", () => {
     await page.getByRole("link", { name: "Full Matrix" }).click();
     await expect(page).toHaveURL(/\/compare/);
     await expect(page.getByTestId("offline-status-indicator")).toContainText("Offline · Cached");
-    await expect(page.getByRole("table")).toBeVisible();
+    await expect(
+      isMobile ? page.getByText("Alta Ski Area").first() : page.getByRole("table"),
+    ).toBeVisible();
 
     await context.setOffline(false);
   });

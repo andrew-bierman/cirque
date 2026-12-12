@@ -375,8 +375,85 @@ export function DashboardView({
                       : "No resorts match this filter."}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+                  <>
+                    {/* Mobile Compact Rankings */}
+                    <div className="divide-y divide-border border-t border-border sm:hidden">
+                      {rankedItems.map((item, idx) => {
+                        const isSaved = savedCuratedSlugs.has(item.slug);
+                        const isSelected = item.slug === selectedSlug;
+                        return (
+                          <div
+                            key={item.slug}
+                            className={cn(
+                              "flex items-center justify-between gap-3 px-4 py-3 transition-colors",
+                              isSelected && "bg-glacier-soft/30",
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="w-4 shrink-0 text-xs font-medium text-ink-muted tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Save ${item.name} locally`}
+                                aria-pressed={isSaved}
+                                onClick={() =>
+                                  onToggleSaveMountain({
+                                    kind: "curated",
+                                    slug: item.slug,
+                                    name: item.name,
+                                    region: item.region,
+                                    country: item.country,
+                                  })
+                                }
+                                className={cn(
+                                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer",
+                                  isSaved
+                                    ? "border-glacier/40 bg-glacier-soft text-glacier"
+                                    : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+                                )}
+                              >
+                                <Bookmark
+                                  className={cn("h-3 w-3", isSaved && "fill-current")}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                              <div className="min-w-0">
+                                <Link
+                                  to="/forecast/$slug"
+                                  params={{ slug: item.slug }}
+                                  className="block truncate text-sm font-semibold text-ink hover:text-glacier"
+                                >
+                                  {item.name}
+                                </Link>
+                                <p className="truncate text-[11px] text-ink-muted tabular-nums">
+                                  {item.region} · {formatElevation(item.midElevationM, unit)} ·{" "}
+                                  {formatSlr(item.avgSlr24h)}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
+                              <div className="text-right">
+                                <p className="text-xs font-semibold text-ink">
+                                  {formatSnow(item.snow48h.p50Cm, unit)}
+                                </p>
+                                <p className="text-[10px] text-ink-muted">
+                                  24h {formatSnow(item.snow24h.p50Cm, unit)}
+                                </p>
+                              </div>
+                              <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
+                                {item.powderScore.toFixed(1)}
+                              </Badge>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop / Tablet Rankings Table */}
+                    <div className="hidden overflow-x-auto sm:block">
+                      <table className="w-full min-w-[540px] border-collapse text-left text-sm">
                       <thead>
                         <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary">
                           <th scope="col" className="py-2.5 pr-2 pl-6 w-10">
@@ -487,6 +564,7 @@ export function DashboardView({
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </CardContent>
             </Card>

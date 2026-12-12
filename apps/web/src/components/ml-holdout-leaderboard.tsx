@@ -88,8 +88,8 @@ export function MlHoldoutLeaderboard({
       </CardHeader>
 
       <CardContent className="px-0 pb-2">
-        {variant === "full" ? (
-          <div className="overflow-x-auto">
+        {variant === "full" && (
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary">
@@ -183,8 +183,13 @@ export function MlHoldoutLeaderboard({
               </tbody>
             </table>
           </div>
-        ) : (
-          <div className="divide-y divide-border border-t border-border">
+        )}
+        <div
+          className={cn(
+            "divide-y divide-border border-t border-border",
+            variant === "full" && "sm:hidden",
+          )}
+        >
             {ML_HOLDOUT_LEADERBOARD.map((entry) => {
               const thirdMetricLabel =
                 entry.brier12In !== undefined ? 'Brier 12"' : "80% Cov";
@@ -267,8 +272,7 @@ export function MlHoldoutLeaderboard({
                 </div>
               );
             })}
-          </div>
-        )}
+        </div>
       </CardContent>
 
       {showAccuracyLink && (

@@ -304,7 +304,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
             {scorecard.powderBenchCompatible ? "Historical SNOTEL Verification" : "Custom Verification"}
           </Badge>
           <span className="text-ink-secondary tabular-nums">{scorecard.evaluationPeriod}</span>
-          <span className="text-ink-muted/40" aria-hidden="true">•</span>
+          <span className="hidden text-ink-muted/40 sm:inline" aria-hidden="true">•</span>
           <span>Reference verification: {scorecard.referenceStation}</span>
         </div>
       </div>
@@ -422,7 +422,64 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-2">
-          <div className="overflow-x-auto">
+          {/* Mobile Scorecard Cards */}
+          <div className="divide-y divide-border border-t border-border md:hidden">
+            {rows.map((row) => {
+              const m = row.original;
+              const isCirque = m.category === "cirque_ml";
+              return (
+                <div
+                  key={row.id}
+                  className={cn(
+                    "space-y-2.5 px-4 py-3.5",
+                    isCirque && "bg-glacier-soft/40",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">{m.displayName}</span>
+                    {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
+                  </div>
+                  <dl className="grid grid-cols-3 gap-x-3 gap-y-2 text-xs tabular-nums">
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">MAE</dt>
+                      <dd className="font-semibold text-ink">{formatErrorCm(m.maeCm, unit)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">RMSE</dt>
+                      <dd className="font-medium text-ink">{formatErrorCm(m.rmseCm, unit)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">Bias</dt>
+                      <dd className="font-medium text-ink">{formatBiasCm(m.biasCm, unit)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">SLR MAE</dt>
+                      <dd className="font-medium text-ink">{m.slrMae.toFixed(1)}:1</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">Brier (15 cm)</dt>
+                      <dd className="font-medium text-ink">{m.brierScore15cm.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-ink-muted">Skill vs Raw</dt>
+                      <dd
+                        className={cn(
+                          "font-semibold",
+                          m.skillScoreVsRaw > 0.3 ? "text-alpine" : "text-ink-secondary",
+                        )}
+                      >
+                        {m.skillScoreVsRaw > 0
+                          ? `+${Math.round(m.skillScoreVsRaw * 100)}%`
+                          : "Baseline"}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[720px] border-collapse text-left text-sm">
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -527,7 +584,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
                     onClick={() => toggleStorm(storm.id)}
                     className="flex w-full cursor-pointer flex-col gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-subtle/40 focus-visible:bg-surface-subtle/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier/50 focus-visible:ring-inset sm:px-6"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-ink">{storm.name}</span>
                         <span className="text-xs text-ink-muted tabular-nums">
@@ -537,7 +594,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
                       </div>
                       <ChevronDown
                         className={cn(
-                          "h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150",
+                          "mt-0.5 h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150",
                           isExpanded && "rotate-180",
                         )}
                         aria-hidden="true"
