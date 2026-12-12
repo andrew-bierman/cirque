@@ -9,8 +9,32 @@
   },
   "workers_dev": true,
   "preview_urls": true,
+  "upload_source_maps": true,
+  "placement": {
+    "mode": "smart"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 0.25,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
   "routes": [
     { "pattern": "cirque.ski", "custom_domain": true },
     { "pattern": "www.cirque.ski", "custom_domain": true }
-  ]
+  ],
+  "previews": {
+    "vars": {
+      "VITE_API_URL": "https://api.cirque.ski"
+    },
+    "placement": {
+      "mode": "smart"
+    }
+  }
 }

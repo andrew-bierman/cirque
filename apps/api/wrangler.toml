@@ -4,6 +4,7 @@ compatibility_date = "2025-03-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = true
+upload_source_maps = true
 
 routes = [
   { pattern = "api.cirque.ski", custom_domain = true }
@@ -26,3 +27,42 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "FORECAST_BUCKET"
 bucket_name = "cirque-forecasts"
+
+[placement]
+mode = "smart"
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.5
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+[previews.vars]
+ENVIRONMENT = "preview"
+ENGINE_VERSION = "0.4.3"
+ML_MODEL_VERSION = "slr-rf-lgbm-v1"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "cirque-db"
+database_id = "c7f9da96-dff3-43b9-bb4e-80b0e9844923"
+migrations_dir = "migrations"
+
+[[previews.r2_buckets]]
+binding = "FORECAST_BUCKET"
+bucket_name = "cirque-forecasts"
+
+[previews.version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[previews.placement]
+mode = "smart"

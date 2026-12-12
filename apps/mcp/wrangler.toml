@@ -2,6 +2,22 @@ name = "cirque-mcp"
 main = "src/worker.ts"
 compatibility_date = "2026-12-11"
 compatibility_flags = ["nodejs_compat"]
+upload_source_maps = true
+
+[placement]
+mode = "smart"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.5
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
 
 [vars]
 CIRQUE_API_ORIGIN = "https://api.cirque.ski"
