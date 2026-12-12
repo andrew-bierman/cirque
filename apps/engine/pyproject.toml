@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cirque-engine"
-version = "0.8.1"
+version = "0.8.2"
 description = "Cirque ML & physics mountain snow forecasting engine"
 readme = "README.md"
 requires-python = ">=3.12"
