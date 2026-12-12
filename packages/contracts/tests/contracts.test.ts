@@ -4,7 +4,9 @@ import forecastAltaFixture from "../fixtures/forecast-alta.json";
 import {
   AccuracyScorecardSchema,
   AlertsResponseSchema,
+  DashboardResponseSchema,
   ForecastResponseSchema,
+  HourlyHighlightsSchema,
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
@@ -139,5 +141,46 @@ describe("@cirque/contracts", () => {
     const serialized = serializeUserState(legacyMigrated);
     expect(parseImportedUserState(serialized)).toEqual(legacyMigrated);
     expect(parseImportedUserState("{not-json")).toBeNull();
+  });
+
+  it("validates HourlyHighlightsSchema and DashboardResponseSchema", () => {
+    const emptyHighlights = HourlyHighlightsSchema.safeParse({
+      peakSnowHour: null,
+      peakGustHour: null,
+      minTempC: 0,
+      maxTempC: 0,
+      minSnowLineM: null,
+      maxSnowLineM: null,
+      total24hSnowCm: 0,
+      total72hSnowCm: 0,
+      total7dSnowCm: 0,
+    });
+    expect(emptyHighlights.success).toBe(true);
+
+    const populatedHighlights = HourlyHighlightsSchema.safeParse({
+      peakSnowHour: { time: "2026-12-10T12:00", snowfallCm: 3.4, slr: 14.2 },
+      peakGustHour: { time: "2026-12-10T15:00", windGustKph: 62.5, windKph: 38.0 },
+      minTempC: -12.4,
+      maxTempC: -2.1,
+      minSnowLineM: 1850,
+      maxSnowLineM: 2400,
+      total24hSnowCm: 18.5,
+      total72hSnowCm: 32.0,
+      total7dSnowCm: 48.2,
+    });
+    expect(populatedHighlights.success).toBe(true);
+
+    const dashboard = DashboardResponseSchema.safeParse({
+      generatedAt: "2026-12-10T12:00:00Z",
+      engineVersion: "0.1.0",
+      mlModelVersion: "slr-rf-lgbm-v1",
+      leaders: [],
+      totalResortsTracked: 0,
+      activeStormCount: 0,
+      maxSnow7dCm: 0,
+      topResortSlug: null,
+      summaryHeadline: "No resorts tracked.",
+    });
+    expect(dashboard.success).toBe(true);
   });
 });

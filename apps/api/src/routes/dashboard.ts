@@ -1,0 +1,123 @@
+import {
+  type CompareResortItem,
+  type DashboardResponse,
+  DashboardResponseSchema,
+  RESORTS_CATALOG,
+  type Resort,
+} from "@cirque/contracts";
+import { Elysia, status, t } from "elysia";
+import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
+import type { RuntimeDeps } from "../types";
+import { fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
+import { respondWithConditionalJson } from "./http-cache";
+import { getRequestRuntime } from "./runtime";
+
+const DEFAULT_DASHBOARD_LIMIT = 20;
+const ACTIVE_STORM_THRESHOLD_CM = 15;
+export const DASHBOARD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=900";
+
+function parseDashboardLimit(raw: string | number | undefined): number {
+  if (raw === undefined || raw === "") return DEFAULT_DASHBOARD_LIMIT;
+  const parsed = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_DASHBOARD_LIMIT;
+  return Math.round(clamp(parsed, 1, RESORTS_CATALOG.length));
+}
+
+function buildSummaryHeadline(params: {
+  totalResortsTracked: number;
+  activeStormCount: number;
+  maxSnow7dCm: number;
+  topResort: CompareResortItem | undefined;
+}): string {
+  const { totalResortsTracked, activeStormCount, maxSnow7dCm, topResort } = params;
+  if (!topResort || totalResortsTracked === 0) {
+    return "No resorts tracked.";
+  }
+  if (activeStormCount === 0) {
+    return `Quiet pattern across ${totalResortsTracked} tracked resorts; max 7d forecast ${maxSnow7dCm} cm at ${topResort.name}.`;
+  }
+  const stormLabel = activeStormCount === 1 ? "1 active storm" : `${activeStormCount} active storms`;
+  return `${stormLabel} (>=${ACTIVE_STORM_THRESHOLD_CM} cm 7d) across ${totalResortsTracked} tracked resorts; ${topResort.name} leads with ${maxSnow7dCm} cm.`;
+}
+
+export function createDashboardRouter(deps?: RuntimeDeps) {
+  return new Elysia({ prefix: "/v1/dashboard", aot: false }).get(
+    "/",
+    async ({ query, request, set }) => {
+      const { env } = getRequestRuntime();
+      const refresh = query.refresh === "true" || query.refresh === true;
+      const limit = parseDashboardLimit(query.limit);
+      const resolved = resolveResortsFromSlugs(query.slugs);
+
+      let resorts: Resort[];
+      if (resolved) {
+        if (resolved.matched.length === 0) {
+          return status(404, {
+            error: "No matching resorts found for slugs",
+            slugs: resolved.requested,
+          });
+        }
+        resorts = resolved.matched;
+      } else {
+        resorts = RESORTS_CATALOG;
+      }
+
+      const entries = await fetchCompareForecasts(resorts, env, {
+        refresh,
+        fetchFn: deps?.fetchFn,
+      });
+      const items = entries.map((e) => e.item);
+      const generatedAt = entries.reduce<string>(
+        (latest, entry) => (entry.generatedAt > latest ? entry.generatedAt : latest),
+        entries[0]?.generatedAt ?? new Date().toISOString(),
+      );
+
+      const sorted = [...items].sort((a, b) => {
+        const snowDiff = b.snow7d.p50Cm - a.snow7d.p50Cm;
+        if (snowDiff !== 0) return snowDiff;
+        const scoreDiff = b.powderScore - a.powderScore;
+        if (scoreDiff !== 0) return scoreDiff;
+        return a.name.localeCompare(b.name);
+      });
+
+      const leaders = sorted.slice(0, limit);
+      const topResort = sorted[0];
+      const totalResortsTracked = items.length;
+      const activeStormCount = items.filter(
+        (item) => item.snow7d.p50Cm >= ACTIVE_STORM_THRESHOLD_CM,
+      ).length;
+      const maxSnow7dCm = topResort ? roundTo(topResort.snow7d.p50Cm, 1) : 0;
+
+      const payload: DashboardResponse = DashboardResponseSchema.parse({
+        generatedAt,
+        engineVersion: env.ENGINE_VERSION ?? "0.1.0",
+        mlModelVersion: env.ML_MODEL_VERSION ?? SLR_MODEL_WEIGHTS.version,
+        leaders,
+        totalResortsTracked,
+        activeStormCount,
+        maxSnow7dCm,
+        topResortSlug: topResort?.slug ?? null,
+        summaryHeadline: buildSummaryHeadline({
+          totalResortsTracked,
+          activeStormCount,
+          maxSnow7dCm,
+          topResort,
+        }),
+      });
+
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload,
+        cacheControl: DASHBOARD_CACHE_CONTROL,
+      });
+    },
+    {
+      query: t.Object({
+        slugs: t.Optional(t.String()),
+        limit: t.Optional(t.Union([t.String(), t.Number()])),
+        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+      }),
+    },
+  );
+}

@@ -5,7 +5,10 @@ import {
   AccuracyScorecardSchema,
   AlertsResponseSchema,
   CompareResortItemSchema,
+  DashboardResponseSchema,
   ForecastResponseSchema,
+  HourlyHighlightsSchema,
+  type HourlyPoint,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
   ResortSchema,
@@ -21,7 +24,7 @@ import {
   refreshFeaturedResorts,
 } from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
-import { selectModelsForResort } from "../src/pipeline/forecast";
+import { computeHourlyHighlights, selectModelsForResort } from "../src/pipeline/forecast";
 import {
   DEFAULT_EDGE_MODEL_V3,
   EdgeModelV3WeightsSchema,
@@ -1558,5 +1561,104 @@ describe("@cirque/api routes", () => {
     expect(filteredBody.source).toBe("d1");
     expect(filteredBody.totalArchived).toBe(1);
     expect(filteredBody.entries.map((e) => e.resortSlug)).toEqual(["alta"]);
+  });
+
+  it("computes hourlyHighlights on forecast bands and handles edge cases", async () => {
+    expect(computeHourlyHighlights([])).toEqual({
+      peakSnowHour: null,
+      peakGustHour: null,
+      minTempC: 0,
+      maxTempC: 0,
+      minSnowLineM: null,
+      maxSnowLineM: null,
+      total24hSnowCm: 0,
+      total72hSnowCm: 0,
+      total7dSnowCm: 0,
+    });
+
+    const sampleHours: HourlyPoint[] = Array.from({ length: 80 }, (_, i) => ({
+      time: `2026-12-10T${String(i % 24).padStart(2, "0")}:00`,
+      tempC: i === 5 ? -14.2 : i === 20 ? 1.5 : -6.0,
+      apparentTempC: -10.0,
+      precipMm: 1.0,
+      snowfallCm: i === 10 ? 4.5 : i < 72 ? 1.0 : 0.5,
+      snowP10Cm: 0.5,
+      snowP90Cm: 2.0,
+      slr: i === 10 ? 15.5 : 12.0,
+      windKph: i === 30 ? 42.0 : 15.0,
+      windGustKph: i === 30 ? 78.4 : 25.0,
+      windDirDeg: 270,
+      freezingLevelM: 2200,
+      snowLineM: i === 5 ? 1600 : i === 20 ? 2500 : 2000,
+      precipProbPct: 80,
+      cloudCoverPct: 90,
+      visibilityM: 1000,
+      snowQuality: "dry_powder",
+    }));
+
+    const highlights = computeHourlyHighlights(sampleHours);
+    expect(HourlyHighlightsSchema.parse(highlights)).toEqual(highlights);
+    expect(highlights.peakSnowHour).toEqual({
+      time: sampleHours[10].time,
+      snowfallCm: 4.5,
+      slr: 15.5,
+    });
+    expect(highlights.peakGustHour).toEqual({
+      time: sampleHours[30].time,
+      windGustKph: 78.4,
+      windKph: 42.0,
+    });
+    expect(highlights.minTempC).toBe(-14.2);
+    expect(highlights.maxTempC).toBe(1.5);
+    expect(highlights.minSnowLineM).toBe(1600);
+    expect(highlights.maxSnowLineM).toBe(2500);
+    expect(highlights.total24hSnowCm).toBe(27.5);
+    expect(highlights.total72hSnowCm).toBe(75.5);
+    expect(highlights.total7dSnowCm).toBe(79.5);
+
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const res = await app.request("/v1/resorts/alta/forecast");
+    expect(res.status).toBe(200);
+    const forecast = ForecastResponseSchema.parse(await res.json());
+    expect(forecast.bands.base.hourlyHighlights).toBeDefined();
+    expect(forecast.bands.mid.hourlyHighlights).toBeDefined();
+    expect(forecast.bands.summit.hourlyHighlights).toBeDefined();
+  });
+
+  it("GET /v1/dashboard returns sorted view-model, supports ?slugs= & ?limit=, and emits Cache-Control + ETag", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const filteredRes = await app.request("/v1/dashboard?slugs=alta,snowbird,chamonix&limit=2");
+    expect(filteredRes.status).toBe(200);
+    expect(filteredRes.headers.get("Cache-Control")).toBe(
+      "public, max-age=300, stale-while-revalidate=900",
+    );
+    const etag = filteredRes.headers.get("ETag");
+    expect(etag).toMatch(/^"[0-9a-f]{32}"$/);
+
+    const filteredBody = DashboardResponseSchema.parse(await filteredRes.json());
+    expect(filteredBody.totalResortsTracked).toBe(3);
+    expect(filteredBody.leaders).toHaveLength(2);
+    expect(filteredBody.leaders[0]?.snow7d.p50Cm).toBeGreaterThanOrEqual(
+      filteredBody.leaders[1]?.snow7d.p50Cm ?? 0,
+    );
+    expect(filteredBody.topResortSlug).toBe(filteredBody.leaders[0]?.slug ?? null);
+    expect(filteredBody.summaryHeadline.length).toBeGreaterThan(0);
+
+    const notModifiedRes = await app.request("/v1/dashboard?slugs=alta,snowbird,chamonix&limit=2", {
+      headers: { "If-None-Match": etag ?? "" },
+    });
+    expect(notModifiedRes.status).toBe(304);
+
+    const defaultRes = await app.request("/v1/dashboard");
+    expect(defaultRes.status).toBe(200);
+    const defaultBody = DashboardResponseSchema.parse(await defaultRes.json());
+    expect(defaultBody.totalResortsTracked).toBe(RESORTS_CATALOG.length);
+    expect(defaultBody.leaders).toHaveLength(20);
+
+    const badSlugsRes = await app.request("/v1/dashboard?slugs=unknown-resort");
+    expect(badSlugsRes.status).toBe(404);
   });
 });

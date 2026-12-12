@@ -94,6 +94,31 @@ export const ProvenanceSchema = z.object({
 });
 export type Provenance = z.infer<typeof ProvenanceSchema>;
 
+export const HourlyHighlightsSchema = z.object({
+  peakSnowHour: z
+    .object({
+      time: z.string(),
+      snowfallCm: z.number().min(0),
+      slr: z.number().min(0),
+    })
+    .nullable(),
+  peakGustHour: z
+    .object({
+      time: z.string(),
+      windGustKph: z.number().min(0),
+      windKph: z.number().min(0),
+    })
+    .nullable(),
+  minTempC: z.number(),
+  maxTempC: z.number(),
+  minSnowLineM: z.number().nullable(),
+  maxSnowLineM: z.number().nullable(),
+  total24hSnowCm: z.number().min(0),
+  total72hSnowCm: z.number().min(0),
+  total7dSnowCm: z.number().min(0),
+});
+export type HourlyHighlights = z.infer<typeof HourlyHighlightsSchema>;
+
 export const BandForecastSchema = z.object({
   band: ElevationBandKeySchema,
   elevationM: z.number(),
@@ -109,6 +134,7 @@ export const BandForecastSchema = z.object({
   powderScore: z.number().min(0).max(10),
   hourly: z.array(HourlyPointSchema),
   daily: z.array(DailySummarySchema),
+  hourlyHighlights: HourlyHighlightsSchema.optional(),
 });
 export type BandForecast = z.infer<typeof BandForecastSchema>;
 
@@ -145,3 +171,16 @@ export const CompareResortItemSchema = z.object({
   windHoldRisk: z.enum(["low", "moderate", "high"]),
 });
 export type CompareResortItem = z.infer<typeof CompareResortItemSchema>;
+
+export const DashboardResponseSchema = z.object({
+  generatedAt: z.string(),
+  engineVersion: z.string(),
+  mlModelVersion: z.string(),
+  leaders: z.array(CompareResortItemSchema),
+  totalResortsTracked: z.number().int().min(0),
+  activeStormCount: z.number().int().min(0),
+  maxSnow7dCm: z.number().min(0),
+  topResortSlug: z.string().nullable(),
+  summaryHeadline: z.string(),
+});
+export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
