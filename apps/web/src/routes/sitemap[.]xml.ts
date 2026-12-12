@@ -6,6 +6,7 @@ const BASE_URL = "https://cirque.ski";
 
 const STATIC_ROUTES: Array<{ path: string; changefreq: string; priority: string }> = [
   { path: "/", changefreq: "hourly", priority: "1.0" },
+  { path: "/dashboard", changefreq: "hourly", priority: "0.95" },
   { path: "/map", changefreq: "hourly", priority: "0.9" },
   { path: "/compare", changefreq: "hourly", priority: "0.9" },
   { path: "/accuracy", changefreq: "daily", priority: "0.8" },

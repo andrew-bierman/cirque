@@ -1,3 +1,4 @@
+import { MlHoldoutLeaderboard } from "@/components/MlHoldoutLeaderboard";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -343,6 +344,9 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
           </div>
         </div>
       </Card>
+
+      {/* Cirque ML 10-Winter Holdout Leaderboard */}
+      <MlHoldoutLeaderboard variant="full" />
 
       {/* Horizon Improvement Chart */}
       <Card>

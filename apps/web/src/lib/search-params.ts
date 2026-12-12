@@ -1,6 +1,6 @@
 import type { ElevationBandKey, SearchLocationResult } from "@cirque/contracts";
 
-export type AppTab = "forecast" | "compare" | "map" | "accuracy";
+export type AppTab = "dashboard" | "forecast" | "compare" | "map" | "accuracy";
 
 export interface CirqueSearchParams {
   resort?: string;
@@ -23,7 +23,7 @@ export interface ResortContextSearchParams {
   resort?: string;
 }
 
-const VALID_TABS = new Set<AppTab>(["forecast", "compare", "map", "accuracy"]);
+const VALID_TABS = new Set<AppTab>(["dashboard", "forecast", "compare", "map", "accuracy"]);
 const VALID_BANDS = new Set<ElevationBandKey>(["base", "mid", "summit"]);
 
 function parseOptionalString(value: unknown): string | undefined {

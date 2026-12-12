@@ -23,6 +23,7 @@ const QUICK_JUMP_RESORTS: ReadonlyArray<{ label: string; slug: string }> = [
 ];
 
 const LANDING_FOOTER_LINKS: ReadonlyArray<EditorialFooterLink> = [
+  { label: "Dashboard", to: "/dashboard" },
   { label: "Open Forecast", to: "/forecast/$slug", params: { slug: "alta" } },
   { label: "3D Map", to: "/map" },
   { label: "Accuracy", to: "/accuracy" },
@@ -739,34 +740,33 @@ export function LandingPage() {
           </Card>
         </section>
 
-        {/* 4. Open-Source & Native Apple Footer CTA */}
+        {/* 4. Open-Source Telemetry & Power-User CTA */}
         <section
-          aria-labelledby="apple-opensource-heading"
+          aria-labelledby="opensource-telemetry-heading"
           className="border-t border-border py-10 sm:py-12"
         >
           <div className="grid gap-6 md:grid-cols-12 md:items-center md:gap-8">
             <div className="space-y-3 md:col-span-7">
               <h2
-                id="apple-opensource-heading"
+                id="opensource-telemetry-heading"
                 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl"
               >
-                Built for Apple platforms and the open web.
+                Open-source telemetry and SNOTEL verification.
               </h2>
               <p className="max-w-[65ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
-                Native SwiftUI apps and WidgetKit widgets for iOS, iPadOS, and
-                macOS alongside the web app. Licensed under GPL v3 with no
-                paywalls, accounts, or cross-app tracking.
+                GPL v3 forecast pipeline combining multi-model NWP consensus,
+                elevation-band downscaling, and chronological SNOTEL holdout
+                benchmarks.
               </p>
             </div>
 
             <div className="flex flex-col gap-3 md:col-span-5 md:items-end">
               <div className="flex flex-wrap gap-2.5 md:justify-end">
                 <Link
-                  to="/forecast/$slug"
-                  params={{ slug: "alta" }}
+                  to="/dashboard"
                   className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-surface shadow-xs transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
                 >
-                  Open Forecast
+                  Open Dashboard
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <a
@@ -781,6 +781,13 @@ export function LandingPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-ink-secondary md:justify-end">
+                <Link
+                  to="/forecast/$slug"
+                  params={{ slug: "alta" }}
+                  className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                >
+                  Forecast
+                </Link>
                 <Link
                   to="/map"
                   className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"

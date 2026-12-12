@@ -1,10 +1,19 @@
 import LandingPage from "@/components/LandingPage";
+import { loadDefaultToDashboard } from "@/lib/preferences";
 import { validateCirqueSearch } from "@/lib/search-params";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
 
 export const Route = createFileRoute("/")({
   validateSearch: validateCirqueSearch,
   beforeLoad: ({ search }) => {
+    if (search.tab === "dashboard") {
+      throw redirect({
+        to: "/dashboard",
+        search: search.resort ? { resort: search.resort } : undefined,
+        replace: true,
+      });
+    }
     if (search.tab === "map") {
       if (search.resort) {
         throw redirect({
@@ -58,5 +67,17 @@ export const Route = createFileRoute("/")({
       { property: "og:url", content: "https://cirque.ski/" },
     ],
   }),
-  component: LandingPage,
+  component: IndexRouteComponent,
 });
+
+function IndexRouteComponent() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (loadDefaultToDashboard()) {
+      void navigate({ to: "/dashboard", replace: true });
+    }
+  }, [navigate]);
+
+  return <LandingPage />;
+}

@@ -51,6 +51,10 @@ import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 
 const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
 
+const LazyDashboardView = lazy(() =>
+  import("@/components/DashboardView").then((mod) => ({ default: mod.DashboardView })),
+);
+
 const LazyMapView = lazy(() =>
   import("@/components/MapView").then((mod) => ({ default: mod.MapView })),
 );
@@ -146,6 +150,26 @@ function AccuracySkeleton() {
       <Skeleton className="h-24 w-full" />
       <Skeleton className="h-72 w-full" />
       <Skeleton className="h-64 w-full" />
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Skeleton className="h-9 w-64" />
+        <Skeleton className="h-9 w-48 rounded-full" />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {[0, 1, 2, 3, 4, 5].map((idx) => (
+          <Skeleton key={idx} className="h-7 w-24 rounded-full" />
+        ))}
+      </div>
+      <div className="grid gap-6 lg:grid-cols-12">
+        <Skeleton className="h-96 lg:col-span-7" />
+        <Skeleton className="h-96 lg:col-span-5" />
+      </div>
     </div>
   );
 }
@@ -249,7 +273,7 @@ export function App({
   const compareQuery = useQuery({
     queryKey: ["compare"],
     queryFn: ({ signal }) => fetchCompare({ signal }),
-    enabled: activeTab === "compare" || activeTab === "map",
+    enabled: activeTab === "dashboard" || activeTab === "compare" || activeTab === "map",
     staleTime: 1000 * 60 * 10,
   });
 
@@ -428,6 +452,29 @@ export function App({
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {activeTab === "dashboard" && (
+          <Suspense fallback={<DashboardSkeleton />}>
+            <LazyDashboardView
+              resorts={resorts}
+              compareItems={compareQuery.data?.data ?? []}
+              isLoading={compareQuery.isPending}
+              isError={compareQuery.isError}
+              errorMessage={
+                compareQuery.error instanceof Error
+                  ? compareQuery.error.message
+                  : undefined
+              }
+              onRetry={() => {
+                void compareQuery.refetch();
+              }}
+              unit={effectiveUnit}
+              selectedSlug={activeResort.slug}
+              savedMountains={effectiveSavedMountains}
+              onToggleSaveMountain={toggleSavedMountain}
+            />
+          </Suspense>
+        )}
+
         {activeTab === "forecast" &&
           (forecastIsError ? (
             <Card className="border-rose/30">

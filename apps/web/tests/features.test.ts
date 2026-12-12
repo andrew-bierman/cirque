@@ -5,11 +5,18 @@ import {
   filterCompareItems,
   getPowderThresholdLabel,
 } from "../src/components/CompareView";
+import { sortDashboardResorts } from "../src/components/DashboardView";
+import { ML_HOLDOUT_LEADERBOARD } from "../src/components/MlHoldoutLeaderboard";
 import {
   copyForecastUrl,
   getStormSlabAdvisory,
 } from "../src/components/ResortHeader";
 import { getFixtureCompare, getFixtureForecast } from "../src/lib/fixtures";
+import {
+  DEFAULT_DASHBOARD_STORAGE_KEY,
+  loadDefaultToDashboard,
+  saveDefaultToDashboard,
+} from "../src/lib/preferences";
 
 function cloneBand(band: BandForecast): BandForecast {
   return structuredClone(band);
@@ -156,5 +163,72 @@ describe("CompareView powder threshold filter", () => {
       "15cm+",
       "30cm+",
     ]);
+  });
+});
+
+describe("Dashboard preferences and rankings", () => {
+  test("persists cirque:default-dashboard in Storage", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      get length() {
+        return map.size;
+      },
+      clear: () => map.clear(),
+      key: (i: number) => Array.from(map.keys())[i] ?? null,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      removeItem: (k: string) => {
+        map.delete(k);
+      },
+    } as Storage;
+
+    expect(DEFAULT_DASHBOARD_STORAGE_KEY).toBe("cirque:default-dashboard");
+    expect(loadDefaultToDashboard(storage)).toBe(false);
+
+    saveDefaultToDashboard(true, storage);
+    expect(map.get("cirque:default-dashboard")).toBe("true");
+    expect(loadDefaultToDashboard(storage)).toBe(true);
+
+    saveDefaultToDashboard(false, storage);
+    expect(loadDefaultToDashboard(storage)).toBe(false);
+  });
+
+  test("sorts dashboard resorts across 48h, 24h, 7d, and powderScore", () => {
+    const items = getFixtureCompare().slice(0, 4);
+    const by48h = sortDashboardResorts(items, "snow48h");
+    expect(by48h[0]?.snow48h.p50Cm).toBeGreaterThanOrEqual(by48h[1]?.snow48h.p50Cm ?? 0);
+
+    const by24h = sortDashboardResorts(items, "snow24h");
+    expect(by24h[0]?.snow24h.p50Cm).toBeGreaterThanOrEqual(by24h[1]?.snow24h.p50Cm ?? 0);
+
+    const byScore = sortDashboardResorts(items, "powderScore");
+    expect(byScore[0]?.powderScore).toBeGreaterThanOrEqual(byScore[1]?.powderScore ?? 0);
+  });
+
+  test("ML holdout leaderboard includes all 4 benchmark models with canonical metrics", () => {
+    expect(ML_HOLDOUT_LEADERBOARD).toHaveLength(4);
+    const byId = new Map(ML_HOLDOUT_LEADERBOARD.map((m) => [m.id, m]));
+    expect(byId.get("pytorch-quantile-mlp")).toMatchObject({
+      maeCm: 4.61,
+      crpsCm: 2.9,
+      coverage80Pct: 76.5,
+    });
+    expect(byId.get("catboost-multiquantile")).toMatchObject({
+      maeCm: 4.38,
+      crpsCm: 3.34,
+      brier12In: 0.0303,
+    });
+    expect(byId.get("edgemodel-v3")).toMatchObject({
+      maeCm: 4.53,
+      crpsCm: 3.34,
+      coverage80Pct: 78.4,
+    });
+    expect(byId.get("era5-land-raw")).toMatchObject({
+      maeCm: 5.97,
+      crpsCm: 5.35,
+      coverage80Pct: 14.4,
+    });
   });
 });
