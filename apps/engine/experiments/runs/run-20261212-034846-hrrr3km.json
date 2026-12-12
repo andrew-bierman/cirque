@@ -1,0 +1,151 @@
+{
+  "run_id": "run-20261212-034846-hrrr3km",
+  "created_at_utc": "2026-12-12T03:48:46.282040Z",
+  "git_sha": "711cc3a",
+  "hardware": "NVIDIA L4",
+  "dataset_id": "snotel_hrrr_3km_v1",
+  "dataset_sha256": "bf913be2d787be49aadb9da7b042fc51dd7c30c68766e44173ea70c8df3bfa4d",
+  "split": {
+    "train": 2036,
+    "val": 1784,
+    "holdout": 1744
+  },
+  "hyperparameters": {
+    "n_estimators": 28,
+    "max_depth": 3,
+    "mlp_epochs": 300
+  },
+  "models": {
+    "Cirque PyTorch Quantile MLP (CUDA)": {
+      "mae_cm": 4.7775,
+      "rmse_cm": 7.1379,
+      "bias_cm": -1.1425,
+      "crps_cm": 3.0932,
+      "brier_6in": 0.1307,
+      "brier_12in": 0.0326,
+      "coverage_80pct": 0.8119
+    },
+    "Cirque CatBoost MultiQuantile": {
+      "mae_cm": 4.6065,
+      "rmse_cm": 6.6879,
+      "bias_cm": -0.5976,
+      "crps_cm": 3.6202,
+      "brier_6in": 0.134,
+      "brier_12in": 0.0308,
+      "coverage_80pct": 0.9713
+    },
+    "Cirque EdgeModelV3 (LGBM+Conformal)": {
+      "mae_cm": 4.9817,
+      "rmse_cm": 7.3182,
+      "bias_cm": -0.595,
+      "crps_cm": 3.6185,
+      "brier_6in": 0.1356,
+      "brier_12in": 0.0352,
+      "coverage_80pct": 0.8372
+    },
+    "NOAA HRRR 3km ASNOW (raw)": {
+      "mae_cm": 8.0284,
+      "rmse_cm": 11.6724,
+      "bias_cm": 3.5671,
+      "crps_cm": 6.4182,
+      "brier_6in": 0.2109,
+      "brier_12in": 0.0803,
+      "coverage_80pct": 0.195
+    },
+    "NOAA HRRR 3km + Kuchera (raw)": {
+      "mae_cm": 7.2434,
+      "rmse_cm": 10.4179,
+      "bias_cm": 2.5781,
+      "crps_cm": 5.7984,
+      "brier_6in": 0.195,
+      "brier_12in": 0.067,
+      "coverage_80pct": 0.2099
+    },
+    "NOAA HRRR 3km 10:1 (raw)": {
+      "mae_cm": 6.5506,
+      "rmse_cm": 9.4575,
+      "bias_cm": 1.0678,
+      "crps_cm": 5.2839,
+      "brier_6in": 0.1791,
+      "brier_12in": 0.0543,
+      "coverage_80pct": 0.2196
+    }
+  },
+  "leave_region_out": {
+    "UT": {
+      "mae_cm": 6.9469,
+      "rmse_cm": 9.7871,
+      "bias_cm": 0.3261,
+      "crps_cm": 5.0312,
+      "brier_6in": 0.1897,
+      "brier_12in": 0.0751,
+      "coverage_80pct": 0.9403
+    },
+    "CO": {
+      "mae_cm": 5.557,
+      "rmse_cm": 8.0532,
+      "bias_cm": 1.6063,
+      "crps_cm": 4.1095,
+      "brier_6in": 0.1392,
+      "brier_12in": 0.047,
+      "coverage_80pct": 0.959
+    },
+    "WY": {
+      "mae_cm": 5.3163,
+      "rmse_cm": 7.3127,
+      "bias_cm": -1.1331,
+      "crps_cm": 3.8779,
+      "brier_6in": 0.1632,
+      "brier_12in": 0.0294,
+      "coverage_80pct": 0.9618
+    },
+    "MT": {
+      "mae_cm": 4.0436,
+      "rmse_cm": 5.6378,
+      "bias_cm": -0.7595,
+      "crps_cm": 3.1641,
+      "brier_6in": 0.1234,
+      "brier_12in": 0.0095,
+      "coverage_80pct": 0.9889
+    },
+    "ID": {
+      "mae_cm": 4.1824,
+      "rmse_cm": 6.0567,
+      "bias_cm": 0.0037,
+      "crps_cm": 3.3087,
+      "brier_6in": 0.1208,
+      "brier_12in": 0.0225,
+      "coverage_80pct": 0.9825
+    },
+    "CA": {
+      "mae_cm": 8.5835,
+      "rmse_cm": 12.8268,
+      "bias_cm": -2.4718,
+      "crps_cm": 5.9848,
+      "brier_6in": 0.1677,
+      "brier_12in": 0.0924,
+      "coverage_80pct": 0.9493
+    },
+    "WA": {
+      "mae_cm": 5.4494,
+      "rmse_cm": 7.7244,
+      "bias_cm": -1.828,
+      "crps_cm": 3.9745,
+      "brier_6in": 0.1556,
+      "brier_12in": 0.0448,
+      "coverage_80pct": 0.9766
+    },
+    "OR": {
+      "mae_cm": 4.2669,
+      "rmse_cm": 6.0983,
+      "bias_cm": -0.6992,
+      "crps_cm": 3.1918,
+      "brier_6in": 0.1154,
+      "brier_12in": 0.0187,
+      "coverage_80pct": 0.9746
+    }
+  },
+  "artifact_r2_key": "models/edge_model_v3.json",
+  "artifact_size_bytes": 105305,
+  "artifact_sha256": "b790aaa7cf93d9ad073920484309ffb4d2276cc6acf5d69754da8954e89b0734"
+}
