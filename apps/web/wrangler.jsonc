@@ -28,5 +28,13 @@
   "routes": [
     { "pattern": "cirque.ski", "custom_domain": true },
     { "pattern": "www.cirque.ski", "custom_domain": true }
-  ]
+  ],
+  "previews": {
+    "vars": {
+      "VITE_API_URL": "https://api.cirque.ski"
+    },
+    "placement": {
+      "mode": "smart"
+    }
+  }
 }
