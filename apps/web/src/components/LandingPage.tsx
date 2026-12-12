@@ -1,3 +1,8 @@
+import {
+  AlpineParallaxScene,
+  TopographicSectionDivider,
+  useAlpineParallax,
+} from "@/components/alpine-parallax-scene";
 import { EditorialChrome } from "@/components/EditorialChrome";
 import { CIRQUE_GITHUB_URL } from "@/components/SiteFooter";
 import { Badge } from "@/components/ui/badge";
@@ -172,7 +177,10 @@ export function LandingPage() {
   const [manualStageKey, setManualStageKey] =
     useState<ElevationStageKey>("base");
   const stageSectionRef = useRef<HTMLElement | null>(null);
+  const parallaxRootRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  useAlpineParallax(parallaxRootRef);
 
   useEffect(() => {
     setIsHydrated(true);
@@ -285,19 +293,12 @@ export function LandingPage() {
   return (
     <EditorialChrome>
       <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          opacity: prefersReducedMotion ? 0.28 : 0.18 + effectiveProgress * 0.65,
-          transform: prefersReducedMotion
-            ? "translate3d(0, 0, 0)"
-            : `translate3d(0, ${(-effectiveProgress * 22).toFixed(1)}px, 0)`,
-          backgroundImage:
-            "radial-gradient(115% 65% at 50% 0%, rgba(14, 165, 233, 0.16) 0%, rgba(30, 64, 175, 0.07) 52%, transparent 84%)",
-        }}
-      />
+        ref={parallaxRootRef}
+        className="alpine-parallax-root relative overflow-x-clip"
+      >
+        <AlpineParallaxScene />
 
-      <main className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+        <main className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
         {/* 1. Above-the-fold Hero */}
         <section
           aria-labelledby="landing-hero-title"
@@ -409,7 +410,7 @@ export function LandingPage() {
               </div>
             </div>
 
-            <div className="relative overflow-hidden rounded-3xl border border-border bg-surface/85 p-4 shadow-sm sm:p-6">
+            <div className="cirque-glass alpine-depth-card relative overflow-hidden rounded-3xl p-4 sm:p-6">
               <div className="grid gap-5 md:grid-cols-12 md:items-center md:gap-6">
                 {/* Layered Alpine Mountain Silhouette SVG */}
                 <div className="relative overflow-hidden rounded-2xl border border-border/70 bg-surface-subtle/60 md:col-span-7">
@@ -638,10 +639,13 @@ export function LandingPage() {
           </div>
         </section>
 
+        {/* Topographic Ridge Transition */}
+        <TopographicSectionDivider variant="ridge" />
+
         {/* 3. Live 48-Hour Storm Leaders */}
         <section
           aria-labelledby="storm-leaders-heading"
-          className="pt-8 pb-12 sm:pt-12 sm:pb-16"
+          className="pt-4 pb-10 sm:pt-6 sm:pb-12"
         >
           <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
             <h2
@@ -659,7 +663,7 @@ export function LandingPage() {
             </Link>
           </div>
 
-          <Card>
+          <Card className="cirque-glass overflow-hidden">
             {compareQuery.isPending ? (
               <div className="grid divide-y divide-border/50 md:grid-cols-3 md:divide-x md:divide-y-0">
                 {[0, 1, 2].map((idx) => (
@@ -730,12 +734,15 @@ export function LandingPage() {
           </Card>
         </section>
 
+        {/* Topographic Contour Transition */}
+        <TopographicSectionDivider variant="contour" />
+
         {/* 4. Open-Source Telemetry & Power-User CTA */}
         <section
           aria-labelledby="opensource-telemetry-heading"
-          className="border-t border-border py-10 sm:py-12"
+          className="py-6 sm:py-10"
         >
-          <div className="grid gap-6 md:grid-cols-12 md:items-center md:gap-8">
+          <div className="cirque-liquid-card grid gap-6 p-6 sm:p-8 md:grid-cols-12 md:items-center md:gap-8">
             <div className="space-y-3 md:col-span-7">
               <h2
                 id="opensource-telemetry-heading"
@@ -801,6 +808,7 @@ export function LandingPage() {
           </div>
         </section>
       </main>
+      </div>
     </EditorialChrome>
   );
 }
