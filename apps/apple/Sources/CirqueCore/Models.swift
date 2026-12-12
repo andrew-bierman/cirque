@@ -431,6 +431,64 @@ public struct Provenance: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public struct PeakSnowHour: Codable, Sendable, Equatable, Hashable {
+    public let time: String
+    public let snowfallCm: Double
+    public let slr: Double
+
+    public init(time: String, snowfallCm: Double, slr: Double) {
+        self.time = time
+        self.snowfallCm = snowfallCm
+        self.slr = slr
+    }
+}
+
+public struct PeakGustHour: Codable, Sendable, Equatable, Hashable {
+    public let time: String
+    public let windGustKph: Double
+    public let windKph: Double
+
+    public init(time: String, windGustKph: Double, windKph: Double) {
+        self.time = time
+        self.windGustKph = windGustKph
+        self.windKph = windKph
+    }
+}
+
+public struct HourlyHighlights: Codable, Sendable, Equatable, Hashable {
+    public let peakSnowHour: PeakSnowHour?
+    public let peakGustHour: PeakGustHour?
+    public let minTempC: Double
+    public let maxTempC: Double
+    public let minSnowLineM: Double?
+    public let maxSnowLineM: Double?
+    public let total24hSnowCm: Double
+    public let total72hSnowCm: Double
+    public let total7dSnowCm: Double
+
+    public init(
+        peakSnowHour: PeakSnowHour? = nil,
+        peakGustHour: PeakGustHour? = nil,
+        minTempC: Double,
+        maxTempC: Double,
+        minSnowLineM: Double? = nil,
+        maxSnowLineM: Double? = nil,
+        total24hSnowCm: Double,
+        total72hSnowCm: Double,
+        total7dSnowCm: Double
+    ) {
+        self.peakSnowHour = peakSnowHour
+        self.peakGustHour = peakGustHour
+        self.minTempC = minTempC
+        self.maxTempC = maxTempC
+        self.minSnowLineM = minSnowLineM
+        self.maxSnowLineM = maxSnowLineM
+        self.total24hSnowCm = total24hSnowCm
+        self.total72hSnowCm = total72hSnowCm
+        self.total7dSnowCm = total7dSnowCm
+    }
+}
+
 public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let band: ElevationBandKey
     public let elevationM: Double
@@ -446,6 +504,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let powderScore: Double
     public let hourly: [HourlyPoint]
     public let daily: [DailySummary]
+    public let hourlyHighlights: HourlyHighlights?
 
     public init(
         band: ElevationBandKey,
@@ -461,7 +520,8 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         snowQuality: SnowQuality,
         powderScore: Double,
         hourly: [HourlyPoint],
-        daily: [DailySummary]
+        daily: [DailySummary],
+        hourlyHighlights: HourlyHighlights? = nil
     ) {
         self.band = band
         self.elevationM = elevationM
@@ -477,6 +537,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         self.powderScore = powderScore
         self.hourly = hourly
         self.daily = daily
+        self.hourlyHighlights = hourlyHighlights
     }
 }
 
@@ -581,6 +642,40 @@ public struct CompareResortItem: Codable, Sendable, Equatable, Hashable, Identif
         self.confidencePct = confidencePct
         self.currentTempC = currentTempC
         self.windHoldRisk = windHoldRisk
+    }
+}
+
+public struct DashboardResponse: Codable, Sendable, Equatable, Hashable {
+    public let generatedAt: String
+    public let engineVersion: String
+    public let mlModelVersion: String
+    public let leaders: [CompareResortItem]
+    public let totalResortsTracked: Int
+    public let activeStormCount: Int
+    public let maxSnow7dCm: Double
+    public let topResortSlug: String?
+    public let summaryHeadline: String
+
+    public init(
+        generatedAt: String,
+        engineVersion: String,
+        mlModelVersion: String,
+        leaders: [CompareResortItem],
+        totalResortsTracked: Int,
+        activeStormCount: Int,
+        maxSnow7dCm: Double,
+        topResortSlug: String?,
+        summaryHeadline: String
+    ) {
+        self.generatedAt = generatedAt
+        self.engineVersion = engineVersion
+        self.mlModelVersion = mlModelVersion
+        self.leaders = leaders
+        self.totalResortsTracked = totalResortsTracked
+        self.activeStormCount = activeStormCount
+        self.maxSnow7dCm = maxSnow7dCm
+        self.topResortSlug = topResortSlug
+        self.summaryHeadline = summaryHeadline
     }
 }
 
@@ -975,5 +1070,33 @@ public enum CirqueFixtures: Sendable {
                 windHoldRisk: index % 5 == 0 ? .moderate : .low
             )
         }
+    }
+
+    public static func sampleDashboard(from items: [CompareResortItem]) -> DashboardResponse {
+        let sorted = items.sorted { lhs, rhs in
+            if lhs.snow7d.p50Cm != rhs.snow7d.p50Cm {
+                return lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
+            }
+            return lhs.powderScore > rhs.powderScore
+        }
+        let top = sorted.first
+        let activeCount = sorted.filter { $0.snow7d.p50Cm >= 15.0 }.count
+        let max7d = top?.snow7d.p50Cm ?? 0
+        let headline = if let top {
+            "\(activeCount) active storms across \(sorted.count) tracked resorts; \(top.name) leads with \(Int(max7d.rounded())) cm 7d."
+        } else {
+            "No active storm systems tracked."
+        }
+        return DashboardResponse(
+            generatedAt: "2026-12-10T05:00:00Z",
+            engineVersion: "cirque-offline",
+            mlModelVersion: "bundled-v1",
+            leaders: Array(sorted.prefix(12)),
+            totalResortsTracked: sorted.count,
+            activeStormCount: activeCount,
+            maxSnow7dCm: max7d,
+            topResortSlug: top?.slug,
+            summaryHeadline: headline
+        )
     }
 }

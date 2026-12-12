@@ -3,33 +3,37 @@ import Foundation
 import SwiftUI
 
 public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
+    case dashboard
     case forecast
     case map
     case compare
-    case accuracy
-    case alerts
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
+        case .dashboard: "Dashboard"
         case .forecast: "Forecast"
         case .map: "Map"
         case .compare: "Compare"
-        case .accuracy: "Accuracy"
-        case .alerts: "Alerts"
         }
     }
 
     public var systemImage: String {
         switch self {
+        case .dashboard: "mountain.2.fill"
         case .forecast: "snowflake"
         case .map: "map.fill"
         case .compare: "arrow.left.arrow.right"
-        case .accuracy: "chart.xyaxis.line"
-        case .alerts: "bell.badge"
         }
     }
+}
+
+private enum CirqueMoreDestination: String, Identifiable {
+    case accuracy
+    case alerts
+
+    var id: String { rawValue }
 }
 
 private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
@@ -65,6 +69,7 @@ private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
 
 private enum CirqueScreenshotTarget {
     case section(CirqueSection, focusCharts: Bool = false)
+    case sheet(CirqueMoreDestination)
 
     static func resolve(
         defaults: UserDefaults = .standard,
@@ -82,6 +87,8 @@ private enum CirqueScreenshotTarget {
         }()
 
         switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "dashboard":
+            return .section(.dashboard)
         case "forecast":
             return .section(.forecast)
         case "charts":
@@ -91,9 +98,9 @@ private enum CirqueScreenshotTarget {
         case "compare":
             return .section(.compare)
         case "accuracy":
-            return .section(.accuracy)
+            return .sheet(.accuracy)
         case "alerts":
-            return .section(.alerts)
+            return .sheet(.alerts)
         default:
             return nil
         }
@@ -102,8 +109,9 @@ private enum CirqueScreenshotTarget {
 
 public struct CirqueRootView: View {
     @State private var store: ResortStore
-    @State private var selectedSection: CirqueSection? = .forecast
-    @State private var activeTab: CirqueSection = .forecast
+    @State private var selectedSection: CirqueSection? = .dashboard
+    @State private var activeTab: CirqueSection = .dashboard
+    @State private var activeMoreSheet: CirqueMoreDestination?
     @State private var hasLoaded = false
     private let initialFocusCharts: Bool
 
@@ -119,6 +127,11 @@ public struct CirqueRootView: View {
                 _selectedSection = State(initialValue: section)
                 _activeTab = State(initialValue: section)
                 self.initialFocusCharts = focusCharts
+            case .sheet(let destination):
+                _selectedSection = State(initialValue: .dashboard)
+                _activeTab = State(initialValue: .dashboard)
+                _activeMoreSheet = State(initialValue: destination)
+                self.initialFocusCharts = false
             }
         } else {
             self.initialFocusCharts = false
@@ -152,11 +165,47 @@ public struct CirqueRootView: View {
             guard !Task.isCancelled else { return }
             await store.performSearch()
         }
+        .sheet(item: $activeMoreSheet) { destination in
+            NavigationStack {
+                Group {
+                    switch destination {
+                    case .accuracy:
+                        AccuracyView(store: store)
+                    case .alerts:
+                        AlertsView(store: store)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") {
+                            activeMoreSheet = nil
+                        }
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 640, minHeight: 520)
+            #endif
+        }
     }
 
     #if !os(macOS)
     private var compactTabView: some View {
         TabView(selection: $activeTab) {
+            NavigationStack {
+                DashboardView(store: store) { slug in
+                    Task {
+                        await store.selectResort(slug)
+                        activeTab = .forecast
+                    }
+                }
+                .toolbar { sharedToolbarContent }
+            }
+            .tabItem {
+                Label(CirqueSection.dashboard.title, systemImage: CirqueSection.dashboard.systemImage)
+            }
+            .tag(CirqueSection.dashboard)
+
             NavigationStack {
                 ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
                     .toolbar { sharedToolbarContent }
@@ -214,25 +263,6 @@ public struct CirqueRootView: View {
                 Label(CirqueSection.compare.title, systemImage: CirqueSection.compare.systemImage)
             }
             .tag(CirqueSection.compare)
-
-            NavigationStack {
-                AccuracyView(store: store)
-                    .toolbar { sharedToolbarContent }
-            }
-            .tabItem {
-                Label(CirqueSection.accuracy.title, systemImage: CirqueSection.accuracy.systemImage)
-            }
-            .tag(CirqueSection.accuracy)
-
-            NavigationStack {
-                AlertsView(store: store)
-                    .toolbar { sharedToolbarContent }
-            }
-            .tabItem {
-                Label(CirqueSection.alerts.title, systemImage: CirqueSection.alerts.systemImage)
-            }
-            .badge(store.alertMatches.count)
-            .tag(CirqueSection.alerts)
         }
         .cirqueLiquidTabBar()
     }
@@ -244,19 +274,35 @@ public struct CirqueRootView: View {
                 Section("Views") {
                     ForEach(CirqueSection.allCases) { section in
                         NavigationLink(value: section) {
-                            HStack {
-                                Label(section.title, systemImage: section.systemImage)
-                                Spacer()
-                                if section == .alerts, !store.alertMatches.isEmpty {
-                                    Text("\(store.alertMatches.count)")
-                                        .font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.18), in: Capsule())
-                                }
+                            Label(section.title, systemImage: section.systemImage)
+                        }
+                    }
+                }
+
+                Section("Tools") {
+                    Button {
+                        activeMoreSheet = .accuracy
+                    } label: {
+                        Label("Accuracy & Verification", systemImage: "chart.xyaxis.line")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        activeMoreSheet = .alerts
+                    } label: {
+                        HStack {
+                            Label("Powder Alerts", systemImage: "bell.badge")
+                            Spacer()
+                            if !store.alertMatches.isEmpty {
+                                Text("\(store.alertMatches.count)")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.18), in: Capsule())
                             }
                         }
                     }
+                    .buttonStyle(.plain)
                 }
 
                 if !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -323,6 +369,13 @@ public struct CirqueRootView: View {
     @ViewBuilder
     private func detailContent(for section: CirqueSection) -> some View {
         switch section {
+        case .dashboard:
+            DashboardView(store: store) { slug in
+                Task {
+                    await store.selectResort(slug)
+                    selectedSection = .forecast
+                }
+            }
         case .forecast:
             ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
         case .map:
@@ -339,10 +392,6 @@ public struct CirqueRootView: View {
                     selectedSection = .forecast
                 }
             }
-        case .accuracy:
-            AccuracyView(store: store)
-        case .alerts:
-            AlertsView(store: store)
         }
     }
 
@@ -408,6 +457,21 @@ public struct CirqueRootView: View {
                 Picker("Units", selection: $store.unitSystem) {
                     ForEach(UnitSystem.allCases) { unit in
                         Text(unit.title).tag(unit)
+                    }
+                }
+                Divider()
+                Button {
+                    activeMoreSheet = .accuracy
+                } label: {
+                    Label("Model Accuracy", systemImage: "chart.xyaxis.line")
+                }
+                Button {
+                    activeMoreSheet = .alerts
+                } label: {
+                    if store.alertMatches.isEmpty {
+                        Label("Powder Alerts", systemImage: "bell.badge")
+                    } else {
+                        Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
                     }
                 }
                 if !store.resorts.isEmpty {

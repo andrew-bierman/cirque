@@ -81,6 +81,18 @@ public actor CirqueAPIClient {
         return try decoder.decode(AccuracyScorecard.self, from: data)
     }
 
+    public func fetchDashboard(slugs: [String]? = nil, limit: Int? = nil) async throws -> DashboardResponse {
+        var queryItems: [URLQueryItem] = []
+        if let slugs, !slugs.isEmpty {
+            queryItems.append(URLQueryItem(name: "slugs", value: slugs.joined(separator: ",")))
+        }
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        let data = try await getData(path: "v1/dashboard", queryItems: queryItems)
+        return try decoder.decode(DashboardResponse.self, from: data)
+    }
+
     public func searchLocations(query: String) async throws -> [SearchLocationResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }

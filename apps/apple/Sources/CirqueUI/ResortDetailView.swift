@@ -3,10 +3,30 @@ import CirqueCore
 import Foundation
 import SwiftUI
 
+private enum HourlyHorizon: String, CaseIterable, Identifiable {
+    case h24 = "24h"
+    case h48 = "48h"
+    case h72 = "72h"
+    case d7 = "7d"
+
+    var id: String { rawValue }
+
+    var hourLimit: Int {
+        switch self {
+        case .h24: 24
+        case .h48: 48
+        case .h72: 72
+        case .d7: 168
+        }
+    }
+}
+
 public struct ResortDetailView: View {
     @Bindable private var store: ResortStore
     @State private var alertsExpanded = false
     @State private var atmosphericChartMode: AtmosphericChartMode = .tempChill
+    @State private var hourlyHorizon: HourlyHorizon = .h48
+    @State private var selectedHourlyDay: String?
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
 
@@ -154,8 +174,8 @@ public struct ResortDetailView: View {
         HStack(spacing: 10) {
             Image(systemName: "icloud.slash")
                 .foregroundStyle(.orange)
-            Text("Offline preview: showing bundled reference data.")
-                .font(.caption)
+            Text(store.offlineStatusLabel(for: store.currentForecastCachedAt))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
             Spacer()
         }
@@ -917,7 +937,7 @@ public struct ResortDetailView: View {
     }
 
     private func atmosphericPoints(for band: BandForecast) -> [AtmosphericChartPoint] {
-        let hours = Array(band.hourly.prefix(48))
+        let hours = Array(band.hourly.prefix(hourlyHorizon.hourLimit))
         let baseDate = hours.first?.parsedDate ?? Date()
 
         return hours.enumerated().map { index, hour in
@@ -1006,38 +1026,190 @@ public struct ResortDetailView: View {
     }
 
     private func hourlyStripSection(band: BandForecast) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Hourly Progression", systemImage: "clock.fill")
-                .font(.headline)
+        let hours = Array(band.hourly.prefix(hourlyHorizon.hourLimit))
+        let dayBuckets = hourlyDayBuckets(for: hours, daily: band.daily)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
-                    ForEach(band.hourly) { hour in
-                        VStack(spacing: 6) {
-                            Text(formattedHour(hour))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Image(systemName: snowSymbol(for: hour))
-                                .font(.title3)
-                                .foregroundStyle(.cyan)
-                            Text(store.formatSnow(hour.snowfallCm))
-                                .font(.subheadline.weight(.bold))
-                            Text(store.formatTemp(hour.tempC))
-                                .font(.caption)
-                            Text(String(format: "%.0f:1", hour.slr))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Hourly Explorer", systemImage: "clock.fill")
+                    .font(.headline)
+                Spacer()
+                Text("\(hours.count)h")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Picker("Horizon", selection: $hourlyHorizon) {
+                ForEach(HourlyHorizon.allCases) { horizon in
+                    Text(horizon.rawValue).tag(horizon)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: hourlyHorizon) { _, _ in
+                selectedHourlyDay = nil
+            }
+
+            if let highlights = band.hourlyHighlights {
+                hourlyHighlightsStrip(highlights)
+            }
+
+            ScrollViewReader { proxy in
+                if dayBuckets.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(dayBuckets, id: \.dayKey) { bucket in
+                                let isSelected = selectedHourlyDay == bucket.dayKey
+                                Button {
+                                    selectedHourlyDay = bucket.dayKey
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        proxy.scrollTo(bucket.firstHourId, anchor: .leading)
+                                    }
+                                } label: {
+                                    Text(bucket.label)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            isSelected ? Color.cyan.opacity(0.24) : Color.primary.opacity(0.06),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(isSelected ? .cyan : .primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .frame(width: 72)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 6)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(hours) { hour in
+                            VStack(spacing: 5) {
+                                Text(formattedHourDayTag(hour))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(formattedHour(hour))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: snowSymbol(for: hour))
+                                    .font(.title3)
+                                    .foregroundStyle(.cyan)
+                                Text(store.formatSnow(hour.snowfallCm))
+                                    .font(.subheadline.weight(.bold))
+                                Text(store.formatTemp(hour.tempC))
+                                    .font(.caption)
+                                Text(store.formatWind(hour.windGustKph))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Text(String(format: "%.0f:1", hour.slr))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(width: 76)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 6)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .id(hour.id)
+                        }
                     }
                 }
             }
         }
         .padding(16)
         .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func hourlyHighlightsStrip(_ highlights: HourlyHighlights) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                if let peakSnow = highlights.peakSnowHour {
+                    highlightPill(
+                        title: "Peak Snow",
+                        value: "\(store.formatSnow(peakSnow.snowfallCm))/hr",
+                        detail: "\(formattedShortTime(peakSnow.time)) • \(String(format: "%.0f:1", peakSnow.slr))"
+                    )
+                }
+                if let peakGust = highlights.peakGustHour {
+                    highlightPill(
+                        title: "Peak Gust",
+                        value: store.formatWind(peakGust.windGustKph),
+                        detail: formattedShortTime(peakGust.time)
+                    )
+                }
+                highlightPill(
+                    title: "Temp Span",
+                    value: "\(store.formatTemp(highlights.minTempC)) – \(store.formatTemp(highlights.maxTempC))",
+                    detail: "Horizon"
+                )
+                if let minLine = highlights.minSnowLineM, let maxLine = highlights.maxSnowLineM {
+                    highlightPill(
+                        title: "Snow Line",
+                        value: "\(store.formatElevation(minLine)) – \(store.formatElevation(maxLine))",
+                        detail: "Min – Max"
+                    )
+                }
+                highlightPill(
+                    title: "24h / 72h / 7d",
+                    value: "\(store.formatSnow(highlights.total24hSnowCm)) / \(store.formatSnow(highlights.total72hSnowCm))",
+                    detail: "7d: \(store.formatSnow(highlights.total7dSnowCm))"
+                )
+            }
+        }
+    }
+
+    private func highlightPill(title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.primary)
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func hourlyDayBuckets(
+        for hours: [HourlyPoint],
+        daily: [DailySummary]
+    ) -> [(dayKey: String, label: String, firstHourId: String)] {
+        let dayNamesByDate = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, $0.dayName) })
+        var seen: Set<String> = []
+        var buckets: [(dayKey: String, label: String, firstHourId: String)] = []
+
+        for hour in hours {
+            let dayKey = String(hour.time.prefix(10))
+            guard !dayKey.isEmpty, seen.insert(dayKey).inserted else { continue }
+            let label: String
+            if let dayName = dayNamesByDate[dayKey] {
+                label = "\(dayName) \(dayKey.suffix(2))"
+            } else if let date = hour.parsedDate {
+                label = date.formatted(.dateTime.weekday(.abbreviated).day())
+            } else {
+                label = dayKey
+            }
+            buckets.append((dayKey: dayKey, label: label, firstHourId: hour.id))
+        }
+        return buckets
+    }
+
+    private func formattedHourDayTag(_ hour: HourlyPoint) -> String {
+        if let date = hour.parsedDate {
+            return date.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return String(hour.time.prefix(10).suffix(5))
+    }
+
+    private func formattedShortTime(_ iso: String) -> String {
+        if let date = try? Date.ISO8601FormatStyle().parse(iso) {
+            return date.formatted(.dateTime.weekday(.abbreviated).hour(.defaultDigits(amPM: .abbreviated)))
+        }
+        return String(iso.dropFirst(11).prefix(5))
     }
 
     private func dailyForecastSection(band: BandForecast) -> some View {
