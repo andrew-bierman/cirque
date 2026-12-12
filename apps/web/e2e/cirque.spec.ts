@@ -503,7 +503,12 @@ test.describe("Cirque Web E2E", () => {
       await expect(rows).toHaveCount(1);
       await expect(page.locator("tbody")).toContainText("Alta Ski Area");
 
-      await page.getByRole("button", { name: "Toggle imperial or metric units" }).click();
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await expect(settingsDialog).toBeVisible();
+      await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
+      await page.keyboard.press("Escape");
+      await expect(settingsDialog).toBeHidden();
       const fifteenCmBtn = thresholdGroup.getByRole("button", { name: "15cm+" });
       const thirtyCmBtn = thresholdGroup.getByRole("button", { name: "30cm+" });
       await expect(fifteenCmBtn).toBeVisible();
@@ -718,7 +723,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(stormDetail.getByText(/Little Cottonwood Canyon/)).toBeVisible();
   });
 
-  test("Units and theme toggles update UI and persist across reload", async ({
+  test("Settings popover updates units, theme, and Start on Dashboard and persists across reload", async ({
     page,
   }) => {
     await page.goto("/forecast/alta");
@@ -730,28 +735,59 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).toHaveClass(/\blight\b/);
     await expect(html).not.toHaveClass(/\bdark\b/);
 
-    const unitButton = page.getByRole("button", {
-      name: "Toggle imperial or metric units",
-    });
-    await expect(unitButton).toHaveText("°F/in");
-    await unitButton.click();
-    await expect(unitButton).toHaveText("°C/cm");
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDialog).toBeVisible();
 
-    await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    const imperialBtn = settingsDialog.getByRole("button", { name: "°F / in" });
+    const metricBtn = settingsDialog.getByRole("button", { name: "°C / cm" });
+    await expect(imperialBtn).toHaveAttribute("aria-pressed", "true");
+    await metricBtn.click();
+    await expect(metricBtn).toHaveAttribute("aria-pressed", "true");
+
+    await settingsDialog.getByRole("button", { name: "Dark" }).click();
     await expect(html).toHaveClass(/\bdark\b/);
     await expect(html).not.toHaveClass(/\blight\b/);
+
+    const dashboardSwitch = settingsDialog.getByRole("switch", {
+      name: "Start on Dashboard",
+    });
+    await expect(dashboardSwitch).toHaveAttribute("aria-checked", "false");
+    await dashboardSwitch.click();
+    await expect(dashboardSwitch).toHaveAttribute("aria-checked", "true");
+
+    await page.keyboard.press("Escape");
+    await expect(settingsDialog).toBeHidden();
 
     await page.reload();
 
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
     await expect(html).toHaveClass(/\bdark\b/);
     await expect(html).not.toHaveClass(/\blight\b/);
-    await expect(
-      page.getByRole("button", { name: "Toggle imperial or metric units" }),
-    ).toHaveText("°C/cm");
+    await expect(page.getByText(/2,945 m/).first()).toBeVisible();
 
-    await page.getByRole("button", { name: "Switch to light mode" }).click();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(settingsDialog).toBeVisible();
+    await expect(
+      settingsDialog.getByRole("button", { name: "°C / cm" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      settingsDialog.getByRole("button", { name: "Dark" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      settingsDialog.getByRole("switch", { name: "Start on Dashboard" }),
+    ).toHaveAttribute("aria-checked", "true");
+
+    await settingsDialog.getByRole("switch", { name: "Start on Dashboard" }).click();
+    await settingsDialog.getByRole("button", { name: "Light" }).click();
     await expect(html).toHaveClass(/\blight\b/);
     await expect(html).not.toHaveClass(/\bdark\b/);
+
+    // Outside click dismisses the Settings popover
+    await page.getByRole("heading", { level: 1, name: "Alta Ski Area" }).click();
+    await expect(settingsDialog).toBeHidden();
   });
 
   test("Homepage (/) renders Apple scroll-driven Elevation Ascent stage, storm leaders, and navigates to /forecast/alta", async ({
@@ -1057,5 +1093,35 @@ test.describe("Cirque Web E2E", () => {
         expect(noHorizontalOverflow).toBe(true);
       }
     }
+  });
+
+  test("PrimaryNavPill x and height do not shift (<= 1px delta) across /, /dashboard, and /forecast/alta at 1280x800", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const measureNavPill = async (routePath: string) => {
+      await page.goto(routePath);
+      const pill = page
+        .getByRole("banner")
+        .locator('nav[aria-label="Page navigation"], div[role="tablist"][aria-label="Cirque views"]');
+      await expect(pill).toBeVisible();
+      const box = await pill.boundingBox();
+      expect(box, `PrimaryNavPill boundingBox on ${routePath}`).not.toBeNull();
+      return box!;
+    };
+
+    const homeBox = await measureNavPill("/");
+    const dashboardBox = await measureNavPill("/dashboard");
+    const forecastBox = await measureNavPill("/forecast/alta");
+
+    console.log(
+      `PrimaryNavPill boxes: home=(x=${homeBox.x}, h=${homeBox.height}), dashboard=(x=${dashboardBox.x}, h=${dashboardBox.height}), forecast=(x=${forecastBox.x}, h=${forecastBox.height})`,
+    );
+
+    expect(Math.abs(dashboardBox.x - homeBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(forecastBox.x - homeBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(dashboardBox.height - homeBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(forecastBox.height - homeBox.height)).toBeLessThanOrEqual(1);
   });
 });

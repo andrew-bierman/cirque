@@ -17,6 +17,7 @@ import {
   loadDefaultToDashboard,
   saveDefaultToDashboard,
 } from "../src/lib/preferences";
+import { isChunkLoadError } from "../src/router";
 
 function cloneBand(band: BandForecast): BandForecast {
   return structuredClone(band);
@@ -230,5 +231,25 @@ describe("Dashboard preferences and rankings", () => {
       crpsCm: 5.35,
       coverage80Pct: 14.4,
     });
+  });
+});
+
+describe("isChunkLoadError", () => {
+  test("matches stale-deploy chunk and dynamic module import errors", () => {
+    expect(
+      isChunkLoadError(
+        new TypeError("Failed to fetch dynamically imported module: https://cirque.ski/assets/DashboardView-abc.js"),
+      ),
+    ).toBe(true);
+    expect(isChunkLoadError(new Error("Importing a module script failed."))).toBe(true);
+    expect(isChunkLoadError(new Error("Loading chunk 42 failed"))).toBe(true);
+    expect(isChunkLoadError("Failed to fetch dynamically imported module")).toBe(true);
+  });
+
+  test("returns false for unrelated errors and non-error values", () => {
+    expect(isChunkLoadError(new Error("Network timeout"))).toBe(false);
+    expect(isChunkLoadError(null)).toBe(false);
+    expect(isChunkLoadError(undefined)).toBe(false);
+    expect(isChunkLoadError(404)).toBe(false);
   });
 });
