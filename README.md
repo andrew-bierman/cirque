@@ -53,6 +53,20 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+### Phase 5: Global Multi-Horizon Mountain Snow Benchmark (`20,004` Storms, `24h / 48h / 72h`)
+
+Evaluated on [`global_mountain_era5_v2`](apps/engine/experiments/datasets/global_mountain_era5_v2.json) (`20,004` multi-horizon storm rows across `62` mountain stations in North America, Europe/Alps, Japan, Nordics, and S. Hemisphere; `15,110` train / `2,813` val / `2,081` `2024–25` holdout, run [`run-20261213-033100-global-p5`](apps/engine/experiments/runs/run-20261213-033100-global-p5.json) on NVIDIA L4):
+
+| Model / Horizon | MAE (cm) | RMSE (cm) | Bias (cm) | CRPS (cm) | Brier (12") | 80% Cov |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque Global Quantile MLP (`edge_model_global_v5`, 24h)** | **5.05** | **10.04** | **-1.21** | **3.49** | **0.0328** | **79.2%** |
+| ERA5 Snowfall (raw baseline, 24h) | 6.48 | 11.73 | -4.89 | 6.09 | 0.0346 | 11.5% |
+| **Cirque Global Quantile MLP (`edge_model_global_v5`, 24–72h all)** | **5.96** | **11.23** | **-2.18** | **4.08** | **0.0534** | **79.8%** |
+| ERA5 Snowfall (raw baseline, 24–72h all) | 7.67 | 13.04 | -5.11 | 6.93 | 0.0658 | 14.8% |
+| ERA5 + Kuchera (global baseline, 24–72h all) | 10.49 | 18.05 | +2.82 | 8.78 | 0.1139 | 17.8% |
+
+`edge_model_global_v5.json` (`121,952` bytes) is live in Cloudflare R2 for non-US global resorts (with `edge_model_global_v4.json` fallback), paired with `edge_model_v3.json` (`2.76 cm` CRPS / `4.38 cm` MAE on CONUS 3 km HRRR, run [`run-20261213-003649-hrrr3km-p3b`](apps/engine/experiments/runs/run-20261213-003649-hrrr3km-p3b.json)).
+
 ### Phase 4: Global Multi-Continent Mountain Snow Benchmark (5 Regions, 5,453 Storms)
 
 Evaluated on [`global_mountain_era5_v1`](apps/engine/experiments/datasets/global_mountain_era5_v1.json) (`5,453` storm rows across North America, Europe/Alps, Japan, Nordics, and Southern Hemisphere; `4,084` train / `842` val / `527` `2024–25` holdout, run [`run-20261213-025354-global-p4`](apps/engine/experiments/runs/run-20261213-025354-global-p4.json) on NVIDIA L4):

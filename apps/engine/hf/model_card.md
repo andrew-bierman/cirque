@@ -46,6 +46,14 @@ In **Phase 3b**, an 18-feature **CatBoost MultiQuantile + LightGBM Quantile Teac
 | `UT` | 5.58 | 3.64 | -2.94 | 76.1% |
 | `CA` | 6.83 | 4.51 | -2.33 | 74.1% |
 
+## Global Multi-Horizon Extension (`edge_model_global_v5.json`, Phase 5)
+
+Evaluated on `global_mountain_era5_v2` (`20,004` storms across North America, Europe/Alps, Japan, Nordics, and S. Hemisphere; `2,081` chronological `2024–25` holdout storms):
+
+- **24h Horizon**: **`3.49 cm` CRPS / `5.05 cm` MAE / `79.2%` 80% Coverage** (vs. raw ERA5 `6.09 cm` CRPS / `6.48 cm` MAE / `11.5%` Cov)
+- **All Horizons (`24h–72h`)**: **`4.08 cm` CRPS / `5.96 cm` MAE / `79.8%` 80% Coverage** (vs. raw ERA5 `6.93 cm` CRPS / `7.67 cm` MAE / `14.8%` Cov)
+- **Per-Continent Holdout**: Nordics `2.30 cm` CRPS, Europe `4.08 cm` CRPS (`82.4%` Cov), North America `4.16 cm` CRPS, Japan `7.34 cm` CRPS.
+
 ## License
 
 `GPL-3.0-or-later`

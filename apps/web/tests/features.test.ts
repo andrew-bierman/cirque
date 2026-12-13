@@ -222,9 +222,9 @@ describe("Dashboard preferences and rankings", () => {
       brier12In: 0.0256,
     });
     expect(byId.get("global-quantile-mlp")).toMatchObject({
-      maeCm: 5.06,
-      crpsCm: 3.58,
-      coverage80Pct: 78.6,
+      maeCm: 5.05,
+      crpsCm: 3.49,
+      coverage80Pct: 79.2,
     });
     expect(byId.get("hrrr-3km-raw")).toMatchObject({
       maeCm: 7.19,

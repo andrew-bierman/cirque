@@ -3,12 +3,13 @@ import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "../pip
 
 export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";
 export const EDGE_MODEL_GLOBAL_V4_R2_KEY = "models/edge_model_global_v4.json";
+export const EDGE_MODEL_GLOBAL_V5_R2_KEY = "models/edge_model_global_v5.json";
 
-/** Selects the regional EdgeModel R2 key (`v3` 3km HRRR for US, `global_v4` outside US). */
+/** Selects the regional EdgeModel R2 key (`v3` 3km HRRR for US, `global_v5` outside US). */
 export function selectEdgeModelKey(country: string): string {
   return country.trim().toUpperCase() === "US"
     ? EDGE_MODEL_V3_R2_KEY
-    : EDGE_MODEL_GLOBAL_V4_R2_KEY;
+    : EDGE_MODEL_GLOBAL_V5_R2_KEY;
 }
 
 const QUANTILE_Z90 = 1.2816;
@@ -129,8 +130,8 @@ export async function loadEdgeModelV3(bucket?: R2Bucket): Promise<EdgeModelV3Wei
 }
 
 /**
- * Loads regional EdgeModel weights (`v3` for US, `global_v4` for non-US) with safe fallback
- * to `v3` and `DEFAULT_EDGE_MODEL_V3`.
+ * Loads regional EdgeModel weights (`v3` for US, `global_v5` for non-US) with safe fallback
+ * through `global_v4`, `v3`, and `DEFAULT_EDGE_MODEL_V3`.
  */
 export async function loadEdgeModelForCountry(
   bucket: R2Bucket | undefined,
@@ -138,9 +139,13 @@ export async function loadEdgeModelForCountry(
 ): Promise<EdgeModelV3Weights> {
   const key = selectEdgeModelKey(country);
   if (key !== EDGE_MODEL_V3_R2_KEY) {
-    const globalModel = await loadEdgeModelByKey(bucket, key);
-    if (globalModel) {
-      return globalModel;
+    const globalV5 = await loadEdgeModelByKey(bucket, key);
+    if (globalV5) {
+      return globalV5;
+    }
+    const globalV4 = await loadEdgeModelByKey(bucket, EDGE_MODEL_GLOBAL_V4_R2_KEY);
+    if (globalV4) {
+      return globalV4;
     }
   }
   return loadEdgeModelV3(bucket);

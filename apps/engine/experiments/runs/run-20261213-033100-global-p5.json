@@ -1,0 +1,160 @@
+{
+  "run_id": "run-20261213-033100-global-p5",
+  "created_at_utc": "2026-12-13T03:31:00.464344Z",
+  "git_sha": "phase5",
+  "hardware": "NVIDIA L4",
+  "dataset_id": "global_mountain_era5_v2",
+  "dataset_sha256": "0abe8ebda0f0115b11ed92eed9e6ab2f81c44f0fd2c35592b28a31a757b25c1d",
+  "split": {
+    "train": 15110,
+    "val": 2813,
+    "holdout": 2081
+  },
+  "hyperparameters": {
+    "epochs": 240,
+    "best_seed": 2025,
+    "conformal_q_cm": 0.5491
+  },
+  "models": {
+    "Cirque Global Quantile MLP v5 (L4 GPU, All Horizons)": {
+      "mae_cm": 5.9636,
+      "rmse_cm": 11.2318,
+      "bias_cm": -2.1834,
+      "crps_cm": 4.0819,
+      "brier_6in": 0.125,
+      "brier_12in": 0.0534,
+      "coverage_80pct": 0.7982
+    },
+    "Cirque Global CatBoost MultiQuantile (18-feat)": {
+      "mae_cm": 5.8687,
+      "rmse_cm": 11.1836,
+      "bias_cm": -2.0895,
+      "crps_cm": 3.9856,
+      "brier_6in": 0.1206,
+      "brier_12in": 0.0524,
+      "coverage_80pct": 0.8039
+    },
+    "Cirque Global LightGBM Quantile (18-feat)": {
+      "mae_cm": 5.9653,
+      "rmse_cm": 11.4629,
+      "bias_cm": -2.1703,
+      "crps_cm": 4.0742,
+      "brier_6in": 0.1235,
+      "brier_12in": 0.0542,
+      "coverage_80pct": 0.8063
+    },
+    "ERA5 + Kuchera (global multi-horizon baseline)": {
+      "mae_cm": 10.4877,
+      "rmse_cm": 18.0518,
+      "bias_cm": 2.8228,
+      "crps_cm": 8.7846,
+      "brier_6in": 0.2254,
+      "brier_12in": 0.1139,
+      "coverage_80pct": 0.1783
+    },
+    "ERA5 Snowfall (raw multi-horizon baseline)": {
+      "mae_cm": 7.6736,
+      "rmse_cm": 13.038,
+      "bias_cm": -5.1143,
+      "crps_cm": 6.9327,
+      "brier_6in": 0.1605,
+      "brier_12in": 0.0658,
+      "coverage_80pct": 0.148
+    },
+    "Cirque Global MLP v5 (24h horizon)": {
+      "mae_cm": 5.0526,
+      "rmse_cm": 10.0354,
+      "bias_cm": -1.2113,
+      "crps_cm": 3.4904,
+      "brier_6in": 0.1013,
+      "brier_12in": 0.0328,
+      "coverage_80pct": 0.7923
+    },
+    "ERA5 Snowfall raw (24h horizon)": {
+      "mae_cm": 6.4819,
+      "rmse_cm": 11.7317,
+      "bias_cm": -4.893,
+      "crps_cm": 6.0913,
+      "brier_6in": 0.1256,
+      "brier_12in": 0.0346,
+      "coverage_80pct": 0.1145
+    },
+    "Cirque Global MLP v5 (48h horizon)": {
+      "mae_cm": 6.4546,
+      "rmse_cm": 11.9444,
+      "bias_cm": -2.9432,
+      "crps_cm": 4.4446,
+      "brier_6in": 0.1429,
+      "brier_12in": 0.0672,
+      "coverage_80pct": 0.7981
+    },
+    "ERA5 Snowfall raw (48h horizon)": {
+      "mae_cm": 8.5949,
+      "rmse_cm": 14.1167,
+      "bias_cm": -5.5279,
+      "crps_cm": 7.7029,
+      "brier_6in": 0.1781,
+      "brier_12in": 0.0848,
+      "coverage_80pct": 0.1505
+    },
+    "Cirque Global MLP v5 (72h horizon)": {
+      "mae_cm": 7.0911,
+      "rmse_cm": 12.4519,
+      "bias_cm": -3.1684,
+      "crps_cm": 4.7733,
+      "brier_6in": 0.1497,
+      "brier_12in": 0.0764,
+      "coverage_80pct": 0.8084
+    },
+    "ERA5 Snowfall raw (72h horizon)": {
+      "mae_cm": 8.8905,
+      "rmse_cm": 14.11,
+      "bias_cm": -5.1166,
+      "crps_cm": 7.6816,
+      "brier_6in": 0.2047,
+      "brier_12in": 0.1024,
+      "coverage_80pct": 0.2039
+    }
+  },
+  "leave_region_out": {
+    "Europe": {
+      "mae_cm": 5.8756,
+      "rmse_cm": 11.8029,
+      "bias_cm": -1.7014,
+      "crps_cm": 4.076,
+      "brier_6in": 0.1174,
+      "brier_12in": 0.0427,
+      "coverage_80pct": 0.8238
+    },
+    "Japan": {
+      "mae_cm": 9.4913,
+      "rmse_cm": 18.2376,
+      "bias_cm": -7.06,
+      "crps_cm": 7.3373,
+      "brier_6in": 0.213,
+      "brier_12in": 0.1385,
+      "coverage_80pct": 0.6136
+    },
+    "Nordics": {
+      "mae_cm": 3.5028,
+      "rmse_cm": 5.4239,
+      "bias_cm": -0.6489,
+      "crps_cm": 2.2998,
+      "brier_6in": 0.0735,
+      "brier_12in": 0.0052,
+      "coverage_80pct": 0.7817
+    },
+    "North America": {
+      "mae_cm": 6.2649,
+      "rmse_cm": 10.6153,
+      "bias_cm": -2.5665,
+      "crps_cm": 4.1641,
+      "brier_6in": 0.1363,
+      "brier_12in": 0.0675,
+      "coverage_80pct": 0.7927
+    }
+  },
+  "artifact_r2_key": "models/edge_model_global_v5.json",
+  "artifact_size_bytes": 121952,
+  "artifact_sha256": "2f35a050853bf22f1c397d18f0af7cfadaab73120f1faa70295d3aee4aa45d20"
+}

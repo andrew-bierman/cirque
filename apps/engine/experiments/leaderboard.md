@@ -4,6 +4,8 @@ Chronological holdout benchmarks (`2024-25` winter, zero future leakage).
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261213-033100-global-p5` (24h) | 2026-12-13 | `global_mountain_era5_v2` | NVIDIA L4 | 5.05 cm | 3.49 cm | 79.2% | 6.48 cm |
+| `run-20261213-033100-global-p5` (24-72h) | 2026-12-13 | `global_mountain_era5_v2` | NVIDIA L4 | 5.96 cm | 4.08 cm | 79.8% | 7.67 cm |
 | `run-20261213-025354-global-p4` | 2026-12-13 | `global_mountain_era5_v1` | NVIDIA L4 | 5.06 cm | 3.58 cm | 78.6% | 6.64 cm |
 | `run-20261213-003649-hrrr3km-p3b` | 2026-12-13 | `snotel_hrrr_3km_v2` | NVIDIA L4 | 4.38 cm | 2.76 cm | 81.5% | 7.19 cm |
 | `run-20261212-072358-hrrr3km-p3a` | 2026-12-12 | `snotel_hrrr_3km_v2` | NVIDIA L4 | 5.02 cm | 3.52 cm | 81.1% | 7.19 cm |
