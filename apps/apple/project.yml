@@ -40,6 +40,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app
+        PROVISIONING_PROFILE_SPECIFIER: "$(CIRQUE_APP_PROFILE)"
         INFOPLIST_KEY_CFBundleDisplayName: Cirque
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
@@ -72,6 +73,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.widgets
+        PROVISIONING_PROFILE_SPECIFIER: "$(CIRQUE_WIDGET_PROFILE)"
         INFOPLIST_KEY_CFBundleDisplayName: Cirque Snow Widgets
         INFOPLIST_FILE: Sources/CirqueWidgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/CirqueWidgets/CirqueWidgets.entitlements
