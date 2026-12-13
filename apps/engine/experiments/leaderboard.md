@@ -4,6 +4,7 @@ Chronological holdout benchmarks (`2024-25` winter, zero future leakage).
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261213-234211-cirque21-global` | 2026-12-13 | `global_mountain_era5_v4` (ARCO-ERA5, 227 stns) | CPU (PyTorch+Mondrian) | 5.05 cm | 3.36 cm | 81.7% | 6.78 cm |
 | `run-20261213-203025-cirque2-2026` | 2026-12-13 | `snotel_hrrr_3km_2026_backfill` (unseen) | CPU (Mondrian) | 4.31 cm | 2.71 cm | 80.6% | 6.97 cm |
 | `run-20261213-200742-cirque2-mondrian` | 2026-12-13 | `snotel_hrrr_3km_v3` (2025) | CPU (Mondrian) | 4.13 cm | 2.61 cm | 80.6% | 6.80 cm |
 | `run-20261213-200742-cirque2-global` | 2026-12-13 | `global_mountain_era5_v3` (2025) | CPU (Mondrian) | 6.07 cm | 4.15 cm | 80.6% | 7.91 cm |

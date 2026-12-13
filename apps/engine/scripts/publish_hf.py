@@ -68,6 +68,18 @@ def main() -> None:
         help="Path to Cirque-2.0-Edge-Global (edge_model_global_v7.json).",
     )
     parser.add_argument(
+        "--global-weights-v8",
+        type=Path,
+        default=Path.home() / ".cache/cirque/arco_era5/edge_model_global_v8.json",
+        help="Path to Cirque-2.1-Edge-Global (cirque-2.1-global.json).",
+    )
+    parser.add_argument(
+        "--global-parquet-v4",
+        type=Path,
+        default=Path.home() / ".cache/cirque/arco_era5/global_mountain_arco_era5_v4.parquet",
+        help="Path to CirqueBench-Global-v4 ARCO-ERA5 Parquet.",
+    )
+    parser.add_argument(
         "--backfill-2026",
         type=Path,
         default=Path.home() / ".cache/cirque/cirque2/snotel_hrrr_3km_2026_backfill.parquet",
@@ -90,8 +102,11 @@ def main() -> None:
     bench_md = engine_dir / "experiments" / "scientific_benchmark_v1.md"
     bench2_json = engine_dir / "experiments" / "scientific_benchmark_v2.json"
     bench2_md = engine_dir / "experiments" / "scientific_benchmark_v2.md"
+    bench_g4_json = engine_dir / "experiments" / "scientific_benchmark_global_v4.json"
+    bench_g4_md = engine_dir / "experiments" / "scientific_benchmark_global_v4.md"
     ghcn_manifest = engine_dir / "experiments" / "datasets" / "ghcn_mountain_global_v1.json"
     global_manifest = engine_dir / "experiments" / "datasets" / "global_mountain_era5_v3.json"
+    global_v4_manifest = engine_dir / "experiments" / "datasets" / "global_mountain_era5_v4.json"
     hrrr_v3_manifest = engine_dir / "experiments" / "datasets" / "snotel_hrrr_3km_v3.json"
     backfill_manifest = (
         engine_dir / "experiments" / "datasets" / "snotel_hrrr_3km_2026_backfill.json"
@@ -131,6 +146,14 @@ def main() -> None:
         dataset_uploads.append((args.parquet_v3, "snotel_hrrr_3km_v3.parquet"))
     if args.global_parquet.exists():
         dataset_uploads.append((args.global_parquet, "global_mountain_era5_v3.parquet"))
+    if global_v4_manifest.exists():
+        dataset_uploads.append((global_v4_manifest, "global_mountain_era5_v4.json"))
+    if bench_g4_json.exists():
+        dataset_uploads.append((bench_g4_json, "scientific_benchmark_global_v4.json"))
+    if bench_g4_md.exists():
+        dataset_uploads.append((bench_g4_md, "scientific_benchmark_global_v4.md"))
+    if args.global_parquet_v4.exists():
+        dataset_uploads.append((args.global_parquet_v4, "global_mountain_arco_era5_v4.parquet"))
     if args.backfill_2026.exists():
         dataset_uploads.append((args.backfill_2026, "snotel_hrrr_3km_2026_backfill.parquet"))
 
@@ -153,6 +176,12 @@ def main() -> None:
         model_uploads.append((args.global_weights, "edge_model_global_v6.json"))
     if args.global_weights_v7.exists():
         model_uploads.append((args.global_weights_v7, "edge_model_global_v7.json"))
+    if args.global_weights_v8.exists():
+        model_uploads.append((args.global_weights_v8, "cirque-2.1-global.json"))
+    if bench_g4_json.exists():
+        model_uploads.append((bench_g4_json, "scientific_benchmark_global_v4.json"))
+    if bench_g4_md.exists():
+        model_uploads.append((bench_g4_md, "scientific_benchmark_global_v4.md"))
 
     if args.dry_run:
         ds_repo = args.dataset_repo or "andrew-bierman/cirque-snotel-hrrr-3km"
