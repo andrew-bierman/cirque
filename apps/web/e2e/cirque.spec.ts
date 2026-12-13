@@ -1010,7 +1010,7 @@ test.describe("Cirque Web E2E", () => {
     expect(forecastHtml).toContain("Alta Ski Area Snow Forecast — Cirque");
     expect(forecastHtml).toContain('property="og:description"');
     expect(forecastHtml).toContain('property="og:image"');
-    expect(forecastHtml).toContain("https://cirque.ski/cirque-icon.png");
+    expect(forecastHtml).toContain("https://cirque.ski/og-image.png");
     expect(forecastHtml).toContain('name="twitter:card"');
 
     const sitemapRes = await page.request.get("/sitemap.xml");
