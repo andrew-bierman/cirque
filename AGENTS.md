@@ -9,13 +9,14 @@ Cirque ships across four surfaces that share one contract:
 - **`packages/contracts` + `apps/api`** (`https://api.cirque.ski`)
 - **`apps/web`** (`https://cirque.ski`)
 - **`apps/apple`** (iOS, iPadOS, macOS SwiftUI)
-- **`apps/mcp`** (`https://cirque-mcp.abbierman101.workers.dev/mcp`)
+- **`apps/mcp`** (`https://mcp.cirque.ski/mcp`)
 
 Any new endpoint, contract field, or core product screen/feature **must** keep all affected surfaces in sync in the same PR or an immediately chained follow-up PR. Never leave `apps/apple` or `apps/mcp` silently behind.
 
-## 2. API-First View Models (`apps/api` + `packages/contracts`)
+## 2. API-First View Models (`apps/api` + `packages/*`)
 
-- Keep physics, ensemble blending, `EdgeModelV3` ML inference, rankings, and summaries (`GET /v1/dashboard`, `hourlyHighlights`) in `apps/api` so Web, Apple, and MCP stay thin and consistent.
+- Make the API (`https://api.cirque.ski`) the magic layer for every client, while keeping `apps/api` itself a thin HTTP/Worker transport layer and placing reusable domain logic (physics, ensemble blending, ML inference, verification, rankings, and view-model assembly) into shared monorepo `packages/*`.
+- Keeping the domain logic in `packages/*` behind a thin API transport keeps Web, Apple, MCP, and any new native AI apps or UI/UX shells thin, consistent, and easy to add.
 - Read `ENGINE_VERSION` from `apps/api/package.json` (`apps/api/src/version.ts`); never duplicate it in `apps/api/wrangler.toml`.
 - Keep OpenAPI + Scalar (`/openapi`, `/openapi/json`) and `Server-Timing` working on every route.
 
