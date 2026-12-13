@@ -130,14 +130,14 @@ public struct AccuracyView: View {
                 .font(.headline)
 
             benchmarkRow(
-                title: "CONUS v3",
+                title: "CONUS v4",
                 subtitle: "3 km HRRR Holdout",
                 badge: "US",
                 tint: .cyan,
                 metrics: [
-                    ("24h CRPS", "2.76 cm"),
-                    ("MAE", "4.38 cm"),
-                    ("80% Cov", "81.5%")
+                    ("24h CRPS", "2.61 cm"),
+                    ("MAE", "4.13 cm"),
+                    ("80% Cov", "80.8%")
                 ]
             )
 

@@ -46,6 +46,18 @@ In **Phase 3b**, an 18-feature **CatBoost MultiQuantile + LightGBM Quantile Teac
 | `UT` | 5.58 | 3.64 | -2.94 | 76.1% |
 | `CA` | 6.83 | 4.51 | -2.33 | 74.1% |
 
+## Phase 6 CONUS Scale-Up (`edge_model_v4.json`, `snotel_hrrr_3km_v3`)
+
+Trained on `snotel_hrrr_3km_v3` (`79,421` storms across `487` SNOTEL stations in `10` Western US states; `47,527` train / `15,961` val / `15,933` `2024–25` chronological holdout storms):
+
+| Model | MAE (cm) | RMSE (cm) | CRPS (cm) | Brier 12" | 80% Coverage |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Cirque Distilled Quantile MLP (`edge_model_v4.json`, Phase 6)** | **4.13** | **6.14** | **2.61** | **0.0214** | **80.8%** |
+| Cirque Physics-18 Distilled Residual MLP | 4.12 | 6.16 | 2.60 | 0.0220 | 81.2% |
+| Cirque Teacher Ensemble (CatBoost+LGBM 18-feat) | 4.11 | 6.13 | 2.59 | 0.0217 | 81.4% |
+| Cirque EdgeModelV3 (LGBM+Conformal) | 4.66 | 6.78 | 3.30 | 0.0274 | 81.8% |
+| NOAA HRRR 3km + Kuchera (raw) | 6.80 | 10.07 | 5.47 | 0.0543 | 20.8% |
+
 ## Global Multi-Horizon Extension (`edge_model_global_v5.json`, Phase 5)
 
 Evaluated on `global_mountain_era5_v2` (`20,004` storms across North America, Europe/Alps, Japan, Nordics, and S. Hemisphere; `2,081` chronological `2024–25` holdout storms):

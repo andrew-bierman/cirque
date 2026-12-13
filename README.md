@@ -53,6 +53,20 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+### Phase 6: 487-Station 3km NOAA HRRR Benchmark (10 States, 79,421 Storms)
+
+Evaluated on [`snotel_hrrr_3km_v3`](apps/engine/experiments/datasets/snotel_hrrr_3km_v3.json) (`79,421` storm rows across `487` USDA NRCS SNOTEL stations in `10` Western US states (`CA`, `CO`, `ID`, `MT`, `NM`, `NV`, `OR`, `UT`, `WA`, `WY`) paired with 3 km NOAA HRRR forecasts; `47,527` train / `15,961` val / `15,933` `2024–25` chronological holdout storms, run [`run-20261213-055514-hrrr3km-p6`](apps/engine/experiments/runs/run-20261213-055514-hrrr3km-p6.json) on NVIDIA L4):
+
+| Model | MAE (cm) | RMSE (cm) | Bias (cm) | CRPS (cm) | Brier (12") | 80% Cov |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque Distilled Quantile MLP (`edge_model_v4`)** | **4.13** | **6.14** | **-1.09** | **2.61** | **0.0214** | **80.8%** |
+| Cirque Physics-18 Distilled Residual MLP | 4.12 | 6.16 | -1.10 | 2.60 | 0.0220 | 81.2% |
+| Cirque Teacher Ensemble (CatBoost+LGBM 18-feat) | 4.11 | 6.13 | -1.10 | 2.59 | 0.0217 | 81.4% |
+| Cirque EdgeModelV3 (LGBM+Conformal) | 4.66 | 6.78 | -0.54 | 3.30 | 0.0274 | 81.8% |
+| NOAA HRRR 3km + Kuchera (raw) | 6.80 | 10.07 | +2.52 | 5.47 | 0.0543 | 20.8% |
+
+`edge_model_v4.json` is live in Cloudflare R2 for US resorts (with `edge_model_v3.json` fallback), paired with `edge_model_global_v5.json` for non-US global resorts.
+
 ### Phase 5: Global Multi-Horizon Mountain Snow Benchmark (`20,004` Storms, `24h / 48h / 72h`)
 
 Evaluated on [`global_mountain_era5_v2`](apps/engine/experiments/datasets/global_mountain_era5_v2.json) (`20,004` multi-horizon storm rows across `62` mountain stations in North America, Europe/Alps, Japan, Nordics, and S. Hemisphere; `15,110` train / `2,813` val / `2,081` `2024–25` holdout, run [`run-20261213-033100-global-p5`](apps/engine/experiments/runs/run-20261213-033100-global-p5.json) on NVIDIA L4):

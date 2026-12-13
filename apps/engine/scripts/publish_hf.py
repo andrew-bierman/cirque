@@ -37,6 +37,18 @@ def main() -> None:
         help="Path to exported edge_model_v3.json.",
     )
     parser.add_argument(
+        "--parquet-v3",
+        type=Path,
+        default=Path.home() / ".cache/cirque/phase6/snotel_hrrr_3km_v3.parquet",
+        help="Path to Phase 6 snotel_hrrr_3km_v3.parquet.",
+    )
+    parser.add_argument(
+        "--weights-v4",
+        type=Path,
+        default=Path.home() / ".cache/cirque/phase6/edge_model_v4.json",
+        help="Path to exported Phase 6 edge_model_v4.json.",
+    )
+    parser.add_argument(
         "--global-parquet",
         type=Path,
         default=Path.home() / ".cache/cirque/phase5/global_mountain_era5_v2.parquet",
@@ -60,8 +72,9 @@ def main() -> None:
     model_card = engine_dir / "hf" / "model_card.md"
     ghcn_manifest = engine_dir / "experiments" / "datasets" / "ghcn_mountain_global_v1.json"
     global_manifest = engine_dir / "experiments" / "datasets" / "global_mountain_era5_v2.json"
+    hrrr_v3_manifest = engine_dir / "experiments" / "datasets" / "snotel_hrrr_3km_v3.json"
 
-    for required in (dataset_card, model_card, ghcn_manifest, global_manifest):
+    for required in (dataset_card, model_card, ghcn_manifest, global_manifest, hrrr_v3_manifest):
         if not required.exists():
             raise FileNotFoundError(f"Missing required artifact: {required}")
 
@@ -70,14 +83,19 @@ def main() -> None:
         print(f"  - {dataset_card} -> README.md")
         print(f"  - {ghcn_manifest} -> ghcn_mountain_global_v1.json")
         print(f"  - {global_manifest} -> global_mountain_era5_v2.json")
+        print(f"  - {hrrr_v3_manifest} -> snotel_hrrr_3km_v3.json")
         if args.parquet.exists():
             print(f"  - {args.parquet} -> snotel_hrrr_3km_v2.parquet")
+        if args.parquet_v3.exists():
+            print(f"  - {args.parquet_v3} -> snotel_hrrr_3km_v3.parquet")
         if args.global_parquet.exists():
             print(f"  - {args.global_parquet} -> global_mountain_era5_v2.parquet")
         print(f"[dry-run] Model repo: {args.model_repo}")
         print(f"  - {model_card} -> README.md")
         if args.weights.exists():
             print(f"  - {args.weights} -> edge_model_v3.json")
+        if args.weights_v4.exists():
+            print(f"  - {args.weights_v4} -> edge_model_v4.json")
         if args.global_weights.exists():
             print(f"  - {args.global_weights} -> edge_model_global_v5.json")
         return
@@ -108,10 +126,23 @@ def main() -> None:
         repo_id=args.dataset_repo,
         repo_type="dataset",
     )
+    api.upload_file(
+        path_or_fileobj=str(hrrr_v3_manifest),
+        path_in_repo="snotel_hrrr_3km_v3.json",
+        repo_id=args.dataset_repo,
+        repo_type="dataset",
+    )
     if args.parquet.exists():
         api.upload_file(
             path_or_fileobj=str(args.parquet),
             path_in_repo="snotel_hrrr_3km_v2.parquet",
+            repo_id=args.dataset_repo,
+            repo_type="dataset",
+        )
+    if args.parquet_v3.exists():
+        api.upload_file(
+            path_or_fileobj=str(args.parquet_v3),
+            path_in_repo="snotel_hrrr_3km_v3.parquet",
             repo_id=args.dataset_repo,
             repo_type="dataset",
         )
@@ -134,6 +165,13 @@ def main() -> None:
         api.upload_file(
             path_or_fileobj=str(args.weights),
             path_in_repo="edge_model_v3.json",
+            repo_id=args.model_repo,
+            repo_type="model",
+        )
+    if args.weights_v4.exists():
+        api.upload_file(
+            path_or_fileobj=str(args.weights_v4),
+            path_in_repo="edge_model_v4.json",
             repo_id=args.model_repo,
             repo_type="model",
         )

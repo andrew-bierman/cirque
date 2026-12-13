@@ -2,7 +2,7 @@ import { RESORTS_CATALOG, type Resort } from "@cirque/contracts";
 import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
-import { loadEdgeModelForCountry, loadEdgeModelV3 } from "./services/edge-ml";
+import { loadEdgeModelForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
@@ -27,7 +27,7 @@ async function refreshResortBatch(
 }> {
   const refreshed: string[] = [];
   const failed: string[] = [];
-  const usEdgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
+  const usEdgeModel = env.DB ? await loadEdgeModelForCountry(env.FORECAST_BUCKET, "US") : null;
   const globalEdgeModel = env.DB
     ? await loadEdgeModelForCountry(env.FORECAST_BUCKET, "CH")
     : null;

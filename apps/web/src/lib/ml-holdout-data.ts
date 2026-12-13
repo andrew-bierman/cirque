@@ -16,13 +16,13 @@ export interface MlHoldoutEntry {
 export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
   {
     id: "pytorch-quantile-mlp",
-    modelName: "Cirque Distilled Quantile MLP (CONUS L4)",
+    modelName: "Cirque Distilled Quantile MLP v4 (CONUS 487-Stn)",
     tag: "Best CRPS",
     tagVariant: "glacier",
-    maeCm: 4.38,
-    crpsCm: 2.76,
-    coverage80Pct: 81.5,
-    brier12In: 0.0236,
+    maeCm: 4.13,
+    crpsCm: 2.61,
+    coverage80Pct: 80.8,
+    brier12In: 0.0214,
     bestMetric: "crps",
   },
   {
