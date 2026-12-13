@@ -122,27 +122,7 @@
           "powderScore": 9.1,
           "summary": "Prime blower powder at Collins with cold dendritic growth."
         }
-      ],
-      "hourlyHighlights": {
-        "peakSnowHour": {
-          "time": "2026-12-10T06:00:00-07:00",
-          "snowfallCm": 3.2,
-          "slr": 14.5
-        },
-        "peakGustHour": {
-          "time": "2026-12-10T06:00:00-07:00",
-          "windGustKph": 39.0,
-          "windKph": 24.0
-        },
-        "minTempC": -10.2,
-        "maxTempC": -7.1,
-        "minSnowLineM": 1520,
-        "maxSnowLineM": 1780,
-        "total24hSnowCm": 18.2,
-        "total72hSnowCm": 34.6,
-        "total7dSnowCm": 51.0
-      },
-      "microclimateNote": "Little Cottonwood NW flow enhances dendritic snowfall at Collins Mid."
+      ]
     },
     "summit": {
       "band": "summit",

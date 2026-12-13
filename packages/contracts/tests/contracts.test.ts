@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import accuracyFixture from "../fixtures/accuracy-scorecard.json";
 import dashboardFixture from "../fixtures/dashboard.json";
+import forecastAltaEnrichedFixture from "../fixtures/forecast-alta-enriched.json";
 import forecastAltaFixture from "../fixtures/forecast-alta.json";
 import liveVerificationFixture from "../fixtures/live-verification-summary.json";
 import {
@@ -190,9 +191,12 @@ describe("@cirque/contracts", () => {
     expect(dashboard.success).toBe(true);
   });
 
-  it("validates golden dashboard and live verification summary fixtures", () => {
+  it("validates golden dashboard, enriched forecast, and live verification summary fixtures", () => {
     const dashboard = DashboardResponseSchema.safeParse(dashboardFixture);
     expect(dashboard.success).toBe(true);
+
+    const enrichedForecast = ForecastResponseSchema.safeParse(forecastAltaEnrichedFixture);
+    expect(enrichedForecast.success).toBe(true);
 
     const liveSummary = LiveVerificationSummarySchema.safeParse(liveVerificationFixture);
     expect(liveSummary.success).toBe(true);

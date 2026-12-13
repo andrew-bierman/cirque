@@ -1058,6 +1058,11 @@ public enum CirqueFixtures: Sendable {
         return try JSONDecoder().decode(ForecastResponse.self, from: data)
     }
 
+    public static func loadEnrichedAltaForecast() throws -> ForecastResponse {
+        let data = try loadData(named: "forecast-alta-enriched")
+        return try JSONDecoder().decode(ForecastResponse.self, from: data)
+    }
+
     public static func loadAccuracyScorecard() throws -> AccuracyScorecard {
         let data = try loadData(named: "accuracy-scorecard")
         return try JSONDecoder().decode(AccuracyScorecard.self, from: data)

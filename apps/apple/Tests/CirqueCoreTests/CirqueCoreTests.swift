@@ -41,14 +41,20 @@ struct CirqueCoreTests {
 
         #expect(forecast.bands.mid.hourly.count == 1)
         #expect(forecast.bands.mid.daily.count == 1)
+        #expect(forecast.models.count == 4)
+        #expect(forecast.provenance.cacheStatus == .live)
+    }
+
+    @Test("Decodes bundled forecast-alta-enriched.json fixture")
+    func decodesEnrichedAltaForecastFixture() throws {
+        let forecast = try CirqueFixtures.loadEnrichedAltaForecast()
+        #expect(forecast.resortSlug == "alta")
         #expect(forecast.bands.mid.hourlyHighlights?.peakSnowHour?.snowfallCm == 3.2)
         #expect(forecast.bands.mid.hourlyHighlights?.total7dSnowCm == 51.0)
         #expect(
             forecast.bands.mid.microclimateNote
                 == "Little Cottonwood NW flow enhances dendritic snowfall at Collins Mid."
         )
-        #expect(forecast.models.count == 4)
-        #expect(forecast.provenance.cacheStatus == .live)
     }
 
     @Test("Decodes bundled accuracy-scorecard.json fixture")
