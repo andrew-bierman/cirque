@@ -100,7 +100,11 @@ def render_leaderboard_markdown(runs_dir: Path | str, output_path: Path | str) -
 
     for rec in records:
         models = rec.get("models") or {}
-        edge = models.get("Cirque EdgeModelV3 (LGBM+Conformal)") or next(iter(models.values()), {})
+        edge = (
+            models.get("Cirque Distilled Quantile MLP (CUDA)")
+            or models.get("Cirque EdgeModelV3 (LGBM+Conformal)")
+            or next(iter(models.values()), {})
+        )
         era5 = (
             models.get("ERA5-Land Snowfall (raw)")
             or models.get("ERA5 3D + Kuchera (raw)")

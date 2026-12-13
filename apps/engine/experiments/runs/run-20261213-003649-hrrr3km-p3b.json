@@ -1,0 +1,193 @@
+{
+  "run_id": "run-20261213-003649-hrrr3km-p3b",
+  "created_at_utc": "2026-12-13T00:36:49.248345Z",
+  "git_sha": "ea5d585",
+  "hardware": "NVIDIA L4",
+  "dataset_id": "snotel_hrrr_3km_v2",
+  "dataset_sha256": "43f5639e9aa59ada5f32c6e047a3ba1540ad22493e97d2d2afa8207b17776a8d",
+  "split": {
+    "train": 20127,
+    "val": 6632,
+    "holdout": 6763
+  },
+  "hyperparameters": {
+    "teacher": "CatBoost MultiQuantile + LightGBM Quantile (18-feat, 3-fold OOF)",
+    "student_arch": "14->128->64->32->3 LayerNorm+GELU",
+    "seeds": [
+      42,
+      137,
+      2025
+    ],
+    "best_seed": 137,
+    "best_res_seed": 42,
+    "mlp_epochs": 220,
+    "batch_size": 512,
+    "loss": "pinball+crps+mae+teacher_distill",
+    "physics_features": [
+      "upwind_lift_15km_m",
+      "barrier_shadow_45km_m",
+      "ivt_proxy",
+      "lapse_rate_c_per_km"
+    ]
+  },
+  "models": {
+    "Cirque Distilled Quantile MLP (CUDA)": {
+      "mae_cm": 4.382,
+      "rmse_cm": 6.4012,
+      "bias_cm": -1.0248,
+      "crps_cm": 2.7576,
+      "brier_6in": 0.1274,
+      "brier_12in": 0.0236,
+      "coverage_80pct": 0.8149
+    },
+    "Cirque Physics-18 Distilled Residual MLP (CUDA)": {
+      "mae_cm": 4.3813,
+      "rmse_cm": 6.4145,
+      "bias_cm": -0.9652,
+      "crps_cm": 2.7567,
+      "brier_6in": 0.127,
+      "brier_12in": 0.0242,
+      "coverage_80pct": 0.8138
+    },
+    "Cirque Teacher Ensemble (CatBoost+LGBM 18-feat)": {
+      "mae_cm": 4.3747,
+      "rmse_cm": 6.4632,
+      "bias_cm": -1.199,
+      "crps_cm": 2.762,
+      "brier_6in": 0.1284,
+      "brier_12in": 0.0242,
+      "coverage_80pct": 0.8147
+    },
+    "Cirque CatBoost MultiQuantile (18-feature)": {
+      "mae_cm": 4.4028,
+      "rmse_cm": 6.5178,
+      "bias_cm": -1.2275,
+      "crps_cm": 2.775,
+      "brier_6in": 0.1288,
+      "brier_12in": 0.0245,
+      "coverage_80pct": 0.7362
+    },
+    "Cirque LightGBM Quantile (18-feature)": {
+      "mae_cm": 4.3636,
+      "rmse_cm": 6.4363,
+      "bias_cm": -1.1704,
+      "crps_cm": 2.7654,
+      "brier_6in": 0.1287,
+      "brier_12in": 0.0243,
+      "coverage_80pct": 0.7609
+    },
+    "Cirque EdgeModelV3 (LGBM+Conformal)": {
+      "mae_cm": 5.0243,
+      "rmse_cm": 7.2843,
+      "bias_cm": -0.5591,
+      "crps_cm": 3.5169,
+      "brier_6in": 0.1345,
+      "brier_12in": 0.0317,
+      "coverage_80pct": 0.8112
+    },
+    "NOAA HRRR 3km + Kuchera (raw)": {
+      "mae_cm": 7.1901,
+      "rmse_cm": 10.6065,
+      "bias_cm": 2.8229,
+      "crps_cm": 5.7559,
+      "brier_6in": 0.1951,
+      "brier_12in": 0.0607,
+      "coverage_80pct": 0.2159
+    },
+    "NOAA HRRR 3km 10:1 (raw)": {
+      "mae_cm": 7.341,
+      "rmse_cm": 11.4826,
+      "bias_cm": 2.7269,
+      "crps_cm": 5.897,
+      "brier_6in": 0.186,
+      "brier_12in": 0.0652,
+      "coverage_80pct": 0.2094
+    },
+    "NOAA HRRR 3km ASNOW (raw)": {
+      "mae_cm": 7.3968,
+      "rmse_cm": 11.045,
+      "bias_cm": 3.0371,
+      "crps_cm": 5.918,
+      "brier_6in": 0.1982,
+      "brier_12in": 0.0628,
+      "coverage_80pct": 0.2049
+    }
+  },
+  "leave_region_out": {
+    "UT": {
+      "mae_cm": 5.5801,
+      "rmse_cm": 8.2848,
+      "bias_cm": -2.9382,
+      "crps_cm": 3.6419,
+      "brier_6in": 0.202,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.7615
+    },
+    "CO": {
+      "mae_cm": 4.1316,
+      "rmse_cm": 6.2833,
+      "bias_cm": -1.0118,
+      "crps_cm": 2.641,
+      "brier_6in": 0.1104,
+      "brier_12in": 0.0235,
+      "coverage_80pct": 0.742
+    },
+    "WY": {
+      "mae_cm": 4.3141,
+      "rmse_cm": 6.6154,
+      "bias_cm": -2.2111,
+      "crps_cm": 2.7929,
+      "brier_6in": 0.1352,
+      "brier_12in": 0.0185,
+      "coverage_80pct": 0.7633
+    },
+    "MT": {
+      "mae_cm": 3.5962,
+      "rmse_cm": 5.3637,
+      "bias_cm": -0.7174,
+      "crps_cm": 2.2745,
+      "brier_6in": 0.0941,
+      "brier_12in": 0.0114,
+      "coverage_80pct": 0.8219
+    },
+    "ID": {
+      "mae_cm": 3.9622,
+      "rmse_cm": 5.7361,
+      "bias_cm": -1.4153,
+      "crps_cm": 2.4825,
+      "brier_6in": 0.1247,
+      "brier_12in": 0.0135,
+      "coverage_80pct": 0.817
+    },
+    "CA": {
+      "mae_cm": 6.825,
+      "rmse_cm": 10.8764,
+      "bias_cm": -2.3286,
+      "crps_cm": 4.5126,
+      "brier_6in": 0.1436,
+      "brier_12in": 0.0797,
+      "coverage_80pct": 0.7414
+    },
+    "WA": {
+      "mae_cm": 5.1668,
+      "rmse_cm": 7.7224,
+      "bias_cm": -2.0663,
+      "crps_cm": 3.3331,
+      "brier_6in": 0.1561,
+      "brier_12in": 0.0474,
+      "coverage_80pct": 0.743
+    },
+    "OR": {
+      "mae_cm": 4.4423,
+      "rmse_cm": 6.3671,
+      "bias_cm": -0.8103,
+      "crps_cm": 2.7725,
+      "brier_6in": 0.1319,
+      "brier_12in": 0.0264,
+      "coverage_80pct": 0.7967
+    }
+  },
+  "artifact_r2_key": "models/edge_model_v3.json",
+  "artifact_size_bytes": 175274,
+  "artifact_sha256": "d06e34fbb51d3355a27be0f7d3f43852eb17885577168962688c1a61300d45d9"
+}
