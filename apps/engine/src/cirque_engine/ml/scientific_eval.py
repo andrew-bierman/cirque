@@ -1,0 +1,496 @@
+"""Peer-review statistical baselines, Diebold-Mariano significance, ablations, and QC audit."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+from lightgbm import LGBMRegressor
+from scipy.optimize import minimize
+from scipy.stats import norm
+from scipy.stats import t as student_t
+from sklearn.linear_model import QuantileRegressor
+from sklearn.preprocessing import StandardScaler
+
+from cirque_engine.eval.metrics import (
+    bias_error,
+    brier_score_threshold,
+    crps_quantiles,
+    mae,
+    rmse,
+)
+from cirque_engine.ml.joint_quantile import (
+    THRESHOLD_6IN_CM,
+    THRESHOLD_12IN_CM,
+    JointQuantileFeatures,
+    _exceedance_prob,
+    apply_conformal_quantile_calibration,
+    extract_swe_feature_vector,
+    fit_conformal_quantile_offset,
+)
+
+SNOTEL_QC_BOUNDS: dict[str, float] = {
+    "min_delta_swe_mm": 2.0,
+    "min_delta_snow_cm": 1.5,
+    "min_slr": 3.0,
+    "max_slr": 30.0,
+}
+
+BASE_14_FEATURE_COLS: tuple[str, ...] = (
+    "nwp_p10_swe_mm",
+    "nwp_p50_swe_mm",
+    "nwp_p90_swe_mm",
+    "nwp_model_spread_mm",
+    "temp_c",
+    "temp_700mb_c",
+    "dgz_fraction",
+    "ridge_wind_kph",
+    "windward_alignment",
+    "elevation_anomaly_m",
+    "slope_deg",
+    "aspect_deg",
+    "lake_effect_signal",
+)
+
+
+def extract_14_feature_matrix(rows: Sequence[Mapping[str, Any]] | Any) -> np.ndarray:
+    """Extract the 14-column JointQuantileFeatures matrix matching edge_model_v4/global_v6."""
+    if hasattr(rows, "itertuples"):
+        tuples = rows[list(BASE_14_FEATURE_COLS)].itertuples(index=False, name=None)
+        feats = [JointQuantileFeatures(*r) for r in tuples]
+    else:
+        feats = [
+            JointQuantileFeatures(
+                nwp_p10_swe_mm=float(r["nwp_p10_swe_mm"]),
+                nwp_p50_swe_mm=float(r["nwp_p50_swe_mm"]),
+                nwp_p90_swe_mm=float(r["nwp_p90_swe_mm"]),
+                nwp_model_spread_mm=float(r["nwp_model_spread_mm"]),
+                temp_c=float(r["temp_c"]),
+                temp_700mb_c=float(r["temp_700mb_c"]),
+                dgz_fraction=float(r["dgz_fraction"]),
+                ridge_wind_kph=float(r["ridge_wind_kph"]),
+                windward_alignment=float(r["windward_alignment"]),
+                elevation_anomaly_m=float(r["elevation_anomaly_m"]),
+                slope_deg=float(r["slope_deg"]),
+                aspect_deg=float(r["aspect_deg"]),
+                lake_effect_signal=float(r["lake_effect_signal"]),
+            )
+            for r in rows
+        ]
+    return np.vstack([extract_swe_feature_vector(f) for f in feats])
+
+
+def _softplus_np(x: np.ndarray) -> np.ndarray:
+    return np.where(x > 20.0, x, np.log1p(np.exp(np.clip(x, -40.0, 20.0))))
+
+
+def _gelu_np(x: np.ndarray) -> np.ndarray:
+    c = math.sqrt(2.0 / math.pi)
+    return 0.5 * x * (1.0 + np.tanh(c * (x + 0.044715 * (x**3))))
+
+
+def _layernorm_np(
+    x: np.ndarray,
+    weight: np.ndarray | None = None,
+    bias: np.ndarray | None = None,
+) -> np.ndarray:
+    mean = np.mean(x, axis=1, keepdims=True)
+    var = np.var(x, axis=1, keepdims=True)
+    normed = (x - mean) / np.sqrt(var + 1e-5)
+    if weight is not None:
+        normed = normed * weight
+    if bias is not None:
+        normed = normed + bias
+    return normed
+
+
+def evaluate_exported_mlp(
+    x_matrix: np.ndarray,
+    mlp_dict: dict[str, Any],
+    *,
+    apply_conformal: bool = True,
+) -> np.ndarray:
+    """Run vectorized forward pass of exported Quantile MLP matching edge-ml.ts."""
+    mean_x = np.asarray(mlp_dict["inputMean"], dtype=np.float64)
+    std_x = np.maximum(1e-6, np.asarray(mlp_dict["inputStd"], dtype=np.float64))
+    h = (np.asarray(x_matrix, dtype=np.float64) - mean_x) / std_x
+
+    layers = mlp_dict["layers"]
+    for idx, layer in enumerate(layers):
+        w = np.asarray(layer["weight"], dtype=np.float64)
+        b = np.asarray(layer["bias"], dtype=np.float64)
+        h = h @ w.T + b
+        if idx < len(layers) - 1:
+            ln_w = np.asarray(layer["lnWeight"], dtype=np.float64) if "lnWeight" in layer else None
+            ln_b = np.asarray(layer["lnBias"], dtype=np.float64) if "lnBias" in layer else None
+            h = _gelu_np(_layernorm_np(h, ln_w, ln_b))
+
+    q10 = _softplus_np(h[:, 0])
+    q50 = q10 + _softplus_np(h[:, 1])
+    q90 = q50 + _softplus_np(h[:, 2])
+
+    offset = float(mlp_dict.get("conformalOffsetCm", 0.0)) if apply_conformal else 0.0
+    if offset != 0.0:
+        out = np.empty((len(q10), 3), dtype=np.float64)
+        for i in range(len(q10)):
+            out[i] = apply_conformal_quantile_calibration(q10[i], q50[i], q90[i], offset)
+        return out
+    return np.column_stack([q10, q50, q90])
+
+
+def per_sample_crps_quantiles(
+    y_true: np.ndarray,
+    p10: np.ndarray,
+    p50: np.ndarray,
+    p90: np.ndarray,
+) -> np.ndarray:
+    """Vectorized per-row pinball-loss CRPS over {0.1, 0.5, 0.9}."""
+    t = np.asarray(y_true, dtype=np.float64)
+    losses = []
+    for q, pred in ((0.1, p10), (0.5, p50), (0.9, p90)):
+        err = t - np.asarray(pred, dtype=np.float64)
+        losses.append(2.0 * np.maximum(q * err, (q - 1.0) * err))
+    return np.mean(losses, axis=0)
+
+
+def per_sample_exceedance_probs(
+    p10: np.ndarray,
+    p50: np.ndarray,
+    p90: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute 6-inch and 12-inch exceedance probabilities matching JointQuantile."""
+    n = len(p50)
+    p6 = np.empty(n, dtype=np.float64)
+    p12 = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        p6[i] = _exceedance_prob(float(p10[i]), float(p50[i]), float(p90[i]), THRESHOLD_6IN_CM)
+        p12[i] = _exceedance_prob(float(p10[i]), float(p50[i]), float(p90[i]), THRESHOLD_12IN_CM)
+    return p6, p12
+
+
+def compute_skill_summary(
+    y_true: np.ndarray,
+    q_preds: np.ndarray,
+) -> dict[str, float]:
+    """Compute standard Cirque probabilistic skill metrics from (N, 3) quantile predictions."""
+    t = np.asarray(y_true, dtype=np.float64)
+    q = np.sort(np.maximum(0.0, np.asarray(q_preds, dtype=np.float64)), axis=1)
+    p10, p50, p90 = q[:, 0], q[:, 1], q[:, 2]
+    p6, p12 = per_sample_exceedance_probs(p10, p50, p90)
+    cov = float(np.mean((t >= p10 - 1e-9) & (t <= p90 + 1e-9)))
+    return {
+        "n": int(len(t)),
+        "crps_cm": crps_quantiles(t, p10, p50, p90),
+        "mae_cm": mae(t, p50),
+        "rmse_cm": rmse(t, p50),
+        "bias_cm": bias_error(t, p50),
+        "brier_6in": brier_score_threshold(t, p6, THRESHOLD_6IN_CM),
+        "brier_12in": brier_score_threshold(t, p12, THRESHOLD_12IN_CM),
+        "coverage_80pct": round(cov, 4),
+    }
+
+
+def diebold_mariano_clustered(
+    loss_a: Sequence[float] | np.ndarray,
+    loss_b: Sequence[float] | np.ndarray,
+    dates: Sequence[Any] | np.ndarray,
+) -> dict[str, float | int]:
+    """Harvey-Leybourne-Newbold Diebold-Mariano test clustered by storm date.
+
+    Aggregates loss differences per storm date before computing Newey-West HAC
+    variance so spatial correlation across co-occurring stations does not inflate N.
+    Negative ``mean_diff`` and negative ``dm_stat`` indicate model A beats model B.
+    """
+    la = np.asarray(loss_a, dtype=np.float64)
+    lb = np.asarray(loss_b, dtype=np.float64)
+    dt = np.asarray(dates)
+    if len(la) != len(lb) or len(la) != len(dt):
+        raise ValueError("loss_a, loss_b, and dates must have equal length")
+    if len(la) == 0:
+        raise ValueError("Cannot compute Diebold-Mariano test on empty arrays")
+
+    diff = la - lb
+    unique_dates, inverse = np.unique(dt, return_inverse=True)
+    daily_diff = np.bincount(inverse, weights=diff) / np.bincount(inverse)
+    t_days = len(daily_diff)
+    mean_diff = float(np.mean(daily_diff))
+
+    if t_days < 3:
+        return {
+            "dm_stat": 0.0,
+            "p_value": 1.0,
+            "mean_diff": round(mean_diff, 5),
+            "n_days": int(t_days),
+        }
+
+    centered = daily_diff - mean_diff
+    gamma0 = float(np.dot(centered, centered) / t_days)
+    max_lag = max(1, int(math.floor(t_days ** (1.0 / 3.0)))) if t_days >= 8 else 0
+    lrv = gamma0
+    for lag in range(1, max_lag + 1):
+        weight = 1.0 - lag / (max_lag + 1.0)
+        gamma_k = float(np.dot(centered[lag:], centered[:-lag]) / t_days)
+        lrv += 2.0 * weight * gamma_k
+
+    # Guard against near-zero or negative finite-sample HAC variance.
+    lrv = max(lrv, 1e-12) if np.any(np.abs(centered) > 1e-12) else 0.0
+    if lrv == 0.0 or abs(mean_diff) < 1e-12:
+        return {
+            "dm_stat": 0.0,
+            "p_value": 1.0,
+            "mean_diff": round(mean_diff, 5),
+            "n_days": int(t_days),
+        }
+
+    dm_raw = mean_diff / math.sqrt(lrv / t_days)
+    hln_factor = math.sqrt((t_days - 1.0) / t_days)
+    dm_hln = dm_raw * hln_factor
+    p_val = float(2.0 * student_t.sf(abs(dm_hln), df=t_days - 1))
+    return {
+        "dm_stat": round(float(dm_hln), 4),
+        "p_value": float(p_val),
+        "mean_diff": round(mean_diff, 5),
+        "n_days": int(t_days),
+    }
+
+
+def block_bootstrap_ci(
+    y_true: np.ndarray,
+    q_preds: np.ndarray,
+    dates: Sequence[Any] | np.ndarray,
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, dict[str, float]]:
+    """Date-clustered block bootstrap 95% confidence intervals for CRPS, MAE, Coverage, Brier."""
+    t = np.asarray(y_true, dtype=np.float64)
+    q = np.sort(np.maximum(0.0, np.asarray(q_preds, dtype=np.float64)), axis=1)
+    p10, p50, p90 = q[:, 0], q[:, 1], q[:, 2]
+    p6, p12 = per_sample_exceedance_probs(p10, p50, p90)
+
+    crps_vec = per_sample_crps_quantiles(t, p10, p50, p90)
+    ae_vec = np.abs(p50 - t)
+    cov_vec = ((t >= p10 - 1e-9) & (t <= p90 + 1e-9)).astype(np.float64)
+    b6_vec = (p6 - (t >= THRESHOLD_6IN_CM).astype(np.float64)) ** 2
+    b12_vec = (p12 - (t >= THRESHOLD_12IN_CM).astype(np.float64)) ** 2
+
+    dt = np.asarray(dates)
+    unique_dates, inverse = np.unique(dt, return_inverse=True)
+    n_days = len(unique_dates)
+    counts = np.bincount(inverse).astype(np.float64)
+
+    sums = np.column_stack(
+        [
+            np.bincount(inverse, weights=crps_vec),
+            np.bincount(inverse, weights=ae_vec),
+            np.bincount(inverse, weights=cov_vec),
+            np.bincount(inverse, weights=b6_vec),
+            np.bincount(inverse, weights=b12_vec),
+        ]
+    )
+
+    rng = np.random.default_rng(seed)
+    boot_stats = np.empty((n_boot, 5), dtype=np.float64)
+    for b in range(n_boot):
+        idx = rng.integers(0, n_days, size=n_days)
+        total_w = float(np.sum(counts[idx]))
+        boot_stats[b] = np.sum(sums[idx], axis=0) / max(1.0, total_w)
+
+    point_vals = np.sum(sums, axis=0) / max(1.0, float(np.sum(counts)))
+    names = ("crps_cm", "mae_cm", "coverage_80pct", "brier_6in", "brier_12in")
+    out: dict[str, dict[str, float]] = {}
+    for j, name in enumerate(names):
+        lo, hi = np.percentile(boot_stats[:, j], [2.5, 97.5])
+        out[name] = {
+            "point": round(float(point_vals[j]), 4),
+            "ci_low": round(float(lo), 4),
+            "ci_high": round(float(hi), 4),
+        }
+    return out
+
+
+def _censored_normal_crps_mean(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray) -> float:
+    """Closed-form CRPS for Gaussian N(mu, sigma^2) left-censored at 0."""
+    s = np.maximum(1e-3, sigma)
+    z_y = (y - mu) / s
+    z_0 = -mu / s
+    phi_0 = norm.cdf(z_0)
+    term1 = z_y * (2.0 * norm.cdf(z_y) - 1.0)
+    term2 = (phi_0**2) * (z_0 + 2.0 * norm.pdf(z_0) / np.maximum(1e-12, phi_0))
+    # Standard Gneiting-Thorarinsdottir left-censored at 0 CRPS:
+    val = s * (
+        z_y * (2.0 * norm.cdf(z_y) - 1.0)
+        - z_0 * (phi_0**2)
+        + 2.0 * norm.pdf(z_y)
+        - 2.0 * phi_0 * norm.pdf(z_0)
+        - (1.0 - norm.cdf(math.sqrt(2.0) * z_0)) / math.sqrt(math.pi)
+    )
+    # Fallback safeguard if numerical edge occurs
+    _ = (term1, term2)
+    return float(np.mean(np.maximum(0.0, val)))
+
+
+def fit_predict_emos(
+    df_train: Any,
+    df_eval: Any,
+) -> np.ndarray:
+    """Fit Heteroscedastic Censored Normal EMOS (NGR) minimizing CRPS and predict (N, 3)."""
+
+    def _design(df: Any) -> tuple[np.ndarray, np.ndarray]:
+        swe = np.maximum(0.0, df["nwp_p50_swe_mm"].to_numpy(dtype=np.float64))
+        t700 = df["temp_700mb_c"].to_numpy(dtype=np.float64)
+        elev = df["elevation_anomaly_m"].to_numpy(dtype=np.float64) / 500.0
+        spread = np.maximum(0.0, df["nwp_model_spread_mm"].to_numpy(dtype=np.float64))
+        x_loc = np.column_stack([np.ones(len(df)), swe, t700, elev])
+        x_scale = np.column_stack([np.ones(len(df)), np.log1p(swe), spread])
+        return x_loc, x_scale
+
+    x_loc_tr, x_sc_tr = _design(df_train)
+    y_tr = np.maximum(0.0, df_train["obs_snow_cm"].to_numpy(dtype=np.float64))
+
+    def _obj(theta: np.ndarray) -> float:
+        beta = theta[:4]
+        gamma = theta[4:]
+        mu = x_loc_tr @ beta
+        log_sig = np.clip(x_sc_tr @ gamma, -2.0, 4.0)
+        sigma = np.exp(log_sig)
+        return _censored_normal_crps_mean(y_tr, mu, sigma)
+
+    init = np.array([2.0, 0.85, -0.1, 0.5, 1.0, 0.35, 0.05], dtype=np.float64)
+    bounds = [
+        (-20.0, 30.0),
+        (0.0, 4.0),
+        (-2.0, 2.0),
+        (-5.0, 5.0),
+        (-2.0, 4.0),
+        (-2.0, 3.0),
+        (-1.0, 2.0),
+    ]
+    res = minimize(_obj, init, method="L-BFGS-B", bounds=bounds, options={"maxiter": 250})
+    theta = res.x
+
+    x_loc_ev, x_sc_ev = _design(df_eval)
+    mu_ev = x_loc_ev @ theta[:4]
+    sigma_ev = np.exp(np.clip(x_sc_ev @ theta[4:], -2.0, 4.0))
+    z_vals = (norm.ppf(0.10), 0.0, norm.ppf(0.90))
+    q_preds = np.column_stack([np.maximum(0.0, mu_ev + z * sigma_ev) for z in z_vals])
+    return np.sort(q_preds, axis=1)
+
+
+def fit_predict_lqr(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_eval: np.ndarray,
+    *,
+    max_train_rows: int = 25000,
+    seed: int = 42,
+) -> np.ndarray:
+    """Fit Linear Quantile Regression baselines for {0.10, 0.50, 0.90}."""
+    scaler = StandardScaler()
+    x_tr_s = scaler.fit_transform(x_train)
+    x_ev_s = scaler.transform(x_eval)
+
+    if len(x_tr_s) > max_train_rows:
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(len(x_tr_s), size=max_train_rows, replace=False)
+        x_fit, y_fit = x_tr_s[idx], y_train[idx]
+    else:
+        x_fit, y_fit = x_tr_s, y_train
+
+    cols = []
+    for q in (0.10, 0.50, 0.90):
+        qr = QuantileRegressor(quantile=q, alpha=1e-3, solver="highs")
+        qr.fit(x_fit, y_fit)
+        cols.append(np.maximum(0.0, qr.predict(x_ev_s)))
+    return np.sort(np.column_stack(cols), axis=1)
+
+
+def fit_predict_ablation_lgbm(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+    y_val: np.ndarray,
+    x_test: np.ndarray,
+    *,
+    seed: int = 42,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Train LightGBM quantile triplet on fixed split + split-conformal calibration."""
+    va_cols = []
+    te_cols = []
+    for q in (0.10, 0.50, 0.90):
+        model = LGBMRegressor(
+            objective="quantile",
+            alpha=q,
+            n_estimators=140,
+            max_depth=5,
+            num_leaves=24,
+            learning_rate=0.05,
+            subsample=0.85,
+            colsample_bytree=0.85,
+            random_state=seed,
+            verbose=-1,
+        )
+        model.fit(x_train, y_train)
+        va_cols.append(np.maximum(0.0, model.predict(x_val)))
+        te_cols.append(np.maximum(0.0, model.predict(x_test)))
+
+    va_q = np.sort(np.column_stack(va_cols), axis=1)
+    te_q_uncal = np.sort(np.column_stack(te_cols), axis=1)
+    q_hat = fit_conformal_quantile_offset(y_val, va_q[:, 0], va_q[:, 2], target_coverage=0.80)
+
+    te_q_cal = np.empty_like(te_q_uncal)
+    for i in range(len(te_q_uncal)):
+        te_q_cal[i] = apply_conformal_quantile_calibration(
+            te_q_uncal[i, 0], te_q_uncal[i, 1], te_q_uncal[i, 2], q_hat
+        )
+    return te_q_uncal, te_q_cal, float(q_hat)
+
+
+def evaluate_swe_and_qc(
+    obs_swe_mm: np.ndarray,
+    nwp_p10_swe_mm: np.ndarray,
+    nwp_p50_swe_mm: np.ndarray,
+    nwp_p90_swe_mm: np.ndarray,
+    obs_snow_cm: np.ndarray,
+    obs_slr: np.ndarray,
+    pred_snow_p50_cm: np.ndarray,
+) -> dict[str, Any]:
+    """Separate SWE (WTEQ) verification from ultrasonic snow-depth (SNWD) and SLR QC."""
+    swe_obs = np.maximum(0.0, np.asarray(obs_swe_mm, dtype=np.float64))
+    swe_p10 = np.maximum(0.0, np.asarray(nwp_p10_swe_mm, dtype=np.float64))
+    swe_p50 = np.maximum(0.0, np.asarray(nwp_p50_swe_mm, dtype=np.float64))
+    swe_p90 = np.maximum(0.0, np.asarray(nwp_p90_swe_mm, dtype=np.float64))
+    slr = np.asarray(obs_slr, dtype=np.float64)
+    snow_obs = np.maximum(0.0, np.asarray(obs_snow_cm, dtype=np.float64))
+    snow_pred = np.maximum(0.0, np.asarray(pred_snow_p50_cm, dtype=np.float64))
+
+    swe_cov = float(np.mean((swe_obs >= swe_p10 - 1e-9) & (swe_obs <= swe_p90 + 1e-9)))
+    slr_quantiles = np.percentile(slr, [10, 25, 50, 75, 90])
+
+    # Decompose raw HRRR snow error into SWE vs SLR effects on holdout storms.
+    implied_slr_pred = np.where(swe_p50 > 0.5, (snow_pred * 10.0) / swe_p50, slr_quantiles[2])
+    return {
+        "qc_bounds": SNOTEL_QC_BOUNDS,
+        "swe_verification": {
+            "n_storms": int(len(swe_obs)),
+            "nwp_swe_crps_mm": crps_quantiles(swe_obs, swe_p10, swe_p50, swe_p90),
+            "nwp_swe_mae_mm": mae(swe_obs, swe_p50),
+            "nwp_swe_rmse_mm": rmse(swe_obs, swe_p50),
+            "nwp_swe_bias_mm": bias_error(swe_obs, swe_p50),
+            "nwp_swe_coverage_80pct": round(swe_cov, 4),
+            "obs_swe_mean_mm": round(float(np.mean(swe_obs)), 3),
+        },
+        "depth_and_slr_verification": {
+            "obs_snow_mean_cm": round(float(np.mean(snow_obs)), 3),
+            "edge_snow_mae_cm": mae(snow_obs, snow_pred),
+            "edge_snow_bias_cm": bias_error(snow_obs, snow_pred),
+            "obs_slr_p10": round(float(slr_quantiles[0]), 2),
+            "obs_slr_p25": round(float(slr_quantiles[1]), 2),
+            "obs_slr_p50": round(float(slr_quantiles[2]), 2),
+            "obs_slr_p75": round(float(slr_quantiles[3]), 2),
+            "obs_slr_p90": round(float(slr_quantiles[4]), 2),
+            "edge_implied_slr_p50": round(float(np.median(implied_slr_pred)), 2),
+        },
+    }
