@@ -34,7 +34,7 @@ jobs:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: bun scripts/bump-version.ts --subject "$HEAD_COMMIT_MESSAGE"
 
-      - name: Push release branch and enable auto-squash-merge PR
+      - name: Push release branch and enable auto-merge PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_VERSION: ${{ steps.bump.outputs.NEW_VERSION }}
@@ -50,6 +50,14 @@ jobs:
             packages/contracts/package.json \
             apps/api/package.json \
             apps/web/package.json \
+            apps/mcp/package.json \
+            apps/mcp/server.json \
+            .claude-plugin/plugin.json \
+            .cursor-plugin/plugin.json \
+            .grok-plugin/plugin.json \
+            integrations/claude-desktop-extension/manifest.json \
+            integrations/vscode-extension/package.json \
+            integrations/gemini-cli/gemini-extension.json \
             apps/api/wrangler.toml \
             apps/engine/pyproject.toml \
             apps/apple/project.yml
@@ -71,10 +79,10 @@ jobs:
               --body "Automated pre-1.0 SemVer bump to \`${TAG}\` triggered by \`${GITHUB_SHA}\`.")"
           fi
 
-          if ! gh pr merge "$PR_URL" --auto --squash --delete-branch; then
+          if ! gh pr merge "$PR_URL" --auto --merge --delete-branch; then
             PR_NUMBER="${PR_URL##*/}"
             gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
-              -f merge_method=squash \
+              -f merge_method=merge \
               -f commit_title="🔖 Release ${TAG}"
             git push origin --delete "$BRANCH" || true
           fi

@@ -113,11 +113,19 @@ function main(): void {
       "packages/contracts/package.json",
       "apps/api/package.json",
       "apps/web/package.json",
+      "apps/mcp/package.json",
+      "apps/mcp/server.json",
+      ".claude-plugin/plugin.json",
+      ".cursor-plugin/plugin.json",
+      ".grok-plugin/plugin.json",
+      "integrations/claude-desktop-extension/manifest.json",
+      "integrations/vscode-extension/package.json",
+      "integrations/gemini-cli/gemini-extension.json",
     ];
     for (const relPath of jsonManifests) {
       replaceInFile(
         path.join(repoRoot, relPath),
-        /^(\s*"version"\s*:\s*)"[^"]*"/m,
+        /^(\s*"version"\s*:\s*)"[^"]*"/gm,
         `$1"${nextVersion}"`,
       );
     }

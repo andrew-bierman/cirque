@@ -1,5 +1,6 @@
 import { McpServer, ResourceTemplate, completable } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 
 const DEFAULT_API = "https://api.cirque.ski";
 const MAX_API_BYTES = 512 * 1024;
@@ -79,7 +80,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   const server = new McpServer({
     name: "cirque",
     title: "Cirque Mountain Weather",
-    version: "0.2.0",
+    version: pkg.version,
     websiteUrl: "https://cirque.ski",
     icons: [{ src: "https://cirque.ski/cirque-icon.png", mimeType: "image/png" }],
   });
