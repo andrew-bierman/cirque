@@ -4,6 +4,10 @@ compatibility_date = "2026-12-11"
 compatibility_flags = ["nodejs_compat"]
 upload_source_maps = true
 
+routes = [
+  { pattern = "mcp.cirque.ski", custom_domain = true }
+]
+
 [placement]
 mode = "smart"
 
@@ -21,10 +25,6 @@ head_sampling_rate = 0.1
 
 [vars]
 CIRQUE_API_ORIGIN = "https://api.cirque.ski"
-
-routes = [
-  { pattern = "mcp.cirque.ski", custom_domain = true }
-]
 
 [[ratelimits]]
 name = "MCP_RATE_LIMITER"

@@ -86,7 +86,10 @@ test("stdio exposes Cirque resources and prompts", async () => {
     "cirque://accuracy/summary",
     "cirque://research/paper",
     "cirque://resorts/catalog",
+    "ui://widget/forecast-card.html",
   ]);
+  const widget = await client.readResource({ uri: "ui://widget/forecast-card.html" });
+  expect(widget.contents[0]?.mimeType).toBe("text/html+skybridge");
   const paper = await client.readResource({ uri: "cirque://research/paper" });
   const first = paper.contents[0];
   expect(first && "text" in first ? first.text : "").toContain("Cirque-1");

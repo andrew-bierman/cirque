@@ -1,0 +1,36 @@
+{
+  "manifest_version": "0.2",
+  "name": "cirque",
+  "display_name": "Cirque Mountain Weather",
+  "version": "0.2.0",
+  "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, and canyon travel corridors.",
+  "author": {
+    "name": "Andrew Bierman",
+    "url": "https://cirque.ski"
+  },
+  "homepage": "https://cirque.ski",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andrew-bierman/cirque"
+  },
+  "license": "GPL-3.0-or-later",
+  "icon": "https://cirque.ski/cirque-icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "apps/mcp/src/index.ts",
+    "mcp_config": {
+      "command": "bunx",
+      "args": ["@cirque/mcp"],
+      "env": {
+        "CIRQUE_API_ORIGIN": "https://api.cirque.ski"
+      }
+    }
+  },
+  "tools": [
+    { "name": "search_resorts", "description": "Search monitored ski resorts by name, region, or country" },
+    { "name": "get_resort_forecast", "description": "Read Base, Mid, and Summit snowfall quantiles and provenance" },
+    { "name": "get_resort_observations", "description": "Read nearby SNOTEL / GHCN station observations" },
+    { "name": "get_travel_corridor", "description": "Read mountain canyon road, traction, and closure status" },
+    { "name": "get_snow_dashboard", "description": "Read ranked snowfall leaders across tracked resorts" }
+  ]
+}

@@ -10,20 +10,20 @@ Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps
 
 ---
 
-## 1. Claude (Claude Code / Claude Desktop / Anthropic Plugin Marketplace)
+## 1. Claude (Claude Code / Claude Desktop `.mcpb` / Anthropic Plugin Marketplace)
 
-- **Files:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `skills/cirque-forecast/SKILL.md`
+- **Files:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `skills/cirque-forecast/SKILL.md`, `integrations/claude-desktop-extension/manifest.json` (`.mcpb` one-click Desktop Extension)
 - **Install in Claude Code:**
   ```sh
   claude plugin marketplace add andrew-bierman/cirque
   claude plugin install cirque@cirque-marketplace
   ```
-- **Store / Marketplace Checklist:** Validate `.claude-plugin/marketplace.json` (`claude plugin validate .`) and submit PR/listing to the Anthropic Claude Code plugin directory.
+- **Store / Marketplace Checklist:** Validate `.claude-plugin/marketplace.json` (`claude plugin validate .`) and pack `integrations/claude-desktop-extension/manifest.json` via `mcpb pack` for Claude Desktop.
 
-## 2. OpenAI (ChatGPT GPT Store Action & Codex CLI)
+## 2. OpenAI (ChatGPT Apps SDK Widget + GPT Action + Codex CLI)
 
-- **Files:** `integrations/openai/openapi-gpt-action.json`, `integrations/openai/codex-config.toml`
-- **ChatGPT GPT Store Submission:** Import `integrations/openai/openapi-gpt-action.json` as a Custom GPT Action (Authentication: `None`, Privacy Policy: `https://cirque.ski/privacy`, Icon: `https://cirque.ski/cirque-icon.png`).
+- **Files:** `apps/mcp/src/server.ts` (`ui://widget/forecast-card.html` Skybridge widget on `get_resort_forecast`), `integrations/openai/openapi-gpt-action.json`, `integrations/openai/codex-config.toml`
+- **ChatGPT Apps SDK / GPT Store Submission:** Connect `https://mcp.cirque.ski/mcp` as an Apps SDK MCP connector (renders the interactive Base/Mid/Summit widget) or import `integrations/openai/openapi-gpt-action.json` as a Custom GPT Action (Authentication: `None`, Privacy Policy: `https://cirque.ski/privacy`, Icon: `https://cirque.ski/cirque-icon.png`).
 - **Codex CLI:** Append `integrations/openai/codex-config.toml` to `~/.codex/config.toml`.
 
 ## 3. Cursor (Cursor Plugin & MCP Directory)

@@ -114,6 +114,11 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Read Cirque's modeled storm briefing, separated from station observations or road weather.",
       inputSchema: z.object({ resort: identifier }),
       annotations: readOnly,
+      _meta: {
+        "openai/outputTemplate": "ui://widget/forecast-card.html",
+        "openai/toolInvocation/invoking": "Checking mountain forecast...",
+        "openai/toolInvocation/invoked": "Forecast ready",
+      },
     },
     async ({ resort }) => {
       const res = await get(`/v1/resorts/${resort}/forecast`);
@@ -370,6 +375,65 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
             type: "text" as const,
             text: `Call get_resort_forecast and get_resort_observations for "${resort}", and read cirque://accuracy/summary. Explain the elevation-band snowfall range, snow density (SLR), upper-air temperature, and nearby SNOTEL ground truth.`,
           },
+        },
+      ],
+    }),
+  );
+
+  server.registerResource(
+    "cirque-forecast-widget",
+    "ui://widget/forecast-card.html",
+    {
+      title: "Cirque Forecast Card (ChatGPT Apps SDK)",
+      description: "Interactive Base, Mid, and Summit snowfall card rendered inside ChatGPT.",
+      mimeType: "text/html+skybridge",
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "text/html+skybridge",
+          text: `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0b1e3d; color: #f8fafc; padding: 14px; }
+  .card { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 14px; }
+  .title { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+  .sub { font-size: 12px; color: #cbd5e1; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .band { background: rgba(15,23,42,0.55); border-radius: 10px; padding: 10px; }
+  .lbl { font-size: 11px; text-transform: uppercase; color: #7dd3fc; font-weight: 600; }
+  .val { font-size: 16px; font-weight: 700; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="title" id="name">Cirque Mountain Forecast</div>
+  <div class="sub" id="summary">Loading forecast...</div>
+  <div class="grid" id="bands"></div>
+</div>
+<script>
+  const out = (window.openai && window.openai.toolOutput) || {};
+  const data = out.data || out;
+  document.getElementById("name").textContent = data.resortName || data.resortSlug || "Cirque Forecast";
+  document.getElementById("summary").textContent = (data.briefing && data.briefing.summary) || "Elevation-calibrated snowfall quantiles (p10-p90).";
+  const bands = data.bands || {};
+  const el = document.getElementById("bands");
+  ["base", "mid", "summit"].forEach((k) => {
+    const b = bands[k];
+    if (!b) return;
+    const div = document.createElement("div");
+    div.className = "band";
+    const snow = b.snow48hCm != null ? b.snow48hCm + " cm / 48h" : (b.snowQuality || "--");
+    div.innerHTML = '<div class="lbl">' + k + '</div><div class="val">' + snow + '</div>';
+    el.appendChild(div);
+  });
+</script>
+</body>
+</html>`,
         },
       ],
     }),

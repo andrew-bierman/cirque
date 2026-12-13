@@ -1,0 +1,35 @@
+{
+  "name": "cirque-weather",
+  "displayName": "Cirque Mountain Weather",
+  "description": "Copilot Chat participant (@cirque) and MCP provider for elevation-calibrated mountain snowfall forecasts and SNOTEL verification.",
+  "version": "0.2.0",
+  "publisher": "bierman-collective",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://cirque.ski",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andrew-bierman/cirque.git"
+  },
+  "engines": {
+    "vscode": "^1.99.0"
+  },
+  "categories": ["Chat", "Other"],
+  "main": "./src/extension.ts",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "cirque.forecast",
+        "name": "cirque",
+        "fullName": "Cirque Mountain Weather",
+        "description": "Ask for mountain snowfall forecasts, SNOTEL observations, and canyon travel corridors.",
+        "isSticky": true
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "cirque.mcp",
+        "label": "Cirque Mountain Weather (Remote MCP)"
+      }
+    ]
+  }
+}
