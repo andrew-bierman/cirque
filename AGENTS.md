@@ -29,6 +29,7 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 
 ## 4. Apple Standards (`apps/apple`)
 
+- Prefer standard SwiftUI defaults, native controls, system grouped backgrounds/materials, and Apple's Human Interface Guidelines over custom styling. Do not add custom drop shadows (`.shadow(...)`), specular border halos, scale/overflow effects, or bespoke decorative gradients outside Apple's standard SwiftUI guidance.
 - Keep `CirqueCore` `Codable` models synced with `packages/contracts`.
 - Maintain `ForecastDiskCache` offline fallback for flaky mountain service.
 - Verify `Apple SwiftUI (macOS 15)` CI passes (`swift test`, `swift build`, iOS + macOS `xcodebuild`).
