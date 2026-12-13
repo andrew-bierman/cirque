@@ -550,17 +550,18 @@ public struct ResortDetailView: View {
             let bandMeta = resort?.bands[store.selectedBand]
             let bandLabel = bandMeta?.label ?? store.selectedBand.title
             let bandElevationM = bandMeta?.elevationM ?? forecast.bands[store.selectedBand].elevationM
-            HStack {
-                Text(bandLabel)
-                    .font(.caption.weight(.semibold))
-                Text("• \(store.formatElevation(bandElevationM))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(bandLabel)
+                        .font(.caption.weight(.semibold))
+                    Text("• \(store.formatElevation(bandElevationM))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text(formattedBriefingText(forecast.briefing.snowQualityNote))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

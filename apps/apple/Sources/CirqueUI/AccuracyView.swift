@@ -15,6 +15,7 @@ public struct AccuracyView: View {
                 if let scorecard = store.accuracyScorecard {
                     headerCard(scorecard)
                     plainEnglishCard(scorecard)
+                    mlBenchmarksCard()
                     horizonChartCard(scorecard)
                     modelTableCard(scorecard)
                     notesCard(scorecard)
@@ -121,6 +122,74 @@ public struct AccuracyView: View {
                 .foregroundStyle(.primary.opacity(0.88))
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func mlBenchmarksCard() -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Holdout ML Benchmarks", systemImage: "cpu")
+                .font(.headline)
+
+            benchmarkRow(
+                title: "CONUS v3",
+                subtitle: "3 km HRRR Holdout",
+                badge: "US",
+                tint: .cyan,
+                metrics: [
+                    ("24h CRPS", "2.76 cm"),
+                    ("MAE", "4.38 cm"),
+                    ("80% Cov", "81.5%")
+                ]
+            )
+
+            benchmarkRow(
+                title: "Global v5",
+                subtitle: "5-Region ERA5 (24h)",
+                badge: "Phase 5",
+                tint: .indigo,
+                metrics: [
+                    ("24h CRPS", "3.49 cm"),
+                    ("MAE", "5.05 cm"),
+                    ("80% Cov", "79.2%")
+                ]
+            )
+        }
+        .padding(16)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func benchmarkRow(
+        title: String,
+        subtitle: String,
+        badge: String,
+        tint: Color,
+        metrics: [(String, String)]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(badge)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(tint.opacity(0.16), in: Capsule())
+                    .foregroundStyle(tint)
+            }
+
+            HStack(spacing: 16) {
+                ForEach(metrics, id: \.0) { label, value in
+                    metricBadge(label, value)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func horizonChartCard(_ scorecard: AccuracyScorecard) -> some View {
