@@ -130,26 +130,26 @@ public struct AccuracyView: View {
                 .font(.headline)
 
             benchmarkRow(
-                title: "CONUS v4",
-                subtitle: "3 km HRRR Holdout",
+                title: "CONUS v5 (Cirque-2.0)",
+                subtitle: "3 km HRRR + Mondrian (2025/2026)",
                 badge: "US",
                 tint: .cyan,
                 metrics: [
-                    ("24h CRPS", "2.61 cm"),
-                    ("MAE", "4.13 cm"),
-                    ("80% Cov", "80.8%")
+                    ("24h CRPS", "2.61 / 2.71 cm"),
+                    ("MAE", "4.13 / 4.31 cm"),
+                    ("80% Cov", "80.6%")
                 ]
             )
 
             benchmarkRow(
-                title: "Global v6",
-                subtitle: "5-Region ERA5 (24h)",
-                badge: "Phase 7",
+                title: "Global v7 (Cirque-2.0)",
+                subtitle: "5-Region ERA5 + Mondrian (24–72h)",
+                badge: "Global",
                 tint: .indigo,
                 metrics: [
-                    ("24h CRPS", "3.46 cm"),
-                    ("MAE", "5.04 cm"),
-                    ("80% Cov", "79.5%")
+                    ("CRPS", "4.15 cm"),
+                    ("MAE", "6.07 cm"),
+                    ("80% Cov", "80.6%")
                 ]
             )
 
@@ -157,7 +157,8 @@ public struct AccuracyView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("• CRPS & MAE: Range accuracy and average miss in cm (lower is better).")
                     Text("• 80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
-                    Text("• Baselines (Cirque-1.4): Beats Censored-Normal EMOS (2.79 cm, p=2.2e-21) & LQR (2.66 cm, p=2.1e-09) on date-clustered DM tests.")
+                    Text("• Unseen 2025–26 & NOAA NBM: Cirque-2.0 scores 2.71 cm CRPS (11,654 storms) and beats operational NOAA NBM 2.5 km (3.22 vs 7.32 cm CRPS, p=7.4e-11) on 15 major storm days.")
+                    Text("• Baselines: Beats Censored-Normal EMOS (2.79 / 3.00 cm) & LQR (2.66 / 2.85 cm) on date-clustered DM tests.")
                     Text("• SNOTEL QC (WTEQ vs SNWD): Snow pillows verify liquid mass separately from ultrasonic depth (median 8.57:1 SLR).")
                     Text("• 700 hPa DGZ: ~10,000 ft storm layer (-12°C to -18°C) that grows light flakes.")
                 }

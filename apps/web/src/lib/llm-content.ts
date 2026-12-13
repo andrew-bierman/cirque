@@ -33,7 +33,8 @@ const STATIC_PAGE_SUMMARIES: Record<
       "",
       "- **Key Pages:** `/dashboard`, `/forecast/<slug>`, `/compare`, `/map`, `/accuracy`, `/research`, `/about`, `/privacy`",
       "- **CONUS Benchmark (`CirqueBench-CONUS-v3`):** `2.61 cm` CRPS (`[2.46, 2.75]` 95% CI, `80.8%` coverage) across `486` SNOTEL stations (`15,933` holdout storms) vs. `5.63 cm` Raw HRRR 10:1 (`p = 5.58e-43`) and `2.79 cm` EMOS (`p = 2.20e-21`).",
-      "- **Global Benchmark (`CirqueBench-Global-v3`):** `4.18 cm` CRPS (`80.7%` coverage) across `65` mountain stations (`24h/48h/72h`) vs. `7.16 cm` Raw ERA5 (`p = 3.48e-22`) and `4.85 cm` EMOS (`p = 2.08e-07`).",
+      "- **Cirque-2.0 Unseen Winter 2025–26 (`11,654` storms, `506` stations):** `2.71 cm` CRPS (`[2.51, 2.90]`, `80.6%` coverage) with Mondrian conformal lifting `>= 30 cm` coverage from `29.8%` to `41.7%`; beats operational **NOAA NBM 2.5 km** across `15` major storm days (`3.22` vs `7.32 cm` CRPS, `79.5%` vs `37.2%` coverage, `p = 7.43e-11`).",
+      "- **Global Benchmark (`CirqueBench-Global-v3`):** `4.18 cm` CRPS (`80.7%` coverage; `4.15 cm` with Mondrian) across `65` mountain stations (`24h/48h/72h`) vs. `7.16 cm` Raw ERA5 (`p = 3.48e-22`) and `4.85 cm` EMOS (`p = 2.08e-07`).",
       "- **Machine-Readable Endpoints:** Append `.md` or `.json` to any page URL, or send `Accept: text/markdown` / `Accept: application/json`.",
     ].join("\n"),
   },
@@ -185,8 +186,8 @@ export async function buildLlmPageDocument(
         path: "/research",
         canonicalUrl: `${SITE_ORIGIN}/research`,
         models: {
-          conus: "Cirque-1.4-Edge-CONUS (edge_model_v4.json, 171.14 KB)",
-          global: "Cirque-1.6-Edge-Global (edge_model_global_v6.json, 122.14 KB)",
+          conus: "Cirque-2.0-Edge-CONUS (edge_model_v5.json, 202.09 KB, Mondrian conformal)",
+          global: "Cirque-2.0-Edge-Global (edge_model_global_v7.json, 132.14 KB, Mondrian conformal)",
         },
         datasets: {
           conus: "CirqueBench-CONUS-v3 (snotel_hrrr_3km_v3, 79,421 storms, 487 stations)",
@@ -209,6 +210,7 @@ export async function buildLlmPageDocument(
       "",
       "## Historical Zero-Leakage Holdout (`2024–25`, `CirqueBench`)",
       "- **CONUS (`Cirque-1.4-Edge-CONUS`, `486` SNOTEL stations, `15,933` storms, `176` days):** `2.61 cm` CRPS (`[2.46, 2.75]` 95% CI), `4.13 cm` MAE, `80.8%` 80% coverage, `0.0214` Brier 12\".",
+      "- **Cirque-2.0 Unseen Winter 2025–26 (`506` SNOTEL stations, `11,654` storms, `169` days):** `2.71 cm` CRPS (`[2.51, 2.90]`), `4.31 cm` MAE, `80.6%` coverage, `41.7%` `>= 30 cm` heavy-storm coverage (up from `29.8%`), and `3.22 cm` vs `7.32 cm` CRPS against operational **NOAA NBM 2.5 km** on `15` major storm days (`DM = -17.33, p = 7.43e-11`).",
       "- **Date-Clustered Diebold–Mariano vs. Baselines:** Raw HRRR 10:1 (`5.63 cm`, `p=5.58e-43`), HRRR Kuchera (`5.47 cm`, `p=3.57e-45`), Climatology (`3.38 cm`, `p=6.03e-25`), Censored-Normal EMOS (`2.79 cm`, `p=2.20e-21`), Linear Quantile Regression (`2.66 cm`, `p=2.06e-09`).",
       "- **Global (`Cirque-1.6-Edge-Global`, `65` stations, `24h/48h/72h`):** `4.18 cm` CRPS, `6.07 cm` MAE, `80.7%` coverage vs. Raw ERA5 (`7.16 cm`, `p=3.48e-22`) and EMOS (`4.85 cm`, `p=2.08e-07`).",
       "",

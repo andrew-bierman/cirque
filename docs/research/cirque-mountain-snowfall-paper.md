@@ -141,15 +141,23 @@ On `CirqueBench-Global-v3` (`24h/48h/72h`, `65` stations), `Cirque-1.6-Edge-Glob
 
 ### 6.5 Live Operational Verification Ledger
 
-In live production (`api.cirque.ski/v1/accuracy/live-summary`, `98` verified operational forecasts as of `2026-12-13`), Cirque records **2.621 cm** CRPS (`0.0301` Brier 12") versus `ECMWF IFS` (`6.64 cm`), `NOAA GFS` (`8.63 cm`), `NOAA NBM` (`8.98 cm`), and `NOAA HRRR` (`9.26 cm`).
+In live production (`api.cirque.ski/v1/accuracy/live-summary`, `176` verified operational forecasts as of `2026-12-13`), Cirque records **2.761 cm** CRPS versus `ECMWF IFS`, `NOAA GFS`, `NOAA NBM`, and `NOAA HRRR`.
+
+### 6.6 Cirque-2.0: Mondrian Conformal, Unseen 2025–26 Winter Backfill & NOAA NBM 2.5 km
+
+Calibrating regime-conditional asymmetric **Mondrian conformal offsets** (5 `nwp_p90_swe_mm` bins: `<8`, `8–20`, `20–40`, `40–65`, `>=65 mm`) strictly on `season == 2024` yields `Cirque-2.0-Edge-CONUS` (`edge_model_v5.json`, `202.09 KB`) and `Cirque-2.0-Edge-Global` (`edge_model_global_v7.json`, `132.14 KB`):
+
+- **Heavy-Storm Tail Coverage (`>= 30 cm`):** Improves from `31.5% -> 41.0%` on `2024–25` CONUS (`2.61 cm` CRPS), `31.1% -> 38.4%` on `2024–25` Global (`4.15 cm` CRPS, down from `4.18 cm`), and **`29.8% -> 41.7%`** on the unseen `2025–26` winter.
+- **Unseen Winter `2025–26` Backfill (`11,654` storms, `506` SNOTEL stations, `169` days):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`[2.51, 2.90]`), **4.31 cm** MAE, and **80.6%** 80% coverage, beating `Raw HRRR 10:1` (`6.06 cm`, `p = 5.42e-19`), `HRRR Kuchera` (`5.61 cm`, `p = 2.64e-41`), `HRRR ASNOW` (`5.45 cm`, `p = 2.13e-36`), `Climatology` (`3.62 cm`, `p = 3.29e-16`), `EMOS` (`3.00 cm`, `p = 6.91e-14`), and `LQR` (`2.85 cm`, `p = 7.45e-05`).
+- **Operational NOAA NBM `2.5 km` Head-to-Head (`3,619` storms across `15` major `2025–26` storm days):** `Cirque-2.0-Edge-CONUS` achieves **3.22 cm** CRPS (`5.11 cm` MAE, `79.5%` coverage) versus `NOAA NBM 2.5 km` (`7.32 cm` CRPS, `8.52 cm` MAE, `37.2%` coverage; `DM = -17.33, p = 7.43e-11`) and `Raw HRRR 10:1` (`6.27 cm` CRPS, `22.0%` coverage).
 
 ---
 
 ## 7. Limitations and Threats to Validity
 
-1. **No Retrospective Archived NBM Baseline:** While live operational verification scores NOAA NBM daily alongside Cirque, no multi-winter retrospective NBM archive is included in `CirqueBench-CONUS-v3`; historical baselines rely on Raw HRRR, EMOS, and LQR.
-2. **Extreme-Storm Tail Compression (`>= 30 cm`):** Global split-conformal calibration (`q_hat = 0.0267 cm`) yields `80.8%` aggregate coverage but under-covers rare `>= 30 cm` storms (`31.5%`). Locally adaptive conformal scaling (e.g., Mondrian or heteroscedastic conformal intervals conditioned on `nwp_p90_swe_mm`) is a high-priority direction for `Cirque-2`.
-3. **Single-Season Live Sample Size:** The live D1 verification ledger (`n = 98`) reflects early-season storms (`42.9%` live 80% coverage, reflecting cold-start prior weights before `Cirque-1.4` live accumulation); a full `2026–27` winter (`> 1,000` live storms) is required for operational parity claims.
+1. **Full-Season Retrospective NBM Archive:** Section 6.6 evaluates operational `NOAA NBM 2.5 km` across `15` major `2025–26` storm days (`3,619` storms); multi-winter full-season NBM archival remains open.
+2. **Residual Extreme-Storm Tail Compression (`>= 30 cm`):** Mondrian conformal calibration lifts `>= 30 cm` coverage by `+9.5–11.9 pp` (`29.8% -> 41.7%` in `2025–26`), but raw HRRR SWE under-dispersion on extreme events still limits single-stage quantile coverage below `80%` in the `>= 30 cm` bucket.
+3. **Single-Season Live Sample Size:** The live D1 verification ledger (`n = 176`) continues accumulating toward a full `2026–27` winter (`> 1,000` live storms).
 4. **Coarse Reanalysis Outside CONUS:** International stations in `CirqueBench-Global-v3` pair point GHCN-Daily gauges with 9 km ERA5-Land rather than convection-allowing regional NWP, explaining the higher global CRPS floor (`7.05 cm` in Japan's steep coastal mountains vs. `2.28 cm` in the Nordics).
 
 ---

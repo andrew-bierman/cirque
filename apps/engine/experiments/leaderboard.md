@@ -4,6 +4,9 @@ Chronological holdout benchmarks (`2024-25` winter, zero future leakage).
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261213-203025-cirque2-2026` | 2026-12-13 | `snotel_hrrr_3km_2026_backfill` (unseen) | CPU (Mondrian) | 4.31 cm | 2.71 cm | 80.6% | 6.97 cm |
+| `run-20261213-200742-cirque2-mondrian` | 2026-12-13 | `snotel_hrrr_3km_v3` (2025) | CPU (Mondrian) | 4.13 cm | 2.61 cm | 80.6% | 6.80 cm |
+| `run-20261213-200742-cirque2-global` | 2026-12-13 | `global_mountain_era5_v3` (2025) | CPU (Mondrian) | 6.07 cm | 4.15 cm | 80.6% | 7.91 cm |
 | `run-20261213-055514-hrrr3km-p6` | 2026-12-13 | `snotel_hrrr_3km_v3` | NVIDIA L4 | 4.13 cm | 2.61 cm | 80.8% | 6.80 cm |
 | `run-20261213-080127-hrrr3km-p8` (24h) | 2026-12-13 | `snotel_hrrr_3km_v3_multihorizon` | NVIDIA L4 | 4.27 cm | 2.69 cm | 80.9% | 6.80 cm |
 | `run-20261213-080127-hrrr3km-p8` (24-72h) | 2026-12-13 | `snotel_hrrr_3km_v3_multihorizon` | NVIDIA L4 | 5.12 cm | 3.23 cm | 81.0% | 8.70 cm |

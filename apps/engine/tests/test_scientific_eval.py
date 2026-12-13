@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 
 from cirque_engine.ml.scientific_eval import (
+    apply_mondrian_conformal,
     block_bootstrap_ci,
     compute_skill_summary,
     diebold_mariano_clustered,
     evaluate_exported_mlp,
     evaluate_swe_and_qc,
+    fit_mondrian_conformal,
     fit_predict_emos,
 )
 
@@ -125,3 +127,53 @@ def test_evaluate_swe_and_qc_reports_expected_keys() -> None:
     assert out["swe_verification"]["n_storms"] == n
     assert out["depth_and_slr_verification"]["obs_slr_p50"] == 12.0
     assert out["qc_bounds"]["min_slr"] == 3.0
+
+
+def test_fit_and_apply_mondrian_conformal_preserves_monotonicity_and_tail_widening() -> None:
+    rng = np.random.default_rng(7)
+    cond = np.concatenate([np.full(40, 4.0), np.full(40, 30.0)])
+    q_raw = np.column_stack([np.full(80, 2.0), np.full(80, 5.0), np.full(80, 8.0)])
+    # Heavy regime has larger upper underprediction than light regime
+    obs = np.concatenate([5.0 + rng.normal(0.0, 1.0, 40), 15.0 + rng.normal(0.0, 4.0, 40)])
+    obs = np.maximum(0.0, obs)
+
+    mondrian = fit_mondrian_conformal(q_raw, obs, cond, [10.0], feature_index=2, alpha=0.20)
+    assert len(mondrian["lowerOffsetsCm"]) == 2
+    assert mondrian["upperOffsetsCm"][1] > mondrian["upperOffsetsCm"][0]
+
+    cal = apply_mondrian_conformal(q_raw, cond, mondrian)
+    assert cal.shape == (80, 3)
+    assert np.all(cal >= 0.0)
+    assert np.all(cal[:, 0] <= cal[:, 1] + 1e-9)
+    assert np.all(cal[:, 1] <= cal[:, 2] + 1e-9)
+
+
+def test_evaluate_exported_mlp_uses_mondrian_conformal_when_present() -> None:
+    mlp = {
+        "inputMean": [0.0] * 14,
+        "inputStd": [1.0] * 14,
+        "conformalOffsetCm": 0.0,
+        "mondrianConformal": {
+            "featureIndex": 2,
+            "binEdges": [10.0],
+            "lowerOffsetsCm": [0.5, 1.0],
+            "upperOffsetsCm": [1.0, 6.0],
+        },
+        "layers": [
+            {
+                "weight": np.eye(4, 14).tolist(),
+                "bias": [0.0] * 4,
+                "lnWeight": [1.0] * 4,
+                "lnBias": [0.0] * 4,
+            },
+            {"weight": np.ones((3, 4)).tolist(), "bias": [0.2, 0.5, 0.8]},
+        ],
+    }
+    x = np.zeros((2, 14))
+    x[0, 2] = 5.0
+    x[1, 2] = 25.0
+    uncal = evaluate_exported_mlp(x, mlp, apply_conformal=False)
+    cal = evaluate_exported_mlp(x, mlp, apply_conformal=True)
+    assert cal[1, 2] - uncal[1, 2] > cal[0, 2] - uncal[0, 2]
+    assert np.all(cal[:, 0] <= cal[:, 1] + 1e-9)
+    assert np.all(cal[:, 1] <= cal[:, 2] + 1e-9)
