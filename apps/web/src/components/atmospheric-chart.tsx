@@ -473,8 +473,8 @@ export function AtmosphericChart({
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <CardTitle>Atmospheric &amp; Ridge Conditions</CardTitle>
           <CardDescription className="tabular-nums">
             48h profile • Freezing level{" "}
@@ -483,7 +483,7 @@ export function AtmosphericChart({
           </CardDescription>
         </div>
 
-        {modeSelector}
+        <div className="shrink-0">{modeSelector}</div>
       </CardHeader>
 
       <CardContent>{chartBody}</CardContent>

@@ -290,8 +290,8 @@ export function SnowfallChart({
   const chartBody = (
     <>
       {embedded && (
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold text-ink">
               Calibrated Ensemble Trajectory ({snowLabel})
             </h3>
@@ -299,7 +299,7 @@ export function SnowfallChart({
               Expected p50 with calibrated p10–p90 envelope and snow line ({elevLabel})
             </p>
           </div>
-          {windowTabs}
+          <div className="shrink-0">{windowTabs}</div>
         </div>
       )}
 
@@ -347,15 +347,15 @@ export function SnowfallChart({
 
   return (
     <Card className="flex h-full flex-col">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <CardTitle>Snowfall &amp; Snow-Line Trajectory</CardTitle>
           <CardDescription>
             Expected p50 ({snowLabel}) with calibrated p10–p90 envelope and snow line ({elevLabel})
           </CardDescription>
         </div>
 
-        {windowTabs}
+        <div className="shrink-0">{windowTabs}</div>
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col justify-between">

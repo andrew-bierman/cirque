@@ -68,7 +68,7 @@ public struct AccuracyView: View {
         let h24 = scorecard.horizons.first { $0.horizonHours == 24 } ?? scorecard.horizons.first
 
         return VStack(alignment: .leading, spacing: 10) {
-            Label("In Plain English", systemImage: "text.bubble")
+            Label("How Cirque Measures Up", systemImage: "checkmark.seal")
                 .font(.headline)
 
             if let cirqueModel {

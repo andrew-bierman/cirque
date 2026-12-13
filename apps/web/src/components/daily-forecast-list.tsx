@@ -44,7 +44,7 @@ export function DailyForecastList({
   return (
     <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <CardTitle>{visibleDays.length}-Day Snowfall Outlook</CardTitle>
           <CardDescription className="tabular-nums">
             {formatSnow(totalSnowCm, unit)} expected total • p50 with p10–p90 range bars
@@ -53,7 +53,11 @@ export function DailyForecastList({
         </div>
 
         {hasExtended && (
-          <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonWindow)}>
+          <Tabs
+            value={horizon}
+            onValueChange={(v) => setHorizon(v as HorizonWindow)}
+            className="shrink-0"
+          >
             <TabsList>
               <TabsTrigger value="7d" className="px-2.5 py-1 text-xs">
                 7d
@@ -97,7 +101,7 @@ export function DailyForecastList({
               <>
                 {/* Day & Quality */}
                 <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                       <span
                         className={cn(

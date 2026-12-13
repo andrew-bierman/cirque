@@ -144,8 +144,8 @@ export function CompareView({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1 space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             Powder Chase Comparison
           </h1>
@@ -155,7 +155,11 @@ export function CompareView({
           </p>
         </div>
 
-        <Tabs value={regionFilter} onValueChange={(v) => setRegionFilter(v as RegionFilter)}>
+        <Tabs
+          value={regionFilter}
+          onValueChange={(v) => setRegionFilter(v as RegionFilter)}
+          className="shrink-0"
+        >
           <TabsList className="flex-wrap sm:flex-nowrap">
             <TabsTrigger
               value="all"
@@ -183,8 +187,8 @@ export function CompareView({
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
-          <div>
+        <CardHeader className="flex flex-col gap-3 pb-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
             <CardTitle>Ranked Resorts</CardTitle>
             <CardDescription>
               {regionFilter === "saved"
@@ -192,7 +196,7 @@ export function CompareView({
                 : "Click any column header to sort, or select a mountain to open its forecast"}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:justify-end">
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-ink-muted">48h Snow:</span>
               <fieldset

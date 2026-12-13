@@ -164,7 +164,7 @@ export function HourlyStrip({
   return (
     <Card data-testid="hourly-strip">
       <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle>Hourly Forecast</CardTitle>
             {activeDaySummary && (
@@ -195,7 +195,7 @@ export function HourlyStrip({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5 sm:justify-end">
           <div
             role="group"
             aria-label="Hourly horizon"
