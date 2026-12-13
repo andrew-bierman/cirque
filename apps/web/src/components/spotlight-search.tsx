@@ -320,7 +320,7 @@ export function SpotlightSearch({
         <dialog
           open
           aria-label="Mountain Spotlight Search"
-          className="cirque-glass absolute right-0 left-auto z-50 m-0 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 p-0 text-ink shadow-xl dark:border-border-strong dark:bg-[rgba(12,26,48,0.92)] dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.82)]"
+          className="absolute right-0 left-auto z-50 m-0 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-0 text-ink shadow-2xl backdrop-blur-xl dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"
         >
           <div className="relative flex items-center border-b border-border px-3">
             <Search className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />

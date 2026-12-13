@@ -193,6 +193,7 @@ export function ForecastView({
         <ResortHeader
           resort={resort}
           forecast={forecast}
+          observations={observations}
           selectedBand={selectedBand}
           onSelectBand={onSelectBand}
           unit={unit}

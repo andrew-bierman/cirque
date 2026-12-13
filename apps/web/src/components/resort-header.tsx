@@ -13,6 +13,7 @@ import type {
   BandForecast,
   ElevationBandKey,
   ForecastResponse,
+  ObservationsResponse,
   Resort,
 } from "@cirque/contracts";
 import {
@@ -27,6 +28,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 export interface ResortHeaderProps {
   resort: Resort;
   forecast: ForecastResponse;
+  observations?: ObservationsResponse;
   selectedBand: ElevationBandKey;
   onSelectBand: (band: ElevationBandKey) => void;
   unit: UnitSystem;
@@ -80,6 +82,7 @@ function getSelectorValue(
 export function ResortHeader({
   resort,
   forecast,
+  observations,
   selectedBand,
   onSelectBand,
   unit,
@@ -152,90 +155,89 @@ export function ResortHeader({
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-              {forecast.resortName}
-            </h1>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {resorts.length > 0 && onSelectResort && (
-                <ResortSwitcherSelect
-                  selectorValue={selectorValue}
-                  pointLocationName={pointLocationName}
-                  matchedSavedPoint={matchedSavedPoint}
-                  savedMountains={savedMountains}
-                  resortOptions={resortOptions}
-                  backcountryOptions={backcountryOptions}
-                  onSelectResort={onSelectResort}
-                  onSelectSavedMountain={onSelectSavedMountain}
-                />
-              )}
-              {onToggleSave && (
-                <button
-                  type="button"
-                  onClick={onToggleSave}
-                  aria-pressed={isSaved}
-                  title="Saved locally on this device"
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                    isSaved
-                      ? "border-glacier/40 bg-glacier-soft text-glacier"
-                      : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
-                  )}
-                >
-                  <Bookmark
-                    className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
-                    aria-hidden="true"
-                  />
-                  <span>{isSaved ? "Saved" : "Save"}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleShare}
-                title="Copy forecast link"
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                  copied
-                    ? "border-glacier/40 bg-glacier-soft text-glacier"
-                    : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
-                )}
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{copied ? "Copied" : "Share"}</span>
-              </button>
-            </div>
-          </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-y-1.5">
+        <div className="col-start-1 row-start-1 flex min-w-0 flex-wrap items-baseline gap-2.5">
+          <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+            {forecast.resortName}
+          </h1>
+          {resorts.length > 0 && onSelectResort && (
+            <ResortSwitcherSelect
+              selectorValue={selectorValue}
+              pointLocationName={pointLocationName}
+              matchedSavedPoint={matchedSavedPoint}
+              savedMountains={savedMountains}
+              resortOptions={resortOptions}
+              backcountryOptions={backcountryOptions}
+              onSelectResort={onSelectResort}
+              onSelectSavedMountain={onSelectSavedMountain}
+            />
+          )}
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-            <span className="font-medium text-ink-secondary">{forecast.region}</span>
-            <span className="text-ink-muted/40" aria-hidden="true">•</span>
-            <span className="inline-flex items-center gap-1">
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              {resort.primaryAspect} aspect
-            </span>
-            <span className="text-ink-muted/40" aria-hidden="true">•</span>
-            <span className="tabular-nums">
-              {activeBandMeta.label} (
-              {formatElevation(
-                bandForecast.elevationM,
-                unit,
-                bandForecast.elevationFt,
+        <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:col-start-3 sm:row-span-2 sm:self-center">
+          {onToggleSave && (
+            <button
+              type="button"
+              onClick={onToggleSave}
+              aria-pressed={isSaved}
+              title="Saved locally on this device"
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                isSaved
+                  ? "border-glacier/40 bg-glacier-soft text-glacier"
+                  : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
               )}
-              )
-            </span>
-          </div>
+            >
+              <Bookmark
+                className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                aria-hidden="true"
+              />
+              <span>{isSaved ? "Saved" : "Save"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleShare}
+            title="Copy forecast link"
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+              copied
+                ? "border-glacier/40 bg-glacier-soft text-glacier"
+                : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+            )}
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{copied ? "Copied" : "Share"}</span>
+          </button>
+        </div>
+
+        <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted sm:col-span-1 sm:col-start-1">
+          <span className="font-medium text-ink-secondary">{forecast.region}</span>
+          <span className="text-ink-muted/40" aria-hidden="true">•</span>
+          <span className="inline-flex items-center gap-1">
+            <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+            {resort.primaryAspect} aspect
+          </span>
+          <span className="text-ink-muted/40" aria-hidden="true">•</span>
+          <span className="tabular-nums">
+            {activeBandMeta.label} (
+            {formatElevation(
+              bandForecast.elevationM,
+              unit,
+              bandForecast.elevationFt,
+            )}
+            )
+          </span>
         </div>
 
         {/* Base / Mid / Summit Pill Segmented Control */}
         <fieldset
           aria-label="Elevation band"
-          className="cirque-glass-pill m-0 inline-grid grid-cols-3 p-1"
+          className="cirque-glass-pill col-span-2 row-start-3 m-0 grid w-full grid-cols-3 p-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:inline-grid sm:w-auto sm:self-center"
         >
           {BAND_ORDER.map((bandKey) => {
             const bandInfo = resort.bands[bandKey];
@@ -297,6 +299,7 @@ export function ResortHeader({
 
       <ResortHeroCard
         forecast={forecast}
+        observations={observations}
         bandForecast={bandForecast}
         activeBandMeta={activeBandMeta}
         unit={unit}

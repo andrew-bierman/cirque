@@ -3,7 +3,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { ML_HOLDOUT_LEADERBOARD } from "@/lib/ml-holdout-data";
 import { cn } from "@/lib/utils";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
 
 export interface MlHoldoutLeaderboardProps {
   variant?: "compact" | "full";
@@ -11,7 +11,26 @@ export interface MlHoldoutLeaderboardProps {
   className?: string;
 }
 
-/** Displays the 197-station 3km HRRR chronological holdout leaderboard (6,763 storms). */
+const METRIC_GLOSSARY: ReadonlyArray<{ term: string; plain: string }> = [
+  {
+    term: "MAE (Average Miss)",
+    plain: "How many inches or cm off our median forecast is on a typical storm. Lower is closer to the snow stake.",
+  },
+  {
+    term: "CRPS (Range Accuracy)",
+    plain: "Scores the entire p10–p90 snowfall range, not just one number — rewarding honest, sharp uncertainty.",
+  },
+  {
+    term: "80% Conformal Coverage",
+    plain: "How often the real storm total lands inside our predicted range. 80% means 8 out of 10 storms hit the window.",
+  },
+  {
+    term: 'Brier 12" (Big-Storm Call)',
+    plain: "Probability accuracy for calling a 12\"+ (30 cm) powder day ahead of time. 0.000 is a perfect call.",
+  },
+];
+
+/** Displays the 197-station 3km HRRR chronological holdout leaderboard (6,763 storms / 33,522 total). */
 export function MlHoldoutLeaderboard({
   variant = "compact",
   showAccuracyLink = false,
@@ -23,7 +42,7 @@ export function MlHoldoutLeaderboard({
         <div className="space-y-1">
           <CardTitle>Cirque ML Holdout Leaderboard</CardTitle>
           <CardDescription>
-            197 SNOTEL stations · 8 states · 6,763 holdout storms vs raw 3km NOAA HRRR
+            197 SNOTEL stations · 8-state Leave-Region-Out · 6,763 holdout storms (33,522 total) vs raw 3km NOAA HRRR
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
@@ -32,6 +51,17 @@ export function MlHoldoutLeaderboard({
       </CardHeader>
 
       <CardContent className="px-0 pb-2">
+        <div
+          data-testid="ml-plain-english-strip"
+          className="mx-6 mb-3 flex items-start gap-2.5 rounded-xl border border-glacier/25 bg-glacier-soft/35 px-3.5 py-2.5 text-xs leading-relaxed text-ink-secondary"
+        >
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-glacier" aria-hidden="true" />
+          <p>
+            <span className="font-semibold text-ink">In Plain English: </span>
+            Within ~1.8&quot; on average — nearly 2× closer than raw NOAA HRRR — and 8 out of 10 storms land inside our predicted range.
+          </p>
+        </div>
+
         {variant === "full" && (
           <div className="hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm">
@@ -41,16 +71,20 @@ export function MlHoldoutLeaderboard({
                     Model
                   </th>
                   <th scope="col" className="px-3 py-3 text-right">
-                    Holdout MAE
+                    <div>Holdout MAE</div>
+                    <div className="text-[11px] font-normal text-ink-muted">avg miss</div>
                   </th>
                   <th scope="col" className="px-3 py-3 text-right">
-                    CRPS
+                    <div>CRPS</div>
+                    <div className="text-[11px] font-normal text-ink-muted">range accuracy</div>
                   </th>
                   <th scope="col" className="px-3 py-3 text-right">
-                    80% Cov
+                    <div>80% Cov</div>
+                    <div className="text-[11px] font-normal text-ink-muted">storms in range</div>
                   </th>
                   <th scope="col" className="py-3 pr-6 pl-3 text-right">
-                    Brier 12&quot;
+                    <div>Brier 12&quot;</div>
+                    <div className="text-[11px] font-normal text-ink-muted">12&quot;+ storm call</div>
                   </th>
                 </tr>
               </thead>
@@ -134,89 +168,100 @@ export function MlHoldoutLeaderboard({
             variant === "full" && "sm:hidden",
           )}
         >
-            {ML_HOLDOUT_LEADERBOARD.map((entry) => {
-              const thirdMetricLabel =
-                entry.brier12In !== undefined ? 'Brier 12"' : "80% Cov";
-              const thirdMetricValue =
-                entry.brier12In !== undefined
-                  ? entry.brier12In.toFixed(4)
-                  : `${(entry.coverage80Pct ?? 0).toFixed(1)}%`;
+          {ML_HOLDOUT_LEADERBOARD.map((entry) => {
+            const thirdMetricLabel =
+              entry.brier12In !== undefined ? 'Brier 12" · 12"+ call' : "80% Cov · in range";
+            const thirdMetricValue =
+              entry.brier12In !== undefined
+                ? entry.brier12In.toFixed(4)
+                : `${(entry.coverage80Pct ?? 0).toFixed(1)}%`;
 
-              return (
-                <div
-                  key={entry.id}
-                  className={cn(
-                    "space-y-2 px-6 py-3.5 transition-colors",
-                    entry.isBaseline ? "bg-surface-subtle/40" : "hover:bg-surface-subtle/35",
-                  )}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
+            return (
+              <div
+                key={entry.id}
+                className={cn(
+                  "space-y-2 px-6 py-3.5 transition-colors",
+                  entry.isBaseline ? "bg-surface-subtle/40" : "hover:bg-surface-subtle/35",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "text-xs font-semibold tracking-tight sm:text-sm",
+                      entry.isBaseline ? "text-ink-secondary" : "text-ink",
+                    )}
+                  >
+                    {entry.modelName}
+                  </span>
+                  <Badge variant={entry.tagVariant} className="text-[11px]">
+                    {entry.tag}
+                  </Badge>
+                </div>
+
+                <dl className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+                  <div>
+                    <dt className="text-[11px] text-ink-muted">MAE · avg miss</dt>
+                    <dd
                       className={cn(
-                        "text-xs font-semibold tracking-tight sm:text-sm",
-                        entry.isBaseline ? "text-ink-secondary" : "text-ink",
+                        "font-semibold",
+                        entry.bestMetric === "mae"
+                          ? "text-alpine"
+                          : entry.isBaseline
+                            ? "text-ink-secondary"
+                            : "text-ink",
                       )}
                     >
-                      {entry.modelName}
-                    </span>
-                    <Badge variant={entry.tagVariant} className="text-[11px]">
-                      {entry.tag}
-                    </Badge>
+                      {entry.maeCm.toFixed(2)} cm
+                    </dd>
                   </div>
-
-                  <dl className="grid grid-cols-3 gap-2 text-xs tabular-nums">
-                    <div>
-                      <dt className="text-[11px] text-ink-muted">MAE</dt>
-                      <dd
-                        className={cn(
-                          "font-semibold",
-                          entry.bestMetric === "mae"
+                  <div>
+                    <dt className="text-[11px] text-ink-muted">CRPS · range</dt>
+                    <dd
+                      className={cn(
+                        "font-semibold",
+                        entry.bestMetric === "crps"
+                          ? "text-glacier"
+                          : entry.isBaseline
+                            ? "text-ink-secondary"
+                            : "text-ink",
+                      )}
+                    >
+                      {entry.crpsCm.toFixed(2)} cm
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-ink-muted">{thirdMetricLabel}</dt>
+                    <dd
+                      className={cn(
+                        "font-semibold",
+                        entry.bestMetric === "coverage"
+                          ? "text-glacier"
+                          : entry.brier12In !== undefined
                             ? "text-alpine"
                             : entry.isBaseline
-                              ? "text-ink-secondary"
+                              ? "text-rose"
                               : "text-ink",
-                        )}
-                      >
-                        {entry.maeCm.toFixed(2)} cm
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] text-ink-muted">CRPS</dt>
-                      <dd
-                        className={cn(
-                          "font-semibold",
-                          entry.bestMetric === "crps"
-                            ? "text-glacier"
-                            : entry.isBaseline
-                              ? "text-ink-secondary"
-                              : "text-ink",
-                        )}
-                      >
-                        {entry.crpsCm.toFixed(2)} cm
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] text-ink-muted">{thirdMetricLabel}</dt>
-                      <dd
-                        className={cn(
-                          "font-semibold",
-                          entry.bestMetric === "coverage"
-                            ? "text-glacier"
-                            : entry.brier12In !== undefined
-                              ? "text-alpine"
-                              : entry.isBaseline
-                                ? "text-rose"
-                                : "text-ink",
-                        )}
-                      >
-                        {thirdMetricValue}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              );
-            })}
+                      )}
+                    >
+                      {thirdMetricValue}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            );
+          })}
         </div>
+
+        {variant === "full" && (
+          <div className="mx-6 mt-3 grid gap-2.5 rounded-xl border border-border bg-surface-subtle/40 p-3.5 sm:grid-cols-2">
+            {METRIC_GLOSSARY.map((item) => (
+              <div key={item.term} className="space-y-0.5 text-xs">
+                <p className="font-semibold text-ink">{item.term}</p>
+                <p className="leading-relaxed text-ink-secondary">{item.plain}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </CardContent>
 
       {showAccuracyLink && (

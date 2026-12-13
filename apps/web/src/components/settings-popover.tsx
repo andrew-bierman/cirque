@@ -125,7 +125,7 @@ export function SettingsPopover({
         <dialog
           open
           aria-label="Settings"
-          className="cirque-glass absolute right-0 left-auto z-50 m-0 mt-2 w-72 overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 p-3.5 text-ink shadow-xl dark:border-border-strong dark:bg-[rgba(12,26,48,0.92)] dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.82)]"
+          className="absolute right-0 left-auto z-50 m-0 mt-2 w-72 overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-3.5 text-ink shadow-2xl backdrop-blur-xl dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"
         >
           <div className="space-y-3.5">
             <div className="space-y-1.5">

@@ -297,8 +297,8 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               {cirqueModel ? formatErrorCm(cirqueModel.maeCm, unit) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
-              Out-of-sample chronological holdout ({cirqueModel?.sampleCount.toLocaleString()}{" "}
-              events)
+              Average miss on unseen storms ({cirqueModel?.sampleCount.toLocaleString()}{" "}
+              events across 8-state Leave-Region-Out)
             </p>
           </div>
 
@@ -308,7 +308,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               {h24 ? `+${h24.improvementPct.toFixed(1)}%` : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary">
-              MAE reduction over uncalibrated global NWP
+              Closer to the snow stake than raw global weather models (MAE reduction)
             </p>
           </div>
 
@@ -318,7 +318,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               {cirqueModel ? cirqueModel.brierScore15cm.toFixed(3) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
-              Lower is better for ≥15 cm (6 in) storm alerts
+              Storm-alert probability accuracy for ≥15 cm (6 in) days — 0.000 is perfect
             </p>
           </div>
         </div>
