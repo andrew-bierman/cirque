@@ -650,6 +650,7 @@ const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
 const EDGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
   "edge-ml-v3": "Cirque Edge ML v3 (US)",
+  "edge-ml-global-v6": "Cirque Edge ML Global v6",
   "edge-ml-global-v5": "Cirque Edge ML Global v5",
   "edge-ml-global-v4": "Cirque Edge ML Global v4",
 };

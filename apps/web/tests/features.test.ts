@@ -224,9 +224,10 @@ describe("Dashboard preferences and rankings", () => {
       brier12In: 0.0256,
     });
     expect(byId.get("global-quantile-mlp")).toMatchObject({
-      maeCm: 5.05,
-      crpsCm: 3.49,
-      coverage80Pct: 79.2,
+      modelName: "Cirque Global Quantile MLP v6 (24h, 5-Region)",
+      maeCm: 5.04,
+      crpsCm: 3.46,
+      coverage80Pct: 79.5,
     });
     expect(byId.get("hrrr-3km-raw")).toMatchObject({
       maeCm: 7.19,
