@@ -57,6 +57,7 @@ An open, zero-leakage mountain snowfall dataset pairing **USDA NRCS SNOTEL** sno
 | `obs_swe_mm`, `obs_slr`, `obs_snow_cm` | `float64` | Ground-truth 24h SNOTEL delta SWE (mm), SLR, and delta snow depth (cm) |
 | `hrrr_asnow_cm`, `hrrr_kuchera_cm`, `hrrr_10to1_cm` | `float64` | Raw 3 km HRRR baseline snowfall forecasts (cm) |
 
-## Global Mountain Ground-Truth Extension (`ghcn_mountain_global_v1.json`)
+## Global Multi-Horizon Extension (`global_mountain_era5_v2` + `ghcn_mountain_global_v1.json`)
 
-To support out-of-US mountain verification, `apps/engine/experiments/datasets/ghcn_mountain_global_v1.json` indexes **19 high-elevation (`>= 1,200 m`) NOAA GHCN-Daily stations** from anonymous AWS Open Data (`s3://noaa-ghcn-pds/`) across the **Alps (`CH`, `AT`, `IT`)**, **Canada (`CA`)**, **Japan (`JP`)**, and **Norway (`NO`)** with `2,823` verified `SNWD` (`>= 2 cm`) and `680` `SNOW` (`>= 2 cm`) events since `2020-01-01`.
+- **`global_mountain_era5_v2.parquet`**: `20,004` multi-horizon (`24h`, `48h`, `72h`) storm rows across `62` active GHCN-Daily mountain stations in **North America**, **Europe/Alps**, **Nordics**, **Japan**, and **S. Hemisphere** paired with 9 km ERA5-Land (`15,110` train / `2,813` val / `2,081` `2024–25` holdout; manifest `apps/engine/experiments/datasets/global_mountain_era5_v2.json`).
+- **`ghcn_mountain_global_v1.json`**: Indexes `19` high-elevation (`>= 1,200 m`) NOAA GHCN-Daily stations from anonymous AWS Open Data (`s3://noaa-ghcn-pds/`) across the **Alps (`CH`, `AT`, `IT`)**, **Canada (`CA`)**, **Japan (`JP`)**, and **Norway (`NO`)**.

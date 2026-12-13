@@ -16,5 +16,7 @@ Cirque's forecasting engine is built as a reproducible, open-source meteorologic
 - **Phase 4 — Global Multi-Continent Mountain Snow ML + Live Verification** *(Complete & Live in R2 `models/edge_model_global_v4.json`)*
   - Trained on `global_mountain_era5_v1` (GHCN-Daily + ERA5-Land across North America, Europe/Alps, Japan, Nordics, and S. Hemisphere): **`3.58 cm` CRPS / `5.06 cm` MAE / `78.6%` Cov** vs. raw ERA5 **`6.31 cm` CRPS / `6.64 cm` MAE / `10.8%` Cov**.
   - Elevation-band microclimate physics (valley inversion damping + summit wind-scour) and automated D1 SNOTEL verification ledger live via `GET /v1/accuracy/live-summary`.
-- **Phase 5 — Scale to 500+ SNOTEL, Operational NBM, & Hugging Face Public Release** *(Next)*
-  - Publish `CC-BY-SA-4.0` Parquet datasets & `GPL-3.0` weights to Hugging Face (`publish_hf.py`), scale CONUS training to 500+ SNOTEL stations + multi-horizon (24h/48h/72h) NBM, and expand Japanese/Southern Hemisphere station density.
+- **Phase 5 — Multi-Horizon Global Scaling (`20,004` Storms) & Hugging Face Kit** *(Complete & Live in R2 `models/edge_model_global_v5.json`)*
+  - Expanded `global_mountain_era5_v2` (`20,004` multi-horizon 24h/48h/72h storm rows across `62` stations in North America, Europe/Alps, Nordics, Japan, and S. Hemisphere).
+  - **`edge_model_global_v5.json` (`121,952` bytes)**: **`3.49 cm` CRPS / `5.05 cm` MAE / `79.2%` Cov** at `24h` (vs. raw ERA5 `6.09 cm` CRPS / `6.48 cm` MAE), **`4.08 cm` CRPS / `79.8%` Cov** across all `24h–72h` horizons (vs. raw ERA5 `6.93 cm` CRPS / `14.8%` Cov), and cut Europe holdout CRPS from `7.67 cm` to `4.08 cm` while adding Japan holdout verification (`7.34 cm` CRPS).
+  - Hugging Face release kit (`publish_hf.py` + `hf/dataset_card.md` + `hf/model_card.md`) verified via `--dry-run`; ready for `HF_TOKEN` upload. Next: scale CONUS to 500+ SNOTEL stations + operational NBM (`24h/48h/72h`).

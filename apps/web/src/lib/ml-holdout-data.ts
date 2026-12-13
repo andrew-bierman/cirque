@@ -38,13 +38,13 @@ export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
   },
   {
     id: "global-quantile-mlp",
-    modelName: "Cirque Global Quantile MLP v4 (5-Region)",
+    modelName: "Cirque Global Quantile MLP v5 (24h, 5-Region)",
     tag: "Global 5-Region",
     tagVariant: "glacier",
-    maeCm: 5.06,
-    crpsCm: 3.58,
-    coverage80Pct: 78.6,
-    brier12In: 0.032,
+    maeCm: 5.05,
+    crpsCm: 3.49,
+    coverage80Pct: 79.2,
+    brier12In: 0.0328,
     bestMetric: "coverage",
   },
   {
