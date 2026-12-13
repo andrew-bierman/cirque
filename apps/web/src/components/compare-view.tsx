@@ -1,34 +1,31 @@
-import { SnowQualityBadge } from "@/components/snow-quality-badge";
-import { Badge } from "@/components/ui/badge";
+import { buildCompareColumns } from "@/components/compare-columns";
+import { CompareDesktopTable, CompareMobileList } from "@/components/compare-table-views";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SortableHeaderButton, getAriaSort } from "@/components/ui/sortable-header";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getCirqueCollections } from "@/lib/collections";
-import { CONTINENT_OPTIONS, type ContinentKey, getContinentForResort } from "@/lib/regions";
-import type { SavedMountain } from "@/lib/store";
 import {
-  type UnitSystem,
-  formatElevation,
-  formatSlr,
-  formatSnow,
-  formatSnowInterval,
-  formatTemp,
-} from "@/lib/units";
+  POWDER_THRESHOLD_OPTIONS,
+  type PowderThreshold,
+  type RegionFilter,
+  filterCompareItems,
+  getPowderThresholdLabel,
+} from "@/lib/compare-utils";
+import { CONTINENT_OPTIONS } from "@/lib/regions";
+import type { SavedMountain } from "@/lib/store";
+import { type UnitSystem } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import { type CompareResortItem, getResortBySlug } from "@cirque/contracts";
+import type { CompareResortItem } from "@cirque/contracts";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useQueryClient } from "@tanstack/react-query";
-import { type SortingState, flexRender } from "@tanstack/react-table";
+import { type SortingState } from "@tanstack/react-table";
 import {
-  type LegacyColumnDef,
   getCoreRowModel,
   getSortedRowModel,
-  legacyCreateColumnHelper,
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
-import { ArrowDownUp, Bookmark } from "lucide-react";
+import { ArrowDownUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export interface CompareViewProps {
@@ -42,52 +39,6 @@ export interface CompareViewProps {
 }
 
 type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
-export type RegionFilter = "all" | ContinentKey | "saved";
-export type PowderThreshold = "all" | "6in" | "12in";
-
-export const POWDER_THRESHOLD_OPTIONS: ReadonlyArray<{
-  key: PowderThreshold;
-  minSnow48hCm: number;
-  imperialLabel: string;
-  metricLabel: string;
-}> = [
-  { key: "all", minSnow48hCm: 0, imperialLabel: "All", metricLabel: "All" },
-  { key: "6in", minSnow48hCm: 15, imperialLabel: '6"+', metricLabel: "15cm+" },
-  { key: "12in", minSnow48hCm: 30, imperialLabel: '12"+', metricLabel: "30cm+" },
-];
-
-export function getPowderThresholdLabel(
-  option: (typeof POWDER_THRESHOLD_OPTIONS)[number],
-  unit: UnitSystem,
-): string {
-  return unit === "imperial" ? option.imperialLabel : option.metricLabel;
-}
-
-export function filterCompareItems(
-  items: CompareResortItem[],
-  regionFilter: RegionFilter,
-  powderThreshold: PowderThreshold,
-  savedCuratedSlugs: ReadonlySet<string>,
-): CompareResortItem[] {
-  const minSnow48hCm =
-    POWDER_THRESHOLD_OPTIONS.find((opt) => opt.key === powderThreshold)?.minSnow48hCm ?? 0;
-
-  return items.filter((item) => {
-    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) {
-      return false;
-    }
-    if (regionFilter === "all") {
-      return true;
-    }
-    if (regionFilter === "saved") {
-      return savedCuratedSlugs.has(item.slug);
-    }
-    const latitude = getResortBySlug(item.slug)?.latitude ?? 0;
-    return getContinentForResort({ country: item.country, latitude }) === regionFilter;
-  });
-}
-
-const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
 
 const RIGHT_ALIGNED_COLUMNS = new Set([
   "snow24h",
@@ -154,144 +105,11 @@ export function CompareView({
 
   const columns = useMemo(
     () =>
-      [
-        columnHelper.accessor("name", {
-          id: "name",
-          header: "Mountain",
-          cell: ({ row }) => {
-            const item = row.original;
-            const isSaved = savedCuratedSlugs.has(item.slug);
-            return (
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  aria-label={`Save ${item.name} locally`}
-                  aria-pressed={isSaved}
-                  title={
-                    isSaved
-                      ? "Saved locally on this device"
-                      : "Save locally on this device"
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleSaveMountain({
-                      kind: "curated",
-                      slug: item.slug,
-                      name: item.name,
-                      region: item.region,
-                      country: item.country,
-                    });
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.stopPropagation();
-                    }
-                  }}
-                  className={cn(
-                    "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
-                    isSaved
-                      ? "border-glacier/40 bg-glacier-soft text-glacier"
-                      : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
-                  )}
-                >
-                  <Bookmark
-                    className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
-                    aria-hidden="true"
-                  />
-                </button>
-                <div>
-                  <p className="font-semibold text-ink">{item.name}</p>
-                  <p className="text-xs text-ink-secondary tabular-nums">
-                    {item.region} • Mid {formatElevation(item.midElevationM, unit)}
-                  </p>
-                </div>
-              </div>
-            );
-          },
-        }),
-      columnHelper.accessor((row) => row.snow24h.p50Cm, {
-        id: "snow24h",
-        header: "24h",
-        sortDescFirst: true,
-        cell: ({ row }) => (
-          <>
-            <p className="font-semibold text-ink">
-              {formatSnow(row.original.snow24h.p50Cm, unit)}
-            </p>
-            <p className="text-[11px] text-ink-secondary">
-              {formatSnowInterval(row.original.snow24h, unit)}
-            </p>
-          </>
-        ),
+      buildCompareColumns({
+        savedCuratedSlugs,
+        unit,
+        onToggleSaveMountain,
       }),
-      columnHelper.accessor((row) => row.snow48h.p50Cm, {
-        id: "snow48h",
-        header: "48h",
-        sortDescFirst: true,
-        cell: ({ row }) => (
-          <>
-            <p className="font-semibold text-ink">
-              {formatSnow(row.original.snow48h.p50Cm, unit)}
-            </p>
-            <p className="text-[11px] text-ink-secondary">
-              {formatSnowInterval(row.original.snow48h, unit)}
-            </p>
-          </>
-        ),
-      }),
-      columnHelper.accessor((row) => row.snow7d.p50Cm, {
-        id: "snow7d",
-        header: "7d",
-        sortDescFirst: true,
-        cell: ({ row }) => (
-          <>
-            <p className="font-semibold text-ink">
-              {formatSnow(row.original.snow7d.p50Cm, unit)}
-            </p>
-            <p className="text-[11px] text-ink-secondary">
-              {formatSnowInterval(row.original.snow7d, unit)}
-            </p>
-          </>
-        ),
-      }),
-      columnHelper.accessor("snowQuality", {
-        id: "snowQuality",
-        header: "Quality",
-        cell: ({ row }) => <SnowQualityBadge quality={row.original.snowQuality} compact />,
-      }),
-      columnHelper.accessor("avgSlr24h", {
-        id: "avgSlr24h",
-        header: "SLR",
-        sortDescFirst: true,
-        cell: ({ row }) => (
-          <span className="text-xs font-medium text-ink">
-            {formatSlr(row.original.avgSlr24h)}
-          </span>
-        ),
-      }),
-      columnHelper.accessor("currentTempC", {
-        id: "currentTempC",
-        header: "Mid Temp",
-        cell: ({ row }) => (
-          <span className="text-xs font-medium text-ink">
-            {formatTemp(row.original.currentTempC, unit)}
-          </span>
-        ),
-      }),
-      columnHelper.accessor("powderScore", {
-        id: "powderScore",
-        header: "Powder Score",
-        sortDescFirst: true,
-        cell: ({ row }) => (
-          <Badge
-            variant={row.original.powderScore >= 8 ? "glacier" : "secondary"}
-            className="tabular-nums"
-          >
-            {row.original.powderScore.toFixed(1)}
-          </Badge>
-        ),
-      }),
-    ] as LegacyColumnDef<CompareResortItem>[],
     [onToggleSaveMountain, savedCuratedSlugs, unit],
   );
 
@@ -432,188 +250,30 @@ export function CompareView({
 
         <CardContent className="px-0 pb-2">
           {/* Mobile Compact Cards */}
-          <div className="divide-y divide-border border-t border-border md:hidden">
-            {rows.length === 0 ? (
-              <div className="px-6 py-10 text-center text-sm text-ink-muted">
-                {regionFilter === "saved" && savedCuratedSlugs.size === 0
-                  ? "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally."
-                  : powderThreshold !== "all"
-                    ? "No mountains match the selected region and 48h snowfall threshold."
-                    : "No resorts match the selected region filter."}
-              </div>
-            ) : (
-              rows.map((row) => {
-                const item = row.original;
-                const isSelected = item.slug === selectedSlug;
-                const isSaved = savedCuratedSlugs.has(item.slug);
-                return (
-                  <div
-                    key={row.id}
-                    className={cn(
-                      "flex items-start gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/60",
-                      isSelected && "bg-glacier-soft/35",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`Save ${item.name} locally`}
-                      aria-pressed={isSaved}
-                      onClick={() =>
-                        onToggleSaveMountain({
-                          kind: "curated",
-                          slug: item.slug,
-                          name: item.name,
-                          region: item.region,
-                          country: item.country,
-                        })
-                      }
-                      className={cn(
-                        "mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
-                        isSaved
-                          ? "border-glacier/40 bg-glacier-soft text-glacier"
-                          : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
-                      )}
-                    >
-                      <Bookmark
-                        className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
-                        aria-hidden="true"
-                      />
-                    </button>
+          <CompareMobileList
+            rows={rows}
+            regionFilter={regionFilter}
+            powderThreshold={powderThreshold}
+            savedCuratedSlugs={savedCuratedSlugs}
+            selectedSlug={selectedSlug}
+            unit={unit}
+            onSelectResort={onSelectResort}
+            onToggleSaveMountain={onToggleSaveMountain}
+          />
 
-                    <button
-                      type="button"
-                      onClick={() => onSelectResort(item.slug)}
-                      className="min-w-0 flex-1 cursor-pointer space-y-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier rounded-lg"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-ink">{item.name}</p>
-                          <p className="truncate text-xs text-ink-secondary tabular-nums">
-                            {item.region} • Mid {formatElevation(item.midElevationM, unit)}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <SnowQualityBadge quality={item.snowQuality} compact />
-                          <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
-                            {item.powderScore.toFixed(1)}
-                          </Badge>
-                        </div>
-                      </div>
-
-                      <dl className="grid grid-cols-4 gap-2 text-xs tabular-nums">
-                        <div>
-                          <dt className="text-[11px] text-ink-muted">24h</dt>
-                          <dd className="font-semibold text-ink">
-                            {formatSnow(item.snow24h.p50Cm, unit)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-ink-muted">48h</dt>
-                          <dd className="font-semibold text-ink">
-                            {formatSnow(item.snow48h.p50Cm, unit)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-ink-muted">7d</dt>
-                          <dd className="font-medium text-ink">
-                            {formatSnow(item.snow7d.p50Cm, unit)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-ink-muted">SLR / Temp</dt>
-                          <dd className="font-medium text-ink-secondary">
-                            {formatSlr(item.avgSlr24h)} · {formatTemp(item.currentTempC, unit)}
-                          </dd>
-                        </div>
-                      </dl>
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
-              <thead>
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <tr
-                    key={headerGroup.id}
-                    className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary"
-                  >
-                    {headerGroup.headers.map((header) => {
-                      const isRight = RIGHT_ALIGNED_COLUMNS.has(header.column.id);
-                      return (
-                        <th
-                          key={header.id}
-                          scope="col"
-                          aria-sort={getAriaSort(header.column.getIsSorted())}
-                          className={getColumnHeaderPadding(header.column.id)}
-                        >
-                          <SortableHeaderButton
-                            header={header}
-                            align={isRight ? "right" : "left"}
-                          >
-                            {flexRender(
-                              header.column.columnDef.header,
-                              header.getContext(),
-                            )}
-                          </SortableHeaderButton>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-border">
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} className="px-6 py-10 text-center text-sm text-ink-muted">
-                      {regionFilter === "saved" && savedCuratedSlugs.size === 0
-                        ? "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally."
-                        : powderThreshold !== "all"
-                          ? "No mountains match the selected region and 48h snowfall threshold."
-                          : "No resorts match the selected region filter."}
-                    </td>
-                  </tr>
-                ) : (
-                  rows.map((row) => {
-                    const item = row.original;
-                    const isSelected = item.slug === selectedSlug;
-                    return (
-                      <tr
-                        key={row.id}
-                        tabIndex={0}
-                        onClick={() => onSelectResort(item.slug)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onSelectResort(item.slug);
-                          }
-                        }}
-                        className={cn(
-                          "cursor-pointer transition-colors hover:bg-surface-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-glacier",
-                          isSelected && "bg-glacier-soft/35",
-                        )}
-                      >
-                        {row.getVisibleCells().map((cell) => (
-                          <td
-                            key={cell.id}
-                            className={getColumnCellPadding(cell.column.id)}
-                          >
-                            {flexRender(
-                              cell.column.columnDef.cell,
-                              cell.getContext(),
-                            )}
-                          </td>
-                        ))}
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <CompareDesktopTable
+            table={table}
+            rows={rows}
+            columnCount={columns.length}
+            rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
+            getColumnHeaderPadding={getColumnHeaderPadding}
+            getColumnCellPadding={getColumnCellPadding}
+            regionFilter={regionFilter}
+            powderThreshold={powderThreshold}
+            savedCount={savedCuratedSlugs.size}
+            selectedSlug={selectedSlug}
+            onSelectResort={onSelectResort}
+          />
         </CardContent>
       </Card>
     </section>

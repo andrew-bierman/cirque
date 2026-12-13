@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { AppTab } from "@/lib/search-params";
 import { cn } from "@/lib/utils";
 
-export const PRIMARY_NAV_ITEMS: ReadonlyArray<{ value: AppTab; label: string }> = [
+const PRIMARY_NAV_ITEMS: ReadonlyArray<{ value: AppTab; label: string }> = [
   { value: "dashboard", label: "Dashboard" },
   { value: "forecast", label: "Forecast" },
   { value: "map", label: "Map" },

@@ -1,65 +1,9 @@
-import { Badge, type BadgeVariant } from "@/components/ui/badge";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ML_HOLDOUT_LEADERBOARD } from "@/lib/ml-holdout-data";
 import { cn } from "@/lib/utils";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-
-export interface MlHoldoutEntry {
-  id: string;
-  modelName: string;
-  tag: string;
-  tagVariant: BadgeVariant;
-  isBaseline?: boolean;
-  maeCm: number;
-  crpsCm: number;
-  coverage80Pct?: number;
-  brier12In?: number;
-  bestMetric: "mae" | "crps" | "coverage" | null;
-}
-
-export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
-  {
-    id: "pytorch-quantile-mlp",
-    modelName: "Cirque PyTorch Quantile MLP (L4 GPU)",
-    tag: "Best CRPS",
-    tagVariant: "glacier",
-    maeCm: 4.61,
-    crpsCm: 2.9,
-    coverage80Pct: 76.5,
-    bestMetric: "crps",
-  },
-  {
-    id: "catboost-multiquantile",
-    modelName: "Cirque CatBoost MultiQuantile",
-    tag: "Best MAE",
-    tagVariant: "alpine",
-    maeCm: 4.38,
-    crpsCm: 3.34,
-    brier12In: 0.0303,
-    bestMetric: "mae",
-  },
-  {
-    id: "edgemodel-v3",
-    modelName: "Cirque EdgeModelV3 (LGBM+Conformal)",
-    tag: "Best 80% Cov",
-    tagVariant: "glacier",
-    maeCm: 4.53,
-    crpsCm: 3.34,
-    coverage80Pct: 78.4,
-    bestMetric: "coverage",
-  },
-  {
-    id: "era5-land-raw",
-    modelName: "ERA5-Land Snowfall (raw baseline)",
-    tag: "Raw Baseline",
-    tagVariant: "outline",
-    isBaseline: true,
-    maeCm: 5.97,
-    crpsCm: 5.35,
-    coverage80Pct: 14.4,
-    bestMetric: null,
-  },
-];
 
 export interface MlHoldoutLeaderboardProps {
   variant?: "compact" | "full";
@@ -67,7 +11,7 @@ export interface MlHoldoutLeaderboardProps {
   className?: string;
 }
 
-/** Displays the 10-winter 2024–25 chronological holdout leaderboard vs raw ERA5-Land. */
+/** Displays the 197-station 3km HRRR chronological holdout leaderboard (6,763 storms). */
 export function MlHoldoutLeaderboard({
   variant = "compact",
   showAccuracyLink = false,
@@ -79,11 +23,11 @@ export function MlHoldoutLeaderboard({
         <div className="space-y-1">
           <CardTitle>Cirque ML Holdout Leaderboard</CardTitle>
           <CardDescription>
-            10-winter benchmark · 2024–25 chronological holdout vs raw ERA5-Land
+            197 SNOTEL stations · 8 states · 6,763 holdout storms vs raw 3km NOAA HRRR
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
-          2024–25 Holdout
+          Phase 3a · 3km HRRR
         </Badge>
       </CardHeader>
 
@@ -278,7 +222,7 @@ export function MlHoldoutLeaderboard({
       {showAccuracyLink && (
         <CardFooter className="justify-between gap-3">
           <span className="text-xs text-ink-muted">
-            Chronological 10-winter SNOTEL out-of-sample split
+            Chronological 33,522-storm SNOTEL + 3km HRRR out-of-sample split
           </span>
           <Link
             to="/accuracy"

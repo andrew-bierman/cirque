@@ -5,6 +5,7 @@ import {
 import { unitAtom } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
+import { useIsHydrated } from "@/lib/use-hydrated";
 import { useThemeMode } from "@/lib/use-theme";
 import { cn } from "@/lib/utils";
 import { useAtom } from "jotai";
@@ -26,23 +27,17 @@ export function SettingsPopover({
 }: SettingsPopoverProps) {
   const [storedUnit, setStoredUnit] = useAtom(unitAtom);
   const { theme: hookTheme, toggleTheme: hookToggleTheme } = useThemeMode();
-  const [isHydrated, setIsHydrated] = useState(false);
+  const isHydrated = useIsHydrated();
   const [isOpen, setIsOpen] = useState(false);
-  const [defaultToDashboard, setDefaultToDashboard] = useState(false);
+  const [defaultToDashboard, setDefaultToDashboard] = useState(loadDefaultToDashboard);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    setIsHydrated(true);
-    setDefaultToDashboard(loadDefaultToDashboard());
-  }, []);
-
-  useEffect(() => {
     if (!isOpen) {
       return;
     }
-    setDefaultToDashboard(loadDefaultToDashboard());
 
     const handlePointerDown = (event: MouseEvent) => {
       if (
@@ -96,11 +91,9 @@ export function SettingsPopover({
   };
 
   const handleToggleDefaultToDashboard = () => {
-    setDefaultToDashboard((prev) => {
-      const next = !prev;
-      saveDefaultToDashboard(next);
-      return next;
-    });
+    const next = !defaultToDashboard;
+    setDefaultToDashboard(next);
+    saveDefaultToDashboard(next);
   };
 
   const segmentedBtnBase =
@@ -129,10 +122,10 @@ export function SettingsPopover({
       </button>
 
       {isOpen && (
-        <div
-          role="dialog"
+        <dialog
+          open
           aria-label="Settings"
-          className="cirque-glass absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 p-3.5 shadow-xl dark:border-border-strong dark:bg-[rgba(12,26,48,0.92)] dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.82)]"
+          className="cirque-glass absolute right-0 left-auto z-50 m-0 mt-2 w-72 overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/95 p-3.5 text-ink shadow-xl dark:border-border-strong dark:bg-[rgba(12,26,48,0.92)] dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.82)]"
         >
           <div className="space-y-3.5">
             <div className="space-y-1.5">
@@ -248,7 +241,7 @@ export function SettingsPopover({
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

@@ -1,24 +1,7 @@
-import { AccuracyDashboard } from "@/components/accuracy-dashboard";
-import { CompareView } from "@/components/compare-view";
-import { DashboardView } from "@/components/dashboard-view";
-import { ForecastView } from "@/components/forecast-view";
+import { AppMainContent } from "@/components/app-main-content";
 import { SiteFooter } from "@/components/site-footer";
 import { type AppTab, TopBar } from "@/components/top-bar";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  fetchAccuracy,
-  fetchAlerts,
-  fetchCompare,
-  fetchDashboard,
-  fetchForecast,
-  fetchObservations,
-  fetchPointForecast,
-  fetchResorts,
-} from "@/lib/api";
 import { pointLocationToResort } from "@/lib/fixtures";
-import { formatCachedAgeLabel, useOnlineStatus } from "@/lib/query-persistence";
 import {
   type SavedMountain,
   createSavedPointId,
@@ -30,6 +13,8 @@ import {
   unitAtom,
 } from "@/lib/store";
 import { applyThemeToDocument } from "@/lib/theme";
+import { useAppQueries } from "@/lib/use-app-queries";
+import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import {
   type BandForecast,
@@ -38,37 +23,13 @@ import {
   RESORTS_CATALOG,
   type Resort,
   type SearchLocationResult,
-  getResortBySlug,
 } from "@cirque/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertCircle, WifiOff } from "lucide-react";
-import { type ReactNode, Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { isChunkLoadError, tryChunkReload } from "./router";
+import { WifiOff } from "lucide-react";
+import { useEffect, useMemo } from "react";
 
 const DEFAULT_RESORT_SLUG = RESORTS_CATALOG[0]?.slug ?? "alta";
-
-function lazyWithReload<P extends object>(
-  loader: () => Promise<{ default: (props: P) => ReactNode }>,
-) {
-  return lazy(async () => {
-    try {
-      return await loader();
-    } catch (err) {
-      if (isChunkLoadError(err) && tryChunkReload()) {
-        await new Promise<void>(() => {});
-      }
-      throw err;
-    }
-  });
-}
-
-type MapViewProps = Parameters<typeof import("@/components/map-view").MapView>[0];
-
-const LazyMapView = lazyWithReload<MapViewProps>(() =>
-  import("@/components/map-view").then((mod) => ({ default: mod.MapView })),
-);
 
 export interface AppProps {
   activeTab?: AppTab;
@@ -94,16 +55,64 @@ function getAtmosphericSkyClass(
   return "alpine-sky-clear";
 }
 
-function MapSkeleton() {
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Skeleton className="h-10 w-64 rounded-full" />
-        <Skeleton className="h-10 w-48 rounded-full" />
-      </div>
-      <Skeleton className="h-[580px] w-full rounded-3xl" />
-    </div>
-  );
+function resolveActiveSavedTarget(
+  pointLocation: SearchLocationResult | null,
+  activeResort: Resort,
+): SavedMountain {
+  if (pointLocation) {
+    return {
+      kind: "point",
+      id: createSavedPointId(pointLocation),
+      name: pointLocation.name,
+      latitude: pointLocation.latitude,
+      longitude: pointLocation.longitude,
+      elevationM: pointLocation.elevationM,
+      region: pointLocation.region,
+      country: pointLocation.country,
+      timezone: pointLocation.timezone,
+    };
+  }
+  return {
+    kind: "curated",
+    slug: activeResort.slug,
+    name: activeResort.name,
+    region: activeResort.region,
+    country: activeResort.country,
+  };
+}
+
+function resolveDisplayResort(
+  pointLocation: SearchLocationResult | null,
+  activeResort: Resort,
+  forecast: ForecastResponse | undefined,
+): Resort {
+  if (!pointLocation) {
+    return activeResort;
+  }
+  const base = pointLocationToResort(pointLocation);
+  if (!forecast) {
+    return base;
+  }
+  return {
+    ...base,
+    bands: {
+      base: {
+        ...base.bands.base,
+        elevationM: forecast.bands.base.elevationM,
+        elevationFt: forecast.bands.base.elevationFt,
+      },
+      mid: {
+        ...base.bands.mid,
+        elevationM: forecast.bands.mid.elevationM,
+        elevationFt: forecast.bands.mid.elevationFt,
+      },
+      summit: {
+        ...base.bands.summit,
+        elevationM: forecast.bands.summit.elevationM,
+        elevationFt: forecast.bands.summit.elevationFt,
+      },
+    },
+  };
 }
 
 export function App({
@@ -119,11 +128,7 @@ export function App({
   const [theme, setTheme] = useAtom(themeAtom);
   const savedMountains = useAtomValue(savedMountainsAtom);
   const toggleSavedMountain = useSetAtom(toggleSavedMountainAtom);
-  const [isHydrated, setIsHydrated] = useState(false);
-
-  useEffect(() => {
-    setIsHydrated(true);
-  }, []);
+  const isHydrated = useIsHydrated();
 
   const effectiveStoredSlug = isHydrated ? storedSlug : DEFAULT_RESORT_SLUG;
   const effectiveUnit = isHydrated ? unit : "imperial";
@@ -146,82 +151,8 @@ export function App({
     }
   }, [isHydrated, theme]);
 
-  const resortsQuery = useQuery({
-    queryKey: ["resorts"],
-    queryFn: ({ signal }) => fetchResorts({ signal }),
-    staleTime: 1000 * 60 * 30,
-  });
-
-  const resorts = resortsQuery.data?.data ?? RESORTS_CATALOG;
-
-  const activeResort = useMemo(() => {
-    return (
-      resorts.find((r) => r.slug === selectedSlug) ??
-      getResortBySlug(selectedSlug) ??
-      resorts[0] ??
-      RESORTS_CATALOG[0]
-    );
-  }, [resorts, selectedSlug]);
-
-  const curatedForecastQuery = useQuery({
-    queryKey: ["forecast", activeResort.slug],
-    queryFn: ({ signal }) => fetchForecast(activeResort.slug, { signal }),
-    enabled: !pointLocation,
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const pointForecastQuery = useQuery({
-    queryKey: [
-      "point-forecast",
-      pointLocation?.latitude,
-      pointLocation?.longitude,
-      pointLocation?.elevationM,
-      pointLocation?.name,
-    ],
-    queryFn: ({ signal }) => {
-      if (!pointLocation) {
-        throw new Error("No point location selected");
-      }
-      return fetchPointForecast(pointLocation, { signal });
-    },
-    enabled: Boolean(pointLocation),
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const alertsQuery = useQuery({
-    queryKey: ["alerts", activeResort.slug],
-    queryFn: ({ signal }) => fetchAlerts(activeResort.slug, { signal }),
-    enabled: activeTab === "forecast" && !pointLocation,
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const observationsQuery = useQuery({
-    queryKey: ["observations", activeResort.slug],
-    queryFn: ({ signal }) => fetchObservations(activeResort.slug, { signal }),
-    enabled: (activeTab === "forecast" || activeTab === "map") && !pointLocation,
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const compareQuery = useQuery({
-    queryKey: ["compare"],
-    queryFn: ({ signal }) => fetchCompare({ signal }),
-    enabled: activeTab === "dashboard" || activeTab === "compare" || activeTab === "map",
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const dashboardQuery = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: ({ signal }) => fetchDashboard({ signal }),
-    enabled: activeTab === "dashboard",
-    staleTime: 1000 * 60 * 5,
-  });
-
-  const accuracyQuery = useQuery({
-    queryKey: ["accuracy", activeResort.region],
-    queryFn: ({ signal }) => fetchAccuracy(undefined, { signal }),
-    enabled: activeTab === "accuracy",
-    staleTime: 1000 * 60 * 30,
-  });
+  const queries = useAppQueries({ activeTab, selectedSlug, pointLocation });
+  const { activeResort, rawForecast, isOfflinePreview, offlineStatusLabel } = queries;
 
   const handleToggleUnit = () => {
     setUnit((prev) => (prev === "imperial" ? "metric" : "imperial"));
@@ -233,10 +164,7 @@ export function App({
 
   const handleSelectResort = (slug: string) => {
     setStoredSlug(slug);
-    void navigate({
-      to: "/forecast/$slug",
-      params: { slug },
-    });
+    void navigate({ to: "/forecast/$slug", params: { slug } });
   };
 
   const navigateToPointForecast = (loc: SearchLocationResult) => {
@@ -282,102 +210,26 @@ export function App({
 
   const activePointId = pointLocation ? createSavedPointId(pointLocation) : undefined;
 
-  const activeSavedTarget: SavedMountain = useMemo(() => {
-    if (pointLocation) {
-      return {
-        kind: "point",
-        id: createSavedPointId(pointLocation),
-        name: pointLocation.name,
-        latitude: pointLocation.latitude,
-        longitude: pointLocation.longitude,
-        elevationM: pointLocation.elevationM,
-        region: pointLocation.region,
-        country: pointLocation.country,
-        timezone: pointLocation.timezone,
-      };
-    }
-    return {
-      kind: "curated",
-      slug: activeResort.slug,
-      name: activeResort.name,
-      region: activeResort.region,
-      country: activeResort.country,
-    };
-  }, [activeResort, pointLocation]);
+  const activeSavedTarget: SavedMountain = useMemo(
+    () => resolveActiveSavedTarget(pointLocation, activeResort),
+    [activeResort, pointLocation],
+  );
 
   const isCurrentSaved = isMountainSaved(effectiveSavedMountains, activeSavedTarget);
 
   const handleSelectBand = (band: ElevationBandKey) => {
     void navigate({
       to: ".",
-      search: (prev: Record<string, unknown>) => ({
-        ...prev,
-        band,
-      }),
+      search: (prev: Record<string, unknown>) => ({ ...prev, band }),
     });
   };
 
-  const rawForecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
   const forecast = isHydrated ? rawForecast : undefined;
-  const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
-  const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  const forecastIsPending =
-    !isHydrated ||
-    (pointLocation ? pointForecastQuery.isPending : curatedForecastQuery.isPending);
 
-  const displayResort: Resort = useMemo(() => {
-    if (!pointLocation) {
-      return activeResort;
-    }
-    const base = pointLocationToResort(pointLocation);
-    if (!forecast) {
-      return base;
-    }
-    return {
-      ...base,
-      bands: {
-        base: {
-          ...base.bands.base,
-          elevationM: forecast.bands.base.elevationM,
-          elevationFt: forecast.bands.base.elevationFt,
-        },
-        mid: {
-          ...base.bands.mid,
-          elevationM: forecast.bands.mid.elevationM,
-          elevationFt: forecast.bands.mid.elevationFt,
-        },
-        summit: {
-          ...base.bands.summit,
-          elevationM: forecast.bands.summit.elevationM,
-          elevationFt: forecast.bands.summit.elevationFt,
-        },
-      },
-    };
-  }, [activeResort, forecast, pointLocation]);
-
-  const isOnline = useOnlineStatus();
-
-  const isOfflinePreview = Boolean(
-    !isOnline ||
-      curatedForecastQuery.data?.fromFallback ||
-      compareQuery.data?.fromFallback ||
-      dashboardQuery.data?.fromFallback ||
-      accuracyQuery.data?.fromFallback ||
-      resortsQuery.data?.fromFallback ||
-      forecast?.provenance.cacheStatus === "fallback",
+  const displayResort: Resort = useMemo(
+    () => resolveDisplayResort(pointLocation, activeResort, forecast),
+    [activeResort, forecast, pointLocation],
   );
-
-  const latestDataUpdatedAt = Math.max(
-    curatedForecastQuery.dataUpdatedAt,
-    pointForecastQuery.dataUpdatedAt,
-    dashboardQuery.dataUpdatedAt,
-    compareQuery.dataUpdatedAt,
-    accuracyQuery.dataUpdatedAt,
-    resortsQuery.dataUpdatedAt,
-  );
-  const offlineStatusLabel = !isOnline
-    ? `Offline · ${formatCachedAgeLabel(latestDataUpdatedAt)}`
-    : null;
 
   const effectiveOfflinePreview = isHydrated && isOfflinePreview;
   const effectiveOfflineStatusLabel = isHydrated ? offlineStatusLabel : null;
@@ -420,155 +272,28 @@ export function App({
             </div>
           </div>
         )}
-        {activeTab === "dashboard" && (
-          <DashboardView
-            resorts={resorts}
-            dashboard={isHydrated ? dashboardQuery.data?.data : undefined}
-            compareItems={isHydrated ? (compareQuery.data?.data ?? []) : []}
-            isLoading={!isHydrated || (dashboardQuery.isPending && compareQuery.isPending)}
-            isError={dashboardQuery.isError && compareQuery.isError}
-            errorMessage={
-              dashboardQuery.error instanceof Error
-                ? dashboardQuery.error.message
-                : compareQuery.error instanceof Error
-                  ? compareQuery.error.message
-                  : undefined
-            }
-            onRetry={() => {
-              void dashboardQuery.refetch();
-              void compareQuery.refetch();
-            }}
-            unit={effectiveUnit}
-            selectedSlug={activeResort.slug}
-            savedMountains={effectiveSavedMountains}
-            onToggleSaveMountain={toggleSavedMountain}
-          />
-        )}
 
-        {activeTab === "forecast" && (
-          <ForecastView
-            resort={displayResort}
-            activeResortSlug={activeResort.slug}
-            activeResortName={activeResort.name}
-            forecast={forecast}
-            activeBandForecast={activeBandForecast}
-            selectedBand={selectedBand}
-            onSelectBand={handleSelectBand}
-            onReturnToResort={handleSelectResort}
-            onRetry={() =>
-              void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
-            }
-            isPending={forecastIsPending}
-            isError={forecastIsError}
-            errorMessage={
-              forecastError instanceof Error ? forecastError.message : undefined
-            }
-            pointLocation={pointLocation}
-            unit={effectiveUnit}
-            isSaved={isCurrentSaved}
-            onToggleSave={() => toggleSavedMountain(activeSavedTarget)}
-            alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
-            observations={pointLocation ? undefined : observationsQuery.data?.data}
-            observationsLoading={!pointLocation && observationsQuery.isPending}
-            resorts={resorts}
-            selectedSlug={activeResort.slug}
-            onSelectResort={handleSelectResort}
-            savedMountains={effectiveSavedMountains}
-            onSelectSavedMountain={handleSelectSavedMountain}
-            activePointId={activePointId}
-          />
-        )}
-
-        {activeTab === "map" &&
-          (compareQuery.isError ? (
-            <Card className="border-rose/30">
-              <CardContent className="flex items-center justify-between gap-4 pt-6">
-                <div className="flex items-center gap-3">
-                  <AlertCircle className="h-5 w-5 text-rose" aria-hidden="true" />
-                  <p className="text-sm text-ink">
-                    {compareQuery.error instanceof Error
-                      ? compareQuery.error.message
-                      : "Failed to load map snow data"}
-                  </p>
-                </div>
-                <Button variant="outline" size="sm" onClick={() => compareQuery.refetch()}>
-                  Retry
-                </Button>
-              </CardContent>
-            </Card>
-          ) : isHydrated ? (
-            <Suspense fallback={<MapSkeleton />}>
-              <LazyMapView
-                resorts={resorts}
-                compareItems={compareQuery.data?.data ?? []}
-                observations={observationsQuery.data?.data?.stations ?? []}
-                isLoading={compareQuery.isPending}
-                unit={effectiveUnit}
-                theme={effectiveTheme}
-                selectedSlug={activeResort.slug}
-                activePointLocation={pointLocation}
-                activeForecast={forecast}
-                onSelectResort={handleSelectResort}
-                onSelectLocation={handleSelectLocation}
-              />
-            </Suspense>
-          ) : (
-            <MapSkeleton />
-          ))}
-
-        {activeTab === "compare" &&
-          (compareQuery.isError ? (
-            <Card className="border-rose/30">
-              <CardContent className="flex items-center justify-between gap-4 pt-6">
-                <div className="flex items-center gap-3">
-                  <AlertCircle className="h-5 w-5 text-rose" aria-hidden="true" />
-                  <p className="text-sm text-ink">
-                    {compareQuery.error instanceof Error
-                      ? compareQuery.error.message
-                      : "Failed to load resort comparison"}
-                  </p>
-                </div>
-                <Button variant="outline" size="sm" onClick={() => compareQuery.refetch()}>
-                  Retry
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <CompareView
-              items={isHydrated ? (compareQuery.data?.data ?? []) : []}
-              isLoading={!isHydrated || compareQuery.isPending}
-              unit={effectiveUnit}
-              selectedSlug={activeResort.slug}
-              onSelectResort={handleSelectResort}
-              savedMountains={effectiveSavedMountains}
-              onToggleSaveMountain={toggleSavedMountain}
-            />
-          ))}
-
-        {activeTab === "accuracy" &&
-          (accuracyQuery.isError ? (
-            <Card className="border-rose/30">
-              <CardContent className="flex items-center justify-between gap-4 pt-6">
-                <div className="flex items-center gap-3">
-                  <AlertCircle className="h-5 w-5 text-rose" aria-hidden="true" />
-                  <p className="text-sm text-ink">
-                    {accuracyQuery.error instanceof Error
-                      ? accuracyQuery.error.message
-                      : "Failed to load accuracy scorecard"}
-                  </p>
-                </div>
-                <Button variant="outline" size="sm" onClick={() => accuracyQuery.refetch()}>
-                  Retry
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <AccuracyDashboard
-              scorecard={accuracyQuery.data?.data}
-              isLoading={accuracyQuery.isPending}
-              unit={effectiveUnit}
-            />
-          ))}
+        <AppMainContent
+          activeTab={activeTab}
+          isHydrated={isHydrated}
+          queries={queries}
+          displayResort={displayResort}
+          forecast={forecast}
+          activeBandForecast={activeBandForecast}
+          selectedBand={selectedBand}
+          pointLocation={pointLocation}
+          effectiveUnit={effectiveUnit}
+          effectiveTheme={effectiveTheme}
+          effectiveSavedMountains={effectiveSavedMountains}
+          isCurrentSaved={isCurrentSaved}
+          activeSavedTarget={activeSavedTarget}
+          activePointId={activePointId}
+          onSelectBand={handleSelectBand}
+          onSelectResort={handleSelectResort}
+          onSelectLocation={handleSelectLocation}
+          onSelectSavedMountain={handleSelectSavedMountain}
+          onToggleSaveMountain={toggleSavedMountain}
+        />
       </main>
 
       <div className="mx-auto max-w-6xl px-4 sm:px-6">

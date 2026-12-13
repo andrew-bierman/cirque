@@ -1,6 +1,8 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { loadRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cmToIn,
@@ -10,16 +12,7 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelBreakdown } from "@cirque/contracts";
-import { useMemo, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Suspense, use, useMemo, useState } from "react";
 
 export interface ModelComparisonProps {
   models: ModelBreakdown[];
@@ -102,6 +95,76 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
   );
 }
 
+function ModelSpreadChartCanvas({
+  chartData,
+  unit,
+}: {
+  chartData: Array<{
+    shortName: string;
+    displayName: string;
+    snow24h: number;
+    snow48h: number;
+    raw24hCm: number;
+    raw48hCm: number;
+  }>;
+  unit: UnitSystem;
+}) {
+  const {
+    Bar,
+    BarChart,
+    CartesianGrid,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = use(loadRecharts());
+
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+        <CartesianGrid
+          stroke="var(--cirque-border)"
+          strokeDasharray="3 3"
+          vertical={false}
+        />
+        <XAxis
+          dataKey="shortName"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          interval={0}
+        />
+        <YAxis
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          unit={unit === "imperial" ? '"' : " cm"}
+        />
+        <Tooltip
+          cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
+          content={<ModelSpreadTooltip unit={unit} />}
+        />
+        <Bar
+          dataKey="snow24h"
+          name="24h"
+          fill="var(--cirque-glacier)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={false}
+        />
+        <Bar
+          dataKey="snow48h"
+          name="48h"
+          fill="var(--cirque-powder)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={false}
+        />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
   const [horizon, setHorizon] = useState<HorizonKey>("24h");
   const maxVal = Math.max(1, ...models.map((m) => getHorizonValue(m, horizon)));
@@ -163,48 +226,9 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
         </div>
 
         <div className="h-[208px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-              <CartesianGrid
-                stroke="var(--cirque-border)"
-                strokeDasharray="3 3"
-                vertical={false}
-              />
-              <XAxis
-                dataKey="shortName"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                interval={0}
-              />
-              <YAxis
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                unit={unit === "imperial" ? '"' : " cm"}
-              />
-              <Tooltip
-                cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
-                content={<ModelSpreadTooltip unit={unit} />}
-              />
-              <Bar
-                dataKey="snow24h"
-                name="24h"
-                fill="var(--cirque-glacier)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={22}
-                isAnimationActive={false}
-              />
-              <Bar
-                dataKey="snow48h"
-                name="48h"
-                fill="var(--cirque-powder)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={22}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+            <ModelSpreadChartCanvas chartData={chartData} unit={unit} />
+          </Suspense>
         </div>
       </div>
 

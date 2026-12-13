@@ -12,7 +12,7 @@ import {
   QUERY_CACHE_MAX_AGE_MS,
   createQueryPersister,
 } from "../lib/query-persistence";
-import { DefaultRouterErrorComponent } from "../router";
+import { DefaultRouterErrorComponent } from "../components/router-error-boundary";
 
 const LazyTanStackDevtools = import.meta.env.DEV
   ? lazy(() => import("../components/tanstack-devtools"))

@@ -1,5 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { loadRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cToF,
@@ -11,18 +13,7 @@ import {
   windUnitLabel,
 } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
-import { useMemo, useState } from "react";
-import {
-  Area,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Suspense, use, useMemo, useState } from "react";
 
 export interface AtmosphericChartProps {
   band: BandForecast;
@@ -143,6 +134,188 @@ function AtmosphericTooltip({ active, payload, label, mode, unit }: AtmosphericT
   );
 }
 
+function AtmosphericChartCanvas({
+  data,
+  mode,
+  unit,
+  tempUnit,
+  windUnit,
+  freezingThreshold,
+  windHoldThreshold,
+}: {
+  data: AtmosphericDatum[];
+  mode: AtmosphericMode;
+  unit: UnitSystem;
+  tempUnit: string;
+  windUnit: string;
+  freezingThreshold: number;
+  windHoldThreshold: number;
+}) {
+  const {
+    Area,
+    CartesianGrid,
+    ComposedChart,
+    Line,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = use(loadRecharts());
+
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart data={data} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
+        <defs>
+          <linearGradient id="cirqueTempArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity={0.28} />
+            <stop offset="100%" stopColor="var(--cirque-glacier)" stopOpacity={0.03} />
+          </linearGradient>
+          <linearGradient id="cirqueWindArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-alpine)" stopOpacity={0.28} />
+            <stop offset="100%" stopColor="var(--cirque-alpine)" stopOpacity={0.03} />
+          </linearGradient>
+        </defs>
+
+        <CartesianGrid stroke="var(--cirque-border)" strokeDasharray="3 3" vertical={false} />
+        <XAxis
+          dataKey="label"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          minTickGap={24}
+        />
+
+        {mode === "temp" ? (
+          <YAxis
+            yAxisId="left"
+            tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+            axisLine={false}
+            tickLine={false}
+            width={48}
+            domain={[
+              Math.floor(
+                Math.min(
+                  ...data.map((d) => Math.min(d.temp, d.apparentTemp)),
+                  freezingThreshold,
+                ) - 4,
+              ),
+              Math.ceil(
+                Math.max(
+                  ...data.map((d) => Math.max(d.temp, d.apparentTemp)),
+                  freezingThreshold,
+                ) + 4,
+              ),
+            ]}
+            tickFormatter={(v: number) => `${Math.round(v)}${tempUnit}`}
+          />
+        ) : (
+          <YAxis
+            yAxisId="left"
+            tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+            axisLine={false}
+            tickLine={false}
+            width={56}
+            domain={[
+              0,
+              Math.max(
+                Math.ceil(Math.max(0, ...data.map((d) => d.windGust)) + 5),
+                windHoldThreshold + 6,
+              ),
+            ]}
+            tickFormatter={(v: number) => `${Math.round(v)} ${windUnit}`}
+          />
+        )}
+
+        <Tooltip content={<AtmosphericTooltip mode={mode} unit={unit} />} />
+
+        {mode === "temp" && (
+          <Area
+            yAxisId="left"
+            type="monotone"
+            dataKey="temp"
+            stroke="var(--cirque-glacier)"
+            strokeWidth={2.2}
+            fill="url(#cirqueTempArea)"
+            dot={false}
+            activeDot={{ r: 4 }}
+            isAnimationActive={false}
+          />
+        )}
+        {mode === "temp" && (
+          <Line
+            yAxisId="left"
+            type="monotone"
+            dataKey="apparentTemp"
+            stroke="var(--cirque-powder)"
+            strokeWidth={2}
+            strokeDasharray="5 4"
+            dot={false}
+            activeDot={{ r: 4 }}
+            isAnimationActive={false}
+          />
+        )}
+        {mode === "temp" && (
+          <ReferenceLine
+            yAxisId="left"
+            y={freezingThreshold}
+            stroke="var(--cirque-rose)"
+            strokeDasharray="4 4"
+            strokeOpacity={0.75}
+            label={{
+              value: `Freezing (${unit === "imperial" ? "32°F" : "0°C"})`,
+              position: "insideTopRight",
+              fill: "var(--cirque-rose)",
+              fontSize: 11,
+            }}
+          />
+        )}
+
+        {mode === "wind" && (
+          <Area
+            yAxisId="left"
+            type="monotone"
+            dataKey="wind"
+            stroke="var(--cirque-alpine)"
+            strokeWidth={2.2}
+            fill="url(#cirqueWindArea)"
+            dot={false}
+            activeDot={{ r: 4 }}
+            isAnimationActive={false}
+          />
+        )}
+        {mode === "wind" && (
+          <Line
+            yAxisId="left"
+            type="monotone"
+            dataKey="windGust"
+            stroke="var(--cirque-amber)"
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4 }}
+            isAnimationActive={false}
+          />
+        )}
+        {mode === "wind" && (
+          <ReferenceLine
+            yAxisId="left"
+            y={windHoldThreshold}
+            stroke="var(--cirque-rose)"
+            strokeDasharray="4 4"
+            strokeOpacity={0.75}
+            label={{
+              value: `Ridge Hold (${unit === "imperial" ? "35 mph" : "56 kph"})`,
+              position: "insideTopRight",
+              fill: "var(--cirque-rose)",
+              fontSize: 11,
+            }}
+          />
+        )}
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function AtmosphericChart({
   band,
   timezone,
@@ -235,155 +408,17 @@ export function AtmosphericChart({
       )}
 
       <div className="h-[270px] w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={data} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
-            <defs>
-              <linearGradient id="cirqueTempArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity={0.28} />
-                <stop offset="100%" stopColor="var(--cirque-glacier)" stopOpacity={0.03} />
-              </linearGradient>
-              <linearGradient id="cirqueWindArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--cirque-alpine)" stopOpacity={0.28} />
-                <stop offset="100%" stopColor="var(--cirque-alpine)" stopOpacity={0.03} />
-              </linearGradient>
-            </defs>
-
-            <CartesianGrid stroke="var(--cirque-border)" strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="label"
-              tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-              axisLine={false}
-              tickLine={false}
-              minTickGap={24}
-            />
-
-            {mode === "temp" ? (
-              <YAxis
-                yAxisId="left"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                width={48}
-                domain={[
-                  Math.floor(
-                    Math.min(
-                      ...data.map((d) => Math.min(d.temp, d.apparentTemp)),
-                      freezingThreshold,
-                    ) - 4,
-                  ),
-                  Math.ceil(
-                    Math.max(
-                      ...data.map((d) => Math.max(d.temp, d.apparentTemp)),
-                      freezingThreshold,
-                    ) + 4,
-                  ),
-                ]}
-                tickFormatter={(v: number) => `${Math.round(v)}${tempUnit}`}
-              />
-            ) : (
-              <YAxis
-                yAxisId="left"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                width={56}
-                domain={[
-                  0,
-                  Math.max(
-                    Math.ceil(Math.max(0, ...data.map((d) => d.windGust)) + 5),
-                    windHoldThreshold + 6,
-                  ),
-                ]}
-                tickFormatter={(v: number) => `${Math.round(v)} ${windUnit}`}
-              />
-            )}
-
-            <Tooltip content={<AtmosphericTooltip mode={mode} unit={unit} />} />
-
-            {mode === "temp" && (
-              <Area
-                yAxisId="left"
-                type="monotone"
-                dataKey="temp"
-                stroke="var(--cirque-glacier)"
-                strokeWidth={2.2}
-                fill="url(#cirqueTempArea)"
-                dot={false}
-                activeDot={{ r: 4 }}
-                isAnimationActive={false}
-              />
-            )}
-            {mode === "temp" && (
-              <Line
-                yAxisId="left"
-                type="monotone"
-                dataKey="apparentTemp"
-                stroke="var(--cirque-powder)"
-                strokeWidth={2}
-                strokeDasharray="5 4"
-                dot={false}
-                activeDot={{ r: 4 }}
-                isAnimationActive={false}
-              />
-            )}
-            {mode === "temp" && (
-              <ReferenceLine
-                yAxisId="left"
-                y={freezingThreshold}
-                stroke="var(--cirque-rose)"
-                strokeDasharray="4 4"
-                strokeOpacity={0.75}
-                label={{
-                  value: `Freezing (${unit === "imperial" ? "32°F" : "0°C"})`,
-                  position: "insideTopRight",
-                  fill: "var(--cirque-rose)",
-                  fontSize: 11,
-                }}
-              />
-            )}
-
-            {mode === "wind" && (
-              <Area
-                yAxisId="left"
-                type="monotone"
-                dataKey="wind"
-                stroke="var(--cirque-alpine)"
-                strokeWidth={2.2}
-                fill="url(#cirqueWindArea)"
-                dot={false}
-                activeDot={{ r: 4 }}
-                isAnimationActive={false}
-              />
-            )}
-            {mode === "wind" && (
-              <Line
-                yAxisId="left"
-                type="monotone"
-                dataKey="windGust"
-                stroke="var(--cirque-amber)"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4 }}
-                isAnimationActive={false}
-              />
-            )}
-            {mode === "wind" && (
-              <ReferenceLine
-                yAxisId="left"
-                y={windHoldThreshold}
-                stroke="var(--cirque-rose)"
-                strokeDasharray="4 4"
-                strokeOpacity={0.75}
-                label={{
-                  value: `Ridge Hold (${unit === "imperial" ? "35 mph" : "56 kph"})`,
-                  position: "insideTopRight",
-                  fill: "var(--cirque-rose)",
-                  fontSize: 11,
-                }}
-              />
-            )}
-          </ComposedChart>
-        </ResponsiveContainer>
+        <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+          <AtmosphericChartCanvas
+            data={data}
+            mode={mode}
+            unit={unit}
+            tempUnit={tempUnit}
+            windUnit={windUnit}
+            freezingThreshold={freezingThreshold}
+            windHoldThreshold={windHoldThreshold}
+          />
+        </Suspense>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
