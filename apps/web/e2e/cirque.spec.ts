@@ -804,7 +804,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).not.toHaveClass(/\bdark\b/);
 
     // Outside click dismisses the Settings popover
-    await page.getByRole("heading", { level: 1, name: "Alta Ski Area" }).click();
+    await page.getByRole("heading", { level: 1, name: "Alta Ski Area" }).click({ position: { x: 16, y: 16 } });
     await expect(settingsDialog).toBeHidden();
   });
 

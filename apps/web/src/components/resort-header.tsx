@@ -104,7 +104,7 @@ export function ResortHeader({
     <section className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1 space-y-1">
-          <h1 className="truncate text-2xl font-semibold tracking-tight text-ink sm:text-3xl lg:text-4xl">
+          <h1 className="w-fit max-w-full truncate text-2xl font-semibold tracking-tight text-ink sm:text-3xl lg:text-4xl">
             {forecast.resortName}
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
