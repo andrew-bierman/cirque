@@ -36,22 +36,42 @@ In [App Store Connect](https://appstoreconnect.apple.com/apps):
 
 ## 4. Configure GitHub Secrets & Run the TestFlight Workflow
 
-Encode your `.p8` file to base64:
+TestFlight uses manual signing on fresh GitHub runners. Store the existing
+App Store profiles in Actions secrets so releases need no profile discovery
+or provisioning permissions on the upload key. Local archives still use
+automatic signing.
 
-```bash
-base64 -i AuthKey_YOURKEYID.p8 | tr -d '\n'
-```
+Under **Settings → Secrets and variables → Actions**, keep the three upload
+secrets from step 3, `APP_STORE_CONNECT_API_KEY_ID`,
+`APP_STORE_CONNECT_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY_BASE64` (the
+base64-encoded .p8). `APPLE_TEAM_ID` overrides the default team `666HGMV2LU`.
 
-In your GitHub repository (**Settings -> Secrets and variables -> Actions**), add these 4 secrets:
+Add these six secrets for both platforms. Use single-line base64 for files.
+On a Mac, copy the encoded file directly to the clipboard with
+`base64 -i FILE | tr -d '\n' | pbcopy`.
 
-| Secret Name | Value |
+| Secret | Contents |
 | --- | --- |
-| `APP_STORE_CONNECT_API_KEY_ID` | Your 10-character Key ID |
-| `APP_STORE_CONNECT_ISSUER_ID` | Your Issuer ID UUID |
-| `APP_STORE_CONNECT_API_KEY_BASE64` | Single-line base64 contents of the `.p8` file |
-| `APPLE_TEAM_ID` | Optional override (defaults to `666HGMV2LU` — Bierman Collective LLC) |
+| `APPLE_DIST_CERT_P12_BASE64` | One password-protected PKCS#12 export containing **Apple Distribution** and its private key. For macOS include **Mac Installer Distribution** (3rd Party Mac Developer Installer) and its private key in the same file. |
+| `APPLE_DIST_CERT_PASSWORD` | Nonempty password for that export |
+| `APPLE_IOS_APP_PROFILE_BASE64` | iOS App Store profile for `com.biermancollective.cirque.app` |
+| `APPLE_IOS_WIDGET_PROFILE_BASE64` | iOS App Store profile for `com.biermancollective.cirque.app.widgets` |
+| `APPLE_MACOS_APP_PROFILE_BASE64` | Mac App Store profile for `com.biermancollective.cirque.app` |
+| `APPLE_MACOS_WIDGET_PROFILE_BASE64` | Mac App Store profile for `com.biermancollective.cirque.app.widgets` |
 
-Then trigger `.github/workflows/testflight.yml` via **Actions -> TestFlight Release -> Run workflow** (choose `ios`, `macos`, or `both`), or push a `v*` tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`).
+Export the [signing identities](https://developer.apple.com/help/account/certificates/certificates-overview/)
+from **My Certificates** in Keychain Access. Download each matching distribution
+profile from **Certificates, Identifiers & Profiles → Profiles**. Check the
+team, platform, bundle ID, capabilities and expiry. All four profiles must
+include the exported Apple Distribution certificate. Replace profiles before
+expiry and whenever the signing certificate changes.
+
+Run **Actions → TestFlight Release → Run workflow**. A single platform needs
+only its two profiles. Selecting `both` or pushing an `apple-v*` tag uses all
+four. The workflow imports the .p12 once, installs profiles by UUID, and
+uses the same UUIDs for archive and upload. It fails on missing credentials
+without requesting new certificates. Cleanup removes the keychain, private
+key file and installed profiles.
 
 ## 5. Alternative: Xcode Cloud or Local Release Archive
 
