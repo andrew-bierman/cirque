@@ -142,14 +142,14 @@ public struct AccuracyView: View {
             )
 
             benchmarkRow(
-                title: "Global v5",
+                title: "Global v6",
                 subtitle: "5-Region ERA5 (24h)",
-                badge: "Phase 5",
+                badge: "Phase 7",
                 tint: .indigo,
                 metrics: [
-                    ("24h CRPS", "3.49 cm"),
-                    ("MAE", "5.05 cm"),
-                    ("80% Cov", "79.2%")
+                    ("24h CRPS", "3.46 cm"),
+                    ("MAE", "5.04 cm"),
+                    ("80% Cov", "79.5%")
                 ]
             )
         }

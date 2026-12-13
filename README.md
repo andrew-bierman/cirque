@@ -53,6 +53,16 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+### Phase 7: Global Multi-Horizon Mountain Snow Benchmark (`global_mountain_era5_v3`)
+
+Evaluated on `global_mountain_era5_v3` across 5 global mountain regions (North America, Europe/Alps, Japan, Nordics, and Southern Hemisphere):
+
+| Model / Horizon | MAE (cm) | CRPS (cm) | 80% Cov |
+|---|---:|---:|---:|
+| **Cirque Global Quantile MLP (`edge_model_global_v6`, 24h)** | **5.04** | **3.46** | **79.5%** |
+
+`edge_model_global_v6.json` is live in Cloudflare R2 for non-US global resorts (with `edge_model_global_v5.json` -> `edge_model_global_v4.json` fallback), paired with `edge_model_v4.json` (`2.61 cm` CRPS / `4.13 cm` MAE on CONUS 3 km HRRR).
+
 ### Phase 6: 487-Station 3km NOAA HRRR Benchmark (10 States, 79,421 Storms)
 
 Evaluated on [`snotel_hrrr_3km_v3`](apps/engine/experiments/datasets/snotel_hrrr_3km_v3.json) (`79,421` storm rows across `487` USDA NRCS SNOTEL stations in `10` Western US states (`CA`, `CO`, `ID`, `MT`, `NM`, `NV`, `OR`, `UT`, `WA`, `WY`) paired with 3 km NOAA HRRR forecasts; `47,527` train / `15,961` val / `15,933` `2024–25` chronological holdout storms, run [`run-20261213-055514-hrrr3km-p6`](apps/engine/experiments/runs/run-20261213-055514-hrrr3km-p6.json) on NVIDIA L4):
@@ -65,7 +75,7 @@ Evaluated on [`snotel_hrrr_3km_v3`](apps/engine/experiments/datasets/snotel_hrrr
 | Cirque EdgeModelV3 (LGBM+Conformal) | 4.66 | 6.78 | -0.54 | 3.30 | 0.0274 | 81.8% |
 | NOAA HRRR 3km + Kuchera (raw) | 6.80 | 10.07 | +2.52 | 5.47 | 0.0543 | 20.8% |
 
-`edge_model_v4.json` is live in Cloudflare R2 for US resorts (with `edge_model_v3.json` fallback), paired with `edge_model_global_v5.json` for non-US global resorts.
+`edge_model_v4.json` is live in Cloudflare R2 for US resorts (with `edge_model_v3.json` fallback), paired with `edge_model_global_v6.json` for non-US global resorts.
 
 ### Phase 5: Global Multi-Horizon Mountain Snow Benchmark (`20,004` Storms, `24h / 48h / 72h`)
 

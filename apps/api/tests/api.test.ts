@@ -1053,8 +1053,8 @@ describe("@cirque/api routes", () => {
     expect(await loadEdgeModelV3(failingBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
 
     expect(selectEdgeModelKey("US")).toBe("models/edge_model_v4.json");
-    expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v5.json");
-    expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v5.json");
+    expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v6.json");
+    expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v6.json");
     const usV4Weights = EdgeModelV3WeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-v4-trained-2026",
@@ -1067,11 +1067,16 @@ describe("@cirque/api routes", () => {
       ...customWeights,
       version: "edge-ml-global-v5",
     });
+    const globalV6Weights = EdgeModelV3WeightsSchema.parse({
+      ...customWeights,
+      version: "edge-ml-global-v6",
+    });
     const dualStore = new Map<string, string>([
       ["models/edge_model_v3.json", JSON.stringify(customWeights)],
       ["models/edge_model_v4.json", JSON.stringify(usV4Weights)],
       ["models/edge_model_global_v4.json", JSON.stringify(globalV4Weights)],
       ["models/edge_model_global_v5.json", JSON.stringify(globalV5Weights)],
+      ["models/edge_model_global_v6.json", JSON.stringify(globalV6Weights)],
     ]);
     const dualBucket = {
       get: async (key: string) => {
@@ -1080,6 +1085,8 @@ describe("@cirque/api routes", () => {
       },
     } as unknown as R2Bucket;
     expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe("edge-ml-v4-trained-2026");
+    expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-global-v6");
+    dualStore.delete("models/edge_model_global_v6.json");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-global-v5");
     dualStore.delete("models/edge_model_global_v5.json");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-global-v4");
@@ -1952,8 +1959,8 @@ describe("@cirque/api routes", () => {
         JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-v3" }),
       ],
       [
-        "models/edge_model_global_v5.json",
-        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-global-v5" }),
+        "models/edge_model_global_v6.json",
+        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-global-v6" }),
       ],
     ]);
     const mockBucket = {
@@ -1983,12 +1990,12 @@ describe("@cirque/api routes", () => {
     ).length;
     expect(intlRes.refreshed.length).toBe(expectedNonFeaturedIntl);
 
-    // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v5
+    // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v6
     for (const slug of ["chamonix", "zermatt", "niseko", "whistler-blackcomb"]) {
       const archived = sqlite
         .query("SELECT edge_model_version FROM forecast_ledger WHERE resort_slug = ? LIMIT 1")
         .get(slug) as { edge_model_version: string } | null;
-      expect(archived?.edge_model_version).toBe("edge-ml-global-v5");
+      expect(archived?.edge_model_version).toBe("edge-ml-global-v6");
     }
 
     // Insert closed 24h windows for US (Alta) and international resorts (Chamonix, Niseko, Whistler)

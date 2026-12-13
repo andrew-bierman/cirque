@@ -44,7 +44,7 @@ const HOLDOUT_METRICS: ReadonlyArray<HoldoutMetric> = [
   },
   {
     label: "Global accuracy",
-    value: "3.49 cm 24h Global CRPS",
+    value: "3.46 cm 24h Global CRPS",
     detail: "24-hour global snowfall accuracy verified against GHCN-Daily stations.",
   },
 ];
