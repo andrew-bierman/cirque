@@ -51,7 +51,8 @@ jobs:
             apps/api/package.json \
             apps/web/package.json \
             apps/api/wrangler.toml \
-            apps/engine/pyproject.toml
+            apps/engine/pyproject.toml \
+            apps/apple/project.yml
 
           if git diff --cached --quiet; then
             echo "No manifest version changes to commit."
