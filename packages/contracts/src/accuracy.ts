@@ -47,10 +47,23 @@ export const LiveModelVerificationSchema = z.object({
 });
 export type LiveModelVerification = z.infer<typeof LiveModelVerificationSchema>;
 
+export const LiveVerificationBreakdownSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  sampleCount: z.number().int().min(0),
+  maeCm: z.number().min(0),
+  crpsCm: z.number().min(0),
+  coverage80pct: z.number().min(0).max(1).nullable(),
+  brier12in: z.number().min(0).max(1),
+});
+export type LiveVerificationBreakdown = z.infer<typeof LiveVerificationBreakdownSchema>;
+
 export const LiveVerificationSummarySchema = z.object({
   sampleCount: z.number().int().min(0),
   lastVerifiedAt: z.string().nullable(),
   source: z.enum(["d1", "empty"]),
   models: z.array(LiveModelVerificationSchema),
+  regions: z.array(LiveVerificationBreakdownSchema).optional(),
+  edgeModels: z.array(LiveVerificationBreakdownSchema).optional(),
 });
 export type LiveVerificationSummary = z.infer<typeof LiveVerificationSummarySchema>;

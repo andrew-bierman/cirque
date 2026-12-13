@@ -24,6 +24,7 @@ import {
   computeEtag,
   matchesIfNoneMatch,
   refreshFeaturedResorts,
+  refreshInternationalResorts,
   refreshSnotelResorts,
 } from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
@@ -1931,5 +1932,193 @@ describe("@cirque/api routes", () => {
     const sum168 = mid.hourly.slice(0, 168).reduce((s, h) => s + h.snowfallCm, 0);
     expect(mid.snow7d.p50Cm).toBeCloseTo(sum168, 0);
     expect(mid.hourlyHighlights?.total7dSnowCm).toBeCloseTo(mid.snow7d.p50Cm, 0);
+  });
+
+  it("archives and scores international resorts alongside US SNOTEL and exposes regional/model breakdowns in /v1/accuracy/live-summary", async () => {
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const bucketStore = new Map<string, string>([
+      [
+        "models/edge_model_v3.json",
+        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-v3" }),
+      ],
+      [
+        "models/edge_model_global_v5.json",
+        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-global-v5" }),
+      ],
+    ]);
+    const mockBucket = {
+      async get(key: string) {
+        const val = bucketStore.get(key);
+        return val ? ({ json: async () => JSON.parse(val) } as unknown as R2ObjectBody) : null;
+      },
+      async put(key: string, value: string) {
+        bucketStore.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const mock = createMockFetcher();
+    const featuredRes = await refreshFeaturedResorts(
+      { DB: mockDb, FORECAST_BUCKET: mockBucket },
+      { fetchFn: mock.fetchFn, batchSize: 4 },
+    );
+    expect(featuredRes.failed).toEqual([]);
+
+    const intlRes = await refreshInternationalResorts(
+      { DB: mockDb, FORECAST_BUCKET: mockBucket },
+      { fetchFn: mock.fetchFn, batchSize: 4, excludeSlugs: new Set(featuredRes.refreshed) },
+    );
+    expect(intlRes.failed).toEqual([]);
+    const expectedNonFeaturedIntl = RESORTS_CATALOG.filter(
+      (r) => r.country !== "US" && !featuredRes.refreshed.includes(r.slug),
+    ).length;
+    expect(intlRes.refreshed.length).toBe(expectedNonFeaturedIntl);
+
+    // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v5
+    for (const slug of ["chamonix", "zermatt", "niseko", "whistler-blackcomb"]) {
+      const archived = sqlite
+        .query("SELECT edge_model_version FROM forecast_ledger WHERE resort_slug = ? LIMIT 1")
+        .get(slug) as { edge_model_version: string } | null;
+      expect(archived?.edge_model_version).toBe("edge-ml-global-v5");
+    }
+
+    // Insert closed 24h windows for US (Alta) and international resorts (Chamonix, Niseko, Whistler)
+    const insertLedger = sqlite.query(
+      `INSERT INTO forecast_ledger (
+        id, resort_slug, issued_at, target_window_start, target_window_end,
+        horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+        model_totals_json, edge_model_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    insertLedger.run(
+      "alta:2026-12-09T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      8.0,
+      12.0,
+      16.0,
+      JSON.stringify({ ecmwf_ifs: 14.0, noaa_hrrr: 9.0 }),
+      "edge-ml-v3",
+    );
+    insertLedger.run(
+      "chamonix:2026-12-09T00:00:00.000Z:24h:mid",
+      "chamonix",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      14.0,
+      18.0,
+      24.0,
+      JSON.stringify({ ecmwf_ifs: 21.0, meteofrance_arome: 17.0 }),
+      "edge-ml-global-v5",
+    );
+    insertLedger.run(
+      "niseko:2026-12-09T00:00:00.000Z:24h:mid",
+      "niseko",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      20.0,
+      26.0,
+      34.0,
+      JSON.stringify({ ecmwf_ifs: 30.0, jma_msm: 25.0 }),
+      "edge-ml-global-v5",
+    );
+    insertLedger.run(
+      "whistler-blackcomb:2026-12-09T00:00:00.000Z:24h:mid",
+      "whistler-blackcomb",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-10T00:00:00.000Z",
+      24,
+      "mid",
+      10.0,
+      15.0,
+      20.0,
+      JSON.stringify({ ecmwf_ifs: 16.0, msc_gem: 14.0 }),
+      "edge-ml-global-v5",
+    );
+
+    // Custom fetcher returning SNOTEL for US and exact 24h UTC hourly snowfall for international
+    const windowTimes = Array.from({ length: 48 }, (_, h) => {
+      const dt = new Date(Date.parse("2026-12-09T00:00:00.000Z") + h * 3600 * 1000);
+      return dt.toISOString().slice(0, 16);
+    });
+    const globalObsFetch: FetcherLike = async (input, init) => {
+      const urlStr =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.startsWith("https://api.open-meteo.com/")) {
+        const u = new URL(urlStr);
+        const lat = Number(u.searchParams.get("latitude"));
+        // Chamonix ~45.92 -> 18.0 cm (0.75/hr), Niseko ~42.86 -> 24.0 cm (1.0/hr), Whistler ~50.11 -> 12.0 cm (0.5/hr)
+        const perHour = lat > 49 ? 0.5 : lat > 44 ? 0.75 : 1.0;
+        return new Response(
+          JSON.stringify({
+            hourly: {
+              time: windowTimes,
+              snowfall: windowTimes.map(() => perHour),
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return mock.fetchFn(input, init);
+    };
+
+    const scoreResult = await scoreClosedLedgerEntries(
+      { DB: mockDb },
+      { now: new Date("2026-12-11T12:00:00.000Z"), maxBatch: 50, fetchImpl: globalObsFetch },
+    );
+    expect(scoreResult).toEqual({ scored: 4, skipped: 0 });
+
+    const chamonixScore = sqlite
+      .query(
+        "SELECT observed_snow_cm, observed_swe_mm, cirque_error_cm, within_p10_p90 FROM verification_scores WHERE resort_slug = 'chamonix'",
+      )
+      .get() as {
+      observed_snow_cm: number;
+      observed_swe_mm: number | null;
+      cirque_error_cm: number;
+      within_p10_p90: number;
+    } | null;
+    expect(chamonixScore).toEqual({
+      observed_snow_cm: 18,
+      observed_swe_mm: null,
+      cirque_error_cm: 0,
+      within_p10_p90: 1,
+    });
+
+    const app = createApp();
+    const summaryRes = await app.request("/v1/accuracy/live-summary", {}, { DB: mockDb });
+    expect(summaryRes.status).toBe(200);
+    const summary = LiveVerificationSummarySchema.parse(await summaryRes.json());
+    expect(summary.sampleCount).toBe(4);
+    expect(summary.regions?.map((r) => r.key).sort()).toEqual(["ca", "eu", "jp", "us"]);
+    expect(summary.edgeModels?.map((m) => m.key).sort()).toEqual([
+      "edge-ml-global-v5",
+      "edge-ml-v3",
+    ]);
+
+    const globalEdgeMetric = summary.edgeModels?.find((m) => m.key === "edge-ml-global-v5");
+    expect(globalEdgeMetric?.sampleCount).toBe(3);
+    expect(globalEdgeMetric?.maeCm).toBe(1.67);
+
+    // Backward compatibility: legacy payloads without regions/edgeModels still parse cleanly
+    const legacyParsed = LiveVerificationSummarySchema.parse({
+      sampleCount: summary.sampleCount,
+      lastVerifiedAt: summary.lastVerifiedAt,
+      source: summary.source,
+      models: summary.models,
+    });
+    expect(legacyParsed.regions).toBeUndefined();
+    expect(legacyParsed.edgeModels).toBeUndefined();
   });
 });

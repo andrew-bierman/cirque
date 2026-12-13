@@ -5,7 +5,9 @@ import {
   AlertsResponseSchema,
   type ForecastResponse,
   ForecastResponseSchema,
+  getResortBySlug,
   type LiveModelVerification,
+  type LiveVerificationBreakdown,
   type LiveVerificationSummary,
   LiveVerificationSummarySchema,
   type ObservationsResponse,
@@ -643,6 +645,79 @@ const MODEL_DISPLAY_NAMES: Record<string, string> = {
   jma_msm: "JMA GSM/MSM",
 };
 
+const EUROPEAN_REGION_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "AD", "ES", "DE"]);
+const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
+
+const EDGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
+  "edge-ml-v3": "Cirque Edge ML v3 (US)",
+  "edge-ml-global-v5": "Cirque Edge ML Global v5",
+  "edge-ml-global-v4": "Cirque Edge ML Global v4",
+};
+
+function classifyVerificationRegion(resortSlug: string): { key: string; label: string } {
+  const resort = getResortBySlug(resortSlug);
+  if (!resort) {
+    return { key: "global", label: "Global" };
+  }
+  const country = resort.country.trim().toUpperCase();
+  if (country === "US") return { key: "us", label: "United States" };
+  if (country === "CA") return { key: "ca", label: "Canada" };
+  if (EUROPEAN_REGION_COUNTRIES.has(country)) return { key: "eu", label: "Europe" };
+  if (country === "JP") return { key: "jp", label: "Japan" };
+  if (resort.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(country)) {
+    return { key: "sh", label: "Southern Hemisphere" };
+  }
+  return { key: "global", label: "Global" };
+}
+
+interface BreakdownAccumulator {
+  label: string;
+  count: number;
+  absErrSum: number;
+  crpsSum: number;
+  coverageSum: number;
+  brierSum: number;
+}
+
+function accumulateBreakdown(
+  map: Map<string, BreakdownAccumulator>,
+  key: string,
+  label: string,
+  absErr: number,
+  crps: number,
+  covered: number,
+  brier: number,
+): void {
+  const entry = map.get(key) ?? {
+    label,
+    count: 0,
+    absErrSum: 0,
+    crpsSum: 0,
+    coverageSum: 0,
+    brierSum: 0,
+  };
+  entry.count += 1;
+  entry.absErrSum += absErr;
+  entry.crpsSum += crps;
+  entry.coverageSum += covered;
+  entry.brierSum += brier;
+  map.set(key, entry);
+}
+
+function finalizeBreakdowns(map: Map<string, BreakdownAccumulator>): LiveVerificationBreakdown[] {
+  return Array.from(map.entries())
+    .map(([key, agg]) => ({
+      key,
+      label: agg.label,
+      sampleCount: agg.count,
+      maeCm: roundTo(agg.absErrSum / agg.count, 2),
+      crpsCm: roundTo(agg.crpsSum / agg.count, 3),
+      coverage80pct: roundTo(agg.coverageSum / agg.count, 3),
+      brier12in: roundTo(agg.brierSum / agg.count, 4),
+    }))
+    .sort((a, b) => b.sampleCount - a.sampleCount || a.key.localeCompare(b.key));
+}
+
 const THRESHOLD_12IN_CM = 30.48;
 
 function estimateExceedanceProb(threshold: number, p10: number, p50: number, p90: number): number {
@@ -677,6 +752,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
     const db = createDb(env.DB);
     const rows = await db
       .select({
+        resortSlug: verificationScores.resortSlug,
         observedSnowCm: verificationScores.observedSnowCm,
         cirqueErrorCm: verificationScores.cirqueErrorCm,
         crpsCm: verificationScores.crpsCm,
@@ -686,6 +762,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         cirqueP10Cm: forecastLedger.cirqueP10Cm,
         cirqueP50Cm: forecastLedger.cirqueP50Cm,
         cirqueP90Cm: forecastLedger.cirqueP90Cm,
+        edgeModelVersion: forecastLedger.edgeModelVersion,
       })
       .from(verificationScores)
       .leftJoin(forecastLedger, eq(verificationScores.ledgerId, forecastLedger.id))
@@ -707,15 +784,18 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
     let cirqueBrierSum = 0;
 
     const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
+    const regionAgg = new Map<string, BreakdownAccumulator>();
+    const edgeModelAgg = new Map<string, BreakdownAccumulator>();
 
     for (const row of rows) {
       const obs = Number(row.observedSnowCm);
       const cirqueErr = Number(row.cirqueErrorCm);
+      const absErr = Math.abs(cirqueErr);
       const crps = Number(row.crpsCm);
       const covered = row.withinP10P90 ? 1 : 0;
       const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
 
-      cirqueAbsErrSum += Math.abs(cirqueErr);
+      cirqueAbsErrSum += absErr;
       cirqueCrpsSum += crps;
       cirqueCoverageSum += covered;
 
@@ -730,7 +810,15 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
           : obs + cirqueErr >= THRESHOLD_12IN_CM
             ? 1
             : 0;
-      cirqueBrierSum += (p12 - y12) ** 2;
+      const brier = (p12 - y12) ** 2;
+      cirqueBrierSum += brier;
+
+      const region = classifyVerificationRegion(row.resortSlug);
+      accumulateBreakdown(regionAgg, region.key, region.label, absErr, crps, covered, brier);
+
+      const edgeModelKey = row.edgeModelVersion?.trim() || "unknown";
+      const edgeModelLabel = EDGE_MODEL_DISPLAY_NAMES[edgeModelKey] ?? edgeModelKey;
+      accumulateBreakdown(edgeModelAgg, edgeModelKey, edgeModelLabel, absErr, crps, covered, brier);
 
       const rawErrors = parseNumericRecord(row.rawModelErrorsJson);
       for (const [modelId, errCm] of Object.entries(rawErrors)) {
@@ -775,6 +863,8 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       lastVerifiedAt: rows[0]?.scoredAt ?? null,
       source: "d1",
       models: [cirqueMetric, ...rawMetrics],
+      regions: finalizeBreakdowns(regionAgg),
+      edgeModels: finalizeBreakdowns(edgeModelAgg),
     });
   } catch {
     return {

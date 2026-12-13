@@ -93,6 +93,19 @@ export async function refreshSnotelResorts(
   return refreshResortBatch(snotelResorts, env, options);
 }
 
+export async function refreshInternationalResorts(
+  env: Env,
+  options?: { fetchFn?: FetcherLike; batchSize?: number; excludeSlugs?: Set<string> },
+): Promise<{
+  refreshed: string[];
+  failed: string[];
+}> {
+  const internationalResorts = RESORTS_CATALOG.filter(
+    (r) => r.country.trim().toUpperCase() !== "US" && !options?.excludeSlugs?.has(r.slug),
+  );
+  return refreshResortBatch(internationalResorts, env, options);
+}
+
 export default {
   fetch: app.fetch,
   async scheduled(
@@ -103,7 +116,10 @@ export default {
     ctx.waitUntil(
       (async () => {
         const { refreshed } = await refreshFeaturedResorts(env);
-        await refreshSnotelResorts(env, { excludeSlugs: new Set(refreshed) });
+        const seen = new Set(refreshed);
+        const snotel = await refreshSnotelResorts(env, { excludeSlugs: seen });
+        for (const slug of snotel.refreshed) seen.add(slug);
+        await refreshInternationalResorts(env, { excludeSlugs: seen });
         try {
           await scoreClosedLedgerEntries(env, { maxBatch: 50 });
         } catch {
