@@ -339,16 +339,17 @@ def fit_predict_emos(
     """Fit Heteroscedastic Censored Normal EMOS (NGR) minimizing CRPS and predict (N, 3)."""
 
     def _design(df: Any) -> tuple[np.ndarray, np.ndarray]:
-        swe = np.maximum(0.0, df["nwp_p50_swe_mm"].to_numpy(dtype=np.float64))
-        t700 = df["temp_700mb_c"].to_numpy(dtype=np.float64)
-        elev = df["elevation_anomaly_m"].to_numpy(dtype=np.float64) / 500.0
-        spread = np.maximum(0.0, df["nwp_model_spread_mm"].to_numpy(dtype=np.float64))
-        x_loc = np.column_stack([np.ones(len(df)), swe, t700, elev])
-        x_scale = np.column_stack([np.ones(len(df)), np.log1p(swe), spread])
+        swe = np.maximum(0.0, np.asarray(df["nwp_p50_swe_mm"], dtype=np.float64))
+        t700 = np.asarray(df["temp_700mb_c"], dtype=np.float64)
+        elev = np.asarray(df["elevation_anomaly_m"], dtype=np.float64) / 500.0
+        spread = np.maximum(0.0, np.asarray(df["nwp_model_spread_mm"], dtype=np.float64))
+        n_rows = len(swe)
+        x_loc = np.column_stack([np.ones(n_rows), swe, t700, elev])
+        x_scale = np.column_stack([np.ones(n_rows), np.log1p(swe), spread])
         return x_loc, x_scale
 
     x_loc_tr, x_sc_tr = _design(df_train)
-    y_tr = np.maximum(0.0, df_train["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_tr = np.maximum(0.0, np.asarray(df_train["obs_snow_cm"], dtype=np.float64))
 
     def _obj(theta: np.ndarray) -> float:
         beta = theta[:4]

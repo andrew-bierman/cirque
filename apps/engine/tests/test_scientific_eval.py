@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 
 from cirque_engine.ml.scientific_eval import (
     block_bootstrap_ci,
@@ -56,16 +55,20 @@ def test_emos_beats_raw_constant_baseline() -> None:
     spread = rng.uniform(0.5, 8.0, size=n)
     true_snow = np.maximum(0.0, 1.3 * swe - 0.15 * t700 + 0.003 * elev + rng.normal(0, 2.0, size=n))
 
-    df = pd.DataFrame(
-        {
-            "nwp_p50_swe_mm": swe,
-            "temp_700mb_c": t700,
-            "elevation_anomaly_m": elev,
-            "nwp_model_spread_mm": spread,
-            "obs_snow_cm": true_snow,
-        }
-    )
-    train_df, eval_df = df.iloc[:400], df.iloc[400:]
+    train_df = {
+        "nwp_p50_swe_mm": swe[:400],
+        "temp_700mb_c": t700[:400],
+        "elevation_anomaly_m": elev[:400],
+        "nwp_model_spread_mm": spread[:400],
+        "obs_snow_cm": true_snow[:400],
+    }
+    eval_df = {
+        "nwp_p50_swe_mm": swe[400:],
+        "temp_700mb_c": t700[400:],
+        "elevation_anomaly_m": elev[400:],
+        "nwp_model_spread_mm": spread[400:],
+        "obs_snow_cm": true_snow[400:],
+    }
     emos_q = fit_predict_emos(train_df, eval_df)
     assert emos_q.shape == (200, 3)
     assert np.all(emos_q[:, 0] <= emos_q[:, 1])
@@ -79,8 +82,8 @@ def test_emos_beats_raw_constant_baseline() -> None:
         ]
     )
     assert (
-        compute_skill_summary(eval_df["obs_snow_cm"].to_numpy(), emos_q)["crps_cm"]
-        < compute_skill_summary(eval_df["obs_snow_cm"].to_numpy(), raw_q)["crps_cm"]
+        compute_skill_summary(eval_df["obs_snow_cm"], emos_q)["crps_cm"]
+        < compute_skill_summary(eval_df["obs_snow_cm"], raw_q)["crps_cm"]
     )
 
 
