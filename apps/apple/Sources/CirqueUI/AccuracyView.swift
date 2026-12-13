@@ -152,6 +152,19 @@ public struct AccuracyView: View {
                     ("80% Cov", "79.5%")
                 ]
             )
+
+            DisclosureGroup("Reading the metrics") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("• CRPS & MAE: Range accuracy and average miss in cm (lower is better).")
+                    Text("• 80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
+                    Text("• SWE & SLR: Liquid water content and fluffiness (15:1 powder vs 7:1 wet snow).")
+                    Text("• 700 hPa DGZ: ~10,000 ft storm layer (-12°C to -18°C) that grows light flakes.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            }
+            .font(.caption.weight(.semibold))
         }
         .padding(16)
         .cirqueGlassCard(cornerRadius: 18)
