@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "Cirque-1: Physics-Informed Conformal Distillation for Sub-200 KB Mountain Snowfall Post-Processing"
+message: "If you use Cirque, CirqueBench datasets, or Cirque-1 model weights in your research, please cite this software and technical report."
+type: software
+authors:
+  - family-names: Bierman
+    given-names: Andrew
+repository-code: "https://github.com/andrew-bierman/cirque"
+repository-artifact: "https://huggingface.co/andrewbierman/cirque-1-edge"
+url: "https://cirque.ski/research"
+license: GPL-3.0-or-later
+version: "0.18.1"
+date-released: "2026-12-13"
+keywords:
+  - mountain-weather
+  - snowfall-forecasting
+  - conformal-prediction
+  - quantile-regression
+  - knowledge-distillation
+  - hrrr
+  - snotel
+  - era5
