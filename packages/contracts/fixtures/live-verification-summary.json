@@ -1,0 +1,25 @@
+{
+  "sampleCount": 148,
+  "lastVerifiedAt": "2026-12-10T06:00:00Z",
+  "source": "d1",
+  "models": [
+    {
+      "modelId": "cirque_ml_v3",
+      "displayName": "Cirque ML EdgeV3",
+      "sampleCount": 148,
+      "maeCm": 2.94,
+      "crpsCm": 2.08,
+      "coverage80pct": 0.81,
+      "brier12in": 0.041
+    },
+    {
+      "modelId": "raw_hrrr_3km",
+      "displayName": "Raw NOAA HRRR 3km",
+      "sampleCount": 148,
+      "maeCm": 4.65,
+      "crpsCm": 3.42,
+      "coverage80pct": null,
+      "brier12in": 0.089
+    }
+  ]
+}

@@ -45,6 +45,18 @@ struct CirqueCoreTests {
         #expect(forecast.provenance.cacheStatus == .live)
     }
 
+    @Test("Decodes bundled forecast-alta-enriched.json fixture")
+    func decodesEnrichedAltaForecastFixture() throws {
+        let forecast = try CirqueFixtures.loadEnrichedAltaForecast()
+        #expect(forecast.resortSlug == "alta")
+        #expect(forecast.bands.mid.hourlyHighlights?.peakSnowHour?.snowfallCm == 3.2)
+        #expect(forecast.bands.mid.hourlyHighlights?.total7dSnowCm == 51.0)
+        #expect(
+            forecast.bands.mid.microclimateNote
+                == "Little Cottonwood NW flow enhances dendritic snowfall at Collins Mid."
+        )
+    }
+
     @Test("Decodes bundled accuracy-scorecard.json fixture")
     func decodesAccuracyScorecardFixture() throws {
         let scorecard = try CirqueFixtures.loadAccuracyScorecard()
@@ -58,6 +70,28 @@ struct CirqueCoreTests {
         #expect((cirqueML?.skillScoreVsRaw ?? 0) > 0)
         #expect(scorecard.horizons.first?.horizonHours == 24)
         #expect((scorecard.horizons.first?.improvementPct ?? 0) > 0)
+    }
+
+    @Test("Decodes bundled dashboard.json fixture")
+    func decodesDashboardFixture() throws {
+        let dashboard = try CirqueFixtures.loadDashboard()
+        #expect(dashboard.topResortSlug == "alta")
+        #expect(dashboard.totalResortsTracked == 42)
+        #expect(dashboard.activeStormCount == 6)
+        #expect(dashboard.leaders.count == 1)
+        #expect(dashboard.leaders.first?.snowQuality == .blower)
+    }
+
+    @Test("Decodes bundled live-verification-summary.json fixture")
+    func decodesLiveVerificationSummaryFixture() throws {
+        let summary = try CirqueFixtures.loadLiveVerificationSummary()
+        #expect(summary.sampleCount == 148)
+        #expect(summary.lastVerifiedAt == "2026-12-10T06:00:00Z")
+        #expect(summary.source == .d1)
+        #expect(summary.models.count == 2)
+        #expect(summary.models.first?.modelId == "cirque_ml_v3")
+        #expect(summary.models.first?.coverage80pct == 0.81)
+        #expect(summary.models.last?.coverage80pct == nil)
     }
 
     @Test("PowderAlertEngine triggers when thresholds are met")

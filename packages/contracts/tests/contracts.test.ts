@@ -1,12 +1,19 @@
 import { describe, expect, it } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import accuracyFixture from "../fixtures/accuracy-scorecard.json";
+import dashboardFixture from "../fixtures/dashboard.json";
+import forecastAltaEnrichedFixture from "../fixtures/forecast-alta-enriched.json";
 import forecastAltaFixture from "../fixtures/forecast-alta.json";
+import liveVerificationFixture from "../fixtures/live-verification-summary.json";
 import {
   AccuracyScorecardSchema,
   AlertsResponseSchema,
   DashboardResponseSchema,
   ForecastResponseSchema,
   HourlyHighlightsSchema,
+  LiveVerificationSummarySchema,
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
@@ -182,5 +189,36 @@ describe("@cirque/contracts", () => {
       summaryHeadline: "No resorts tracked.",
     });
     expect(dashboard.success).toBe(true);
+  });
+
+  it("validates golden dashboard, enriched forecast, and live verification summary fixtures", () => {
+    const dashboard = DashboardResponseSchema.safeParse(dashboardFixture);
+    expect(dashboard.success).toBe(true);
+
+    const enrichedForecast = ForecastResponseSchema.safeParse(forecastAltaEnrichedFixture);
+    expect(enrichedForecast.success).toBe(true);
+
+    const liveSummary = LiveVerificationSummarySchema.safeParse(liveVerificationFixture);
+    expect(liveSummary.success).toBe(true);
+  });
+
+  it("keeps shared JSON fixtures byte-identical between packages/contracts and apps/apple", () => {
+    const testsDir = dirname(fileURLToPath(import.meta.url));
+    const contractsFixturesDir = resolve(testsDir, "../fixtures");
+    const appleResourcesDir = resolve(testsDir, "../../../apps/apple/Sources/CirqueCore/Resources");
+
+    const contractFiles = readdirSync(contractsFixturesDir)
+      .filter((name) => name.endsWith(".json"))
+      .sort();
+    const appleFiles = readdirSync(appleResourcesDir)
+      .filter((name) => name.endsWith(".json"))
+      .sort();
+
+    expect(appleFiles).toEqual(contractFiles);
+    for (const file of contractFiles) {
+      const contractBytes = readFileSync(resolve(contractsFixturesDir, file));
+      const appleBytes = readFileSync(resolve(appleResourcesDir, file));
+      expect(contractBytes.equals(appleBytes)).toBe(true);
+    }
   });
 });

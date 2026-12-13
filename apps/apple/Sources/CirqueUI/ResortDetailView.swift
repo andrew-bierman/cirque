@@ -356,6 +356,26 @@ public struct ResortDetailView: View {
                     .font(.caption)
                     .foregroundStyle(windHoldColor(forecast.briefing.windHoldRisk))
             }
+
+            if let station = store.currentObservations?.stations.first {
+                HStack(spacing: 8) {
+                    Label {
+                        Text("Last 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+                            .font(.caption.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "sensor.tag.radiowaves.forward.fill")
+                            .foregroundStyle(.green)
+                    }
+                    Spacer()
+                    Text("\(station.stationName) (\(station.network))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
         }
         .padding(18)
         .cirqueGlassCard(cornerRadius: 20)

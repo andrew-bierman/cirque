@@ -4,18 +4,18 @@
   "evaluationPeriod": "2024-2025 Real SNOTEL Cool-Season Holdout",
   "referenceStation": "Wasatch SNOTEL (1308, 766, 366, 814, 689) + ERA5",
   "region": "Utah Wasatch",
-  "updatedAt": "2026-12-10T05:33:20.253817Z",
+  "updatedAt": "2026-12-10T08:30:07.076479Z",
   "models": [
     {
       "modelId": "cirque_ml_v1",
-      "displayName": "Cirque Consensus ML v1",
+      "displayName": "Cirque Consensus ML v2",
       "category": "cirque_ml",
-      "maeCm": 5.7099,
-      "rmseCm": 7.9012,
-      "biasCm": -0.4735,
-      "slrMae": 3.4183,
-      "brierScore15cm": 0.1653,
-      "skillScoreVsRaw": 0.067,
+      "maeCm": 5.6024,
+      "rmseCm": 7.6199,
+      "biasCm": -0.7261,
+      "slrMae": 3.3784,
+      "brierScore15cm": 0.1649,
+      "skillScoreVsRaw": 0.1003,
       "sampleCount": 205
     },
     {
@@ -70,31 +70,31 @@
   "horizons": [
     {
       "horizonHours": 24,
-      "cirqueMaeCm": 5.6637,
+      "cirqueMaeCm": 5.4945,
       "rawNwpMaeCm": 6.0344,
       "nwsMaeCm": 6.1775,
-      "improvementPct": 6.1
+      "improvementPct": 8.9
     },
     {
       "horizonHours": 48,
-      "cirqueMaeCm": 5.4275,
+      "cirqueMaeCm": 4.8777,
       "rawNwpMaeCm": 4.8854,
       "nwsMaeCm": 5.1448,
-      "improvementPct": -11.1
+      "improvementPct": 0.2
     },
     {
       "horizonHours": 72,
-      "cirqueMaeCm": 5.3263,
+      "cirqueMaeCm": 5.6373,
       "rawNwpMaeCm": 6.6759,
       "nwsMaeCm": 6.5627,
-      "improvementPct": 20.2
+      "improvementPct": 15.6
     },
     {
       "horizonHours": 120,
-      "cirqueMaeCm": 6.4275,
+      "cirqueMaeCm": 6.4145,
       "rawNwpMaeCm": 6.5129,
       "nwsMaeCm": 7.4804,
-      "improvementPct": 1.3
+      "improvementPct": 1.5
     }
   ],
   "notes": [
