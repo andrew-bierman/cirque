@@ -1,6 +1,30 @@
 import { z } from "zod";
 import { ElevationBandKeySchema } from "./resort";
 
+export const SeasonModeSchema = z.enum(["winter", "summer"]);
+export type SeasonMode = z.infer<typeof SeasonModeSchema>;
+
+export const LightningRiskSchema = z.enum(["low", "moderate", "high"]);
+export type LightningRisk = z.infer<typeof LightningRiskSchema>;
+
+export const TrailConditionSchema = z.enum([
+  "Dry Alpine",
+  "Wet / Muddy",
+  "High-Alpine Snowpack",
+  "Stormy",
+]);
+export type TrailCondition = z.infer<typeof TrailConditionSchema>;
+
+export const SummerMetricsSchema = z.object({
+  trailScore: z.number().min(0).max(10),
+  lightningRisk: LightningRiskSchema,
+  convectiveWindow: z.string(),
+  trailCondition: TrailConditionSchema,
+  precip24hMm: z.number().min(0),
+  peakGust24hKph: z.number().min(0),
+});
+export type SummerMetrics = z.infer<typeof SummerMetricsSchema>;
+
 export const SnowQualitySchema = z.enum([
   "blower",
   "dry_powder",
@@ -136,6 +160,7 @@ export const BandForecastSchema = z.object({
   daily: z.array(DailySummarySchema),
   hourlyHighlights: HourlyHighlightsSchema.optional(),
   microclimateNote: z.string().optional(),
+  summerMetrics: SummerMetricsSchema.optional(),
 });
 export type BandForecast = z.infer<typeof BandForecastSchema>;
 

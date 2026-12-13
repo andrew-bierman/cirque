@@ -1,4 +1,11 @@
-import type { SnowQuality, SnowRange } from "@cirque/contracts";
+import type {
+  HourlyPoint,
+  LightningRisk,
+  SnowQuality,
+  SnowRange,
+  SummerMetrics,
+  TrailCondition,
+} from "@cirque/contracts";
 
 /**
  * Embedded SLR weights ("slr-rf-lgbm-v2") calibrated on Wasatch / mountain
@@ -346,5 +353,106 @@ export function calibrateSnowRange(
     p10Cm: Math.min(p10, safeP50),
     p50Cm: safeP50,
     p90Cm: p90,
+  };
+}
+
+function parseHourFromIso(time: string): number {
+  const hour = Number(time.slice(11, 13));
+  return Number.isFinite(hour) ? hour : 12;
+}
+
+function formatHourRange(startHour: number, endHour: number): string {
+  const pad = (h: number) => String(clamp(h, 0, 23)).padStart(2, "0");
+  return `${pad(startHour)}:00–${pad(endHour)}:00`;
+}
+
+export function computeSummerMetrics(hourly24: HourlyPoint[]): SummerMetrics {
+  const precip24hMm = roundTo(
+    hourly24.reduce((sum, pt) => sum + pt.precipMm, 0),
+    1,
+  );
+  const peakGust24hKph = roundTo(
+    hourly24.length > 0 ? Math.max(...hourly24.map((pt) => pt.windGustKph)) : 0,
+    1,
+  );
+  const avgTemp24h =
+    hourly24.length > 0
+      ? hourly24.reduce((sum, pt) => sum + pt.tempC, 0) / hourly24.length
+      : 10;
+  const maxPrecipHourMm =
+    hourly24.length > 0 ? Math.max(...hourly24.map((pt) => pt.precipMm)) : 0;
+  const totalSnow24hCm = hourly24.reduce((sum, pt) => sum + pt.snowfallCm, 0);
+
+  const afternoonHours = hourly24.filter((pt) => {
+    const h = parseHourFromIso(pt.time);
+    return h >= 11 && h <= 18;
+  });
+
+  const maxAfternoonPrecipMm =
+    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.precipMm)) : 0;
+  const maxAfternoonProbPct =
+    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.precipProbPct)) : 0;
+  const maxAfternoonCloudPct =
+    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.cloudCoverPct)) : 0;
+
+  let lightningRisk: LightningRisk = "low";
+  if (
+    (maxAfternoonPrecipMm >= 2.5 && maxAfternoonProbPct >= 60) ||
+    maxPrecipHourMm >= 5 ||
+    (precip24hMm >= 15 && peakGust24hKph >= 50)
+  ) {
+    lightningRisk = "high";
+  } else if (
+    (maxAfternoonPrecipMm >= 0.5 && maxAfternoonProbPct >= 40) ||
+    precip24hMm >= 6 ||
+    (maxAfternoonCloudPct >= 75 && maxAfternoonProbPct >= 45)
+  ) {
+    lightningRisk = "moderate";
+  }
+
+  let convectiveWindow = "Clear / Low afternoon risk";
+  if (lightningRisk !== "low") {
+    const convectiveHours = afternoonHours
+      .filter((pt) => pt.precipMm >= 0.3 || pt.precipProbPct >= 45)
+      .map((pt) => parseHourFromIso(pt.time));
+    if (convectiveHours.length > 0) {
+      const startHour = Math.min(...convectiveHours);
+      const endHour = Math.min(23, Math.max(...convectiveHours) + 1);
+      convectiveWindow = formatHourRange(startHour, endHour);
+    } else {
+      convectiveWindow = "13:00–17:00";
+    }
+  }
+
+  let trailCondition: TrailCondition = "Dry Alpine";
+  if (lightningRisk === "high" || peakGust24hKph >= 65 || precip24hMm >= 18) {
+    trailCondition = "Stormy";
+  } else if (totalSnow24hCm >= 2 || avgTemp24h <= 1.5) {
+    trailCondition = "High-Alpine Snowpack";
+  } else if (precip24hMm >= 3 || maxPrecipHourMm >= 1.2) {
+    trailCondition = "Wet / Muddy";
+  }
+
+  const precipPenalty = Math.min(4.5, precip24hMm * 0.25);
+  const gustPenalty = Math.min(3.0, Math.max(0, (peakGust24hKph - 30) * 0.08));
+  const lightningPenalty =
+    lightningRisk === "high" ? 2.5 : lightningRisk === "moderate" ? 1.0 : 0;
+  const coldPenalty =
+    (avgTemp24h < 2 ? Math.min(2.0, (2 - avgTemp24h) * 0.25) : 0) +
+    (totalSnow24hCm > 1 ? Math.min(1.5, totalSnow24hCm * 0.2) : 0);
+  const heatPenalty = avgTemp24h > 24 ? Math.min(1.5, (avgTemp24h - 24) * 0.2) : 0;
+
+  const trailScore = roundTo(
+    clamp(10 - precipPenalty - gustPenalty - lightningPenalty - coldPenalty - heatPenalty, 0, 10),
+    1,
+  );
+
+  return {
+    trailScore,
+    lightningRisk,
+    convectiveWindow,
+    trailCondition,
+    precip24hMm,
+    peakGust24hKph,
   };
 }

@@ -1,10 +1,12 @@
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
-import { Badge } from "@/components/ui/badge";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import {
   WIND_RISK_VARIANT,
   formatBriefingHeadline,
 } from "@/lib/resort-header-utils";
+import { resolveEffectiveSeason, useDualSeasonEnabled } from "@/lib/season-mode";
+import { seasonAtom } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import {
   type UnitSystem,
@@ -15,18 +17,60 @@ import {
   formatTemp,
   formatWind,
 } from "@/lib/units";
+import { useIsHydrated } from "@/lib/use-hydrated";
 import type {
   BandForecast,
   ElevationBand,
   ElevationBandKey,
   ForecastResponse,
+  LightningRisk,
   ObservationsResponse,
   Resort,
+  SeasonMode,
   SnotelObservation,
+  SummerMetrics,
+  TrailCondition,
 } from "@cirque/contracts";
-import { Radio, Snowflake, Wind } from "lucide-react";
+import { useAtomValue } from "jotai";
+import { CloudLightning, Mountain, Radio, Snowflake, Wind } from "lucide-react";
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
+
+const TRAIL_CONDITION_VARIANT: Record<TrailCondition, BadgeVariant> = {
+  "Dry Alpine": "alpine",
+  "Wet / Muddy": "amber",
+  "High-Alpine Snowpack": "glacier",
+  Stormy: "rose",
+};
+
+const LIGHTNING_RISK_VARIANT: Record<LightningRisk, BadgeVariant> = {
+  low: "alpine",
+  moderate: "amber",
+  high: "rose",
+};
+
+function formatPrecip(mm: number, unit: UnitSystem): string {
+  if (unit === "imperial") {
+    return `${(mm / 25.4).toFixed(2)}"`;
+  }
+  return `${mm.toFixed(1)} mm`;
+}
+
+function getTrailScoreTier(score: number): string {
+  if (score >= 8.5) return "Prime";
+  if (score >= 7.0) return "Good";
+  if (score >= 5.0) return "Fair";
+  return "Caution";
+}
+
+const FALLBACK_SUMMER_METRICS: SummerMetrics = {
+  trailScore: 7.5,
+  lightningRisk: "low",
+  convectiveWindow: "Clear / Low afternoon risk",
+  trailCondition: "Dry Alpine",
+  precip24hMm: 0,
+  peakGust24hKph: 0,
+};
 
 function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObservation | null {
   const stations = observations?.stations ?? [];
@@ -53,6 +97,7 @@ export function ResortHeroCard({
   unit,
   snowLineM,
   powderTier,
+  season: seasonProp,
 }: {
   resort: Resort;
   selectedBand: ElevationBandKey;
@@ -64,7 +109,17 @@ export function ResortHeroCard({
   unit: UnitSystem;
   snowLineM: number;
   powderTier: string;
+  season?: SeasonMode;
 }) {
+  const storedSeason = useAtomValue(seasonAtom);
+  const isHydrated = useIsHydrated();
+  const dualSeasonEnabled = useDualSeasonEnabled();
+  const activeSeason = resolveEffectiveSeason(
+    seasonProp ?? (isHydrated ? storedSeason : "winter"),
+    dualSeasonEnabled,
+  );
+  const isSummer = activeSeason === "summer";
+  const summer = bandForecast.summerMetrics ?? FALLBACK_SUMMER_METRICS;
   const today = bandForecast.daily[0];
   const primaryObs = pickPrimaryObservation(observations);
 
@@ -105,8 +160,16 @@ export function ResortHeroCard({
         {/* Current Conditions */}
         <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted">Current Conditions</span>
-            <SnowQualityBadge quality={bandForecast.snowQuality} compact />
+            <span className="text-xs font-medium text-ink-muted">
+              {isSummer ? "Trail Condition" : "Current Conditions"}
+            </span>
+            {isSummer ? (
+              <Badge variant={TRAIL_CONDITION_VARIANT[summer.trailCondition]}>
+                {summer.trailCondition}
+              </Badge>
+            ) : (
+              <SnowQualityBadge quality={bandForecast.snowQuality} compact />
+            )}
           </div>
 
           <div className="flex items-baseline justify-between gap-3 md:justify-start md:gap-4">
@@ -126,73 +189,146 @@ export function ResortHeroCard({
             </div>
           </div>
 
-          <p className="text-xs text-ink-muted tabular-nums">
-            Overnight {formatSnow(bandForecast.snowOvernightCm, unit)} • Snow line{" "}
-            {formatElevation(snowLineM, unit)}
-          </p>
-        </div>
-
-        {/* 24h Expected Snowfall (Primary Focal Point) */}
-        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-              <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
-              24h Expected Snow
-            </span>
-            {forecast.briefing.powderDayAlert && <Badge variant="glacier">Powder Day</Badge>}
-          </div>
-
-          <div className="space-y-1">
-            <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
-              {formatSnow(bandForecast.snow24h.p50Cm, unit)}
-            </p>
+          {isSummer ? (
             <p className="text-xs text-ink-muted tabular-nums">
-              {formatSnowInterval(bandForecast.snow24h, unit)} expected range (p10–p90)
+              24h precip {formatPrecip(summer.precip24hMm, unit)} • Peak gust{" "}
+              {formatWind(summer.peakGust24hKph, unit)}
             </p>
-          </div>
-
-          <p className="text-xs text-ink-secondary tabular-nums">
-            48h:{" "}
-            <strong className="font-medium text-ink">
-              {formatSnow(bandForecast.snow48h.p50Cm, unit)}
-            </strong>{" "}
-            <span className="text-ink-muted">({formatSnowInterval(bandForecast.snow48h, unit)})</span>
-            <span className="mx-2 text-ink-muted/50" aria-hidden="true">
-              •
-            </span>
-            7d:{" "}
-            <strong className="font-medium text-ink">
-              {formatSnow(bandForecast.snow7d.p50Cm, unit)}
-            </strong>
-          </p>
+          ) : (
+            <p className="text-xs text-ink-muted tabular-nums">
+              Overnight {formatSnow(bandForecast.snowOvernightCm, unit)} • Snow line{" "}
+              {formatElevation(snowLineM, unit)}
+            </p>
+          )}
         </div>
 
-        {/* Powder Score */}
-        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted">Powder Score</span>
-            <span className="text-xs font-medium text-glacier">{powderTier}</span>
-          </div>
+        {isSummer ? (
+          <>
+            {/* Alpine Trail Score (Summer Primary Focal Point) */}
+            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                  <Mountain className="h-3.5 w-3.5 text-alpine" aria-hidden="true" />
+                  Alpine Trail Score
+                </span>
+                <span className="text-xs font-medium text-alpine">
+                  {getTrailScoreTier(summer.trailScore)}
+                </span>
+              </div>
 
-          <div className="space-y-2.5">
-            <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
-              {bandForecast.powderScore.toFixed(1)}
-              <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
-            </p>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
-                style={{
-                  width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%`,
-                }}
-              />
+              <div className="space-y-2.5">
+                <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
+                  {summer.trailScore.toFixed(1)}
+                  <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
+                </p>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-alpine via-emerald-400 to-glacier"
+                    style={{
+                      width: `${Math.min(100, Math.max(4, summer.trailScore * 10))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs text-ink-secondary tabular-nums">
+                Trail Condition:{" "}
+                <strong className="font-medium text-ink">{summer.trailCondition}</strong>
+              </p>
             </div>
-          </div>
 
-          <p className="text-xs text-ink-muted tabular-nums">
-            {formatSlr(bandForecast.avgSlr24h)} SLR • {forecast.briefing.modelAgreementPct}% agreement
-          </p>
-        </div>
+            {/* Lightning Risk & Convective Window */}
+            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                  <CloudLightning className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+                  Lightning Risk
+                </span>
+                <Badge
+                  variant={LIGHTNING_RISK_VARIANT[summer.lightningRisk]}
+                  className="capitalize"
+                >
+                  {summer.lightningRisk}
+                </Badge>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-ink-muted">Convective Window</p>
+                <p className="text-lg font-semibold tracking-tight text-ink tabular-nums">
+                  {summer.convectiveWindow}
+                </p>
+              </div>
+
+              <p className="text-xs text-ink-muted tabular-nums">
+                {forecast.briefing.modelAgreementPct}% model agreement
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* 24h Expected Snowfall (Primary Focal Point) */}
+            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                  <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+                  24h Expected Snow
+                </span>
+                {forecast.briefing.powderDayAlert && <Badge variant="glacier">Powder Day</Badge>}
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
+                  {formatSnow(bandForecast.snow24h.p50Cm, unit)}
+                </p>
+                <p className="text-xs text-ink-muted tabular-nums">
+                  {formatSnowInterval(bandForecast.snow24h, unit)} expected range (p10–p90)
+                </p>
+              </div>
+
+              <p className="text-xs text-ink-secondary tabular-nums">
+                48h:{" "}
+                <strong className="font-medium text-ink">
+                  {formatSnow(bandForecast.snow48h.p50Cm, unit)}
+                </strong>{" "}
+                <span className="text-ink-muted">({formatSnowInterval(bandForecast.snow48h, unit)})</span>
+                <span className="mx-2 text-ink-muted/50" aria-hidden="true">
+                  •
+                </span>
+                7d:{" "}
+                <strong className="font-medium text-ink">
+                  {formatSnow(bandForecast.snow7d.p50Cm, unit)}
+                </strong>
+              </p>
+            </div>
+
+            {/* Powder Score */}
+            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink-muted">Powder Score</span>
+                <span className="text-xs font-medium text-glacier">{powderTier}</span>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
+                  {bandForecast.powderScore.toFixed(1)}
+                  <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
+                </p>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
+                    style={{
+                      width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs text-ink-muted tabular-nums">
+                {formatSlr(bandForecast.avgSlr24h)} SLR • {forecast.briefing.modelAgreementPct}% agreement
+              </p>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Quiet Briefing Line */}

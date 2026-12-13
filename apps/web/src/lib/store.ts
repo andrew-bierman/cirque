@@ -2,6 +2,7 @@ import {
   RESORTS_CATALOG,
   type SavedMountain,
   type SearchLocationResult,
+  type SeasonMode,
   type UserStateV1,
   createDefaultUserState,
   dedupeSavedMountains,
@@ -15,7 +16,7 @@ import { atomWithStorage } from "jotai/utils";
 import { type ThemeMode, getSystemTheme } from "./theme";
 import type { UnitSystem } from "./units";
 
-export type { SavedMountain, UserStateV1 };
+export type { SavedMountain, SeasonMode, UserStateV1 };
 export { parseImportedUserState, serializeUserState };
 
 export const USER_STATE_STORAGE_KEY = "cirque.user-state";
@@ -322,6 +323,25 @@ export const selectedResortAtom = atom(
       preferences: {
         ...current.preferences,
         selectedResortSlug: next,
+      },
+    });
+  },
+);
+
+export const seasonAtom = atom(
+  (get) => get(userStateAtom).preferences.season ?? "winter",
+  (get, set, action: SetStateAction<SeasonMode>) => {
+    const current = get(userStateAtom);
+    const next = resolveNextValue(
+      action,
+      current.preferences.season ?? "winter",
+    );
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...current.preferences,
+        season: next,
       },
     });
   },

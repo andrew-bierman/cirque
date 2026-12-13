@@ -2,21 +2,93 @@ import {
   loadDefaultToDashboard,
   saveDefaultToDashboard,
 } from "@/lib/preferences";
-import { unitAtom } from "@/lib/store";
+import { useDualSeasonEnabled } from "@/lib/season-mode";
+import { seasonAtom, unitAtom } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
 import { useThemeMode } from "@/lib/use-theme";
 import { cn } from "@/lib/utils";
+import type { SeasonMode } from "@cirque/contracts";
 import { useAtom } from "jotai";
-import { Moon, SlidersHorizontal, Sun } from "lucide-react";
+import { Moon, SlidersHorizontal, Snowflake, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+
+const SEGMENTED_BTN_BASE =
+  "inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier";
+const SEGMENTED_BTN_ACTIVE =
+  "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40";
+const SEGMENTED_BTN_INACTIVE =
+  "text-ink-muted hover:text-ink dark:text-ink-muted dark:hover:text-ink";
+
+function SeasonSettingSection({
+  seasonProp,
+  onChangeSeason,
+}: {
+  seasonProp?: SeasonMode;
+  onChangeSeason?: (season: SeasonMode) => void;
+}) {
+  const [storedSeason, setStoredSeason] = useAtom(seasonAtom);
+  const dualSeasonEnabled = useDualSeasonEnabled();
+  if (!dualSeasonEnabled) {
+    return null;
+  }
+
+  const effectiveSeason: SeasonMode = seasonProp ?? storedSeason;
+  const selectSeason = (next: SeasonMode) => {
+    if (next === effectiveSeason) return;
+    if (onChangeSeason) onChangeSeason(next);
+    else setStoredSeason(next);
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-ink-secondary">Season</p>
+      <div
+        role="group"
+        aria-label="Season"
+        className="grid grid-cols-2 rounded-full border border-border/75 bg-surface-subtle/80 p-0.5 dark:border-border dark:bg-surface-subtle/85"
+      >
+        <button
+          type="button"
+          aria-pressed={effectiveSeason === "winter"}
+          onClick={() => selectSeason("winter")}
+          className={cn(
+            SEGMENTED_BTN_BASE,
+            effectiveSeason === "winter"
+              ? SEGMENTED_BTN_ACTIVE
+              : SEGMENTED_BTN_INACTIVE,
+          )}
+        >
+          <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+          <span>Winter</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={effectiveSeason === "summer"}
+          onClick={() => selectSeason("summer")}
+          className={cn(
+            SEGMENTED_BTN_BASE,
+            effectiveSeason === "summer"
+              ? SEGMENTED_BTN_ACTIVE
+              : SEGMENTED_BTN_INACTIVE,
+          )}
+        >
+          <Sun className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+          <span>Summer</span>
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export interface SettingsPopoverProps {
   unit?: UnitSystem;
   onChangeUnit?: (unit: UnitSystem) => void;
   theme?: ThemeMode;
   onChangeTheme?: (theme: ThemeMode) => void;
+  season?: SeasonMode;
+  onChangeSeason?: (season: SeasonMode) => void;
 }
 
 export function SettingsPopover({
@@ -24,6 +96,8 @@ export function SettingsPopover({
   onChangeUnit,
   theme: themeProp,
   onChangeTheme,
+  season: seasonProp,
+  onChangeSeason,
 }: SettingsPopoverProps) {
   const [storedUnit, setStoredUnit] = useAtom(unitAtom);
   const { theme: hookTheme, toggleTheme: hookToggleTheme } = useThemeMode();
@@ -208,6 +282,11 @@ export function SettingsPopover({
                 </button>
               </div>
             </div>
+
+            <SeasonSettingSection
+              seasonProp={seasonProp}
+              onChangeSeason={onChangeSeason}
+            />
 
             <div className="flex items-center justify-between gap-3 border-t border-border/70 pt-3">
               <div className="min-w-0">
