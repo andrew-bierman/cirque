@@ -11,7 +11,7 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
   *(Fallback if globally taken on App Store: `Cirque Weather` or `Cirque Snow` — icon display name remains `Cirque`.)*
 - **Subtitle** (`<= 30` chars, 29 chars):
   ```text
-  Elevation-Band Snow Forecasts
+  Mountain Snow & Powder Alerts
   ```
 - **Bundle ID (App)**: `com.biermancollective.cirque.app`
 - **Bundle ID (Widgets)**: `com.biermancollective.cirque.app.widgets`
@@ -23,13 +23,13 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 
 ## Version Information (v1.0.0)
 
-- **Promotional Text** (`<= 170` chars, 156 chars):
+- **Promotional Text** (`<= 170` chars, 166 chars):
   ```text
-  Multi-model snow forecasts for Base, Mid, and Summit elevations. Check 24h and 48h snowfall totals, freezing levels, powder scores, and SNOTEL verification.
+  Elevation-calibrated snow forecasts for Base, Mid & Summit. Track live storms, 7-day hourly snow, SNOTEL observations, and ML-verified totals—offline-ready and free.
   ```
-- **Keywords** (`<= 100` chars, 97 chars):
+- **Keywords** (`<= 100` chars, 99 chars):
   ```text
-  ski,snow,powder,weather,forecast,mountain,resort,avalanche,snowfall,alpine,backcountry,conditions
+  ski,snow,powder,weather,forecast,mountain,resort,snowfall,snotel,backcountry,alpine,skiing,snowboard
   ```
 
 - **Marketing URL**: `https://cirque.ski/about`
@@ -39,26 +39,27 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 ### Description
 
 ```text
-Cirque forecasts mountain snow and weather for skiers, snowboarders, and backcountry travelers. Each resort and backcountry peak splits snowfall, temperature, wind, and snow density across Base, Mid, and Summit elevation bands instead of using a single valley-floor number.
+Cirque is a free, open-source mountain weather and snowfall forecasting app for skiers, snowboarders, and backcountry travelers. Instead of a single valley forecast and a generic 10:1 snow ratio, Cirque calibrates multi-model ensembles to Base, Mid, and Summit elevations and verifies accuracy against real mountain snow stakes.
 
-ELEVATION-BAND FORECASTS
-• View 24h, 48h, and 7-day snowfall totals with P10–P90 spread ranges for Base, Mid, and Summit elevations.
-• Check powder scores (1–10), snow quality labels, snow-to-liquid ratios (SLR), wind hold risk, and freezing levels.
-• Switch between Imperial (°F, in, ft) and Metric (°C, cm, m) units.
+STORM DASHBOARD & GLOBAL RANKINGS
+• Track active storms and 7-day snowfall leaders across resorts and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere.
+• Save favorite mountains and search any resort or custom mountain coordinate.
 
-MULTI-MODEL CONSENSUS & ACCURACY
-• Compare weather models side by side and check historical forecast verification against SNOTEL, MesoWest, SLF, and GHCN mountain stations.
-• Follow storm rankings across ski areas and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere (including Mt. Superior, Tuckerman Ravine, and Rogers Pass), or search any mountain coordinate.
+ELEVATION-BAND FORECASTS & LIVE SNOTEL
+• Switch between Base, Mid, and Summit for 24h, 48h, and 7-day snowfall totals with calibrated P10–P90 spread ranges.
+• See live USDA SNOTEL 24h observed snowfall and base depth alongside expected totals, snow density (SLR), snow line, wind-hold risk, and Powder Score (1–10).
 
-SNOW MAP & RESORT COMPARE
-• Browse ski regions on a map and rank mountains by 24h, 48h, or 7-day snowfall and powder score.
+7-DAY HOURLY EXPLORER & MULTI-MODEL CONSENSUS
+• Inspect hour-by-hour snowfall, temperature, wind gusts, and snow line across 24h, 48h, 72h, and 7-day horizons.
+• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 197 SNOTEL stations and 33,500+ storms.
 
-POWDER ALERTS & WIDGETS
-• Set local notification thresholds by resort, elevation band, minimum snowfall, and powder score.
-• Add Cirque Snow Widgets on iPhone, iPad, and Mac to view 24h and 48h snowfall totals and powder scores.
+INTERACTIVE MAP, COMPARE, WIDGETS & OFFLINE MODE
+• Browse global snow overlays on an interactive MapKit terrain view and rank resorts side by side.
+• Cached forecasts keep your saved mountains readable when mountain cell service drops.
+• Add Home Screen and Lock Screen Snow Widgets and set local Powder Alerts.
 
-PRIVACY
-• No accounts, no tracking, and no third-party analytics. Saved resorts, unit choices, and alert rules stay on your device.
+PRIVATE & OPEN SOURCE
+• Completely free with no accounts, no ads, no subscriptions, and no tracking. Saved mountains, units (°F/in/ft or °C/cm/m), and alert rules stay on your device.
 ```
 
 ## App Privacy (Nutrition Labels)

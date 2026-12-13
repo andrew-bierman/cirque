@@ -25,7 +25,7 @@ on:
       submit_for_review:
         description: Submit selected platform version(s) for App Review after uploading metadata
         required: true
-        default: true
+        default: false
         type: boolean
 
 jobs:

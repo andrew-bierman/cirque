@@ -40,36 +40,43 @@
   },
   "slides": [
     {
+      "id": "dashboard",
+      "filename": "01-dashboard.png",
+      "title": "Live Storm Dashboard",
+      "subtitle": "Track active storms and 7-day snow leaders across global peaks.",
+      "accent": "#38BDF8"
+    },
+    {
       "id": "forecast",
-      "filename": "01-forecast.png",
+      "filename": "02-forecast.png",
       "title": "Elevation-Band Snow Forecasts",
       "subtitle": "Base, mid, and summit powder totals calibrated for alpine terrain.",
       "accent": "#38BDF8"
     },
     {
       "id": "charts",
-      "filename": "02-charts.png",
-      "title": "48-Hour Alpine & Wind Charts",
+      "filename": "03-charts.png",
+      "title": "7-Day Hourly & Wind Explorer",
       "subtitle": "Track snowfall bursts, freezing levels, and ridgeline wind hour by hour.",
       "accent": "#22D3EE"
     },
     {
       "id": "map",
-      "filename": "03-map.png",
+      "filename": "04-map.png",
       "title": "Interactive Powder & Radar Map",
-      "subtitle": "Spot incoming storm totals across the Wasatch, Rockies, Alps, and Japan.",
+      "subtitle": "Spot incoming storm totals across North America, Europe, Japan, and the Southern Hemisphere.",
       "accent": "#60A5FA"
     },
     {
       "id": "compare",
-      "filename": "04-compare.png",
+      "filename": "05-compare.png",
       "title": "Compare Resorts Side by Side",
       "subtitle": "Rank mountains by 24h, 48h, and 7-day snowfall plus real-time powder score.",
       "accent": "#818CF8"
     },
     {
       "id": "accuracy",
-      "filename": "05-accuracy.png",
+      "filename": "06-accuracy.png",
       "title": "SNOTEL Forecast Accuracy",
       "subtitle": "Verify forecast skill head-to-head against live mountain telemetry.",
       "accent": "#34D399"
