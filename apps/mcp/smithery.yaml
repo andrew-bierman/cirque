@@ -1,0 +1,17 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      cirqueApiOrigin:
+        type: string
+        default: "https://api.cirque.ski"
+        description: "Base HTTPS origin for the Cirque Weather API."
+  commandFunction: |-
+    (config) => ({
+      command: "bunx",
+      args: ["@cirque/mcp"],
+      env: {
+        CIRQUE_API_ORIGIN: config.cirqueApiOrigin || "https://api.cirque.ski",
+      },
+    })

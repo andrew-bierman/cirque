@@ -1,0 +1,9 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["andrew-bierman"],
+  "name": "Cirque Mountain Weather",
+  "description": "Elevation-calibrated mountain snow forecasts, SNOTEL observations, and canyon travel corridors.",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://cirque.ski",
+  "repository": "https://github.com/andrew-bierman/cirque"
+}

@@ -80,6 +80,27 @@ test("stdio negotiates and lists the five read-only tools", async () => {
   expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
 });
 
+test("stdio exposes Cirque resources and prompts", async () => {
+  const { resources } = await client.listResources();
+  expect(resources.map((r) => r.uri).sort()).toEqual([
+    "cirque://accuracy/summary",
+    "cirque://research/paper",
+    "cirque://resorts/catalog",
+  ]);
+  const paper = await client.readResource({ uri: "cirque://research/paper" });
+  const first = paper.contents[0];
+  expect(first && "text" in first ? first.text : "").toContain("Cirque-1");
+
+  const { prompts } = await client.listPrompts();
+  expect(prompts.map((p) => p.name).sort()).toEqual([
+    "compare-resorts",
+    "explain-forecast-physics",
+    "plan-powder-trip",
+  ]);
+  const prompt = await client.getPrompt({ name: "plan-powder-trip", arguments: { region: "Wasatch", days: "4" } });
+  expect(JSON.stringify(prompt.messages)).toContain("Wasatch");
+});
+
 test("search passes a single encoded query to the API", async () => {
   const result = await client.callTool({ name: "search_resorts", arguments: { query: "Alta & Snowbird" } });
   expect((result.structuredContent as Record<string, unknown> | undefined)?.data).toEqual({ results: fixtures["/v1/resorts/search?q=Alta+%26+Snowbird"] });

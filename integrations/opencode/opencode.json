@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "cirque": {
+      "type": "local",
+      "command": ["bunx", "@cirque/mcp"],
+      "environment": {
+        "CIRQUE_API_ORIGIN": "https://api.cirque.ski"
+      }
+    }
+  }
+}
