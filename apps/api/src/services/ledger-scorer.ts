@@ -1,4 +1,4 @@
-import { getResortBySlug } from "@cirque/contracts";
+import { getResortBySlug, type Resort } from "@cirque/contracts";
 import { and, desc, eq, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
@@ -7,6 +7,9 @@ import { roundTo } from "../pipeline/physics";
 import { fetchResortObservations } from "../pipeline/snotel";
 import { parseNumericRecord } from "../storage/cache";
 import type { Env } from "../types";
+
+const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
+const OPEN_METEO_OBS_TIMEOUT_MS = 10_000;
 
 export interface ScoreClosedLedgerOptions {
   now?: Date;
@@ -34,9 +37,143 @@ export function computePinballCrpsCm(
   return roundTo((loss10 + loss50 + loss90) / 3, 3);
 }
 
+interface OpenMeteoHourlySnowfall {
+  timestampsMs: number[];
+  snowfallCm: Array<number | null>;
+}
+
+function parseUtcTimestampMs(raw: unknown): number {
+  if (typeof raw !== "string" || !raw) return Number.NaN;
+  const normalized = /([zZ]|[+-]\d{2}:\d{2})$/.test(raw) ? raw : `${raw}Z`;
+  return Date.parse(normalized);
+}
+
+async function fetchOpenMeteoPastSnowfall(
+  resort: Resort,
+  pastDays: number,
+  fetchFn: FetcherLike,
+): Promise<OpenMeteoHourlySnowfall | null> {
+  const url = new URL(OPEN_METEO_FORECAST_URL);
+  url.searchParams.set("latitude", String(resort.latitude));
+  url.searchParams.set("longitude", String(resort.longitude));
+  url.searchParams.set("hourly", "snowfall");
+  url.searchParams.set("past_days", String(Math.min(92, Math.max(1, pastDays))));
+  url.searchParams.set("forecast_days", "1");
+  url.searchParams.set("timezone", "UTC");
+
+  const response = await fetchFn(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(OPEN_METEO_OBS_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    return null;
+  }
+
+  const payload = (await response.json()) as {
+    hourly?: Record<string, unknown>;
+  };
+  const hourly = payload?.hourly;
+  if (!hourly || !Array.isArray(hourly.time)) {
+    return null;
+  }
+
+  let rawSnow: unknown[] | undefined;
+  if (Array.isArray(hourly.snowfall)) {
+    rawSnow = hourly.snowfall;
+  } else {
+    const firstSnowKey = Object.keys(hourly).find(
+      (key) => key.startsWith("snowfall_") && Array.isArray(hourly[key]),
+    );
+    if (firstSnowKey) {
+      rawSnow = hourly[firstSnowKey] as unknown[];
+    }
+  }
+
+  if (!rawSnow || rawSnow.length === 0) {
+    return null;
+  }
+
+  const timestampsMs = hourly.time.map(parseUtcTimestampMs);
+  const snowfallCm = rawSnow.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null));
+  return { timestampsMs, snowfallCm };
+}
+
+function integrateWindowSnowfallCm(
+  series: OpenMeteoHourlySnowfall,
+  targetWindowStart: string,
+  targetWindowEnd: string,
+  horizonHours: number,
+): number | null {
+  const startMs = Date.parse(targetWindowStart);
+  const endMs = Date.parse(targetWindowEnd);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return null;
+  }
+
+  let sum = 0;
+  let matchedHours = 0;
+  const len = Math.min(series.timestampsMs.length, series.snowfallCm.length);
+  for (let i = 0; i < len; i++) {
+    const ts = series.timestampsMs[i]!;
+    const snow = series.snowfallCm[i];
+    if (Number.isFinite(ts) && ts >= startMs && ts < endMs && snow !== null) {
+      sum += Math.max(0, snow);
+      matchedHours += 1;
+    }
+  }
+
+  const minRequiredHours = Math.max(1, Math.floor(horizonHours * 0.5));
+  if (matchedHours < minRequiredHours) {
+    return null;
+  }
+
+  return roundTo(sum, 2);
+}
+
+async function persistVerificationScore(
+  db: ReturnType<typeof createDb>,
+  row: typeof forecastLedger.$inferSelect,
+  observedSnowCm: number,
+  observedSweMm: number | null,
+  nowIso: string,
+): Promise<void> {
+  const cirqueErrorCm = roundTo(row.cirqueP50Cm - observedSnowCm, 2);
+  const crpsCm = computePinballCrpsCm(
+    row.cirqueP10Cm,
+    row.cirqueP50Cm,
+    row.cirqueP90Cm,
+    observedSnowCm,
+  );
+  const withinP10P90 =
+    observedSnowCm >= row.cirqueP10Cm && observedSnowCm <= row.cirqueP90Cm ? 1 : 0;
+
+  const modelTotals = parseNumericRecord(row.modelTotalsJson);
+  const rawModelErrors: Record<string, number> = {};
+  for (const [modelId, modelTotal] of Object.entries(modelTotals)) {
+    rawModelErrors[modelId] = roundTo(modelTotal - observedSnowCm, 2);
+  }
+
+  await db
+    .insert(verificationScores)
+    .values({
+      id: `score:${row.id}`,
+      ledgerId: row.id,
+      resortSlug: row.resortSlug,
+      observedSnowCm,
+      observedSweMm,
+      cirqueErrorCm,
+      crpsCm,
+      withinP10P90,
+      rawModelErrorsJson: JSON.stringify(rawModelErrors),
+      scoredAt: nowIso,
+    })
+    .onConflictDoNothing({ target: verificationScores.id });
+}
+
 /**
  * Scores closed, unverified `forecast_ledger` windows against live SNOTEL observations
- * and persists results into `verification_scores`.
+ * (for US SNOTEL-backed resorts) or Open-Meteo recent hourly snowfall (for international
+ * resorts) and persists results into `verification_scores`.
  */
 export async function scoreClosedLedgerEntries(
   env: Env,
@@ -89,78 +226,93 @@ export async function scoreClosedLedgerEntries(
 
   let scored = 0;
   let skipped = 0;
+  const fetchFn: FetcherLike = options?.fetchImpl ?? fetch;
 
   for (const [resortSlug, rows] of byResort) {
     const resort = getResortBySlug(resortSlug);
-    if (!resort || !resort.stations.some((s) => s.network === "SNOTEL")) {
+    if (!resort) {
       skipped += rows.length;
       continue;
     }
 
-    let observationsResult: Awaited<ReturnType<typeof fetchResortObservations>>;
+    const hasSnotel = resort.stations.some((s) => s.network === "SNOTEL");
+
+    if (hasSnotel) {
+      let observationsResult: Awaited<ReturnType<typeof fetchResortObservations>>;
+      try {
+        observationsResult = await fetchResortObservations(resort, {
+          fetchFn,
+          now,
+        });
+      } catch {
+        skipped += rows.length;
+        continue;
+      }
+
+      const primary = observationsResult.observations.stations[0];
+      if (!observationsResult.live || !primary) {
+        skipped += rows.length;
+        continue;
+      }
+
+      for (const row of rows) {
+        const rawObservedSnow =
+          row.horizonHours <= 24
+            ? primary.snow24hCm
+            : primary.snow72hCm != null
+              ? primary.snow72hCm * (row.horizonHours / 72)
+              : primary.snow24hCm;
+
+        if (rawObservedSnow == null || !Number.isFinite(rawObservedSnow)) {
+          skipped += 1;
+          continue;
+        }
+
+        await persistVerificationScore(
+          db,
+          row,
+          roundTo(rawObservedSnow, 2),
+          roundTo(primary.sweMm ?? 0, 2),
+          nowIso,
+        );
+        scored += 1;
+      }
+      continue;
+    }
+
+    // International / non-SNOTEL resorts: verify against Open-Meteo past hourly snowfall
+    const earliestStartMs = rows.reduce((minMs, r) => {
+      const ms = Date.parse(r.targetWindowStart);
+      return Number.isFinite(ms) && ms < minMs ? ms : minMs;
+    }, now.getTime());
+    const pastDays = Math.ceil((now.getTime() - earliestStartMs) / 86_400_000) + 1;
+
+    let series: OpenMeteoHourlySnowfall | null;
     try {
-      observationsResult = await fetchResortObservations(resort, {
-        fetchFn: options?.fetchImpl,
-        now,
-      });
+      series = await fetchOpenMeteoPastSnowfall(resort, pastDays, fetchFn);
     } catch {
       skipped += rows.length;
       continue;
     }
 
-    const primary = observationsResult.observations.stations[0];
-    if (!observationsResult.live || !primary) {
+    if (!series) {
       skipped += rows.length;
       continue;
     }
 
     for (const row of rows) {
-      const rawObservedSnow =
-        row.horizonHours <= 24
-          ? primary.snow24hCm
-          : primary.snow72hCm != null
-            ? primary.snow72hCm * (row.horizonHours / 72)
-            : primary.snow24hCm;
-
-      if (rawObservedSnow == null || !Number.isFinite(rawObservedSnow)) {
+      const observedSnowCm = integrateWindowSnowfallCm(
+        series,
+        row.targetWindowStart,
+        row.targetWindowEnd,
+        row.horizonHours,
+      );
+      if (observedSnowCm === null) {
         skipped += 1;
         continue;
       }
 
-      const observedSnowCm = roundTo(rawObservedSnow, 2);
-      const observedSweMm = roundTo(primary.sweMm ?? 0, 2);
-      const cirqueErrorCm = roundTo(row.cirqueP50Cm - observedSnowCm, 2);
-      const crpsCm = computePinballCrpsCm(
-        row.cirqueP10Cm,
-        row.cirqueP50Cm,
-        row.cirqueP90Cm,
-        observedSnowCm,
-      );
-      const withinP10P90 =
-        observedSnowCm >= row.cirqueP10Cm && observedSnowCm <= row.cirqueP90Cm ? 1 : 0;
-
-      const modelTotals = parseNumericRecord(row.modelTotalsJson);
-      const rawModelErrors: Record<string, number> = {};
-      for (const [modelId, modelTotal] of Object.entries(modelTotals)) {
-        rawModelErrors[modelId] = roundTo(modelTotal - observedSnowCm, 2);
-      }
-
-      await db
-        .insert(verificationScores)
-        .values({
-          id: `score:${row.id}`,
-          ledgerId: row.id,
-          resortSlug: row.resortSlug,
-          observedSnowCm,
-          observedSweMm,
-          cirqueErrorCm,
-          crpsCm,
-          withinP10P90,
-          rawModelErrorsJson: JSON.stringify(rawModelErrors),
-          scoredAt: nowIso,
-        })
-        .onConflictDoNothing({ target: verificationScores.id });
-
+      await persistVerificationScore(db, row, observedSnowCm, null, nowIso);
       scored += 1;
     }
   }
