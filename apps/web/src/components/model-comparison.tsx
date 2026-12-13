@@ -199,14 +199,14 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
   const body = (
     <div className="space-y-5">
       {embedded && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold text-ink">Multi-Model Consensus Spread</h3>
             <p className="text-xs text-ink-muted">
               Skill-weighted ensemble compared against HRRR, ECMWF, NBM, and GFS ({snowLabel})
             </p>
           </div>
-          {horizonSelector}
+          <div className="shrink-0">{horizonSelector}</div>
         </div>
       )}
 
@@ -332,14 +332,14 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
 
   return (
     <Card className="flex h-full flex-col">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <CardTitle>Multi-Model Consensus</CardTitle>
           <CardDescription>
             Skill-weighted ensemble vs individual open NWP models
           </CardDescription>
         </div>
-        {horizonSelector}
+        <div className="shrink-0">{horizonSelector}</div>
       </CardHeader>
 
       <CardContent className="flex-1">{body}</CardContent>

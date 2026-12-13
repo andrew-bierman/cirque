@@ -104,13 +104,13 @@ export function ForecastTelemetryTabs({
   return (
     <Card className="rounded-3xl">
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TelemetryTabKey)}>
-        <CardHeader className="flex flex-col gap-4 border-b border-border/70 pb-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
+        <CardHeader className="flex flex-col gap-4 border-b border-border/70 pb-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
             <CardTitle>Meteorological Telemetry</CardTitle>
             <CardDescription>{activeTabMeta.description}</CardDescription>
           </div>
 
-          <TabsList className="grid w-full grid-cols-2 gap-1 rounded-2xl p-1 sm:inline-flex sm:w-auto sm:rounded-full">
+          <TabsList className="grid w-full shrink-0 grid-cols-2 gap-1 rounded-2xl p-1 sm:inline-flex sm:w-auto sm:rounded-full">
             {TELEMETRY_TABS.map((tab) => (
               <TabsTrigger
                 key={tab.value}

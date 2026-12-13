@@ -118,13 +118,13 @@ export function SnowpackCard({
   return (
     <Card className="flex h-full flex-col">
       <CardHeader className="flex flex-row items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0 flex-1">
           <CardTitle>USDA SNOTEL Snowpack</CardTitle>
           <CardDescription>
             Automated station measurements used for bias correction and verification
           </CardDescription>
         </div>
-        <Badge variant="alpine">
+        <Badge variant="alpine" className="shrink-0">
           <Radio className="h-3 w-3" aria-hidden="true" />
           Ground Truth
         </Badge>

@@ -174,7 +174,7 @@ export function ResortHeader({
           )}
         </div>
 
-        <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:col-start-3 sm:row-span-2 sm:self-center">
+        <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:col-start-3 sm:row-span-2 sm:self-start sm:pt-0.5">
           {onToggleSave && (
             <button
               type="button"
@@ -237,7 +237,7 @@ export function ResortHeader({
         {/* Base / Mid / Summit Pill Segmented Control */}
         <fieldset
           aria-label="Elevation band"
-          className="cirque-glass-pill col-span-2 row-start-3 m-0 grid w-full grid-cols-3 p-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:inline-grid sm:w-auto sm:self-center"
+          className="cirque-glass-pill col-span-2 row-start-3 m-0 grid w-full grid-cols-3 p-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:inline-grid sm:w-auto sm:self-start sm:pt-0.5"
         >
           {BAND_ORDER.map((bandKey) => {
             const bandInfo = resort.bands[bandKey];

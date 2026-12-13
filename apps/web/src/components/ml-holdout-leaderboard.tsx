@@ -38,8 +38,8 @@ export function MlHoldoutLeaderboard({
 }: MlHoldoutLeaderboardProps) {
   return (
     <Card className={className}>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pb-3">
-        <div className="space-y-1">
+      <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+        <div className="min-w-0 flex-1 space-y-1">
           <CardTitle>Cirque ML Holdout Leaderboard</CardTitle>
           <CardDescription>
             197 SNOTEL stations · 8-state Leave-Region-Out · 6,763 holdout storms (33,522 total) vs raw 3km NOAA HRRR
@@ -57,8 +57,8 @@ export function MlHoldoutLeaderboard({
         >
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-glacier" aria-hidden="true" />
           <p>
-            <span className="font-semibold text-ink">In Plain English: </span>
-            Within ~1.8&quot; on average — nearly 2× closer than raw NOAA HRRR — and 8 out of 10 storms land inside our predicted range.
+            <span className="font-semibold text-ink">Within ~1.8&quot; on average</span>
+            {" — nearly 2× closer than raw NOAA HRRR — and 8 out of 10 storms land inside our predicted range."}
           </p>
         </div>
 

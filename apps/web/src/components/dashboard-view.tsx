@@ -190,15 +190,15 @@ export function DashboardView({
             </Card>
           ) : (
             <Card>
-              <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
+              <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-1">
                   <CardTitle>Live Resort Snowfall Rankings</CardTitle>
                   <CardDescription>
                     Mid-mountain consensus snowfall and SLR. Select any resort for hourly bands.
                   </CardDescription>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end">
                   <fieldset
                     aria-label="Resort ranking scope"
                     className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
