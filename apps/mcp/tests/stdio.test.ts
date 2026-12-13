@@ -78,15 +78,39 @@ test("stdio negotiates and lists the five read-only tools", async () => {
     "get_resort_forecast", "get_resort_observations", "get_snow_dashboard", "get_travel_corridor", "search_resorts",
   ]);
   expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
+  expect(tools.every((tool) => typeof tool.title === "string" && tool.title.length > 0)).toBe(true);
+  const forecastTool = tools.find((tool) => tool.name === "get_resort_forecast");
+  expect(forecastTool?._meta?.["openai/outputTemplate"]).toBe("ui://widget/forecast-card.html");
+  const dashboardTool = tools.find((tool) => tool.name === "get_snow_dashboard");
+  expect(dashboardTool?._meta?.["openai/outputTemplate"]).toBe("ui://widget/snow-dashboard.html");
 });
 
-test("stdio exposes Cirque resources and prompts", async () => {
+test("stdio exposes Cirque resources, templates, completions, and prompts", async () => {
   const { resources } = await client.listResources();
   expect(resources.map((r) => r.uri).sort()).toEqual([
     "cirque://accuracy/summary",
     "cirque://research/paper",
     "cirque://resorts/catalog",
+    "ui://widget/forecast-card.html",
+    "ui://widget/snow-dashboard.html",
   ]);
+  const widget = await client.readResource({ uri: "ui://widget/forecast-card.html" });
+  expect(widget.contents[0]?.mimeType).toBe("text/html+skybridge");
+  const widgetText = widget.contents[0] && "text" in widget.contents[0] ? widget.contents[0].text : "";
+  expect(widgetText).toContain("openai:set_globals");
+
+  const dashWidget = await client.readResource({ uri: "ui://widget/snow-dashboard.html" });
+  expect(dashWidget.contents[0]?.mimeType).toBe("text/html+skybridge");
+  const dashText = dashWidget.contents[0] && "text" in dashWidget.contents[0] ? dashWidget.contents[0].text : "";
+  expect(dashText).toContain("openai:set_globals");
+
+  const { resourceTemplates } = await client.listResourceTemplates();
+  expect(resourceTemplates.map((t) => t.uriTemplate).sort()).toEqual([
+    "cirque://corridors/{corridor}",
+    "cirque://resorts/{slug}/forecast",
+    "cirque://resorts/{slug}/observations",
+  ]);
+
   const paper = await client.readResource({ uri: "cirque://research/paper" });
   const first = paper.contents[0];
   expect(first && "text" in first ? first.text : "").toContain("Cirque-1");
@@ -99,6 +123,12 @@ test("stdio exposes Cirque resources and prompts", async () => {
   ]);
   const prompt = await client.getPrompt({ name: "plan-powder-trip", arguments: { region: "Wasatch", days: "4" } });
   expect(JSON.stringify(prompt.messages)).toContain("Wasatch");
+
+  const completion = await client.complete({
+    ref: { type: "ref/prompt", name: "plan-powder-trip" },
+    argument: { name: "region", value: "Was" },
+  });
+  expect(completion.completion.values).toContain("Wasatch");
 });
 
 test("search passes a single encoded query to the API", async () => {
