@@ -97,12 +97,32 @@ public struct CompareView: View {
 
     private var controlsHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Region", selection: $regionFilter) {
-                ForEach(CompareRegionFilter.allCases) { region in
-                    Text(region.rawValue).tag(region)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CompareRegionFilter.allCases) { region in
+                        let isSelected = regionFilter == region
+                        Button {
+                            regionFilter = region
+                        } label: {
+                            Text(region.rawValue)
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    isSelected ? Color.cyan.opacity(0.22) : Color.primary.opacity(0.06),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(isSelected ? Color.cyan.opacity(0.5) : Color.clear, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
                 }
             }
-            .pickerStyle(.segmented)
 
             HStack {
                 Text("Sort by")
