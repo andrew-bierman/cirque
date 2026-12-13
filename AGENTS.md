@@ -45,5 +45,6 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 ## 6. ML & Data Standards (`apps/engine`)
 
 - Train and verify on real meteorological ground truth only (USDA SNOTEL + ERA5 / NOAA HRRR 3 km Zarr); never ship synthetic-only weights.
+- Use bulk-friendly public archives for multi-year ML training (`hrrrzarr` / `noaa-nbm-grib2-pds` on AWS S3 for CONUS, `gs://gcp-public-data-arco-era5` on GCS for Global) instead of repeatedly hitting `archive-api.open-meteo.com`, and cache per-station downloads under `~/.cache/cirque/` so stations are never re-fetched across phases.
 - Store Parquets and `< 200 KB` live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
 - Always shut down Colab GPUs immediately after runs (`colab stop --all && colab sessions` → 0 active).
