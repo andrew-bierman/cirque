@@ -37,21 +37,17 @@ private enum CirqueMoreDestination: String, Identifiable {
 }
 
 private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
-    case utahWasatch = "Utah Wasatch"
-    case backcountryPeaks = "Backcountry & Alpine Peaks"
     case northAmerica = "North America"
     case europe = "Europe"
     case japan = "Japan"
     case southernHemisphere = "Southern Hemisphere"
+    case backcountryPeaks = "Backcountry & Alpine Peaks"
 
     var id: String { rawValue }
 
     static func classify(_ resort: Resort) -> ResortMacroRegion {
         if resort.region.localizedCaseInsensitiveContains("Backcountry") {
             return .backcountryPeaks
-        }
-        if resort.region.localizedCaseInsensitiveContains("Wasatch") {
-            return .utahWasatch
         }
         let country = resort.country.uppercased()
         if country == "JP" {
