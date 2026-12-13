@@ -280,6 +280,8 @@ public struct CirqueRootView: View {
                         activeMoreSheet = .accuracy
                     } label: {
                         Label("Accuracy & Verification", systemImage: "chart.xyaxis.line")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .buttonStyle(.plain)
 

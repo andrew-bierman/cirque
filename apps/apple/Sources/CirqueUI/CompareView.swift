@@ -27,6 +27,18 @@ public struct CompareView: View {
     @State private var regionFilter: CompareRegionFilter = .all
     private let onSelectResort: ((String) -> Void)?
 
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var useTwoColumnGrid: Bool {
+        #if os(macOS)
+        true
+        #else
+        horizontalSizeClass != .compact
+        #endif
+    }
+
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
         self.onSelectResort = onSelectResort
@@ -71,6 +83,23 @@ public struct CompareView: View {
                         systemImage: "mountain.2",
                         description: Text("Switch regions or pull to refresh.")
                     )
+                } else if useTwoColumnGrid {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 14),
+                            GridItem(.flexible(), spacing: 14)
+                        ],
+                        spacing: 14
+                    ) {
+                        ForEach(filteredItems) { item in
+                            Button {
+                                onSelectResort?(item.slug)
+                            } label: {
+                                compareRow(item)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 } else {
                     LazyVStack(spacing: 12) {
                         ForEach(filteredItems) { item in

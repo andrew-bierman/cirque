@@ -109,7 +109,8 @@ public struct DashboardView: View {
             }
         }
         .padding(16)
-        .cirqueGlassCard(cornerRadius: 20, tint: .cyan)
+        .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .cirqueGlassCard(cornerRadius: 20)
     }
 
     private func summaryStatTile(title: String, value: String, subtitle: String) -> some View {
@@ -124,6 +125,7 @@ public struct DashboardView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
@@ -266,7 +268,9 @@ public struct DashboardView: View {
                     Text("#\(rank)")
                         .font(.subheadline.weight(.bold).monospacedDigit())
                         .foregroundStyle(rank <= 3 ? .cyan : .secondary)
-                        .frame(width: 28, alignment: .leading)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 32, alignment: .leading)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -274,12 +278,15 @@ public struct DashboardView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             windBadge(item.windHoldRisk)
+                                .fixedSize()
                         }
                         Text("\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
 
                     Spacer()

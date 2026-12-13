@@ -30,6 +30,18 @@ public struct ResortDetailView: View {
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
 
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var isCompactWidth: Bool {
+        #if os(macOS)
+        false
+        #else
+        horizontalSizeClass == .compact
+        #endif
+    }
+
     public init(store: ResortStore, initialFocusCharts: Bool = false) {
         self.store = store
         self.initialFocusCharts = initialFocusCharts
@@ -351,26 +363,44 @@ public struct ResortDetailView: View {
                     .foregroundStyle(.cyan)
                 Text("Best window: \(formattedBriefingText(forecast.briefing.bestWindow))")
                     .font(.caption.weight(.medium))
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Spacer(minLength: 6)
                 Text("Wind hold: \(forecast.briefing.windHoldRisk.displayName)")
                     .font(.caption)
                     .foregroundStyle(windHoldColor(forecast.briefing.windHoldRisk))
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
             if let station = store.currentObservations?.stations.first {
-                HStack(spacing: 8) {
-                    Label {
+                HStack(alignment: isCompactWidth ? .top : .center, spacing: 8) {
+                    Image(systemName: "sensor.tag.radiowaves.forward.fill")
+                        .foregroundStyle(.green)
+                        .padding(.top, isCompactWidth ? 2 : 0)
+
+                    if isCompactWidth {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Last 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Text("\(station.stationName) (\(station.network))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    } else {
                         Text("Last 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
                             .font(.caption.weight(.semibold))
-                    } icon: {
-                        Image(systemName: "sensor.tag.radiowaves.forward.fill")
-                            .foregroundStyle(.green)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(station.stationName) (\(station.network))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    Spacer()
-                    Text("\(station.stationName) (\(station.network))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -850,13 +880,17 @@ public struct ResortDetailView: View {
             : slrPoints.map(\.slr).reduce(0.0, +) / Double(slrPoints.count)
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Label("Elevation Band Comparison", systemImage: "mountain.2.fill")
                     .font(.headline)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Spacer(minLength: 6)
                 Text("Base · Mid · Summit (\(unitLabel))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
             HStack(spacing: 12) {
@@ -1144,56 +1178,84 @@ public struct ResortDetailView: View {
         .cirqueGlassCard(cornerRadius: 18)
     }
 
+    @ViewBuilder
     private func hourlyHighlightsStrip(_ highlights: HourlyHighlights) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                if let peakSnow = highlights.peakSnowHour {
-                    highlightPill(
-                        title: "Peak Snow",
-                        value: "\(store.formatSnow(peakSnow.snowfallCm))/hr",
-                        detail: "\(formattedShortTime(peakSnow.time)) • \(String(format: "%.0f:1", peakSnow.slr))"
-                    )
+        if isCompactWidth {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                spacing: 8
+            ) {
+                hourlyHighlightItems(highlights, expandWidth: true)
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    hourlyHighlightItems(highlights, expandWidth: false)
                 }
-                if let peakGust = highlights.peakGustHour {
-                    highlightPill(
-                        title: "Peak Gust",
-                        value: store.formatWind(peakGust.windGustKph),
-                        detail: formattedShortTime(peakGust.time)
-                    )
-                }
-                highlightPill(
-                    title: "Temp Span",
-                    value: "\(store.formatTemp(highlights.minTempC)) – \(store.formatTemp(highlights.maxTempC))",
-                    detail: "Horizon"
-                )
-                if let minLine = highlights.minSnowLineM, let maxLine = highlights.maxSnowLineM {
-                    highlightPill(
-                        title: "Snow Line",
-                        value: "\(store.formatElevation(minLine)) – \(store.formatElevation(maxLine))",
-                        detail: "Min – Max"
-                    )
-                }
-                highlightPill(
-                    title: "24h / 72h / 7d",
-                    value: "\(store.formatSnow(highlights.total24hSnowCm)) / \(store.formatSnow(highlights.total72hSnowCm))",
-                    detail: "7d: \(store.formatSnow(highlights.total7dSnowCm))"
-                )
             }
         }
     }
 
-    private func highlightPill(title: String, value: String, detail: String) -> some View {
+    @ViewBuilder
+    private func hourlyHighlightItems(_ highlights: HourlyHighlights, expandWidth: Bool) -> some View {
+        if let peakSnow = highlights.peakSnowHour {
+            highlightPill(
+                title: "Peak Snow",
+                value: "\(store.formatSnow(peakSnow.snowfallCm))/hr",
+                detail: "\(formattedShortTime(peakSnow.time)) • \(String(format: "%.0f:1", peakSnow.slr))",
+                expandWidth: expandWidth
+            )
+        }
+        if let peakGust = highlights.peakGustHour {
+            highlightPill(
+                title: "Peak Gust",
+                value: store.formatWind(peakGust.windGustKph),
+                detail: formattedShortTime(peakGust.time),
+                expandWidth: expandWidth
+            )
+        }
+        highlightPill(
+            title: "Temp Span",
+            value: "\(store.formatTemp(highlights.minTempC)) – \(store.formatTemp(highlights.maxTempC))",
+            detail: "Horizon",
+            expandWidth: expandWidth
+        )
+        if let minLine = highlights.minSnowLineM, let maxLine = highlights.maxSnowLineM {
+            highlightPill(
+                title: "Snow Line",
+                value: "\(store.formatElevation(minLine)) – \(store.formatElevation(maxLine))",
+                detail: "Min – Max",
+                expandWidth: expandWidth
+            )
+        }
+        highlightPill(
+            title: "24h / 72h / 7d",
+            value: "\(store.formatSnow(highlights.total24hSnowCm)) / \(store.formatSnow(highlights.total72hSnowCm))",
+            detail: "7d: \(store.formatSnow(highlights.total7dSnowCm))",
+            expandWidth: expandWidth
+        )
+    }
+
+    private func highlightPill(title: String, value: String, detail: String, expandWidth: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title.uppercased())
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             Text(value)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Text(detail)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Color.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))

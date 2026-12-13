@@ -138,6 +138,7 @@ public struct ResortMapView: View {
         .navigationTitle("Resort Map")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         #endif
     }
 
@@ -196,7 +197,8 @@ public struct ResortMapView: View {
         HStack(spacing: 8) {
             legendDot(color: .cyan, label: "8.5+")
             legendDot(color: .green, label: "7+")
-            legendDot(color: .orange, label: "<7")
+            legendDot(color: .orange, label: "5+")
+            legendDot(color: .gray, label: "<5")
         }
         .font(.caption2.weight(.semibold))
         .padding(.horizontal, 8)
@@ -242,12 +244,14 @@ public struct ResortMapView: View {
             }
             .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
 
-            Text(pin.resort.name)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .cirqueGlassCapsule(interactive: true)
+            if isSelected {
+                Text(pin.resort.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .cirqueGlassCapsule(interactive: true)
+            }
         }
         .scaleEffect(isSelected ? 1.08 : 1.0)
     }
@@ -307,7 +311,7 @@ public struct ResortMapView: View {
         .region(
             MKCoordinateRegion(
                 center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
-                span: MKCoordinateSpan(latitudeDelta: 0.45, longitudeDelta: 0.45)
+                span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18)
             )
         )
     }
