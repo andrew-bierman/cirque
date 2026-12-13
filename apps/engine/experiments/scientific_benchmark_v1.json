@@ -1,0 +1,1354 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-13T08:07:57.624047+00:00",
+  "conus": {
+    "dataset": {
+      "id": "snotel_hrrr_3km_v3",
+      "total_rows": 79421,
+      "total_stations": 487,
+      "train_rows": 47527,
+      "val_rows": 15961,
+      "holdout_rows": 15933,
+      "holdout_stations": 486,
+      "holdout_days": 176,
+      "qc_bounds": {
+        "min_delta_swe_mm": 2.0,
+        "min_delta_snow_cm": 1.5,
+        "min_slr": 3.0,
+        "max_slr": 30.0
+      }
+    },
+    "leaderboard": {
+      "raw_hrrr_10to1": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 5.6303,
+          "mae_cm": 6.9766,
+          "rmse_cm": 11.0426,
+          "bias_cm": 2.4745,
+          "brier_6in": 0.1696,
+          "brier_12in": 0.0597,
+          "coverage_80pct": 0.1982
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 5.6303,
+            "ci_low": 5.2036,
+            "ci_high": 6.0249
+          },
+          "mae_cm": {
+            "point": 6.9766,
+            "ci_low": 6.4299,
+            "ci_high": 7.4862
+          },
+          "coverage_80pct": {
+            "point": 0.1982,
+            "ci_low": 0.1869,
+            "ci_high": 0.2093
+          },
+          "brier_6in": {
+            "point": 0.1696,
+            "ci_low": 0.1556,
+            "ci_high": 0.1837
+          },
+          "brier_12in": {
+            "point": 0.0597,
+            "ci_low": 0.0478,
+            "ci_high": 0.0717
+          }
+        }
+      },
+      "hrrr_kuchera": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 5.4683,
+          "mae_cm": 6.8007,
+          "rmse_cm": 10.0671,
+          "bias_cm": 2.5152,
+          "brier_6in": 0.1787,
+          "brier_12in": 0.0543,
+          "coverage_80pct": 0.2082
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 5.4683,
+            "ci_low": 5.1075,
+            "ci_high": 5.8556
+          },
+          "mae_cm": {
+            "point": 6.8007,
+            "ci_low": 6.3347,
+            "ci_high": 7.3043
+          },
+          "coverage_80pct": {
+            "point": 0.2082,
+            "ci_low": 0.1966,
+            "ci_high": 0.2188
+          },
+          "brier_6in": {
+            "point": 0.1787,
+            "ci_low": 0.1647,
+            "ci_high": 0.1934
+          },
+          "brier_12in": {
+            "point": 0.0543,
+            "ci_low": 0.0436,
+            "ci_high": 0.0652
+          }
+        }
+      },
+      "hrrr_asnow": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 5.6108,
+          "mae_cm": 6.9755,
+          "rmse_cm": 10.3507,
+          "bias_cm": 2.693,
+          "brier_6in": 0.1811,
+          "brier_12in": 0.0558,
+          "coverage_80pct": 0.1978
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 5.6108,
+            "ci_low": 5.2222,
+            "ci_high": 6.0376
+          },
+          "mae_cm": {
+            "point": 6.9755,
+            "ci_low": 6.4652,
+            "ci_high": 7.5213
+          },
+          "coverage_80pct": {
+            "point": 0.1978,
+            "ci_low": 0.1876,
+            "ci_high": 0.2079
+          },
+          "brier_6in": {
+            "point": 0.1811,
+            "ci_low": 0.1666,
+            "ci_high": 0.1954
+          },
+          "brier_12in": {
+            "point": 0.0558,
+            "ci_low": 0.0445,
+            "ci_high": 0.0673
+          }
+        }
+      },
+      "climatology": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 3.3785,
+          "mae_cm": 5.2423,
+          "rmse_cm": 7.8537,
+          "bias_cm": -1.4207,
+          "brier_6in": 0.1529,
+          "brier_12in": 0.0265,
+          "coverage_80pct": 0.9308
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 3.3785,
+            "ci_low": 3.1472,
+            "ci_high": 3.6207
+          },
+          "mae_cm": {
+            "point": 5.2423,
+            "ci_low": 4.8951,
+            "ci_high": 5.5832
+          },
+          "coverage_80pct": {
+            "point": 0.9308,
+            "ci_low": 0.9176,
+            "ci_high": 0.9446
+          },
+          "brier_6in": {
+            "point": 0.1529,
+            "ci_low": 0.1369,
+            "ci_high": 0.1688
+          },
+          "brier_12in": {
+            "point": 0.0265,
+            "ci_low": 0.0192,
+            "ci_high": 0.0339
+          }
+        }
+      },
+      "emos_censored_normal": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 2.7904,
+          "mae_cm": 4.328,
+          "rmse_cm": 6.2653,
+          "bias_cm": -0.3426,
+          "brier_6in": 0.1158,
+          "brier_12in": 0.0228,
+          "coverage_80pct": 0.858
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 2.7904,
+            "ci_low": 2.6414,
+            "ci_high": 2.9348
+          },
+          "mae_cm": {
+            "point": 4.328,
+            "ci_low": 4.1064,
+            "ci_high": 4.5433
+          },
+          "coverage_80pct": {
+            "point": 0.858,
+            "ci_low": 0.8463,
+            "ci_high": 0.8698
+          },
+          "brier_6in": {
+            "point": 0.1158,
+            "ci_low": 0.1064,
+            "ci_high": 0.1248
+          },
+          "brier_12in": {
+            "point": 0.0228,
+            "ci_low": 0.0177,
+            "ci_high": 0.028
+          }
+        }
+      },
+      "linear_quantile_reg": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 2.6647,
+          "mae_cm": 4.2277,
+          "rmse_cm": 6.2776,
+          "bias_cm": -1.1219,
+          "brier_6in": 0.1166,
+          "brier_12in": 0.0223,
+          "coverage_80pct": 0.8042
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 2.6647,
+            "ci_low": 2.5176,
+            "ci_high": 2.8069
+          },
+          "mae_cm": {
+            "point": 4.2277,
+            "ci_low": 3.9936,
+            "ci_high": 4.4474
+          },
+          "coverage_80pct": {
+            "point": 0.8042,
+            "ci_low": 0.7946,
+            "ci_high": 0.8149
+          },
+          "brier_6in": {
+            "point": 0.1166,
+            "ci_low": 0.1067,
+            "ci_high": 0.1263
+          },
+          "brier_12in": {
+            "point": 0.0223,
+            "ci_low": 0.0172,
+            "ci_high": 0.0275
+          }
+        }
+      },
+      "edge_v4_uncalibrated": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 2.6064,
+          "mae_cm": 4.1308,
+          "rmse_cm": 6.1376,
+          "bias_cm": -1.0837,
+          "brier_6in": 0.1156,
+          "brier_12in": 0.0214,
+          "coverage_80pct": 0.7605
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 2.6064,
+            "ci_low": 2.4605,
+            "ci_high": 2.7474
+          },
+          "mae_cm": {
+            "point": 4.1308,
+            "ci_low": 3.9107,
+            "ci_high": 4.3496
+          },
+          "coverage_80pct": {
+            "point": 0.7605,
+            "ci_low": 0.7506,
+            "ci_high": 0.7707
+          },
+          "brier_6in": {
+            "point": 0.1156,
+            "ci_low": 0.1061,
+            "ci_high": 0.1254
+          },
+          "brier_12in": {
+            "point": 0.0214,
+            "ci_low": 0.0163,
+            "ci_high": 0.0269
+          }
+        }
+      },
+      "edge_v4_conformal": {
+        "metrics": {
+          "n": 15933,
+          "crps_cm": 2.6062,
+          "mae_cm": 4.1308,
+          "rmse_cm": 6.1376,
+          "bias_cm": -1.0837,
+          "brier_6in": 0.1155,
+          "brier_12in": 0.0214,
+          "coverage_80pct": 0.8078
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 2.6062,
+            "ci_low": 2.4604,
+            "ci_high": 2.7471
+          },
+          "mae_cm": {
+            "point": 4.1308,
+            "ci_low": 3.9107,
+            "ci_high": 4.3496
+          },
+          "coverage_80pct": {
+            "point": 0.8078,
+            "ci_low": 0.7984,
+            "ci_high": 0.8175
+          },
+          "brier_6in": {
+            "point": 0.1155,
+            "ci_low": 0.1061,
+            "ci_high": 0.1253
+          },
+          "brier_12in": {
+            "point": 0.0214,
+            "ci_low": 0.0163,
+            "ci_high": 0.0269
+          }
+        }
+      }
+    },
+    "diebold_mariano_vs_edge_v4": {
+      "edge_v4_vs_raw_hrrr_10to1": {
+        "dm_stat": -18.4774,
+        "p_value": 5.584050683279021e-43,
+        "mean_diff": -2.84702,
+        "n_days": 176
+      },
+      "edge_v4_vs_hrrr_kuchera": {
+        "dm_stat": -19.2878,
+        "p_value": 3.573548498480554e-45,
+        "mean_diff": -2.7892,
+        "n_days": 176
+      },
+      "edge_v4_vs_hrrr_asnow": {
+        "dm_stat": -20.5704,
+        "p_value": 1.4109724100729954e-48,
+        "mean_diff": -2.83741,
+        "n_days": 176
+      },
+      "edge_v4_vs_climatology": {
+        "dm_stat": -12.1228,
+        "p_value": 6.027039759165542e-25,
+        "mean_diff": -0.9747,
+        "n_days": 176
+      },
+      "edge_v4_vs_emos_censored_normal": {
+        "dm_stat": -10.8793,
+        "p_value": 2.1963552896454143e-21,
+        "mean_diff": -0.24558,
+        "n_days": 176
+      },
+      "edge_v4_vs_linear_quantile_reg": {
+        "dm_stat": -6.3241,
+        "p_value": 2.0576781069127497e-09,
+        "mean_diff": -0.10625,
+        "n_days": 176
+      },
+      "edge_v4_vs_edge_v4_uncalibrated": {
+        "dm_stat": 1.6217,
+        "p_value": 0.10666016250852792,
+        "mean_diff": 0.00025,
+        "n_days": 176
+      }
+    },
+    "ablations": [
+      {
+        "id": "A0_raw_hrrr",
+        "label": "Raw 3km HRRR 10:1",
+        "n_features": 1,
+        "uncalibrated": {
+          "n": 15933,
+          "crps_cm": 5.6303,
+          "mae_cm": 6.9766,
+          "rmse_cm": 11.0426,
+          "bias_cm": 2.4745,
+          "brier_6in": 0.1696,
+          "brier_12in": 0.0597,
+          "coverage_80pct": 0.1982
+        },
+        "conformal": {
+          "n": 15933,
+          "crps_cm": 5.6303,
+          "mae_cm": 6.9766,
+          "rmse_cm": 11.0426,
+          "bias_cm": 2.4745,
+          "brier_6in": 0.1696,
+          "brier_12in": 0.0597,
+          "coverage_80pct": 0.1982
+        },
+        "conformal_offset_cm": 0.0
+      },
+      {
+        "id": "A1_swe_surface",
+        "label": "SWE + Surface T/RH",
+        "n_features": 6,
+        "uncalibrated": {
+          "n": 15933,
+          "crps_cm": 2.6215,
+          "mae_cm": 4.1592,
+          "rmse_cm": 6.2297,
+          "bias_cm": -1.1289,
+          "brier_6in": 0.1161,
+          "brier_12in": 0.022,
+          "coverage_80pct": 0.8766
+        },
+        "conformal": {
+          "n": 15933,
+          "crps_cm": 2.6215,
+          "mae_cm": 4.1592,
+          "rmse_cm": 6.2297,
+          "bias_cm": -1.1289,
+          "brier_6in": 0.1161,
+          "brier_12in": 0.022,
+          "coverage_80pct": 0.8766
+        },
+        "conformal_offset_cm": -0.0
+      },
+      {
+        "id": "A2_upper_air_dgz",
+        "label": "+ Upper-Air DGZ & Instability",
+        "n_features": 11,
+        "uncalibrated": {
+          "n": 15933,
+          "crps_cm": 2.6142,
+          "mae_cm": 4.1332,
+          "rmse_cm": 6.2086,
+          "bias_cm": -1.1197,
+          "brier_6in": 0.1156,
+          "brier_12in": 0.022,
+          "coverage_80pct": 0.857
+        },
+        "conformal": {
+          "n": 15933,
+          "crps_cm": 2.6142,
+          "mae_cm": 4.1332,
+          "rmse_cm": 6.2086,
+          "bias_cm": -1.1197,
+          "brier_6in": 0.1156,
+          "brier_12in": 0.022,
+          "coverage_80pct": 0.857
+        },
+        "conformal_offset_cm": -0.0
+      },
+      {
+        "id": "A3_orographic_physics",
+        "label": "+ Orographic Terrain & Wind Physics (Full 18f)",
+        "n_features": 19,
+        "uncalibrated": {
+          "n": 15933,
+          "crps_cm": 2.5878,
+          "mae_cm": 4.1024,
+          "rmse_cm": 6.1182,
+          "bias_cm": -1.0884,
+          "brier_6in": 0.1147,
+          "brier_12in": 0.0216,
+          "coverage_80pct": 0.8599
+        },
+        "conformal": {
+          "n": 15933,
+          "crps_cm": 2.5878,
+          "mae_cm": 4.1024,
+          "rmse_cm": 6.1182,
+          "bias_cm": -1.0884,
+          "brier_6in": 0.1147,
+          "brier_12in": 0.0216,
+          "coverage_80pct": 0.8566
+        },
+        "conformal_offset_cm": -0.0
+      },
+      {
+        "id": "A4_edge_v4_distilled_mlp",
+        "label": "Distilled 14f Quantile MLP (Edge v4, 171 KB)",
+        "n_features": 14,
+        "uncalibrated": {
+          "n": 15933,
+          "crps_cm": 2.6064,
+          "mae_cm": 4.1308,
+          "rmse_cm": 6.1376,
+          "bias_cm": -1.0837,
+          "brier_6in": 0.1156,
+          "brier_12in": 0.0214,
+          "coverage_80pct": 0.7605
+        },
+        "conformal": {
+          "n": 15933,
+          "crps_cm": 2.6062,
+          "mae_cm": 4.1308,
+          "rmse_cm": 6.1376,
+          "bias_cm": -1.0837,
+          "brier_6in": 0.1155,
+          "brier_12in": 0.0214,
+          "coverage_80pct": 0.8078
+        },
+        "conformal_offset_cm": 0.0267
+      }
+    ],
+    "state_breakdown": [
+      {
+        "state": "CA",
+        "n_stations": 36,
+        "n_storms": 1035,
+        "raw_hrrr_crps_cm": 9.4654,
+        "emos_crps_cm": 3.8692,
+        "edge_v4": {
+          "n": 1035,
+          "crps_cm": 3.7161,
+          "mae_cm": 5.8246,
+          "rmse_cm": 8.5344,
+          "bias_cm": -0.0867,
+          "brier_6in": 0.1538,
+          "brier_12in": 0.0532,
+          "coverage_80pct": 0.7575
+        },
+        "edge_v4_ci": {
+          "point": 3.7161,
+          "ci_low": 2.9578,
+          "ci_high": 4.5792
+        }
+      },
+      {
+        "state": "CO",
+        "n_stations": 54,
+        "n_storms": 1767,
+        "raw_hrrr_crps_cm": 4.342,
+        "emos_crps_cm": 2.604,
+        "edge_v4": {
+          "n": 1767,
+          "crps_cm": 2.4066,
+          "mae_cm": 3.8365,
+          "rmse_cm": 5.757,
+          "bias_cm": -1.4061,
+          "brier_6in": 0.0902,
+          "brier_12in": 0.0183,
+          "coverage_80pct": 0.8234
+        },
+        "edge_v4_ci": {
+          "point": 2.4066,
+          "ci_low": 2.1025,
+          "ci_high": 2.7499
+        }
+      },
+      {
+        "state": "ID",
+        "n_stations": 53,
+        "n_storms": 1934,
+        "raw_hrrr_crps_cm": 4.6232,
+        "emos_crps_cm": 2.5072,
+        "edge_v4": {
+          "n": 1934,
+          "crps_cm": 2.3908,
+          "mae_cm": 3.8495,
+          "rmse_cm": 5.4275,
+          "bias_cm": -1.1138,
+          "brier_6in": 0.1164,
+          "brier_12in": 0.0144,
+          "coverage_80pct": 0.8268
+        },
+        "edge_v4_ci": {
+          "point": 2.3908,
+          "ci_low": 2.1851,
+          "ci_high": 2.6376
+        }
+      },
+      {
+        "state": "MT",
+        "n_stations": 53,
+        "n_storms": 2123,
+        "raw_hrrr_crps_cm": 4.0502,
+        "emos_crps_cm": 2.3232,
+        "edge_v4": {
+          "n": 2123,
+          "crps_cm": 2.1776,
+          "mae_cm": 3.4493,
+          "rmse_cm": 5.2043,
+          "bias_cm": -0.8068,
+          "brier_6in": 0.0861,
+          "brier_12in": 0.0097,
+          "coverage_80pct": 0.8215
+        },
+        "edge_v4_ci": {
+          "point": 2.1776,
+          "ci_low": 2.0005,
+          "ci_high": 2.3496
+        }
+      },
+      {
+        "state": "NM",
+        "n_stations": 29,
+        "n_storms": 460,
+        "raw_hrrr_crps_cm": 5.6651,
+        "emos_crps_cm": 2.4934,
+        "edge_v4": {
+          "n": 460,
+          "crps_cm": 2.3571,
+          "mae_cm": 3.7596,
+          "rmse_cm": 5.5762,
+          "bias_cm": 0.2863,
+          "brier_6in": 0.0941,
+          "brier_12in": 0.0081,
+          "coverage_80pct": 0.8043
+        },
+        "edge_v4_ci": {
+          "point": 2.3571,
+          "ci_low": 1.9003,
+          "ci_high": 2.7696
+        }
+      },
+      {
+        "state": "NV",
+        "n_stations": 43,
+        "n_storms": 1248,
+        "raw_hrrr_crps_cm": 4.7537,
+        "emos_crps_cm": 2.5432,
+        "edge_v4": {
+          "n": 1248,
+          "crps_cm": 2.3926,
+          "mae_cm": 3.8408,
+          "rmse_cm": 5.5294,
+          "bias_cm": -1.3081,
+          "brier_6in": 0.1071,
+          "brier_12in": 0.0102,
+          "coverage_80pct": 0.8269
+        },
+        "edge_v4_ci": {
+          "point": 2.3926,
+          "ci_low": 2.1141,
+          "ci_high": 2.673
+        }
+      },
+      {
+        "state": "OR",
+        "n_stations": 54,
+        "n_storms": 1761,
+        "raw_hrrr_crps_cm": 8.1045,
+        "emos_crps_cm": 3.1368,
+        "edge_v4": {
+          "n": 1761,
+          "crps_cm": 2.8578,
+          "mae_cm": 4.5407,
+          "rmse_cm": 6.5171,
+          "bias_cm": -1.3437,
+          "brier_6in": 0.1443,
+          "brier_12in": 0.0237,
+          "coverage_80pct": 0.7871
+        },
+        "edge_v4_ci": {
+          "point": 2.8578,
+          "ci_low": 2.5794,
+          "ci_high": 3.1297
+        }
+      },
+      {
+        "state": "UT",
+        "n_stations": 59,
+        "n_storms": 1793,
+        "raw_hrrr_crps_cm": 4.8684,
+        "emos_crps_cm": 2.7158,
+        "edge_v4": {
+          "n": 1793,
+          "crps_cm": 2.5453,
+          "mae_cm": 4.0296,
+          "rmse_cm": 5.8722,
+          "bias_cm": -1.2283,
+          "brier_6in": 0.1114,
+          "brier_12in": 0.0208,
+          "coverage_80pct": 0.8165
+        },
+        "edge_v4_ci": {
+          "point": 2.5453,
+          "ci_low": 2.2184,
+          "ci_high": 2.8619
+        }
+      },
+      {
+        "state": "WA",
+        "n_stations": 51,
+        "n_storms": 1936,
+        "raw_hrrr_crps_cm": 7.8776,
+        "emos_crps_cm": 3.3076,
+        "edge_v4": {
+          "n": 1936,
+          "crps_cm": 3.0434,
+          "mae_cm": 4.7722,
+          "rmse_cm": 7.0108,
+          "bias_cm": -1.0282,
+          "brier_6in": 0.1409,
+          "brier_12in": 0.0371,
+          "coverage_80pct": 0.7789
+        },
+        "edge_v4_ci": {
+          "point": 3.0434,
+          "ci_low": 2.6581,
+          "ci_high": 3.4219
+        }
+      },
+      {
+        "state": "WY",
+        "n_stations": 54,
+        "n_storms": 1876,
+        "raw_hrrr_crps_cm": 4.2157,
+        "emos_crps_cm": 2.6411,
+        "edge_v4": {
+          "n": 1876,
+          "crps_cm": 2.4628,
+          "mae_cm": 3.8684,
+          "rmse_cm": 5.9997,
+          "bias_cm": -1.4737,
+          "brier_6in": 0.1123,
+          "brier_12in": 0.0206,
+          "coverage_80pct": 0.815
+        },
+        "edge_v4_ci": {
+          "point": 2.4628,
+          "ci_low": 2.1398,
+          "ci_high": 2.7909
+        }
+      }
+    ],
+    "storm_size_breakdown": [
+      {
+        "bucket": "trace_light_lt_5cm",
+        "n": 4262,
+        "raw_hrrr_10to1": {
+          "crps_cm": 3.3717,
+          "mae_cm": 3.9806,
+          "bias_cm": 2.1979,
+          "coverage_80pct": 0.1082
+        },
+        "emos_censored_normal": {
+          "crps_cm": 1.8273,
+          "mae_cm": 3.4344,
+          "bias_cm": 3.4344,
+          "coverage_80pct": 0.9765
+        },
+        "edge_v4_conformal": {
+          "crps_cm": 1.5865,
+          "mae_cm": 2.6706,
+          "bias_cm": 2.6698,
+          "coverage_80pct": 0.7473
+        }
+      },
+      {
+        "bucket": "moderate_5_to_15cm",
+        "n": 8730,
+        "raw_hrrr_10to1": {
+          "crps_cm": 5.3749,
+          "mae_cm": 6.6111,
+          "bias_cm": 2.5183,
+          "coverage_80pct": 0.2099
+        },
+        "emos_censored_normal": {
+          "crps_cm": 2.0276,
+          "mae_cm": 3.0137,
+          "bias_cm": 0.3933,
+          "coverage_80pct": 0.9062
+        },
+        "edge_v4_conformal": {
+          "crps_cm": 1.929,
+          "mae_cm": 2.9556,
+          "bias_cm": -0.3213,
+          "coverage_80pct": 0.9127
+        }
+      },
+      {
+        "bucket": "heavy_15_to_30cm",
+        "n": 2519,
+        "raw_hrrr_10to1": {
+          "crps_cm": 9.0402,
+          "mae_cm": 11.4943,
+          "bias_cm": 2.624,
+          "coverage_80pct": 0.2882
+        },
+        "emos_censored_normal": {
+          "crps_cm": 5.3967,
+          "mae_cm": 8.0936,
+          "bias_cm": -6.4523,
+          "coverage_80pct": 0.576
+        },
+        "edge_v4_conformal": {
+          "crps_cm": 5.0389,
+          "mae_cm": 8.3228,
+          "bias_cm": -7.2391,
+          "coverage_80pct": 0.6292
+        }
+      },
+      {
+        "bucket": "major_ge_30cm",
+        "n": 422,
+        "raw_hrrr_10to1": {
+          "crps_cm": 13.3714,
+          "mae_cm": 17.8296,
+          "bias_cm": 3.469,
+          "coverage_80pct": 0.3294
+        },
+        "emos_censored_normal": {
+          "crps_cm": 12.7392,
+          "mae_cm": 18.0663,
+          "bias_cm": -17.2427,
+          "coverage_80pct": 0.3483
+        },
+        "edge_v4_conformal": {
+          "crps_cm": 12.3913,
+          "mae_cm": 18.1643,
+          "bias_cm": -18.0201,
+          "coverage_80pct": 0.3152
+        }
+      }
+    ],
+    "swe_vs_depth_qc": {
+      "qc_bounds": {
+        "min_delta_swe_mm": 2.0,
+        "min_delta_snow_cm": 1.5,
+        "min_slr": 3.0,
+        "max_slr": 30.0
+      },
+      "swe_verification": {
+        "n_storms": 15933,
+        "nwp_swe_crps_mm": 5.154,
+        "nwp_swe_mae_mm": 6.7022,
+        "nwp_swe_rmse_mm": 9.9881,
+        "nwp_swe_bias_mm": -0.3032,
+        "nwp_swe_coverage_80pct": 0.3242,
+        "obs_swe_mean_mm": 11.818
+      },
+      "depth_and_slr_verification": {
+        "obs_snow_mean_cm": 9.041,
+        "edge_snow_mae_cm": 4.1308,
+        "edge_snow_bias_cm": -1.0837,
+        "obs_slr_p10": 4.29,
+        "obs_slr_p25": 5.0,
+        "obs_slr_p50": 8.57,
+        "obs_slr_p75": 10.0,
+        "obs_slr_p90": 15.0,
+        "edge_implied_slr_p50": 8.57
+      }
+    }
+  },
+  "global": {
+    "dataset": {
+      "id": "global_mountain_era5_v3",
+      "total_rows": 21129,
+      "total_stations": 65,
+      "holdout_rows": 2233,
+      "holdout_days": 170
+    },
+    "leaderboard": {
+      "raw_era5": {
+        "metrics": {
+          "n": 2233,
+          "crps_cm": 7.1608,
+          "mae_cm": 7.9078,
+          "rmse_cm": 13.553,
+          "bias_cm": -5.4087,
+          "brier_6in": 0.1679,
+          "brier_12in": 0.0683,
+          "coverage_80pct": 0.1487
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 7.1608,
+            "ci_low": 6.521,
+            "ci_high": 7.8625
+          },
+          "mae_cm": {
+            "point": 7.9078,
+            "ci_low": 7.2583,
+            "ci_high": 8.638
+          },
+          "coverage_80pct": {
+            "point": 0.1487,
+            "ci_low": 0.1285,
+            "ci_high": 0.1691
+          },
+          "brier_6in": {
+            "point": 0.1679,
+            "ci_low": 0.1475,
+            "ci_high": 0.1912
+          },
+          "brier_12in": {
+            "point": 0.0683,
+            "ci_low": 0.0536,
+            "ci_high": 0.0836
+          }
+        }
+      },
+      "era5_kuchera": {
+        "metrics": {
+          "n": 2233,
+          "crps_cm": 8.8997,
+          "mae_cm": 10.6291,
+          "rmse_cm": 18.0387,
+          "bias_cm": 2.6498,
+          "brier_6in": 0.2282,
+          "brier_12in": 0.1189,
+          "coverage_80pct": 0.1742
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 8.8997,
+            "ci_low": 8.2194,
+            "ci_high": 9.6686
+          },
+          "mae_cm": {
+            "point": 10.6291,
+            "ci_low": 9.828,
+            "ci_high": 11.5483
+          },
+          "coverage_80pct": {
+            "point": 0.1742,
+            "ci_low": 0.1524,
+            "ci_high": 0.1958
+          },
+          "brier_6in": {
+            "point": 0.2282,
+            "ci_low": 0.2041,
+            "ci_high": 0.254
+          },
+          "brier_12in": {
+            "point": 0.1189,
+            "ci_low": 0.1015,
+            "ci_high": 0.1371
+          }
+        }
+      },
+      "emos_censored_normal": {
+        "metrics": {
+          "n": 2233,
+          "crps_cm": 4.85,
+          "mae_cm": 7.0697,
+          "rmse_cm": 12.7141,
+          "bias_cm": -1.2216,
+          "brier_6in": 0.1498,
+          "brier_12in": 0.0665,
+          "coverage_80pct": 0.8307
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 4.85,
+            "ci_low": 4.3291,
+            "ci_high": 5.4471
+          },
+          "mae_cm": {
+            "point": 7.0697,
+            "ci_low": 6.439,
+            "ci_high": 7.7713
+          },
+          "coverage_80pct": {
+            "point": 0.8307,
+            "ci_low": 0.8065,
+            "ci_high": 0.8544
+          },
+          "brier_6in": {
+            "point": 0.1498,
+            "ci_low": 0.1354,
+            "ci_high": 0.165
+          },
+          "brier_12in": {
+            "point": 0.0665,
+            "ci_low": 0.0529,
+            "ci_high": 0.0812
+          }
+        }
+      },
+      "linear_quantile_reg": {
+        "metrics": {
+          "n": 2233,
+          "crps_cm": 4.5896,
+          "mae_cm": 6.8414,
+          "rmse_cm": 12.6762,
+          "bias_cm": -2.2752,
+          "brier_6in": 0.1397,
+          "brier_12in": 0.0651,
+          "coverage_80pct": 0.7886
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 4.5896,
+            "ci_low": 4.0924,
+            "ci_high": 5.1334
+          },
+          "mae_cm": {
+            "point": 6.8414,
+            "ci_low": 6.1939,
+            "ci_high": 7.5427
+          },
+          "coverage_80pct": {
+            "point": 0.7886,
+            "ci_low": 0.7663,
+            "ci_high": 0.8097
+          },
+          "brier_6in": {
+            "point": 0.1397,
+            "ci_low": 0.1257,
+            "ci_high": 0.1551
+          },
+          "brier_12in": {
+            "point": 0.0651,
+            "ci_low": 0.0515,
+            "ci_high": 0.0799
+          }
+        }
+      },
+      "global_v6_conformal": {
+        "metrics": {
+          "n": 2233,
+          "crps_cm": 4.18,
+          "mae_cm": 6.068,
+          "rmse_cm": 11.5892,
+          "bias_cm": -2.3217,
+          "brier_6in": 0.1231,
+          "brier_12in": 0.0559,
+          "coverage_80pct": 0.807
+        },
+        "bootstrap_95ci": {
+          "crps_cm": {
+            "point": 4.18,
+            "ci_low": 3.7258,
+            "ci_high": 4.6867
+          },
+          "mae_cm": {
+            "point": 6.068,
+            "ci_low": 5.4844,
+            "ci_high": 6.7336
+          },
+          "coverage_80pct": {
+            "point": 0.807,
+            "ci_low": 0.7841,
+            "ci_high": 0.8285
+          },
+          "brier_6in": {
+            "point": 0.1231,
+            "ci_low": 0.1095,
+            "ci_high": 0.1383
+          },
+          "brier_12in": {
+            "point": 0.0559,
+            "ci_low": 0.0423,
+            "ci_high": 0.0706
+          }
+        }
+      }
+    },
+    "diebold_mariano_vs_global_v6": {
+      "global_v6_vs_raw_era5": {
+        "dm_stat": -11.2194,
+        "p_value": 3.4751219897528695e-22,
+        "mean_diff": -2.82964,
+        "n_days": 170
+      },
+      "global_v6_vs_era5_kuchera": {
+        "dm_stat": -9.2889,
+        "p_value": 7.604380212708402e-17,
+        "mean_diff": -5.18822,
+        "n_days": 170
+      },
+      "global_v6_vs_emos_censored_normal": {
+        "dm_stat": -5.4143,
+        "p_value": 2.0833131888603673e-07,
+        "mean_diff": -0.64301,
+        "n_days": 170
+      },
+      "global_v6_vs_linear_quantile_reg": {
+        "dm_stat": -4.2494,
+        "p_value": 3.534542848125919e-05,
+        "mean_diff": -0.448,
+        "n_days": 170
+      }
+    },
+    "by_horizon": [
+      {
+        "horizon_hours": 24,
+        "n_rows": 1013,
+        "raw_era5_crps_cm": 6.0868,
+        "emos_crps_cm": 3.8262,
+        "global_v6": {
+          "n": 1013,
+          "crps_cm": 3.4585,
+          "mae_cm": 5.0391,
+          "rmse_cm": 9.8745,
+          "bias_cm": -1.0744,
+          "brier_6in": 0.1013,
+          "brier_12in": 0.0316,
+          "coverage_80pct": 0.7947
+        }
+      },
+      {
+        "horizon_hours": 48,
+        "n_rows": 589,
+        "raw_era5_crps_cm": 8.0877,
+        "emos_crps_cm": 5.4725,
+        "global_v6": {
+          "n": 589,
+          "crps_cm": 4.6097,
+          "mae_cm": 6.6139,
+          "rmse_cm": 12.5595,
+          "bias_cm": -3.1435,
+          "brier_6in": 0.1411,
+          "brier_12in": 0.069,
+          "coverage_80pct": 0.8115
+        }
+      },
+      {
+        "horizon_hours": 72,
+        "n_rows": 631,
+        "raw_era5_crps_cm": 8.02,
+        "emos_crps_cm": 5.9126,
+        "global_v6": {
+          "n": 631,
+          "crps_cm": 4.9371,
+          "mae_cm": 7.2102,
+          "rmse_cm": 13.0966,
+          "bias_cm": -3.5571,
+          "brier_6in": 0.1412,
+          "brier_12in": 0.0825,
+          "coverage_80pct": 0.8225
+        }
+      }
+    ],
+    "by_region": [
+      {
+        "macro_region": "Europe",
+        "n_stations": 22,
+        "n_rows": 1094,
+        "raw_era5_crps_cm": 7.7866,
+        "emos_crps_cm": 5.1407,
+        "global_v6": {
+          "n": 1094,
+          "crps_cm": 4.2649,
+          "mae_cm": 6.0983,
+          "rmse_cm": 12.3751,
+          "bias_cm": -2.0977,
+          "brier_6in": 0.1162,
+          "brier_12in": 0.0482,
+          "coverage_80pct": 0.841
+        }
+      },
+      {
+        "macro_region": "Japan",
+        "n_stations": 6,
+        "n_rows": 88,
+        "raw_era5_crps_cm": 10.7379,
+        "emos_crps_cm": 7.212,
+        "global_v6": {
+          "n": 88,
+          "crps_cm": 7.0549,
+          "mae_cm": 9.2486,
+          "rmse_cm": 17.9716,
+          "bias_cm": -6.9467,
+          "brier_6in": 0.204,
+          "brier_12in": 0.1373,
+          "coverage_80pct": 0.6591
+        }
+      },
+      {
+        "macro_region": "Nordics",
+        "n_stations": 7,
+        "n_rows": 197,
+        "raw_era5_crps_cm": 4.1959,
+        "emos_crps_cm": 2.4984,
+        "global_v6": {
+          "n": 197,
+          "crps_cm": 2.2841,
+          "mae_cm": 3.4363,
+          "rmse_cm": 5.3747,
+          "bias_cm": -0.9043,
+          "brier_6in": 0.0722,
+          "brier_12in": 0.0051,
+          "coverage_80pct": 0.7766
+        }
+      },
+      {
+        "macro_region": "North America",
+        "n_stations": 15,
+        "n_rows": 854,
+        "raw_era5_crps_cm": 6.6745,
+        "emos_crps_cm": 4.7768,
+        "global_v6": {
+          "n": 854,
+          "crps_cm": 4.2123,
+          "mae_cm": 6.3085,
+          "rmse_cm": 10.7267,
+          "bias_cm": -2.4591,
+          "brier_6in": 0.1352,
+          "brier_12in": 0.069,
+          "coverage_80pct": 0.7857
+        }
+      }
+    ]
+  },
+  "live_operational_ledger": {
+    "status": "ok",
+    "fetched_at": "2026-12-13T08:07:57.624020+00:00",
+    "payload": {
+      "sampleCount": 98,
+      "lastVerifiedAt": "2026-12-13T06:01:11.597Z",
+      "source": "d1",
+      "models": [
+        {
+          "modelId": "cirque",
+          "displayName": "Cirque Edge ML v3",
+          "sampleCount": 98,
+          "maeCm": 6.88,
+          "crpsCm": 2.621,
+          "coverage80pct": 0.429,
+          "brier12in": 0.0301
+        },
+        {
+          "modelId": "jma_msm",
+          "displayName": "JMA GSM/MSM",
+          "sampleCount": 11,
+          "maeCm": 2.65,
+          "crpsCm": 2.65,
+          "coverage80pct": null,
+          "brier12in": 0
+        },
+        {
+          "modelId": "msc_gem",
+          "displayName": "GEM Regional",
+          "sampleCount": 11,
+          "maeCm": 3.21,
+          "crpsCm": 3.21,
+          "coverage80pct": null,
+          "brier12in": 0
+        },
+        {
+          "modelId": "dwd_icon",
+          "displayName": "DWD ICON",
+          "sampleCount": 42,
+          "maeCm": 4.67,
+          "crpsCm": 4.67,
+          "coverage80pct": null,
+          "brier12in": 0
+        },
+        {
+          "modelId": "meteofrance_arome",
+          "displayName": "M\u00e9t\u00e9o-France AROME/ARPEGE",
+          "sampleCount": 20,
+          "maeCm": 6.26,
+          "crpsCm": 6.26,
+          "coverage80pct": null,
+          "brier12in": 0
+        },
+        {
+          "modelId": "ecmwf_ifs",
+          "displayName": "ECMWF IFS",
+          "sampleCount": 98,
+          "maeCm": 6.64,
+          "crpsCm": 6.64,
+          "coverage80pct": null,
+          "brier12in": 0.0306
+        },
+        {
+          "modelId": "noaa_gfs",
+          "displayName": "NOAA GFS",
+          "sampleCount": 98,
+          "maeCm": 8.63,
+          "crpsCm": 8.63,
+          "coverage80pct": null,
+          "brier12in": 0.1122
+        },
+        {
+          "modelId": "noaa_nbm",
+          "displayName": "NOAA NBM",
+          "sampleCount": 56,
+          "maeCm": 8.98,
+          "crpsCm": 8.98,
+          "coverage80pct": null,
+          "brier12in": 0.0714
+        },
+        {
+          "modelId": "noaa_hrrr",
+          "displayName": "NOAA HRRR",
+          "sampleCount": 56,
+          "maeCm": 9.26,
+          "crpsCm": 9.26,
+          "coverage80pct": null,
+          "brier12in": 0.0536
+        }
+      ],
+      "regions": [
+        {
+          "key": "us",
+          "label": "United States",
+          "sampleCount": 56,
+          "maeCm": 8.61,
+          "crpsCm": 3.118,
+          "coverage80pct": 0.393,
+          "brier12in": 0.0526
+        },
+        {
+          "key": "eu",
+          "label": "Europe",
+          "sampleCount": 20,
+          "maeCm": 6.62,
+          "crpsCm": 2.887,
+          "coverage80pct": 0.55,
+          "brier12in": 0.0003
+        },
+        {
+          "key": "ca",
+          "label": "Canada",
+          "sampleCount": 11,
+          "maeCm": 2.72,
+          "crpsCm": 1.148,
+          "coverage80pct": 0.455,
+          "brier12in": 0
+        },
+        {
+          "key": "jp",
+          "label": "Japan",
+          "sampleCount": 11,
+          "maeCm": 2.72,
+          "crpsCm": 1.084,
+          "coverage80pct": 0.364,
+          "brier12in": 0
+        }
+      ],
+      "edgeModels": [
+        {
+          "key": "edge-ml-v3",
+          "label": "Cirque Edge ML v3 (US)",
+          "sampleCount": 82,
+          "maeCm": 6.39,
+          "crpsCm": 2.444,
+          "coverage80pct": 0.439,
+          "brier12in": 0.0174
+        },
+        {
+          "key": "cirque-joint-quantile-v3",
+          "label": "cirque-joint-quantile-v3",
+          "sampleCount": 16,
+          "maeCm": 9.4,
+          "crpsCm": 3.533,
+          "coverage80pct": 0.375,
+          "brier12in": 0.0955
+        }
+      ]
+    }
+  }
+}
