@@ -1,6 +1,2 @@
 [mcp_servers.cirque]
-command = "bunx"
-args = ["@cirque/mcp"]
-
-[mcp_servers.cirque.env]
-CIRQUE_API_ORIGIN = "https://api.cirque.ski"
+url = "https://mcp.cirque.ski/mcp"

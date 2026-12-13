@@ -22,6 +22,10 @@ head_sampling_rate = 0.1
 [vars]
 CIRQUE_API_ORIGIN = "https://api.cirque.ski"
 
+routes = [
+  { pattern = "mcp.cirque.ski", custom_domain = true }
+]
+
 [[ratelimits]]
 name = "MCP_RATE_LIMITER"
 namespace_id = "731046"

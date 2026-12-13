@@ -17,6 +17,12 @@
       "sizes": ["512x512"]
     }
   ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.cirque.ski/mcp"
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",
