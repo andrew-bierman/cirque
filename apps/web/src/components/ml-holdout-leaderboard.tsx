@@ -28,9 +28,17 @@ const METRIC_GLOSSARY: ReadonlyArray<{ term: string; plain: string }> = [
     term: 'Brier 12" (Big-Storm Call)',
     plain: "Probability accuracy for calling a 12\"+ (30 cm) powder day ahead of time. 0.000 is a perfect call.",
   },
+  {
+    term: "SWE & SLR (Snow Density)",
+    plain: "SWE is liquid water inside the storm; SLR is fluffiness (15:1 blower powder vs 7:1 wet cement).",
+  },
+  {
+    term: "700 hPa DGZ (~10,000 ft)",
+    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; runs in < 5 ms via a 171 KB distilled Edge MLP.",
+  },
 ];
 
-/** Displays the 197-station 3km HRRR chronological holdout leaderboard (6,763 storms / 33,522 total). */
+/** Displays the 487-station 3km HRRR chronological holdout leaderboard (15,933 holdout / 79,421 total). */
 export function MlHoldoutLeaderboard({
   variant = "compact",
   showAccuracyLink = false,
@@ -42,11 +50,11 @@ export function MlHoldoutLeaderboard({
         <div className="min-w-0 flex-1 space-y-1">
           <CardTitle>Cirque ML Holdout Leaderboard</CardTitle>
           <CardDescription>
-            197 SNOTEL stations · 8-state Leave-Region-Out · 6,763 holdout storms (33,522 total) vs raw 3km NOAA HRRR
+            487 SNOTEL stations · 10-state Leave-Region-Out · 15,933 holdout storms (79,421 total) vs raw 3km NOAA HRRR
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
-          Phase 3a · 3km HRRR
+          Phase 6 · 3km HRRR
         </Badge>
       </CardHeader>
 
@@ -253,21 +261,26 @@ export function MlHoldoutLeaderboard({
         </div>
 
         {variant === "full" && (
-          <div className="mx-6 mt-3 grid gap-2.5 rounded-xl border border-border bg-surface-subtle/40 p-3.5 sm:grid-cols-2">
-            {METRIC_GLOSSARY.map((item) => (
-              <div key={item.term} className="space-y-0.5 text-xs">
-                <p className="font-semibold text-ink">{item.term}</p>
-                <p className="leading-relaxed text-ink-secondary">{item.plain}</p>
-              </div>
-            ))}
-          </div>
+          <details className="mx-6 mt-3 rounded-xl border border-border bg-surface-subtle/40 px-3.5 py-2.5 text-xs">
+            <summary className="cursor-pointer font-semibold text-ink">
+              Reading the weather &amp; ML metrics
+            </summary>
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+              {METRIC_GLOSSARY.map((item) => (
+                <div key={item.term} className="space-y-0.5">
+                  <p className="font-semibold text-ink">{item.term}</p>
+                  <p className="leading-relaxed text-ink-secondary">{item.plain}</p>
+                </div>
+              ))}
+            </div>
+          </details>
         )}
       </CardContent>
 
       {showAccuracyLink && (
         <CardFooter className="justify-between gap-3">
           <span className="text-xs text-ink-muted">
-            Chronological 33,522-storm SNOTEL + 3km HRRR out-of-sample split
+            Chronological 79,421-storm SNOTEL + 3km HRRR out-of-sample split
           </span>
           <Link
             to="/accuracy"

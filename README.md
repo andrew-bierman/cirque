@@ -53,6 +53,16 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+<details>
+<summary>Reading the weather feeds, mountain physics, and ML metrics</summary>
+
+- **Weather Feeds (Inputs & Ground Truth):** `HRRR` (`3 km`, NOAA US short-range), `NBM` (`2.5 km`, NOAA National Blend of Models), `ECMWF IFS` (`9 km`, European global model), `GFS` (`13 km`, NOAA global model), and `ERA5-Land` (historical reanalysis). Real snow-stake measurements come from `SNOTEL` (Western US mountain sensors) and `GHCN-Daily` (global stations).
+- **Mountain Snow Physics:** `SWE` is liquid water inside snow; `SLR` (Snow-to-Liquid Ratio) measures fluffiness (`15:1` powder vs `7:1` dense snow, with `Kuchera` as the classic temperature baseline). `700 hPa` (~`10,000 ft`) inside the `DGZ` (Dendritic Growth Zone, `-12°C` to `-18°C`) grows light crystal flakes, while `orographic lift` / `rain shadow` capture windward dumping vs downwind drying.
+- **Accuracy Scores:** `p10 / p50 / p90` are low-end, median, and upside snowfall quantiles. `MAE` is the average miss in cm (lower is better). `CRPS` scores the full `p10–p90` range rather than one point (lower is better). `80% Cov` measures how often real snowfall lands inside `p10–p90` (target `80%`; raw NWP hits ~`21%`). `Brier 12"` scores yes/no big-storm probability calls (`0.000` is perfect).
+- **Edge Inference:** Heavy `CatBoost + LightGBM` ensembles trained on Colab GPUs are distilled into a `171 KB` (`v4`) or `122 KB` (`global_v6`) Quantile MLP JSON with split-conformal calibration, running in `< 5 ms` in pure TypeScript on Cloudflare Workers.
+
+</details>
+
 ### Phase 7: Global Multi-Horizon Mountain Snow Benchmark (`global_mountain_era5_v3`)
 
 Evaluated on `global_mountain_era5_v3` across 5 global mountain regions (North America, Europe/Alps, Japan, Nordics, and Southern Hemisphere):
