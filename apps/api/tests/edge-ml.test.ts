@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_EDGE_MODEL_V3,
-  EdgeModelV3WeightsSchema,
-  evaluateEdgeModelV3,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CirqueEdgeModelWeightsSchema,
+  DEFAULT_CIRQUE_EDGE_MODEL,
+  evaluateCirqueEdgeModel,
   evaluateQuantileMlp,
   type QuantileMlpWeights,
 } from "../src/services/edge-ml";
@@ -40,19 +41,20 @@ describe("EdgeML v3 Quantile MLP inference", () => {
     expect(out.p50Cm).toBeLessThanOrEqual(out.p90Cm);
   });
 
-  test("EdgeModelV3WeightsSchema accepts weights with and without mlp", () => {
-    expect(EdgeModelV3WeightsSchema.safeParse(DEFAULT_EDGE_MODEL_V3).success).toBe(true);
-    expect(EdgeModelV3WeightsSchema.safeParse({ ...DEFAULT_EDGE_MODEL_V3, mlp: TINY_MLP }).success).toBe(
+  test("CirqueEdgeModelWeightsSchema accepts weights with and without mlp", () => {
+    expect(CirqueEdgeModelWeightsSchema.safeParse(DEFAULT_CIRQUE_EDGE_MODEL).success).toBe(true);
+    expect(CirqueEdgeModelWeightsSchema.safeParse({ ...DEFAULT_CIRQUE_EDGE_MODEL, mlp: TINY_MLP }).success).toBe(
       true,
     );
+    expect(CIRQUE_CONUS_MODEL_R2_KEY).toBe("models/cirque-2.0-conus.json");
   });
 
-  test("evaluateEdgeModelV3 uses mlp when present and preserves zero-precip guard", () => {
-    const withMlp = { ...DEFAULT_EDGE_MODEL_V3, mlp: TINY_MLP };
-    const dry = evaluateEdgeModelV3({ precipMm: 0, tempC: -8 }, withMlp);
+  test("evaluateCirqueEdgeModel uses mlp when present and preserves zero-precip guard", () => {
+    const withMlp = { ...DEFAULT_CIRQUE_EDGE_MODEL, mlp: TINY_MLP };
+    const dry = evaluateCirqueEdgeModel({ precipMm: 0, tempC: -8 }, withMlp);
     expect(dry.snowP50Cm).toBe(0);
 
-    const storm = evaluateEdgeModelV3(
+    const storm = evaluateCirqueEdgeModel(
       { precipMm: 18, precipSpreadMm: 3, tempC: -7, rhPct: 88, windKph: 24, elevationM: 2800 },
       withMlp,
     );

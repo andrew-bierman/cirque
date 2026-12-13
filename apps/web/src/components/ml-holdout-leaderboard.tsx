@@ -66,7 +66,7 @@ export function MlHoldoutLeaderboard({
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
-          Phase 6 · 3km HRRR
+          Cirque-2.0 · 3km HRRR
         </Badge>
       </CardHeader>
 

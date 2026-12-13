@@ -130,7 +130,7 @@ public struct AccuracyView: View {
                 .font(.headline)
 
             benchmarkRow(
-                title: "CONUS v5 (Cirque-2.0)",
+                title: "Cirque-2.0 CONUS",
                 subtitle: "3 km HRRR + Mondrian (2025/2026)",
                 badge: "US",
                 tint: .cyan,
@@ -142,7 +142,7 @@ public struct AccuracyView: View {
             )
 
             benchmarkRow(
-                title: "Global v7 (Cirque-2.0)",
+                title: "Cirque-2.0 Global",
                 subtitle: "5-Region ERA5 + Mondrian (24–72h)",
                 badge: "Global",
                 tint: .indigo,

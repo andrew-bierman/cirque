@@ -649,10 +649,15 @@ const EUROPEAN_REGION_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "
 const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
 const EDGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
-  "edge-ml-v3": "Cirque Edge ML v3 (US)",
-  "edge-ml-global-v6": "Cirque Edge ML Global v6",
-  "edge-ml-global-v5": "Cirque Edge ML Global v5",
-  "edge-ml-global-v4": "Cirque Edge ML Global v4",
+  "cirque-2.0-conus": "Cirque-2.0 CONUS",
+  "cirque-2.0-global": "Cirque-2.0 Global",
+  "cirque-2.0-prior": "Cirque-2.0 (Prior)",
+  "edge-ml-v5-mondrian": "Cirque-2.0 CONUS",
+  "edge-ml-global-v7-mondrian": "Cirque-2.0 Global",
+  "edge-ml-v3": "Cirque-1.0 CONUS (Prior)",
+  "edge-ml-global-v6": "Cirque-1.6 Global",
+  "edge-ml-global-v5": "Cirque-1.5 Global",
+  "edge-ml-global-v4": "Cirque-1.4 Global",
 };
 
 function classifyVerificationRegion(resortSlug: string): { key: string; label: string } {
