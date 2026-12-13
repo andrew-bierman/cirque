@@ -1,4 +1,4 @@
-import { RESORTS_CATALOG } from "@cirque/contracts";
+import { RESORTS_CATALOG, type Resort } from "@cirque/contracts";
 import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
@@ -15,47 +15,77 @@ export {
   respondWithConditionalJson,
 } from "./routes/http-cache";
 
+const DEFAULT_REFRESH_BATCH_SIZE = 4;
+
+async function refreshResortBatch(
+  resorts: Resort[],
+  env: Env,
+  options?: { fetchFn?: FetcherLike; batchSize?: number },
+): Promise<{
+  refreshed: string[];
+  failed: string[];
+}> {
+  const refreshed: string[] = [];
+  const failed: string[] = [];
+  const edgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
+  const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_REFRESH_BATCH_SIZE));
+
+  for (let i = 0; i < resorts.length; i += batchSize) {
+    const batch = resorts.slice(i, i + batchSize);
+    const results = await Promise.allSettled(
+      batch.map(async (resort) => {
+        const forecast = await getOrFetchForecast(resort, env, {
+          refresh: true,
+          fetchFn: options?.fetchFn,
+        });
+        if (env.DB && edgeModel) {
+          await archiveForecastLedger(env, forecast, edgeModel.version);
+        }
+        if (resort.stations.some((s) => s.network === "SNOTEL")) {
+          await getOrFetchObservations(resort, env, {
+            refresh: true,
+            fetchFn: options?.fetchFn,
+          });
+        }
+        return resort.slug;
+      }),
+    );
+
+    results.forEach((res, idx) => {
+      const slug = batch[idx]?.slug ?? "unknown";
+      if (res.status === "fulfilled") {
+        refreshed.push(slug);
+      } else {
+        failed.push(slug);
+      }
+    });
+  }
+
+  return { refreshed, failed };
+}
+
 export async function refreshFeaturedResorts(
   env: Env,
-  options?: { fetchFn?: FetcherLike },
+  options?: { fetchFn?: FetcherLike; batchSize?: number },
 ): Promise<{
   refreshed: string[];
   failed: string[];
 }> {
   const featured = RESORTS_CATALOG.filter((r) => r.featured);
-  const refreshed: string[] = [];
-  const failed: string[] = [];
-  const edgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
+  return refreshResortBatch(featured, env, options);
+}
 
-  const results = await Promise.allSettled(
-    featured.map(async (resort) => {
-      const forecast = await getOrFetchForecast(resort, env, {
-        refresh: true,
-        fetchFn: options?.fetchFn,
-      });
-      if (env.DB && edgeModel) {
-        await archiveForecastLedger(env, forecast, edgeModel.version);
-      }
-      if (resort.stations.some((s) => s.network === "SNOTEL")) {
-        await getOrFetchObservations(resort, env, {
-          refresh: true,
-          fetchFn: options?.fetchFn,
-        });
-      }
-      return resort.slug;
-    }),
+export async function refreshSnotelResorts(
+  env: Env,
+  options?: { fetchFn?: FetcherLike; batchSize?: number; excludeSlugs?: Set<string> },
+): Promise<{
+  refreshed: string[];
+  failed: string[];
+}> {
+  const snotelResorts = RESORTS_CATALOG.filter(
+    (r) => r.stations.some((s) => s.network === "SNOTEL") && !options?.excludeSlugs?.has(r.slug),
   );
-
-  results.forEach((res, idx) => {
-    const slug = featured[idx]?.slug ?? "unknown";
-    if (res.status === "fulfilled") {
-      refreshed.push(slug);
-    } else {
-      failed.push(slug);
-    }
-  });
-
-  return { refreshed, failed };
+  return refreshResortBatch(snotelResorts, env, options);
 }
 
 export default {
@@ -67,9 +97,10 @@ export default {
   ): Promise<void> {
     ctx.waitUntil(
       (async () => {
-        await refreshFeaturedResorts(env);
+        const { refreshed } = await refreshFeaturedResorts(env);
+        await refreshSnotelResorts(env, { excludeSlugs: new Set(refreshed) });
         try {
-          await scoreClosedLedgerEntries(env);
+          await scoreClosedLedgerEntries(env, { maxBatch: 50 });
         } catch {
           // Best-effort scoring: never fail scheduled forecast refreshes
         }

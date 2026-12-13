@@ -35,3 +35,22 @@ export const AccuracyScorecardSchema = z.object({
   notes: z.array(z.string()),
 });
 export type AccuracyScorecard = z.infer<typeof AccuracyScorecardSchema>;
+
+export const LiveModelVerificationSchema = z.object({
+  modelId: z.string(),
+  displayName: z.string(),
+  sampleCount: z.number().int().min(0),
+  maeCm: z.number().min(0),
+  crpsCm: z.number().min(0),
+  coverage80pct: z.number().min(0).max(1).nullable(),
+  brier12in: z.number().min(0).max(1),
+});
+export type LiveModelVerification = z.infer<typeof LiveModelVerificationSchema>;
+
+export const LiveVerificationSummarySchema = z.object({
+  sampleCount: z.number().int().min(0),
+  lastVerifiedAt: z.string().nullable(),
+  source: z.enum(["d1", "empty"]),
+  models: z.array(LiveModelVerificationSchema),
+});
+export type LiveVerificationSummary = z.infer<typeof LiveVerificationSummarySchema>;

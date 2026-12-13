@@ -9,6 +9,7 @@ import {
   ForecastResponseSchema,
   HourlyHighlightsSchema,
   type HourlyPoint,
+  LiveVerificationSummarySchema,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
   ResortSchema,
@@ -23,9 +24,15 @@ import {
   computeEtag,
   matchesIfNoneMatch,
   refreshFeaturedResorts,
+  refreshSnotelResorts,
 } from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { computeHourlyHighlights, selectModelsForResort } from "../src/pipeline/forecast";
+import {
+  computeEffectiveLapseRateCPerKm,
+  computeLapseAdjustedTempC,
+  computeRidgeWindScourFactor,
+} from "../src/pipeline/physics";
 import {
   DEFAULT_EDGE_MODEL_V3,
   EdgeModelV3WeightsSchema,
@@ -1697,5 +1704,189 @@ describe("@cirque/api routes", () => {
     const serverTimingHeader = healthRes.headers.get("server-timing");
     expect(serverTimingHeader).toBeTruthy();
     expect(serverTimingHeader).toContain("dur=");
+  });
+
+  it("handles valley temperature inversions and ridge wind-scour physics in elevation bands", async () => {
+    // 1. Standard lapse rate when windy / no inversion
+    const standardSummitTemp = computeLapseAdjustedTempC(-4.0, 2000, 3000, 60, 0, {
+      windKph: 25,
+    });
+    expect(standardSummitTemp).toBe(-10.8);
+
+    // 2. Upper-air thermal inversion (700mb warmer than surface) inverts lapse rate
+    const upperInversion = computeEffectiveLapseRateCPerKm({
+      gridTempC: -12.0,
+      rhPct: 70,
+      precipMm: 0,
+      windKph: 8,
+      temp700mbC: -5.0,
+    });
+    expect(upperInversion.isInversion).toBe(true);
+    expect(upperInversion.lapseRateCPerKm).toBeGreaterThan(0);
+
+    const invertedSummitTemp = computeLapseAdjustedTempC(-12.0, 2000, 3000, 70, 0, {
+      windKph: 8,
+      temp700mbC: -5.0,
+    });
+    expect(invertedSummitTemp).toBeGreaterThan(-12.0);
+
+    // 3. Calm-wind cold pool damps cooling when upper-air is unavailable
+    const calmSummitTemp = computeLapseAdjustedTempC(-10.0, 2000, 3000, 70, 0, {
+      windKph: 3,
+    });
+    expect(calmSummitTemp).toBeGreaterThan(
+      computeLapseAdjustedTempC(-10.0, 2000, 3000, 70, 0, { windKph: 25 }),
+    );
+
+    // 4. Ridge wind-scour attenuation: bounded [0.78, 0.95] only on summit when gusts > 55 kph
+    expect(computeRidgeWindScourFactor("mid", 90)).toBe(1.0);
+    expect(computeRidgeWindScourFactor("base", 90)).toBe(1.0);
+    expect(computeRidgeWindScourFactor("summit", 55)).toBe(1.0);
+    const moderateScour = computeRidgeWindScourFactor("summit", 75);
+    expect(moderateScour).toBeGreaterThanOrEqual(0.78);
+    expect(moderateScour).toBeLessThanOrEqual(0.95);
+    expect(computeRidgeWindScourFactor("summit", 130)).toBe(0.78);
+
+    // 5. End-to-end forecast pipeline notes ridge wind-scour when summit gusts > 55 kph
+    clearInMemoryCaches();
+    const highWindFetch: FetcherLike = async (input) => {
+      const urlStr =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.startsWith("https://api.open-meteo.com/")) {
+        const u = new URL(urlStr);
+        const requestedModels = (u.searchParams.get("models") ?? "")
+          .split(",")
+          .map((m) => m.trim())
+          .filter(Boolean);
+        const payload = buildMockOpenMeteoResponse({ models: requestedModels });
+        for (const modelId of requestedModels) {
+          const windSeries = payload.hourly[`wind_speed_10m_${modelId}`] as Array<number | null>;
+          const gustSeries = payload.hourly[`wind_gusts_10m_${modelId}`] as Array<number | null>;
+          for (let h = 0; h < 24; h++) {
+            if (windSeries[h] !== null) windSeries[h] = 48;
+            if (gustSeries[h] !== null) gustSeries[h] = 78;
+          }
+        }
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const app = createApp({ fetchFn: highWindFetch });
+    const res = await app.request("/v1/resorts/alta/forecast?refresh=true");
+    expect(res.status).toBe(200);
+    const forecast = ForecastResponseSchema.parse(await res.json());
+    expect(forecast.bands.summit.microclimateNote).toContain("Ridge wind-scour");
+    expect(forecast.briefing.snowQualityNote).toContain("Ridge wind-scour");
+  });
+
+  it("refreshes all SNOTEL-backed resorts in batches and serves GET /v1/accuracy/live-summary", async () => {
+    const app = createApp();
+
+    // 1. Unbound D1 returns empty summary gracefully
+    const emptyRes = await app.request("/v1/accuracy/live-summary");
+    expect(emptyRes.status).toBe(200);
+    const emptySummary = LiveVerificationSummarySchema.parse(await emptyRes.json());
+    expect(emptySummary).toEqual({
+      sampleCount: 0,
+      lastVerifiedAt: null,
+      source: "empty",
+      models: [],
+    });
+
+    // 2. Bound D1 with 0 rows returns source: "d1" and empty models
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const zeroRes = await app.request("/v1/accuracy/live-summary", {}, { DB: mockDb });
+    expect(zeroRes.status).toBe(200);
+    const zeroSummary = LiveVerificationSummarySchema.parse(await zeroRes.json());
+    expect(zeroSummary).toEqual({
+      sampleCount: 0,
+      lastVerifiedAt: null,
+      source: "d1",
+      models: [],
+    });
+
+    // 3. Batch refresh covers all SNOTEL-backed resorts
+    const mock = createMockFetcher();
+    const snotelCount = RESORTS_CATALOG.filter((r) =>
+      r.stations.some((s) => s.network === "SNOTEL"),
+    ).length;
+    const snotelRefresh = await refreshSnotelResorts(
+      { DB: mockDb },
+      { fetchFn: mock.fetchFn, batchSize: 4 },
+    );
+    expect(snotelRefresh.failed).toEqual([]);
+    expect(snotelRefresh.refreshed.length).toBe(snotelCount);
+
+    // 4. Populate verification_scores and verify GET /v1/accuracy/live-summary aggregation
+    sqlite
+      .query(
+        `INSERT INTO forecast_ledger (
+          id, resort_slug, issued_at, target_window_start, target_window_end,
+          horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+          model_totals_json, edge_model_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "alta:2026-12-09T00:00:00.000Z:24h:mid",
+        "alta",
+        "2026-12-09T00:00:00.000Z",
+        "2026-12-10T00:00:00.000Z",
+        "2026-12-10T00:00:00.000Z",
+        24,
+        "mid",
+        25.0,
+        32.0,
+        38.0,
+        JSON.stringify({ ecmwf_ifs: 35.0, noaa_hrrr: 24.0 }),
+        DEFAULT_EDGE_MODEL_V3.version,
+      );
+
+    sqlite
+      .query(
+        `INSERT INTO verification_scores (
+          id, ledger_id, resort_slug, observed_snow_cm, observed_swe_mm,
+          cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "score:alta:2026-12-09T00:00:00.000Z:24h:mid",
+        "alta:2026-12-09T00:00:00.000Z:24h:mid",
+        "alta",
+        31.0,
+        280.0,
+        1.0,
+        0.72,
+        1,
+        JSON.stringify({ ecmwf_ifs: 4.0, noaa_hrrr: -7.0 }),
+        "2026-12-11T02:00:00.000Z",
+      );
+
+    const liveRes = await app.request("/v1/accuracy/live-summary", {}, { DB: mockDb });
+    expect(liveRes.status).toBe(200);
+    const liveSummary = LiveVerificationSummarySchema.parse(await liveRes.json());
+    expect(liveSummary.source).toBe("d1");
+    expect(liveSummary.sampleCount).toBe(1);
+    expect(liveSummary.lastVerifiedAt).toBe("2026-12-11T02:00:00.000Z");
+
+    const cirqueModel = liveSummary.models.find((m) => m.modelId === "cirque");
+    expect(cirqueModel).toBeDefined();
+    expect(cirqueModel?.maeCm).toBe(1.0);
+    expect(cirqueModel?.crpsCm).toBe(0.72);
+    expect(cirqueModel?.coverage80pct).toBe(1);
+    expect(cirqueModel?.brier12in).toBeGreaterThanOrEqual(0);
+    expect(cirqueModel?.brier12in).toBeLessThanOrEqual(1);
+
+    const ecmwfModel = liveSummary.models.find((m) => m.modelId === "ecmwf_ifs");
+    expect(ecmwfModel?.maeCm).toBe(4.0);
+    expect(ecmwfModel?.coverage80pct).toBeNull();
+    expect(ecmwfModel?.brier12in).toBe(0);
+
+    const hrrrModel = liveSummary.models.find((m) => m.modelId === "noaa_hrrr");
+    expect(hrrrModel?.maeCm).toBe(7.0);
+    expect(hrrrModel?.brier12in).toBe(1);
   });
 });

@@ -1,7 +1,11 @@
 import { getResortBySlug } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { z } from "zod";
-import { getLatestScorecard, getVerificationLedger } from "../storage/cache";
+import {
+  getLatestScorecard,
+  getLiveVerificationSummary,
+  getVerificationLedger,
+} from "../storage/cache";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
@@ -41,6 +45,11 @@ export function createAccuracyRouter() {
     .get("/", async ({ request, set }) => {
       const { env } = getRequestRuntime();
       const payload = await getLatestScorecard(env);
+      return respondWithConditionalJson({ request, set, payload });
+    })
+    .get("/live-summary", async ({ request, set }) => {
+      const { env } = getRequestRuntime();
+      const payload = await getLiveVerificationSummary(env);
       return respondWithConditionalJson({ request, set, payload });
     })
     .get(
