@@ -10,10 +10,10 @@ import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
 import { EDGE_SW_CACHE_CONTROL } from "../src/index";
 import {
-  DEFAULT_EDGE_MODEL_V3,
-  EDGE_MODEL_V3_R2_KEY,
-  type EdgeModelV3Weights,
-  loadEdgeModelV3,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  type CirqueEdgeModelWeights,
+  DEFAULT_CIRQUE_EDGE_MODEL,
+  loadCirqueEdgeModel,
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
@@ -81,9 +81,9 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(body.entries[0]?.edgeModelVersion).toBe("edge-ml-v3-workers-test");
   });
 
-  it("loads EdgeModelV3 weights and forecast cache from real Miniflare R2 and Cache API", async () => {
-    const customWeights: EdgeModelV3Weights = {
-      version: "edge-ml-v3-r2-integration",
+  it("loads CirqueEdgeModel weights and forecast cache from real Miniflare R2 and Cache API", async () => {
+    const customWeights: CirqueEdgeModelWeights = {
+      version: "cirque-2.0-r2-integration",
       sweBiasSlope: 1.07,
       sweSpreadScale: 1.2,
       slrBase: 10.1,
@@ -93,13 +93,13 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       windwardOrographicGain: 0.21,
     };
 
-    await workerEnv.FORECAST_BUCKET.put(EDGE_MODEL_V3_R2_KEY, JSON.stringify(customWeights), {
+    await workerEnv.FORECAST_BUCKET.put(CIRQUE_CONUS_MODEL_R2_KEY, JSON.stringify(customWeights), {
       httpMetadata: { contentType: "application/json" },
     });
 
-    const loaded = await loadEdgeModelV3(workerEnv.FORECAST_BUCKET);
+    const loaded = await loadCirqueEdgeModel(workerEnv.FORECAST_BUCKET);
     expect(loaded).toEqual(customWeights);
-    expect(loaded).not.toEqual(DEFAULT_EDGE_MODEL_V3);
+    expect(loaded).not.toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
     const forecast = ForecastResponseSchema.parse(forecastAltaFixture);
     await putCachedForecast(workerEnv, forecast.resortSlug, forecast);
@@ -154,7 +154,7 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
         cirqueP50Cm: 12,
         cirqueP90Cm: 16,
         modelTotalsJson: JSON.stringify({ ecmwf_ifs: 14, noaa_hrrr: 9 }),
-        edgeModelVersion: DEFAULT_EDGE_MODEL_V3.version,
+        edgeModelVersion: DEFAULT_CIRQUE_EDGE_MODEL.version,
       })
       .onConflictDoNothing();
 

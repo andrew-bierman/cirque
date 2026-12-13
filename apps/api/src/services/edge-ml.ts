@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "../pipeline/physics";
 
+export const CIRQUE_CONUS_MODEL_R2_KEY = "models/cirque-2.0-conus.json";
+export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-2.0-global.json";
 export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";
 export const EDGE_MODEL_V4_R2_KEY = "models/edge_model_v4.json";
 export const EDGE_MODEL_V5_R2_KEY = "models/edge_model_v5.json";
@@ -9,11 +11,11 @@ export const EDGE_MODEL_GLOBAL_V5_R2_KEY = "models/edge_model_global_v5.json";
 export const EDGE_MODEL_GLOBAL_V6_R2_KEY = "models/edge_model_global_v6.json";
 export const EDGE_MODEL_GLOBAL_V7_R2_KEY = "models/edge_model_global_v7.json";
 
-/** Selects the regional EdgeModel R2 key (`v5` Mondrian CONUS for US, `global_v7` Mondrian outside US). */
+/** Selects the regional Cirque Edge model R2 key (`cirque-2.0-conus` for US, `cirque-2.0-global` outside US). */
 export function selectEdgeModelKey(country: string): string {
   return country.trim().toUpperCase() === "US"
-    ? EDGE_MODEL_V5_R2_KEY
-    : EDGE_MODEL_GLOBAL_V7_R2_KEY;
+    ? CIRQUE_CONUS_MODEL_R2_KEY
+    : CIRQUE_GLOBAL_MODEL_R2_KEY;
 }
 
 const QUANTILE_Z90 = 1.2816;
@@ -47,7 +49,7 @@ export const QuantileMlpWeightsSchema = z.object({
 
 export type QuantileMlpWeights = z.infer<typeof QuantileMlpWeightsSchema>;
 
-export const EdgeModelV3WeightsSchema = z.object({
+export const CirqueEdgeModelWeightsSchema = z.object({
   version: z.string().min(1),
   sweBiasSlope: z.number().finite().positive(),
   sweSpreadScale: z.number().finite().positive(),
@@ -60,9 +62,9 @@ export const EdgeModelV3WeightsSchema = z.object({
 });
 
 /**
- * Portable JSON-serializable weights matching `apps/engine`'s `EdgeModelV3`.
+ * Portable JSON-serializable weights matching `apps/engine`'s Cirque Edge model.
  */
-export interface EdgeModelV3Weights {
+export interface CirqueEdgeModelWeights {
   version: string;
   sweBiasSlope: number;
   sweSpreadScale: number;
@@ -74,8 +76,8 @@ export interface EdgeModelV3Weights {
   mlp?: QuantileMlpWeights;
 }
 
-export const DEFAULT_EDGE_MODEL_V3: EdgeModelV3Weights = {
-  version: "edge-ml-v3",
+export const DEFAULT_CIRQUE_EDGE_MODEL: CirqueEdgeModelWeights = {
+  version: "cirque-2.0-prior",
   sweBiasSlope: 1.04,
   sweSpreadScale: 1.15,
   slrBase: 9.2,
@@ -86,13 +88,13 @@ export const DEFAULT_EDGE_MODEL_V3: EdgeModelV3Weights = {
 };
 
 /**
- * Runtime type guard validating an unknown payload against `EdgeModelV3Weights`.
+ * Runtime type guard validating an unknown payload against `CirqueEdgeModelWeights`.
  */
-export function isEdgeModelV3Weights(value: unknown): value is EdgeModelV3Weights {
-  return EdgeModelV3WeightsSchema.safeParse(value).success;
+export function isCirqueEdgeModelWeights(value: unknown): value is CirqueEdgeModelWeights {
+  return CirqueEdgeModelWeightsSchema.safeParse(value).success;
 }
 
-export interface EdgeModelV3Input {
+export interface CirqueEdgeModelInput {
   precipMm: number;
   precipSpreadMm?: number;
   tempC: number;
@@ -107,7 +109,7 @@ export interface EdgeModelV3Input {
   snowFraction?: number;
 }
 
-export interface EdgeModelV3Output {
+export interface CirqueEdgeModelOutput {
   sweP10Mm: number;
   sweP50Mm: number;
   sweP90Mm: number;
@@ -120,7 +122,7 @@ export interface EdgeModelV3Output {
 async function loadEdgeModelByKey(
   bucket: R2Bucket | undefined,
   key: string,
-): Promise<EdgeModelV3Weights | null> {
+): Promise<CirqueEdgeModelWeights | null> {
   if (!bucket) {
     return null;
   }
@@ -130,7 +132,7 @@ async function loadEdgeModelByKey(
       return null;
     }
     const raw: unknown = await obj.json();
-    const parsed = EdgeModelV3WeightsSchema.safeParse(raw);
+    const parsed = CirqueEdgeModelWeightsSchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -138,32 +140,42 @@ async function loadEdgeModelByKey(
 }
 
 /**
- * Loads `EdgeModelV3Weights` from R2 (`models/edge_model_v3.json`) with safe fallback
- * to `DEFAULT_EDGE_MODEL_V3` when R2 is unbound, missing the artifact, or invalid.
+ * Loads `CirqueEdgeModelWeights` from R2 with safe fallback to `DEFAULT_CIRQUE_EDGE_MODEL`.
  */
-export async function loadEdgeModelV3(bucket?: R2Bucket): Promise<EdgeModelV3Weights> {
-  return (await loadEdgeModelByKey(bucket, EDGE_MODEL_V3_R2_KEY)) ?? DEFAULT_EDGE_MODEL_V3;
+export async function loadCirqueEdgeModel(
+  bucket?: R2Bucket,
+  key: string = CIRQUE_CONUS_MODEL_R2_KEY,
+): Promise<CirqueEdgeModelWeights> {
+  return (await loadEdgeModelByKey(bucket, key)) ?? DEFAULT_CIRQUE_EDGE_MODEL;
 }
 
 /**
- * Loads regional EdgeModel weights (`v4` for US, `global_v6` for non-US) with safe fallback
- * through `global_v5`, `global_v4`, `v4`, `v3`, and `DEFAULT_EDGE_MODEL_V3`.
+ * Loads regional Cirque Edge weights (`cirque-2.0-conus` for US, `cirque-2.0-global` outside US)
+ * with safe fallback through legacy R2 keys and `DEFAULT_CIRQUE_EDGE_MODEL`.
  */
 export async function loadEdgeModelForCountry(
   bucket: R2Bucket | undefined,
   country: string,
-): Promise<EdgeModelV3Weights> {
+): Promise<CirqueEdgeModelWeights> {
   const primaryKey = selectEdgeModelKey(country);
   const candidateKeys =
-    primaryKey === EDGE_MODEL_V5_R2_KEY
-      ? [EDGE_MODEL_V5_R2_KEY, EDGE_MODEL_V4_R2_KEY]
+    primaryKey === CIRQUE_CONUS_MODEL_R2_KEY
+      ? [
+          CIRQUE_CONUS_MODEL_R2_KEY,
+          EDGE_MODEL_V5_R2_KEY,
+          EDGE_MODEL_V4_R2_KEY,
+          EDGE_MODEL_V3_R2_KEY,
+        ]
       : [
-          primaryKey,
+          CIRQUE_GLOBAL_MODEL_R2_KEY,
+          EDGE_MODEL_GLOBAL_V7_R2_KEY,
           EDGE_MODEL_GLOBAL_V6_R2_KEY,
           EDGE_MODEL_GLOBAL_V5_R2_KEY,
           EDGE_MODEL_GLOBAL_V4_R2_KEY,
+          CIRQUE_CONUS_MODEL_R2_KEY,
           EDGE_MODEL_V5_R2_KEY,
           EDGE_MODEL_V4_R2_KEY,
+          EDGE_MODEL_V3_R2_KEY,
         ];
   for (const key of candidateKeys) {
     const weights = await loadEdgeModelByKey(bucket, key);
@@ -171,7 +183,7 @@ export async function loadEdgeModelForCountry(
       return weights;
     }
   }
-  return loadEdgeModelV3(bucket);
+  return DEFAULT_CIRQUE_EDGE_MODEL;
 }
 
 function softplus(x: number): number {
@@ -257,10 +269,10 @@ export function evaluateQuantileMlp(
  * Evaluates calibrated SWE quantiles, snow-to-liquid ratio, and monotonic snow quantiles
  * in pure TypeScript for sub-5ms Cloudflare Worker execution.
  */
-export function evaluateEdgeModelV3(
-  input: EdgeModelV3Input,
-  weights: EdgeModelV3Weights = DEFAULT_EDGE_MODEL_V3,
-): EdgeModelV3Output {
+export function evaluateCirqueEdgeModel(
+  input: CirqueEdgeModelInput,
+  weights: CirqueEdgeModelWeights = DEFAULT_CIRQUE_EDGE_MODEL,
+): CirqueEdgeModelOutput {
   const rawPrecipMm = Number.isFinite(input.precipMm) ? Math.max(0, input.precipMm) : 0;
   const rhPct = clamp(input.rhPct ?? 80, 10, 100);
   const windKph = Math.max(0, input.windKph ?? 15);

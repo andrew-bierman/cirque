@@ -35,12 +35,13 @@ import {
   computeRidgeWindScourFactor,
 } from "../src/pipeline/physics";
 import {
-  DEFAULT_EDGE_MODEL_V3,
-  EdgeModelV3WeightsSchema,
-  evaluateEdgeModelV3,
-  isEdgeModelV3Weights,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CirqueEdgeModelWeightsSchema,
+  DEFAULT_CIRQUE_EDGE_MODEL,
+  evaluateCirqueEdgeModel,
+  isCirqueEdgeModelWeights,
+  loadCirqueEdgeModel,
   loadEdgeModelForCountry,
-  loadEdgeModelV3,
   selectEdgeModelKey,
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
@@ -931,12 +932,12 @@ describe("@cirque/api routes", () => {
     expect(limited.headers.get("Retry-After")).toBe("60");
   });
 
-  it("evaluateEdgeModelV3 produces monotonic quantiles, DGZ/lake-effect boosts, and sub-5ms runtime", () => {
-    expect(isEdgeModelV3Weights(DEFAULT_EDGE_MODEL_V3)).toBe(true);
-    expect(isEdgeModelV3Weights({ version: "bad" })).toBe(false);
+  it("evaluateCirqueEdgeModel produces monotonic quantiles, DGZ/lake-effect boosts, and sub-5ms runtime", () => {
+    expect(isCirqueEdgeModelWeights(DEFAULT_CIRQUE_EDGE_MODEL)).toBe(true);
+    expect(isCirqueEdgeModelWeights({ version: "bad" })).toBe(false);
 
     const startMs = performance.now();
-    const out = evaluateEdgeModelV3(
+    const out = evaluateCirqueEdgeModel(
       {
         precipMm: 18,
         precipSpreadMm: 3.5,
@@ -948,7 +949,7 @@ describe("@cirque/api routes", () => {
         elevationM: 2945,
         horizonHours: 24,
       },
-      DEFAULT_EDGE_MODEL_V3,
+      DEFAULT_CIRQUE_EDGE_MODEL,
     );
     const elapsedMs = performance.now() - startMs;
     expect(elapsedMs).toBeLessThan(5);
@@ -961,14 +962,14 @@ describe("@cirque/api routes", () => {
     expect(out.snowP50Cm).toBeLessThanOrEqual(out.snowP90Cm);
 
     // DGZ temperature (-14 C) yields higher SLR & snow than warmer marginal snow (-2 C)
-    const dgzOut = evaluateEdgeModelV3({
+    const dgzOut = evaluateCirqueEdgeModel({
       precipMm: 15,
       tempC: -14,
       rhPct: 90,
       windKph: 14,
       elevationM: 2800,
     });
-    const warmOut = evaluateEdgeModelV3({
+    const warmOut = evaluateCirqueEdgeModel({
       precipMm: 15,
       tempC: -2,
       rhPct: 90,
@@ -979,14 +980,14 @@ describe("@cirque/api routes", () => {
     expect(dgzOut.snowP50Cm).toBeGreaterThan(warmOut.snowP50Cm);
 
     // Lake-effect enhancement increases SLR and p50 snowfall
-    const lakeOut = evaluateEdgeModelV3({
+    const lakeOut = evaluateCirqueEdgeModel({
       precipMm: 15,
       tempC: -10,
       rhPct: 88,
       windKph: 16,
       lakeEffectIndex: 1,
     });
-    const nonLakeOut = evaluateEdgeModelV3({
+    const nonLakeOut = evaluateCirqueEdgeModel({
       precipMm: 15,
       tempC: -10,
       rhPct: 88,
@@ -997,7 +998,7 @@ describe("@cirque/api routes", () => {
     expect(lakeOut.snowP50Cm).toBeGreaterThan(nonLakeOut.snowP50Cm);
 
     // Zero precip yields zero snow/SWE quantiles
-    const dryOut = evaluateEdgeModelV3({ precipMm: 0, tempC: -12 });
+    const dryOut = evaluateCirqueEdgeModel({ precipMm: 0, tempC: -12 });
     expect(dryOut).toEqual({
       sweP10Mm: 0,
       sweP50Mm: 0,
@@ -1009,10 +1010,10 @@ describe("@cirque/api routes", () => {
     });
   });
 
-  it("loadEdgeModelV3 reads R2 weights when valid and falls back safely otherwise", async () => {
-    expect(await loadEdgeModelV3(undefined)).toEqual(DEFAULT_EDGE_MODEL_V3);
+  it("loadCirqueEdgeModel reads R2 weights when valid and falls back safely otherwise", async () => {
+    expect(await loadCirqueEdgeModel(undefined)).toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
-    const customWeights = EdgeModelV3WeightsSchema.parse({
+    const customWeights = CirqueEdgeModelWeightsSchema.parse({
       version: "edge-ml-v3-trained-2026",
       sweBiasSlope: 1.09,
       sweSpreadScale: 1.22,
@@ -1024,7 +1025,7 @@ describe("@cirque/api routes", () => {
     });
 
     const r2Store = new Map<string, string>([
-      ["models/edge_model_v3.json", JSON.stringify(customWeights)],
+      [CIRQUE_CONUS_MODEL_R2_KEY, JSON.stringify(customWeights)],
     ]);
     const mockBucket = {
       get: async (key: string) => {
@@ -1034,40 +1035,40 @@ describe("@cirque/api routes", () => {
       },
     } as unknown as R2Bucket;
 
-    const loaded = await loadEdgeModelV3(mockBucket);
+    const loaded = await loadCirqueEdgeModel(mockBucket);
     expect(loaded).toEqual(customWeights);
 
-    // Invalid weights payload in R2 falls back to DEFAULT_EDGE_MODEL_V3
-    r2Store.set("models/edge_model_v3.json", JSON.stringify({ version: "broken" }));
-    expect(await loadEdgeModelV3(mockBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+    // Invalid weights payload in R2 falls back to DEFAULT_CIRQUE_EDGE_MODEL
+    r2Store.set(CIRQUE_CONUS_MODEL_R2_KEY, JSON.stringify({ version: "broken" }));
+    expect(await loadCirqueEdgeModel(mockBucket)).toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
     // Missing object or R2 error falls back cleanly
     r2Store.clear();
-    expect(await loadEdgeModelV3(mockBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+    expect(await loadCirqueEdgeModel(mockBucket)).toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
     const failingBucket = {
       get: async () => {
         throw new Error("R2 unavailable");
       },
     } as unknown as R2Bucket;
-    expect(await loadEdgeModelV3(failingBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
+    expect(await loadCirqueEdgeModel(failingBucket)).toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
-    expect(selectEdgeModelKey("US")).toBe("models/edge_model_v5.json");
-    expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v7.json");
-    expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v7.json");
-    const usV4Weights = EdgeModelV3WeightsSchema.parse({
+    expect(selectEdgeModelKey("US")).toBe("models/cirque-2.0-conus.json");
+    expect(selectEdgeModelKey("JP")).toBe("models/cirque-2.0-global.json");
+    expect(selectEdgeModelKey("CH")).toBe("models/cirque-2.0-global.json");
+    const usV4Weights = CirqueEdgeModelWeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-v4-trained-2026",
     });
-    const globalV4Weights = EdgeModelV3WeightsSchema.parse({
+    const globalV4Weights = CirqueEdgeModelWeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-global-v4",
     });
-    const globalV5Weights = EdgeModelV3WeightsSchema.parse({
+    const globalV5Weights = CirqueEdgeModelWeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-global-v5",
     });
-    const globalV6Weights = EdgeModelV3WeightsSchema.parse({
+    const globalV6Weights = CirqueEdgeModelWeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-global-v6",
     });
@@ -1096,7 +1097,7 @@ describe("@cirque/api routes", () => {
     expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe("edge-ml-v3-trained-2026");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-v3-trained-2026");
     dualStore.delete("models/edge_model_v3.json");
-    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe(DEFAULT_EDGE_MODEL_V3.version);
+    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe(DEFAULT_CIRQUE_EDGE_MODEL.version);
   });
 
   it("GET /v1/accuracy/ledger returns valid schema with and without D1 and archives during refresh", async () => {
@@ -1161,7 +1162,7 @@ describe("@cirque/api routes", () => {
     expect(d1Body.entries.length).toBe(2);
     expect(d1Body.entries.every((e) => e.resortSlug === "alta")).toBe(true);
     expect(d1Body.entries.map((e) => e.horizonHours).sort((a, b) => a - b)).toEqual([24, 48]);
-    expect(d1Body.entries[0]?.edgeModelVersion).toBe(DEFAULT_EDGE_MODEL_V3.version);
+    expect(d1Body.entries[0]?.edgeModelVersion).toBe(DEFAULT_CIRQUE_EDGE_MODEL.version);
     expect(Object.keys(d1Body.entries[0]?.modelTotals ?? {}).length).toBeGreaterThan(0);
     expect(d1Body.scores.length).toBe(1);
     expect(d1Body.scores[0]?.withinP10P90).toBe(true);
@@ -1219,7 +1220,7 @@ describe("@cirque/api routes", () => {
         15,
         22,
         JSON.stringify({ ecmwf_ifs: 14 }),
-        DEFAULT_EDGE_MODEL_V3.version,
+        DEFAULT_CIRQUE_EDGE_MODEL.version,
       );
     }
 
@@ -1287,7 +1288,7 @@ describe("@cirque/api routes", () => {
       12,
       16,
       JSON.stringify({ ecmwf_ifs: 14, noaa_hrrr: 9 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
     // Closed 48h window for Alta (mock SNOTEL yields snow72hCm = 17.8 => 17.8 * 48/72 = 11.87)
@@ -1303,7 +1304,7 @@ describe("@cirque/api routes", () => {
       20,
       26,
       JSON.stringify({ ecmwf_ifs: 22, noaa_hrrr: 18 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
     // Open future window -> must NOT be scored
@@ -1319,7 +1320,7 @@ describe("@cirque/api routes", () => {
       10,
       15,
       JSON.stringify({ ecmwf_ifs: 11 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
     // Already-scored closed window -> must NOT be re-scored
@@ -1335,7 +1336,7 @@ describe("@cirque/api routes", () => {
       7,
       11,
       JSON.stringify({ ecmwf_ifs: 6 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
     sqlite
       .query(
@@ -1370,7 +1371,7 @@ describe("@cirque/api routes", () => {
       15,
       20,
       JSON.stringify({ ecmwf_ifs: 16 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
     const mock = createMockFetcher();
@@ -1443,7 +1444,7 @@ describe("@cirque/api routes", () => {
       14,
       18,
       JSON.stringify({ ecmwf_ifs: 15 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
     const failMock = createMockFetcher({ failSnotel: true });
     const failRun = await scoreClosedLedgerEntries(env, { now, fetchImpl: failMock.fetchFn });
@@ -1602,7 +1603,7 @@ describe("@cirque/api routes", () => {
       15,
       20,
       JSON.stringify({ ecmwf_ifs: 14 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
     insertLedger.run(
       "snowbird:2026-12-10T00:00:00.000Z:24h:mid",
@@ -1616,7 +1617,7 @@ describe("@cirque/api routes", () => {
       14,
       19,
       JSON.stringify({ ecmwf_ifs: 13 }),
-      DEFAULT_EDGE_MODEL_V3.version,
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
     const filteredRes = await app.request("/v1/accuracy/ledger?resort=%20ALTA%20", {}, { DB: mockDb });
@@ -1891,7 +1892,7 @@ describe("@cirque/api routes", () => {
         32.0,
         38.0,
         JSON.stringify({ ecmwf_ifs: 35.0, noaa_hrrr: 24.0 }),
-        DEFAULT_EDGE_MODEL_V3.version,
+        DEFAULT_CIRQUE_EDGE_MODEL.version,
       );
 
     sqlite
@@ -1956,11 +1957,11 @@ describe("@cirque/api routes", () => {
     const bucketStore = new Map<string, string>([
       [
         "models/edge_model_v3.json",
-        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-v3" }),
+        JSON.stringify({ ...DEFAULT_CIRQUE_EDGE_MODEL, version: "edge-ml-v3" }),
       ],
       [
         "models/edge_model_global_v6.json",
-        JSON.stringify({ ...DEFAULT_EDGE_MODEL_V3, version: "edge-ml-global-v6" }),
+        JSON.stringify({ ...DEFAULT_CIRQUE_EDGE_MODEL, version: "edge-ml-global-v6" }),
       ],
     ]);
     const mockBucket = {
