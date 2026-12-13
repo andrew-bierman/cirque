@@ -489,6 +489,44 @@ public struct HourlyHighlights: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public enum LightningRisk: String, Codable, Sendable, Equatable, Hashable {
+    case low
+    case moderate
+    case high
+}
+
+public enum TrailCondition: String, Codable, Sendable, Equatable, Hashable {
+    case dryAlpine = "Dry Alpine"
+    case wetMuddy = "Wet / Muddy"
+    case highAlpineSnowpack = "High-Alpine Snowpack"
+    case stormy = "Stormy"
+}
+
+public struct SummerMetrics: Codable, Sendable, Equatable, Hashable {
+    public let trailScore: Double
+    public let lightningRisk: LightningRisk
+    public let convectiveWindow: String
+    public let trailCondition: TrailCondition
+    public let precip24hMm: Double
+    public let peakGust24hKph: Double
+
+    public init(
+        trailScore: Double,
+        lightningRisk: LightningRisk,
+        convectiveWindow: String,
+        trailCondition: TrailCondition,
+        precip24hMm: Double,
+        peakGust24hKph: Double
+    ) {
+        self.trailScore = trailScore
+        self.lightningRisk = lightningRisk
+        self.convectiveWindow = convectiveWindow
+        self.trailCondition = trailCondition
+        self.precip24hMm = precip24hMm
+        self.peakGust24hKph = peakGust24hKph
+    }
+}
+
 public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let band: ElevationBandKey
     public let elevationM: Double
@@ -506,6 +544,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let daily: [DailySummary]
     public let hourlyHighlights: HourlyHighlights?
     public let microclimateNote: String?
+    public let summerMetrics: SummerMetrics?
 
     public init(
         band: ElevationBandKey,
@@ -523,7 +562,8 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         hourly: [HourlyPoint],
         daily: [DailySummary],
         hourlyHighlights: HourlyHighlights? = nil,
-        microclimateNote: String? = nil
+        microclimateNote: String? = nil,
+        summerMetrics: SummerMetrics? = nil
     ) {
         self.band = band
         self.elevationM = elevationM
@@ -541,6 +581,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         self.daily = daily
         self.hourlyHighlights = hourlyHighlights
         self.microclimateNote = microclimateNote
+        self.summerMetrics = summerMetrics
     }
 }
 

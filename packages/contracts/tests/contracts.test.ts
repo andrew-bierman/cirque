@@ -17,6 +17,8 @@ import {
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
+  SeasonModeSchema,
+  SummerMetricsSchema,
   USER_STATE_SCHEMA_VERSION,
   UserStateV1Schema,
   createDefaultUserState,
@@ -220,5 +222,43 @@ describe("@cirque/contracts", () => {
       const appleBytes = readFileSync(resolve(appleResourcesDir, file));
       expect(contractBytes.equals(appleBytes)).toBe(true);
     }
+  });
+
+  it("validates SeasonModeSchema and optional SummerMetricsSchema on BandForecast", () => {
+    expect(SeasonModeSchema.safeParse("winter").success).toBe(true);
+    expect(SeasonModeSchema.safeParse("summer").success).toBe(true);
+    expect(SeasonModeSchema.safeParse("spring").success).toBe(false);
+
+    const validSummer = SummerMetricsSchema.safeParse({
+      trailScore: 8.6,
+      lightningRisk: "low",
+      convectiveWindow: "Clear / Low afternoon risk",
+      trailCondition: "Dry Alpine",
+      precip24hMm: 0.4,
+      peakGust24hKph: 24,
+    });
+    expect(validSummer.success).toBe(true);
+
+    const invalidSummer = SummerMetricsSchema.safeParse({
+      trailScore: 11,
+      lightningRisk: "extreme",
+      convectiveWindow: "14:00–17:00",
+      trailCondition: "Dry Alpine",
+      precip24hMm: -1,
+      peakGust24hKph: 20,
+    });
+    expect(invalidSummer.success).toBe(false);
+
+    const withSummer = ForecastResponseSchema.safeParse({
+      ...forecastAltaFixture,
+      bands: {
+        ...forecastAltaFixture.bands,
+        mid: {
+          ...forecastAltaFixture.bands.mid,
+          summerMetrics: validSummer.data,
+        },
+      },
+    });
+    expect(withSummer.success).toBe(true);
   });
 });

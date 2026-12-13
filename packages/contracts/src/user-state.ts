@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SeasonModeSchema } from "./forecast";
 
 export const USER_STATE_SCHEMA_VERSION = 1 as const;
 
@@ -42,6 +43,7 @@ export const UserPreferencesSchema = z.object({
   unit: UnitSystemSchema,
   theme: ThemeModeSchema,
   selectedResortSlug: z.string().min(1),
+  season: SeasonModeSchema.optional(),
 });
 export type UserPreferences = z.infer<typeof UserPreferencesSchema>;
 
@@ -59,6 +61,7 @@ export interface LegacyLocalSnapshot {
   unit?: unknown;
   theme?: unknown;
   selectedResortSlug?: unknown;
+  season?: unknown;
   defaultResortSlug?: string;
 }
 
@@ -136,6 +139,9 @@ function migrateV0ToV1(
       ? rawResort.trim()
       : base.preferences.selectedResortSlug;
 
+  const rawSeason = prefsSource?.season ?? legacy?.season;
+  const season = SeasonModeSchema.safeParse(rawSeason);
+
   const rawSaved = raw?.savedMountains ?? legacy?.savedMountains;
   const updatedAt =
     raw && typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0
@@ -149,6 +155,7 @@ function migrateV0ToV1(
       unit: unit.success ? unit.data : base.preferences.unit,
       theme: theme.success ? theme.data : base.preferences.theme,
       selectedResortSlug,
+      ...(season.success ? { season: season.data } : {}),
     },
     savedMountains: parseSavedMountainsArray(rawSaved),
   };
