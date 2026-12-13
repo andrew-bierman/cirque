@@ -3,22 +3,21 @@ import SwiftUI
 public extension View {
     @ViewBuilder
     func cirqueGlassCard(
-        cornerRadius: CGFloat = 20,
+        cornerRadius: CGFloat = 16,
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            self.glassEffect(
-                cirqueGlassConfiguration(tint: tint, interactive: interactive),
-                in: .rect(cornerRadius: cornerRadius)
-            )
-        } else {
-            cirqueFallbackGlassCard(cornerRadius: cornerRadius, tint: tint)
-        }
-        #else
-        cirqueFallbackGlassCard(cornerRadius: cornerRadius, tint: tint)
-        #endif
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        self
+            .background {
+                ZStack {
+                    cirqueSystemGroupedCardColor
+                    if let tint {
+                        tint.opacity(0.08)
+                    }
+                }
+            }
+            .clipShape(shape)
     }
 
     @ViewBuilder
@@ -74,38 +73,15 @@ public extension View {
         #endif
     }
 
-    private func cirqueFallbackGlassCard(cornerRadius: CGFloat, tint: Color?) -> some View {
-        self
-            .background {
-                if let tint {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(tint.opacity(0.14))
-                }
-            }
-            .background(
-                .ultraThinMaterial,
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(cirqueSpecularBorderGradient(), lineWidth: 0.75)
-            }
-            .shadow(color: Color.black.opacity(0.07), radius: 14, y: 6)
-    }
-
     private func cirqueFallbackGlassCapsule(tint: Color?) -> some View {
         self
             .background {
                 if let tint {
                     Capsule()
-                        .fill(tint.opacity(0.22))
+                        .fill(tint.opacity(0.16))
                 }
             }
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(cirqueSpecularBorderGradient(), lineWidth: 0.75)
-            }
+            .background(.regularMaterial, in: Capsule())
     }
 
     @ViewBuilder
@@ -146,12 +122,12 @@ public struct CirqueGlassGroup<Content: View>: View {
     }
 }
 
-private func cirqueSpecularBorderGradient() -> LinearGradient {
-    LinearGradient(
-        colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+private var cirqueSystemGroupedCardColor: Color {
+    #if os(iOS)
+    Color(uiColor: .secondarySystemGroupedBackground)
+    #else
+    Color(nsColor: .controlBackgroundColor)
+    #endif
 }
 
 #if compiler(>=6.2)

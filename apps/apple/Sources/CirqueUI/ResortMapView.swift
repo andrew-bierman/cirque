@@ -107,11 +107,6 @@ public struct ResortMapView: View {
                             .padding(.vertical, 4)
                             .background(Color.indigo, in: Capsule())
                             .foregroundStyle(.white)
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
-                            }
-                            .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                     }
                 }
             }
@@ -237,12 +232,7 @@ public struct ResortMapView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(scoreColor.gradient, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(isSelected ? Color.white : Color.white.opacity(0.55), lineWidth: isSelected ? 2.5 : 1)
-            }
-            .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+            .background(scoreColor, in: Capsule())
 
             if isSelected {
                 Text(pin.resort.name)
@@ -250,10 +240,9 @@ public struct ResortMapView: View {
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .cirqueGlassCapsule(interactive: true)
+                    .background(.regularMaterial, in: Capsule())
             }
         }
-        .scaleEffect(isSelected ? 1.08 : 1.0)
     }
 
     private func pinSnowText(_ pin: ResortMapPin) -> String {

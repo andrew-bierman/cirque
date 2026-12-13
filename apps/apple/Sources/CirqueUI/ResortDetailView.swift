@@ -98,17 +98,7 @@ public struct ResortDetailView: View {
                 }
             }
         }
-        .background {
-            if let forecast = store.currentForecast {
-                alpineBackground(for: forecast, band: forecast.bands[store.selectedBand])
-                    .ignoresSafeArea()
-            } else {
-                defaultAlpineBackground
-                    .ignoresSafeArea()
-            }
-        }
-        .animation(.easeInOut(duration: 0.45), value: store.selectedBand)
-        .animation(.easeInOut(duration: 0.45), value: store.selectedResortSlug)
+        .background(cirqueSystemGroupedBackground)
         .navigationTitle(store.activeDisplayName)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -132,54 +122,12 @@ public struct ResortDetailView: View {
         }
     }
 
-    private var defaultAlpineBackground: some View {
-        LinearGradient(
-            colors: [
-                Color.cyan.opacity(0.14),
-                Color.indigo.opacity(0.07),
-                Color.clear
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
-    private func alpineBackground(for forecast: ForecastResponse, band: BandForecast) -> some View {
-        let colors: [Color] = {
-            if forecast.briefing.windHoldRisk == .high {
-                return [
-                    Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.42),
-                    Color(red: 0.26, green: 0.31, blue: 0.39).opacity(0.24),
-                    Color.clear
-                ]
-            }
-            switch band.snowQuality {
-            case .blower, .dryPowder:
-                return [
-                    Color(red: 0.05, green: 0.15, blue: 0.42).opacity(0.38),
-                    Color(red: 0.11, green: 0.30, blue: 0.58).opacity(0.20),
-                    Color.clear
-                ]
-            case .dry, .packedPowder:
-                return [
-                    Color(red: 0.12, green: 0.46, blue: 0.85).opacity(0.26),
-                    Color.cyan.opacity(0.14),
-                    Color.clear
-                ]
-            case .wetHeavy, .windAffected, .mixedRainSnow:
-                return [
-                    Color(red: 0.18, green: 0.27, blue: 0.38).opacity(0.32),
-                    Color.indigo.opacity(0.14),
-                    Color.clear
-                ]
-            }
-        }()
-
-        return LinearGradient(
-            colors: colors,
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    private var cirqueSystemGroupedBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .systemGroupedBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
     }
 
     private var offlineBanner: some View {
@@ -275,10 +223,6 @@ public struct ResortDetailView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(tint.opacity(0.35), lineWidth: 1)
-        }
     }
 
     private func alertColor(_ severity: AlertSeverity) -> Color {
