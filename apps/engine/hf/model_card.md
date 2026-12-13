@@ -10,62 +10,39 @@ tags:
   - pytorch
   - cloudflare-workers
 datasets:
-  - andrew-bierman/cirque-snotel-hrrr-3km
+  - cirque-snotel-hrrr-3km
 library_name: pytorch
 ---
 
-# Cirque `EdgeModelV3` — Distilled Mountain Snow Quantile MLP (`edge-ml-v3b`)
+# Cirque-1 (`Cirque-1.4-Edge-CONUS` & `Cirque-1.6-Edge-Global`)
 
-`EdgeModelV3` is Cirque's sub-200 KB (`171.17 KB`) probabilistic mountain snowfall post-processing model, designed for `< 5 ms` pure-TypeScript inference on Cloudflare Workers (`apps/api/src/services/edge-ml.ts`).
+**Cirque-1** is a family of sub-200 KB monotonic Quantile Multilayer Perceptrons (`14 -> 128 -> 64 -> 32 -> 3`, `LayerNorm + GELU`, cumulative `softplus` quantiles) distilled from an 18-feature CatBoost + LightGBM teacher ensemble and calibrated with split-conformal prediction for `< 5 ms` pure-TypeScript edge inference.
 
-In **Phase 3b**, an 18-feature **CatBoost MultiQuantile + LightGBM Quantile Teacher Ensemble** (incorporating 3 km HRRR DEM upwind orographic lift, 45 km barrier rain-shadowing, integrated vapor transport proxy, and 2m–700 hPa lapse rate) is distilled via 3-fold out-of-fold quantile targets into a **14-feature PyTorch Quantile MLP** (`14 -> 128 -> 64 -> 32 -> 3`, `LayerNorm + GELU`, cumulative `softplus` monotonic quantiles) with split-conformal calibration on the `2024` validation winter.
+| Model | Artifact | Size | Domain | Holdout CRPS | MAE | 80% Cov |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| **`Cirque-1.4-Edge-CONUS`** | `edge_model_v4.json` | `171.14 KB` | Western US (`486` SNOTEL, `24h`) | **2.61 cm** `[2.46, 2.75]` | **4.13 cm** | **80.8%** |
+| **`Cirque-1.6-Edge-Global`** | `edge_model_global_v6.json` | `122.14 KB` | Global (`65` GHCN, `24h/48h/72h`) | **4.18 cm** | **6.07 cm** | **80.7%** |
 
-## Strict Zero-Leakage Chronological Holdout (`2024–25` Winter, `6,763` Storms, `197` SNOTEL Stations)
+## CONUS Chronological Holdout (`2024–25`, `15,933` Storms, `176` Days)
 
-| Model | MAE (cm) | RMSE (cm) | CRPS (cm) | Brier 12" | 80% Coverage |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Cirque Distilled Quantile MLP (`edge_model_v3.json`, Phase 3b)** | **4.38** | **6.40** | **2.76** | **0.0236** | **81.5%** |
-| Cirque Physics-18 Distilled Residual MLP (ablation) | 4.38 | 6.41 | 2.76 | 0.0242 | 81.4% |
-| Cirque Teacher Ensemble (CatBoost+LGBM 18-feat) | 4.37 | 6.46 | 2.76 | 0.0242 | 81.5% |
-| Cirque PyTorch Quantile MLP (Phase 3a) | 4.46 | 6.73 | 2.85 | 0.0266 | 80.8% |
-| Cirque EdgeModelV3 (LGBM+Conformal baseline) | 5.02 | 7.28 | 3.52 | 0.0317 | 81.1% |
-| NOAA HRRR 3km + Kuchera (raw) | 7.19 | 10.61 | 5.76 | 0.0607 | 21.6% |
-| NOAA HRRR 3km 10:1 (raw) | 7.34 | 11.48 | 5.90 | 0.0652 | 20.9% |
-| NOAA HRRR 3km ASNOW (raw) | 7.40 | 11.04 | 5.92 | 0.0628 | 20.5% |
+Date-clustered Harvey–Leybourne–Newbold Diebold–Mariano tests (`T = 176` storm days) confirm statistically significant CRPS gains over every raw NWP and statistical post-processing baseline:
 
-## 8-State Leave-Region-Out (LRO) Generalization (Phase 3b Distilled Quantile MLP)
+| Model | CRPS (cm) [95% CI] | MAE (cm) | 80% Cov | Brier 12" | DM vs. `Cirque-1.4` |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `Raw HRRR 10:1` | 5.63 `[5.20, 6.02]` | 6.98 | 19.8% | 0.0597 | `DM = -18.48, p = 5.58e-43` |
+| `HRRR ASNOW` | 5.61 `[5.22, 6.04]` | 6.98 | 19.8% | 0.0558 | `DM = -20.57, p = 1.41e-48` |
+| `HRRR Kuchera` | 5.47 `[5.11, 5.86]` | 6.80 | 20.8% | 0.0543 | `DM = -19.29, p = 3.57e-45` |
+| `Climatology` | 3.38 `[3.15, 3.62]` | 5.24 | 93.1% | 0.0265 | `DM = -12.12, p = 6.03e-25` |
+| `EMOS (Censored-Normal)` | 2.79 `[2.64, 2.93]` | 4.33 | 85.8% | 0.0228 | `DM = -10.88, p = 2.20e-21` |
+| `Linear Quantile Reg.` | 2.66 `[2.52, 2.81]` | 4.23 | 80.4% | 0.0223 | `DM = -6.32, p = 2.06e-09` |
+| **`Cirque-1.4-Edge-CONUS`** | **2.61 `[2.46, 2.75]`** | **4.13** | **80.8%** | **0.0214** | Reference |
 
-| Held-Out State | MAE (cm) | CRPS (cm) | Bias (cm) | 80% Coverage |
-| --- | ---: | ---: | ---: | ---: |
-| `MT` | 3.60 | 2.27 | -0.72 | 82.2% |
-| `ID` | 3.96 | 2.48 | -1.42 | 81.7% |
-| `CO` | 4.13 | 2.64 | -1.01 | 74.2% |
-| `OR` | 4.44 | 2.77 | -0.81 | 79.7% |
-| `WY` | 4.31 | 2.79 | -2.21 | 76.3% |
-| `WA` | 5.17 | 3.33 | -2.07 | 74.3% |
-| `UT` | 5.58 | 3.64 | -2.94 | 76.1% |
-| `CA` | 6.83 | 4.51 | -2.33 | 74.1% |
+## Global Multi-Horizon Holdout (`2024–25`, `2,233` Rows, `65` Stations)
 
-## Phase 6 CONUS Scale-Up (`edge_model_v4.json`, `snotel_hrrr_3km_v3`)
+- **`Cirque-1.6-Edge-Global`**: **4.18 cm** CRPS (`6.07 cm` MAE, `80.7%` coverage) vs. `Raw ERA5` (`7.16 cm`, `p = 3.48e-22`), `EMOS` (`4.85 cm`, `p = 2.08e-07`), and `Linear Quantile Reg.` (`4.59 cm`, `p = 3.53e-05`).
+- By horizon: `24h` `3.46 cm` (`79.5%` cov), `48h` `4.61 cm` (`81.2%` cov), `72h` `4.94 cm` (`82.3%` cov).
 
-Trained on `snotel_hrrr_3km_v3` (`79,421` storms across `487` SNOTEL stations in `10` Western US states; `47,527` train / `15,961` val / `15,933` `2024–25` chronological holdout storms):
+## License & White Paper
 
-| Model | MAE (cm) | RMSE (cm) | CRPS (cm) | Brier 12" | 80% Coverage |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Cirque Distilled Quantile MLP (`edge_model_v4.json`, Phase 6)** | **4.13** | **6.14** | **2.61** | **0.0214** | **80.8%** |
-| Cirque Physics-18 Distilled Residual MLP | 4.12 | 6.16 | 2.60 | 0.0220 | 81.2% |
-| Cirque Teacher Ensemble (CatBoost+LGBM 18-feat) | 4.11 | 6.13 | 2.59 | 0.0217 | 81.4% |
-| Cirque EdgeModelV3 (LGBM+Conformal) | 4.66 | 6.78 | 3.30 | 0.0274 | 81.8% |
-| NOAA HRRR 3km + Kuchera (raw) | 6.80 | 10.07 | 5.47 | 0.0543 | 20.8% |
-
-## Global Multi-Horizon Extension (`edge_model_global_v5.json`, Phase 5)
-
-Evaluated on `global_mountain_era5_v2` (`20,004` storms across North America, Europe/Alps, Japan, Nordics, and S. Hemisphere; `2,081` chronological `2024–25` holdout storms):
-
-- **24h Horizon**: **`3.49 cm` CRPS / `5.05 cm` MAE / `79.2%` 80% Coverage** (vs. raw ERA5 `6.09 cm` CRPS / `6.48 cm` MAE / `11.5%` Cov)
-- **All Horizons (`24h–72h`)**: **`4.08 cm` CRPS / `5.96 cm` MAE / `79.8%` 80% Coverage** (vs. raw ERA5 `6.93 cm` CRPS / `7.67 cm` MAE / `14.8%` Cov)
-- **Per-Continent Holdout**: Nordics `2.30 cm` CRPS, Europe `4.08 cm` CRPS (`82.4%` Cov), North America `4.16 cm` CRPS, Japan `7.34 cm` CRPS.
-
-## License
-
-`GPL-3.0-or-later`
+- **License:** `GPL-3.0-or-later`
+- **Repository & White Paper:** `https://github.com/andrew-bierman/cirque` · `https://cirque.ski/research`
