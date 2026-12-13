@@ -52,13 +52,14 @@ AGE_RATING_FALSE_BOOLEANS = (
     "userGeneratedContent",
 )
 
-REVIEW_CONTACT = {
+REVIEW_CONTACT: dict[str, Any] = {
     "contactFirstName": "Andrew",
     "contactLastName": "Bierman",
     "contactEmail": "andrew@cirque.ski",
-    "contactPhone": "+18015550199",
     "demoAccountRequired": False,
 }
+if os.environ.get("ASC_REVIEW_PHONE", "").strip():
+    REVIEW_CONTACT["contactPhone"] = os.environ["ASC_REVIEW_PHONE"].strip()
 
 PLATFORM_CONFIG: dict[str, dict[str, Any]] = {
     "ios": {
@@ -78,45 +79,45 @@ PLATFORM_CONFIG: dict[str, dict[str, Any]] = {
     },
 }
 
-SUBTITLE = "Elevation-Band Snow Forecasts"
+SUBTITLE = "Mountain Snow & Powder Alerts"
 PRIVACY_URL = "https://cirque.ski/privacy"
 MARKETING_URL = "https://cirque.ski/about"
 SUPPORT_URL = "https://github.com/andrew-bierman/cirque/issues"
 PROMOTIONAL_TEXT = (
-    "Multi-model snow forecasts for Base, Mid, and Summit elevations. "
-    "Check 24h and 48h snowfall totals, freezing levels, powder scores, and SNOTEL verification."
+    "Elevation-calibrated snow forecasts for Base, Mid & Summit. "
+    "Track live storms, 7-day hourly snow, SNOTEL observations, and ML-verified totals—offline-ready and free."
 )
 KEYWORDS = (
-    "ski,snow,powder,weather,forecast,mountain,resort,avalanche,snowfall,alpine,backcountry,conditions"
+    "ski,snow,powder,weather,forecast,mountain,resort,snowfall,snotel,backcountry,alpine,skiing,snowboard"
 )
-DESCRIPTION = """Cirque forecasts mountain snow and weather for skiers, snowboarders, and backcountry travelers. Each resort and backcountry peak splits snowfall, temperature, wind, and snow density across Base, Mid, and Summit elevation bands instead of using a single valley-floor number.
+DESCRIPTION = """Cirque is a free, open-source mountain weather and snowfall forecasting app for skiers, snowboarders, and backcountry travelers. Instead of a single valley forecast and a generic 10:1 snow ratio, Cirque calibrates multi-model ensembles to Base, Mid, and Summit elevations and verifies accuracy against real mountain snow stakes.
 
-ELEVATION-BAND FORECASTS
-• View 24h, 48h, and 7-day snowfall totals with P10–P90 spread ranges for Base, Mid, and Summit elevations.
-• Check powder scores (1–10), snow quality labels, snow-to-liquid ratios (SLR), wind hold risk, and freezing levels.
-• Switch between Imperial (°F, in, ft) and Metric (°C, cm, m) units.
+STORM DASHBOARD & GLOBAL RANKINGS
+• Track active storms and 7-day snowfall leaders across resorts and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere.
+• Save favorite mountains and search any resort or custom mountain coordinate.
 
-MULTI-MODEL CONSENSUS & ACCURACY
-• Compare weather models side by side and check historical forecast verification against SNOTEL, MesoWest, SLF, and GHCN mountain stations.
-• Follow storm rankings across ski areas and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere (including Mt. Superior, Tuckerman Ravine, and Rogers Pass), or search any mountain coordinate.
+ELEVATION-BAND FORECASTS & LIVE SNOTEL
+• Switch between Base, Mid, and Summit for 24h, 48h, and 7-day snowfall totals with calibrated P10–P90 spread ranges.
+• See live USDA SNOTEL 24h observed snowfall and base depth alongside expected totals, snow density (SLR), snow line, wind-hold risk, and Powder Score (1–10).
 
-SNOW MAP & RESORT COMPARE
-• Browse ski regions on a map and rank mountains by 24h, 48h, or 7-day snowfall and powder score.
+7-DAY HOURLY EXPLORER & MULTI-MODEL CONSENSUS
+• Inspect hour-by-hour snowfall, temperature, wind gusts, and snow line across 24h, 48h, 72h, and 7-day horizons.
+• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 197 SNOTEL stations and 33,500+ storms.
 
-POWDER ALERTS & WIDGETS
-• Set local notification thresholds by resort, elevation band, minimum snowfall, and powder score.
-• Add Cirque Snow Widgets on iPhone, iPad, and Mac to view 24h and 48h snowfall totals and powder scores.
+INTERACTIVE MAP, COMPARE, WIDGETS & OFFLINE MODE
+• Browse global snow overlays on an interactive MapKit terrain view and rank resorts side by side.
+• Cached forecasts keep your saved mountains readable when mountain cell service drops.
+• Add Home Screen and Lock Screen Snow Widgets and set local Powder Alerts.
 
-PRIVACY
-• No accounts, no tracking, and no third-party analytics. Saved resorts, unit choices, and alert rules stay on your device."""
+PRIVATE & OPEN SOURCE
+• Completely free with no accounts, no ads, no subscriptions, and no tracking. Saved mountains, units (°F/in/ft or °C/cm/m), and alert rules stay on your device."""
 
 REVIEW_NOTES = """Thank you for reviewing Cirque.
 
-- Physical device testing & video note: Cirque is built and tested natively on physical iPhone, iPad, and Mac hardware with no simulator-only behavior. If App Review needs a screen recording captured on a physical device showing forecast loading, elevation-band switching, map browsing, or local alerts, please reply in Resolution Center and we will upload one.
-- Purpose & audience: Cirque is a mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, freezing levels, wind hold risk, resort comparisons, and historical forecast verification.
-- No login required: No account, sign-in, or demo credentials are needed. Open the app to access Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
-- External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, NAM, GFS, NBM), USDA NRCS SNOTEL, MesoWest/Synoptic, SLF, GHCN, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data is included in the app bundle so all screens and widgets render when offline.
-- Regional NWP coverage differences: Available weather models and station verification vary by region because meteorological agencies cover different geographies (for example, NOAA HRRR and NAM cover North America, USDA SNOTEL covers western US mountain sites, and global models such as ECMWF IFS and GFS cover Europe, Japan, and the Southern Hemisphere).
+- Purpose & audience: Cirque is a free, open-source mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, 7-day hourly snow and wind telemetry, freezing levels, resort comparisons, and historical forecast verification.
+- No login required: No account, sign-in, or demo credentials are needed. Launch the app to access Dashboard, Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
+- External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, GFS, NBM), USDA NRCS SNOTEL, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data and local caching keep screens and widgets readable offline.
+- Regional NWP coverage differences: Core app features work consistently worldwide across North America, Europe, Japan, and the Southern Hemisphere. High-resolution USDA SNOTEL ground-station overlays and NWS alerts appear specifically for US mountain stations where those public networks operate.
 - Content rights & safety scope: Cirque contains no third-party copyrighted media, licensed broadcast streams, or regulated material. All forecast data comes from public meteorological feeds and open weather APIs, and all app code, graphics, and bundled data belong to Bierman Collective LLC. Cirque provides weather information only and is not an official avalanche bulletin.
 - Monetization (zero IAP): Cirque is completely free with zero in-app purchases, zero subscriptions, zero ads, and no paid or locked features.
 - Optional location access: NSLocationWhenInUseUsageDescription is optional and used strictly on-device on the Map view to highlight nearby ski areas. No location data is sent to any server.

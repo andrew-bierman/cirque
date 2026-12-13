@@ -8,7 +8,7 @@ import { formatSnow, getSnowQualityMeta } from "@/lib/units";
 import { type ForecastResponse, getResortBySlug } from "@cirque/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 
-const OG_IMAGE_URL = "https://cirque.ski/cirque-icon.png";
+const OG_IMAGE_URL = "https://cirque.ski/og-image.png";
 
 export interface ForecastLoaderData {
   forecast: ForecastResponse | null;
@@ -33,7 +33,7 @@ function buildForecastMeta({
       { property: "og:description", content: description },
       { property: "og:url", content: url },
       { property: "og:image", content: OG_IMAGE_URL },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: title },
       { name: "twitter:description", content: description },
       { name: "twitter:image", content: OG_IMAGE_URL },
