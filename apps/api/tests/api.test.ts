@@ -1052,9 +1052,13 @@ describe("@cirque/api routes", () => {
     } as unknown as R2Bucket;
     expect(await loadEdgeModelV3(failingBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
 
-    expect(selectEdgeModelKey("US")).toBe("models/edge_model_v3.json");
+    expect(selectEdgeModelKey("US")).toBe("models/edge_model_v4.json");
     expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v5.json");
     expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v5.json");
+    const usV4Weights = EdgeModelV3WeightsSchema.parse({
+      ...customWeights,
+      version: "edge-ml-v4-trained-2026",
+    });
     const globalV4Weights = EdgeModelV3WeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-global-v4",
@@ -1065,6 +1069,7 @@ describe("@cirque/api routes", () => {
     });
     const dualStore = new Map<string, string>([
       ["models/edge_model_v3.json", JSON.stringify(customWeights)],
+      ["models/edge_model_v4.json", JSON.stringify(usV4Weights)],
       ["models/edge_model_global_v4.json", JSON.stringify(globalV4Weights)],
       ["models/edge_model_global_v5.json", JSON.stringify(globalV5Weights)],
     ]);
@@ -1074,12 +1079,17 @@ describe("@cirque/api routes", () => {
         return val ? { json: async () => JSON.parse(val) } : null;
       },
     } as unknown as R2Bucket;
-    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe("edge-ml-v3-trained-2026");
+    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe("edge-ml-v4-trained-2026");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-global-v5");
     dualStore.delete("models/edge_model_global_v5.json");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-global-v4");
     dualStore.delete("models/edge_model_global_v4.json");
+    expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-v4-trained-2026");
+    dualStore.delete("models/edge_model_v4.json");
+    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe("edge-ml-v3-trained-2026");
     expect((await loadEdgeModelForCountry(dualBucket, "JP")).version).toBe("edge-ml-v3-trained-2026");
+    dualStore.delete("models/edge_model_v3.json");
+    expect((await loadEdgeModelForCountry(dualBucket, "US")).version).toBe(DEFAULT_EDGE_MODEL_V3.version);
   });
 
   it("GET /v1/accuracy/ledger returns valid schema with and without D1 and archives during refresh", async () => {
