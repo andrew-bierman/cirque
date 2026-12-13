@@ -2,7 +2,7 @@ import { RESORTS_CATALOG, type Resort } from "@cirque/contracts";
 import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
-import { loadEdgeModelV3 } from "./services/edge-ml";
+import { loadEdgeModelForCountry, loadEdgeModelV3 } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
@@ -27,7 +27,10 @@ async function refreshResortBatch(
 }> {
   const refreshed: string[] = [];
   const failed: string[] = [];
-  const edgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
+  const usEdgeModel = env.DB ? await loadEdgeModelV3(env.FORECAST_BUCKET) : null;
+  const globalEdgeModel = env.DB
+    ? await loadEdgeModelForCountry(env.FORECAST_BUCKET, "CH")
+    : null;
   const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_REFRESH_BATCH_SIZE));
 
   for (let i = 0; i < resorts.length; i += batchSize) {
@@ -38,8 +41,10 @@ async function refreshResortBatch(
           refresh: true,
           fetchFn: options?.fetchFn,
         });
-        if (env.DB && edgeModel) {
-          await archiveForecastLedger(env, forecast, edgeModel.version);
+        const resortEdgeModel =
+          resort.country.trim().toUpperCase() === "US" ? usEdgeModel : globalEdgeModel;
+        if (env.DB && resortEdgeModel) {
+          await archiveForecastLedger(env, forecast, resortEdgeModel.version);
         }
         if (resort.stations.some((s) => s.network === "SNOTEL")) {
           await getOrFetchObservations(resort, env, {
