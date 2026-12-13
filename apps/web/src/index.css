@@ -37,15 +37,15 @@
   --cirque-ink: #0f172a;
   --cirque-ink-secondary: #334155;
   --cirque-ink-muted: #475569;
-  --cirque-border: rgba(15, 23, 42, 0.08);
-  --cirque-border-strong: rgba(15, 23, 42, 0.14);
+  --cirque-border: rgba(15, 23, 42, 0.09);
+  --cirque-border-strong: rgba(15, 23, 42, 0.16);
   --cirque-glacier: #0369a1;
-  --cirque-glacier-soft: rgba(2, 132, 199, 0.1);
+  --cirque-glacier-soft: rgba(2, 132, 199, 0.12);
   --cirque-alpine: #0f766e;
   --cirque-powder: #2563eb;
   --cirque-amber: #d97706;
   --cirque-rose: #dc2626;
-  --cirque-glass-bg: rgba(255, 255, 255, 0.72);
+  --cirque-glass-bg: rgba(255, 255, 255, 0.8);
   --cirque-glass-sheen: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.36) 0%,
@@ -98,15 +98,15 @@
     --cirque-ink: #f8fafc;
     --cirque-ink-secondary: #cbd5e1;
     --cirque-ink-muted: #94a3b8;
-    --cirque-border: rgba(148, 163, 184, 0.16);
-    --cirque-border-strong: rgba(148, 163, 184, 0.26);
+    --cirque-border: rgba(148, 163, 184, 0.18);
+    --cirque-border-strong: rgba(148, 163, 184, 0.28);
     --cirque-glacier: #38bdf8;
-    --cirque-glacier-soft: rgba(56, 189, 248, 0.16);
+    --cirque-glacier-soft: rgba(56, 189, 248, 0.18);
     --cirque-alpine: #2dd4bf;
     --cirque-powder: #60a5fa;
     --cirque-amber: #fbbf24;
     --cirque-rose: #f87171;
-    --cirque-glass-bg: rgba(15, 31, 56, 0.78);
+    --cirque-glass-bg: rgba(13, 27, 48, 0.82);
     --cirque-glass-sheen: linear-gradient(
       180deg,
       rgba(186, 230, 253, 0.055) 0%,
@@ -160,15 +160,15 @@
   --cirque-ink: #f8fafc;
   --cirque-ink-secondary: #cbd5e1;
   --cirque-ink-muted: #94a3b8;
-  --cirque-border: rgba(148, 163, 184, 0.16);
-  --cirque-border-strong: rgba(148, 163, 184, 0.26);
+  --cirque-border: rgba(148, 163, 184, 0.18);
+  --cirque-border-strong: rgba(148, 163, 184, 0.28);
   --cirque-glacier: #38bdf8;
-  --cirque-glacier-soft: rgba(56, 189, 248, 0.16);
+  --cirque-glacier-soft: rgba(56, 189, 248, 0.18);
   --cirque-alpine: #2dd4bf;
   --cirque-powder: #60a5fa;
   --cirque-amber: #fbbf24;
   --cirque-rose: #f87171;
-  --cirque-glass-bg: rgba(15, 31, 56, 0.78);
+  --cirque-glass-bg: rgba(13, 27, 48, 0.82);
   --cirque-glass-sheen: linear-gradient(
     180deg,
     rgba(186, 230, 253, 0.055) 0%,
@@ -227,7 +227,17 @@
   body {
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    caret-color: var(--cirque-glacier);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::selection {
+    background-color: var(--cirque-glacier-soft);
+    color: var(--color-ink);
+  }
+
+  a {
+    text-underline-offset: 0.2em;
   }
 
   h1,
@@ -239,7 +249,11 @@
     text-wrap: pretty;
   }
 
-  .tabular-nums {
+  .tabular-nums,
+  dd,
+  td,
+  th,
+  time {
     font-variant-numeric: tabular-nums;
   }
 
