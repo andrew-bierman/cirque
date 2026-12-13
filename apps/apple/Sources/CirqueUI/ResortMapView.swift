@@ -125,7 +125,7 @@ public struct ResortMapView: View {
             presetPickerBar
         }
         .onAppear {
-            let target = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: true)
+            let target = Self.targetCameraState(for: store)
             preset = target.preset
             cameraPosition = target.position
         }
