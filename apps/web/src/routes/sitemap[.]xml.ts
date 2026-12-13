@@ -10,6 +10,7 @@ const STATIC_ROUTES: Array<{ path: string; changefreq: string; priority: string 
   { path: "/map", changefreq: "hourly", priority: "0.9" },
   { path: "/compare", changefreq: "hourly", priority: "0.9" },
   { path: "/accuracy", changefreq: "daily", priority: "0.8" },
+  { path: "/research", changefreq: "weekly", priority: "0.8" },
   { path: "/about", changefreq: "weekly", priority: "0.6" },
   { path: "/privacy", changefreq: "monthly", priority: "0.3" },
 ];

@@ -34,7 +34,15 @@ const METRIC_GLOSSARY: ReadonlyArray<{ term: string; plain: string }> = [
   },
   {
     term: "700 hPa DGZ (~10,000 ft)",
-    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; runs in < 5 ms via a 171 KB distilled Edge MLP.",
+    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; distilled into Cirque-1.4-Edge-CONUS (171 KB, < 5 ms).",
+  },
+  {
+    term: "Statistical Baselines & DM Significance",
+    plain: "Beats Censored-Normal EMOS (2.79 cm CRPS, p = 2.20e-21) and Linear Quantile Regression (2.66 cm, p = 2.06e-09) on date-clustered Diebold–Mariano tests.",
+  },
+  {
+    term: "SNOTEL SWE (WTEQ) vs. Depth (SNWD)",
+    plain: "Snow pillows measure liquid mass (WTEQ) without ultrasonic settling noise; QC bounds enforce >= 2 mm SWE, >= 1.5 cm depth, and 3–30 SLR (median 8.57:1).",
   },
 ];
 
@@ -272,6 +280,22 @@ export function MlHoldoutLeaderboard({
                   <p className="leading-relaxed text-ink-secondary">{item.plain}</p>
                 </div>
               ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border/60 pt-2.5 text-ink-secondary">
+              <Link
+                to="/research"
+                className="font-medium text-glacier underline-offset-4 hover:underline"
+              >
+                Read White Paper &amp; Engineering Overview
+              </Link>
+              <a
+                href="https://huggingface.co/andrewbierman/cirque-1-edge"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-glacier underline-offset-4 hover:underline"
+              >
+                Hugging Face Weights (Cirque-1)
+              </a>
             </div>
           </details>
         )}
