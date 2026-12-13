@@ -12,7 +12,7 @@ import {
 } from "@cirque/contracts";
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import type { ThemeMode } from "./theme";
+import { type ThemeMode, getSystemTheme } from "./theme";
 import type { UnitSystem } from "./units";
 
 export type { SavedMountain, UserStateV1 };
@@ -157,7 +157,13 @@ export function createUserStateStorage(
         legacy.selectedResortSlug !== undefined;
 
       if (!hasLegacyData) {
-        return initialValue;
+        return {
+          ...initialValue,
+          preferences: {
+            ...initialValue.preferences,
+            theme: getSystemTheme(),
+          },
+        };
       }
 
       const migrated = migrateUserState(null, legacy);

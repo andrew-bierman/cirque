@@ -5,7 +5,7 @@ import {
   WIND_RISK_VARIANT,
   formatBriefingHeadline,
 } from "@/lib/resort-header-utils";
-import type { SavedMountain } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import {
   type UnitSystem,
   formatElevation,
@@ -18,105 +18,15 @@ import {
 import type {
   BandForecast,
   ElevationBand,
+  ElevationBandKey,
   ForecastResponse,
   ObservationsResponse,
   Resort,
   SnotelObservation,
 } from "@cirque/contracts";
-import { ChevronDown, Radio, Snowflake, Wind } from "lucide-react";
+import { Radio, Snowflake, Wind } from "lucide-react";
 
-const POINT_SENTINEL = "__point__";
-
-export function ResortSwitcherSelect({
-  selectorValue,
-  pointLocationName,
-  matchedSavedPoint,
-  savedMountains,
-  resortOptions,
-  backcountryOptions,
-  onSelectResort,
-  onSelectSavedMountain,
-}: {
-  selectorValue: string;
-  pointLocationName?: string;
-  matchedSavedPoint: SavedMountain | undefined;
-  savedMountains: SavedMountain[];
-  resortOptions: Resort[];
-  backcountryOptions: Resort[];
-  onSelectResort: (slug: string) => void;
-  onSelectSavedMountain?: (mountain: SavedMountain) => void;
-}) {
-  return (
-    <div className="relative inline-flex items-center">
-      <span
-        aria-hidden="true"
-        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-3 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:bg-surface hover:text-ink dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
-      >
-        <span>Switch</span>
-        <ChevronDown className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-      </span>
-      <select
-        aria-label="Select resort or backcountry peak"
-        value={selectorValue}
-        onChange={(e) => {
-          const value = e.target.value;
-          if (value === POINT_SENTINEL) return;
-          if (value.startsWith("saved-point:")) {
-            const pointId = value.slice("saved-point:".length);
-            const found = savedMountains.find(
-              (m): m is Extract<SavedMountain, { kind: "point" }> =>
-                m.kind === "point" && m.id === pointId,
-            );
-            if (found && onSelectSavedMountain) {
-              onSelectSavedMountain(found);
-            }
-            return;
-          }
-          onSelectResort(value);
-        }}
-        className="absolute inset-0 h-full w-full cursor-pointer rounded-full opacity-0 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-      >
-        {pointLocationName && !matchedSavedPoint && (
-          <option value={POINT_SENTINEL} disabled>
-            Point: {pointLocationName}
-          </option>
-        )}
-        {savedMountains.length > 0 && (
-          <optgroup label="Saved (this device)">
-            {savedMountains.map((m) =>
-              m.kind === "curated" ? (
-                <option key={`saved-${m.slug}`} value={m.slug}>
-                  {m.name} ({m.country})
-                </option>
-              ) : (
-                <option key={`saved-point-${m.id}`} value={`saved-point:${m.id}`}>
-                  {m.name}
-                  {m.country ? ` (${m.country})` : ""}
-                </option>
-              ),
-            )}
-          </optgroup>
-        )}
-        <optgroup label="Resorts">
-          {resortOptions.map((r) => (
-            <option key={r.slug} value={r.slug}>
-              {r.name} ({r.country})
-            </option>
-          ))}
-        </optgroup>
-        {backcountryOptions.length > 0 && (
-          <optgroup label="Backcountry">
-            {backcountryOptions.map((r) => (
-              <option key={r.slug} value={r.slug}>
-                {r.name} ({r.country})
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
-    </div>
-  );
-}
+const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
 
 function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObservation | null {
   const stations = observations?.stations ?? [];
@@ -133,6 +43,9 @@ function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObse
 }
 
 export function ResortHeroCard({
+  resort,
+  selectedBand,
+  onSelectBand,
   forecast,
   observations,
   bandForecast,
@@ -141,6 +54,9 @@ export function ResortHeroCard({
   snowLineM,
   powderTier,
 }: {
+  resort: Resort;
+  selectedBand: ElevationBandKey;
+  onSelectBand: (band: ElevationBandKey) => void;
   forecast: ForecastResponse;
   observations?: ObservationsResponse;
   bandForecast: BandForecast;
@@ -154,16 +70,47 @@ export function ResortHeroCard({
 
   return (
     <Card className="rounded-3xl">
-      <div className="grid divide-y divide-border/70 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+      <div className="flex flex-col gap-2.5 border-b border-border/70 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <span className="text-xs font-medium text-ink-muted">Elevation Band</span>
+        <fieldset
+          aria-label="Elevation band"
+          className="cirque-glass-pill m-0 grid w-full grid-cols-3 p-1 sm:inline-grid sm:w-auto"
+        >
+          {BAND_ORDER.map((bandKey) => {
+            const bandInfo = resort.bands[bandKey];
+            const active = selectedBand === bandKey;
+            return (
+              <button
+                key={bandKey}
+                type="button"
+                onClick={() => onSelectBand(bandKey)}
+                aria-pressed={active}
+                className={cn(
+                  "flex flex-col items-center justify-center gap-0.5 rounded-full px-2.5 py-1 text-center transition-all cursor-pointer sm:flex-row sm:gap-1.5 sm:px-3.5",
+                  active
+                    ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
+                    : "text-ink-muted hover:text-ink",
+                )}
+              >
+                <span className="text-xs font-semibold capitalize">{bandKey}</span>
+                <span className="text-[11px] text-ink-muted tabular-nums">
+                  {formatElevation(bandInfo.elevationM, unit, bandInfo.elevationFt)}
+                </span>
+              </button>
+            );
+          })}
+        </fieldset>
+      </div>
+      <div className="grid divide-y divide-border/70 md:grid-cols-12 md:divide-x md:divide-y-0">
         {/* Current Conditions */}
-        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-4">
+        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink-muted">Current Conditions</span>
             <SnowQualityBadge quality={bandForecast.snowQuality} compact />
           </div>
 
-          <div className="flex items-baseline gap-4">
-            <span className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+          <div className="flex items-baseline justify-between gap-3 md:justify-start md:gap-4">
+            <span className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
               {formatTemp(bandForecast.currentTempC, unit)}
             </span>
             <div className="space-y-1 text-xs text-ink-secondary tabular-nums">
@@ -186,7 +133,7 @@ export function ResortHeroCard({
         </div>
 
         {/* 24h Expected Snowfall (Primary Focal Point) */}
-        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
+        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <Snowflake className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
@@ -196,7 +143,7 @@ export function ResortHeroCard({
           </div>
 
           <div className="space-y-1">
-            <p className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+            <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
               {formatSnow(bandForecast.snow24h.p50Cm, unit)}
             </p>
             <p className="text-xs text-ink-muted tabular-nums">
@@ -221,14 +168,14 @@ export function ResortHeroCard({
         </div>
 
         {/* Powder Score */}
-        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-3">
+        <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink-muted">Powder Score</span>
             <span className="text-xs font-medium text-glacier">{powderTier}</span>
           </div>
 
           <div className="space-y-2.5">
-            <p className="text-5xl font-light tracking-tight text-ink tabular-nums sm:text-6xl">
+            <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
               {bandForecast.powderScore.toFixed(1)}
               <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
             </p>

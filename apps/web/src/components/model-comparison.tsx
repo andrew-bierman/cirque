@@ -188,7 +188,7 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
 
   const horizonSelector = (
     <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonKey)}>
-      <TabsList>
+      <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-fit">
         <TabsTrigger value="24h">24h</TabsTrigger>
         <TabsTrigger value="48h">48h</TabsTrigger>
         <TabsTrigger value="7d">7d</TabsTrigger>
