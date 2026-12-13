@@ -177,7 +177,7 @@ const ASSETS: AssetSpec[] = [
       .sub { font-size: 32px; line-height: 1.42; margin-top: 24px; color: #bae6fd; }
       .stats { display: flex; gap: 22px; margin-top: 40px; }
       .stat { padding: 18px 24px; border-radius: 20px; background: rgba(15, 31, 56, 0.72); border: 1px solid rgba(148, 163, 184, 0.25); }
-      .stat-val { font-size: 34px; font-weight: 700; color: #38bdf8; }
+      .stat-val { font-size: 34px; font-weight: 700; color: #38bdf8; font-variant-numeric: tabular-nums; }
       .stat-lbl { font-size: 16px; color: #cbd5e1; margin-top: 4px; }
       .phone { width: 420px; height: 860px; flex-shrink: 0; }
     </style></head><body><div class="canvas">
@@ -194,7 +194,7 @@ const ASSETS: AssetSpec[] = [
           <div class="stats">
             <div class="stat"><div class="stat-val">3</div><div class="stat-lbl">Elevation Bands</div></div>
             <div class="stat"><div class="stat-val">168h</div><div class="stat-lbl">Hourly Explorer</div></div>
-            <div class="stat"><div class="stat-val">197</div><div class="stat-lbl">SNOTEL Stations</div></div>
+            <div class="stat"><div class="stat-val">487</div><div class="stat-lbl">SNOTEL Stations</div></div>
           </div>
         </div>
         <div class="device-iphone phone"><img src="${a.iphoneShotUri}" /></div>
@@ -298,7 +298,7 @@ const ASSETS: AssetSpec[] = [
       .title { font-size: 56px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.08; margin-top: 20px; }
       .sub { font-size: 23px; line-height: 1.44; margin-top: 16px; color: #bae6fd; }
       .badges { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
-      .badge { padding: 8px 14px; border-radius: 10px; background: rgba(15, 31, 56, 0.78); border: 1px solid rgba(148,163,184,0.28); font-size: 16px; color: #e2e8f0; font-weight: 600; }
+      .badge { padding: 8px 14px; border-radius: 10px; background: rgba(15, 31, 56, 0.78); border: 1px solid rgba(148,163,184,0.28); font-size: 16px; color: #e2e8f0; font-weight: 600; font-variant-numeric: tabular-nums; }
       .mac { width: 430px; height: 285px; flex-shrink: 0; }
     </style></head><body><div class="canvas">
       <div class="glow" style="width:540px;height:540px;right:-80px;top:-120px;background:rgba(56,189,248,0.24);"></div>
@@ -310,10 +310,11 @@ const ASSETS: AssetSpec[] = [
             <span style="font-size:32px;font-weight:700;">andrew-bierman/cirque</span>
           </div>
           <h1 class="title">Open-Source Mountain Snow &amp; Weather ML</h1>
-          <p class="sub">Elevation-calibrated forecasts for Base, Mid &amp; Summit bands, trained on 33,500+ SNOTEL storms and 3 km HRRR.</p>
+          <p class="sub">Elevation-calibrated forecasts for Base, Mid &amp; Summit bands, trained on 79,421 SNOTEL storms and 3 km HRRR.</p>
           <div class="badges">
-            <span class="badge">2.76 cm CRPS</span>
-            <span class="badge">197 SNOTEL Stations</span>
+            <span class="badge">2.61 cm CONUS CRPS</span>
+            <span class="badge">3.49 cm Global CRPS</span>
+            <span class="badge">487 SNOTEL Stations</span>
             <span class="badge">SwiftUI + React + Workers</span>
             <span class="badge">GPL-3.0</span>
           </div>
