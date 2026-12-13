@@ -165,9 +165,12 @@ def main() -> None:
             print(f"  - {local_p} -> {remote_p}")
         return
 
-    token = os.environ.get("HF_TOKEN", "").strip()
-    if not token:
-        raise RuntimeError("HF_TOKEN environment variable is required to publish to Hugging Face.")
+    cached_token = Path.home() / ".cache" / "huggingface" / "token"
+    token = os.environ.get("HF_TOKEN", "").strip() or None
+    if token is None and not (cached_token.exists() and cached_token.stat().st_size > 0):
+        raise RuntimeError(
+            "HF_TOKEN environment variable or ~/.cache/huggingface/token is required to publish."
+        )
 
     from huggingface_hub import HfApi
 
