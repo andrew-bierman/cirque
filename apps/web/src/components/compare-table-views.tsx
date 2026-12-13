@@ -52,7 +52,7 @@ export function CompareMobileList({
 }) {
   if (rows.length === 0) {
     return (
-      <div className="divide-y divide-border border-t border-border md:hidden">
+      <div className="divide-y divide-border border-t border-border lg:hidden">
         <div className="px-6 py-10 text-center text-sm text-ink-muted">
           {getEmptyMessage(regionFilter, powderThreshold, savedCuratedSlugs.size)}
         </div>
@@ -61,7 +61,7 @@ export function CompareMobileList({
   }
 
   return (
-    <div className="divide-y divide-border border-t border-border md:hidden">
+    <div className="divide-y divide-border border-t border-border md:grid md:grid-cols-2 md:gap-3 md:divide-y-0 md:p-4 lg:hidden">
       {rows.map((row) => {
         const item = row.original;
         const isSelected = item.slug === selectedSlug;
@@ -70,7 +70,7 @@ export function CompareMobileList({
           <div
             key={row.id}
             className={cn(
-              "flex items-start gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/60",
+              "flex items-start gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/60 md:rounded-xl md:border md:border-border/70 md:bg-surface/50",
               isSelected && "bg-glacier-soft/35",
             )}
           >
@@ -174,7 +174,7 @@ export function CompareDesktopTable({
   onSelectResort: (slug: string) => void;
 }) {
   return (
-    <div className="hidden overflow-x-auto md:block">
+    <div className="hidden overflow-x-auto lg:block">
       <table className="w-full min-w-[780px] border-collapse text-left text-sm">
         <thead>
           {table.getHeaderGroups().map((headerGroup) => (

@@ -38,10 +38,10 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-border dark:bg-surface/80 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_1px_12px_rgba(2,6,23,0.35)]">
-      <div className="mx-auto max-w-6xl px-3 sm:px-6">
-        <div className="flex h-14 items-center justify-between gap-2 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 lg:gap-4">
+      <div className="mx-auto max-w-6xl px-2.5 sm:px-6">
+        <div className="flex h-14 items-center justify-between gap-1.5 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 lg:gap-4">
           {/* Left: Logo + Cirque wordmark + offline indicator */}
-          <div className="flex shrink-0 items-center gap-2 sm:justify-self-start">
+          <div className="flex shrink-0 items-center gap-1 sm:justify-self-start sm:gap-2">
             <Link
               to="/"
               className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
@@ -58,7 +58,7 @@ export function TopBar({
 
             {isOfflinePreview && (
               <span
-                className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber"
+                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber sm:h-2 sm:w-2"
                 title="Offline preview fixture active"
                 aria-label="Offline preview fixture active"
               />
