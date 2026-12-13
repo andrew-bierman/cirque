@@ -2,6 +2,8 @@
 
 Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps/mcp`) with **5 tools** (`search_resorts`, `get_resort_forecast`, `get_resort_observations`, `get_travel_corridor`, `get_snow_dashboard`), **3 resources** (`cirque://resorts/catalog`, `cirque://accuracy/summary`, `cirque://research/paper`), and **3 prompts** (`plan-powder-trip`, `compare-resorts`, `explain-forecast-physics`), plus universal `.md` / `.json` page endpoints and `/llms.txt` on `https://cirque.ski`.
 
+- **Remote MCP Endpoint (Zero-Install Streamable HTTP):** `https://mcp.cirque.ski/mcp`
+- **Local Stdio Alternative:** `bunx @cirque/mcp`
 - **Icon URL:** `https://cirque.ski/cirque-icon.png`
 - **Privacy Policy:** `https://cirque.ski/privacy`
 - **Research & LLM Index:** `https://cirque.ski/research.md` · `https://cirque.ski/llms.txt`
