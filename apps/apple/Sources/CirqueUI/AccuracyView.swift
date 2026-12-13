@@ -142,14 +142,14 @@ public struct AccuracyView: View {
             )
 
             benchmarkRow(
-                title: "Cirque-2.0 Global",
-                subtitle: "5-Region ERA5 + Mondrian (24–72h)",
+                title: "Cirque-2.1 Global",
+                subtitle: "227-Station ARCO-ERA5 (24–72h)",
                 badge: "Global",
                 tint: .indigo,
                 metrics: [
-                    ("CRPS", "4.15 cm"),
-                    ("MAE", "6.07 cm"),
-                    ("80% Cov", "80.6%")
+                    ("CRPS", "3.36 cm"),
+                    ("MAE", "5.05 cm"),
+                    ("80% Cov", "81.7%")
                 ]
             )
 
