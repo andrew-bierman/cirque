@@ -3,7 +3,7 @@
   "name": "cirque-web",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
-  "main": "@tanstack/react-start/server-entry",
+  "main": "./src/server.ts",
   "vars": {
     "VITE_API_URL": "https://api.cirque.ski"
   },

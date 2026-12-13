@@ -157,7 +157,8 @@ public struct AccuracyView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("• CRPS & MAE: Range accuracy and average miss in cm (lower is better).")
                     Text("• 80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
-                    Text("• SWE & SLR: Liquid water content and fluffiness (15:1 powder vs 7:1 wet snow).")
+                    Text("• Baselines (Cirque-1.4): Beats Censored-Normal EMOS (2.79 cm, p=2.2e-21) & LQR (2.66 cm, p=2.1e-09) on date-clustered DM tests.")
+                    Text("• SNOTEL QC (WTEQ vs SNWD): Snow pillows verify liquid mass separately from ultrasonic depth (median 8.57:1 SLR).")
                     Text("• 700 hPa DGZ: ~10,000 ft storm layer (-12°C to -18°C) that grows light flakes.")
                 }
                 .font(.caption)

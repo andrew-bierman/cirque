@@ -63,6 +63,8 @@ export const Route = createRootRouteWithContext<{
         href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap",
       },
       { rel: "stylesheet", href: appCss },
+      { rel: "alternate", type: "text/markdown", href: "/index.md" },
+      { rel: "alternate", type: "application/json", href: "/index.json" },
     ],
     scripts: [{ children: THEME_INIT_SCRIPT }, { children: CHUNK_PRELOAD_SCRIPT }],
   }),

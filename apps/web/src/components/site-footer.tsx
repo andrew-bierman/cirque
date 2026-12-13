@@ -28,6 +28,12 @@ export function SiteFooter({ metaLeft, metaRight, className }: SiteFooterProps) 
             Accuracy
           </Link>
           <Link
+            to="/research"
+            className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            Research
+          </Link>
+          <Link
             to="/about"
             className="transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
           >
