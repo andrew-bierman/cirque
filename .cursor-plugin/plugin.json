@@ -1,0 +1,17 @@
+{
+  "name": "cirque",
+  "displayName": "Cirque Mountain Weather",
+  "version": "0.2.0",
+  "description": "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands, live SNOTEL observations, and canyon travel corridors.",
+  "author": {
+    "name": "Andrew Bierman",
+    "url": "https://cirque.ski"
+  },
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://cirque.ski",
+  "repository": "https://github.com/andrew-bierman/cirque",
+  "logo": "https://cirque.ski/cirque-icon.png",
+  "keywords": ["weather", "snow", "mountain", "snotel", "mcp"],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

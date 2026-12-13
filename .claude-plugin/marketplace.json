@@ -1,0 +1,20 @@
+{
+  "name": "cirque-marketplace",
+  "owner": {
+    "name": "Andrew Bierman",
+    "url": "https://cirque.ski"
+  },
+  "metadata": {
+    "description": "Official Cirque plugin marketplace for Claude Code and Claude Desktop.",
+    "version": "0.2.0"
+  },
+  "plugins": [
+    {
+      "name": "cirque",
+      "source": "./",
+      "description": "Elevation-calibrated mountain snow forecasts, SNOTEL telemetry, canyon road status, and Cirque-1 benchmarks.",
+      "version": "0.2.0",
+      "category": "weather"
+    }
+  ]
+}

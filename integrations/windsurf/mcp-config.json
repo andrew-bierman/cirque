@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cirque": {
+      "command": "bunx",
+      "args": ["@cirque/mcp"],
+      "env": {
+        "CIRQUE_API_ORIGIN": "https://api.cirque.ski"
+      }
+    }
+  }
+}

@@ -218,5 +218,162 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     },
   );
 
+  server.registerResource(
+    "cirque-accuracy-summary",
+    "cirque://accuracy/summary",
+    {
+      title: "Cirque Accuracy & Verification Summary",
+      description: "Live D1 operational verification ledger and Cirque-1 chronological holdout benchmarks.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const res = await get("/v1/accuracy/live-summary");
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                source: res.source,
+                holdoutConus: {
+                  model: "Cirque-1.4-Edge-CONUS",
+                  crpsCm: 2.61,
+                  maeCm: 4.13,
+                  coverage80pct: 0.808,
+                  emosCrpsCm: 2.79,
+                },
+                holdoutGlobal: {
+                  model: "Cirque-1.6-Edge-Global",
+                  crpsCm: 4.18,
+                  maeCm: 6.07,
+                  coverage80pct: 0.807,
+                },
+                liveSummary: res.data ?? { reason: res.reason ?? "unavailable" },
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "cirque-resorts-catalog",
+    "cirque://resorts/catalog",
+    {
+      title: "Cirque Monitored Resorts Catalog",
+      description: "Ranked resort dashboard summary with slugs, regions, and 7-day snow totals.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const res = await get("/v1/dashboard");
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(res.data ?? { source: res.source, reason: res.reason ?? "unavailable" }, null, 2),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "cirque-research-paper",
+    "cirque://research/paper",
+    {
+      title: "Cirque-1 White Paper & LLM Index",
+      description: "Links and summary for Cirque-1 white paper, CirqueBench datasets, and .md/.json LLM endpoints.",
+      mimeType: "text/markdown",
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "text/markdown",
+          text: [
+            "# Cirque-1: Physics-Informed Conformal Distillation for Mountain Snowfall",
+            "",
+            "- **White Paper (Web & Markdown):** https://cirque.ski/research · https://cirque.ski/research.md",
+            "- **LLM Index:** https://cirque.ski/llms.txt · https://cirque.ski/llms-full.txt",
+            "- **Hugging Face Datasets (`CirqueBench`, CC-BY-SA-4.0):** https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km",
+            "- **Hugging Face Weights (`Cirque-1`, GPL-3.0-or-later):** https://huggingface.co/andrewbierman/cirque-1-edge",
+          ].join("\n"),
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "plan-powder-trip",
+    {
+      title: "Plan a Powder Trip",
+      description: "Find the best upcoming storm window and canyon road status for a ski region.",
+      argsSchema: {
+        region: z.string().min(1).describe("Mountain region or state (e.g. Wasatch, Colorado, Japan, Alps)"),
+        days: z.string().optional().describe("Trip horizon in days (default 3-5)"),
+      },
+    },
+    ({ region, days }) => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `Use get_snow_dashboard and search_resorts for "${region}", then call get_resort_forecast for the top 3 resorts over the next ${days ?? "3-5"} days. Compare Base/Mid/Summit snowfall ranges (p10-p90), snow-to-liquid ratio, ridge wind, and travel corridor status.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "compare-resorts",
+    {
+      title: "Compare Resorts Side by Side",
+      description: "Compare snowfall, snow quality, wind scour, and elevation bands across resorts.",
+      argsSchema: {
+        resorts: z.string().min(1).describe("Comma-separated resort names or slugs (e.g. alta,snowbird,jackson-hole)"),
+      },
+    },
+    ({ resorts }) => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `Search and fetch get_resort_forecast for each resort in "${resorts}". Summarize 24h/48h/7d snowfall (p10/p50/p90), freezing level, ridge wind scour, and model agreement.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "explain-forecast-physics",
+    {
+      title: "Explain Resort Forecast Physics",
+      description: "Break down NWP model spread, 700 hPa DGZ, SLR, and SNOTEL observations for a resort.",
+      argsSchema: {
+        resort: z.string().min(1).describe("Resort slug (e.g. alta)"),
+      },
+    },
+    ({ resort }) => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `Call get_resort_forecast and get_resort_observations for "${resort}", and read cirque://accuracy/summary. Explain the elevation-band snowfall range, snow density (SLR), upper-air temperature, and nearby SNOTEL ground truth.`,
+          },
+        },
+      ],
+    }),
+  );
+
   return server;
 }
