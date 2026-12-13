@@ -1,0 +1,6 @@
+description = "Get Cirque Base/Mid/Summit snowfall forecast and SNOTEL observations for a ski resort"
+prompt = """
+Use Cirque MCP (`search_resorts`, `get_resort_forecast`, and `get_resort_observations`) to summarize the Base/Mid/Summit snowfall quantiles (p10-p90), snow quality/SLR, ridge wind, and nearby SNOTEL ground truth for:
+
+{{args}}
+"""

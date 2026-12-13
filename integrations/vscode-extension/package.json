@@ -22,7 +22,13 @@
         "name": "cirque",
         "fullName": "Cirque Mountain Weather",
         "description": "Ask for mountain snowfall forecasts, SNOTEL observations, and canyon travel corridors.",
-        "isSticky": true
+        "isSticky": true,
+        "commands": [
+          { "name": "forecast", "description": "Get Base/Mid/Summit snowfall forecast for a resort" },
+          { "name": "powder", "description": "Rank upcoming snowfall leaders across tracked resorts" },
+          { "name": "corridor", "description": "Check canyon road, traction, and closure status" },
+          { "name": "accuracy", "description": "Inspect live Cirque-1 verification metrics" }
+        ]
       }
     ],
     "mcpServerDefinitionProviders": [

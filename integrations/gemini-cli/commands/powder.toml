@@ -1,0 +1,6 @@
+description = "Find the best upcoming powder window and canyon travel status for a region"
+prompt = """
+Use Cirque MCP (`get_snow_dashboard`, `search_resorts`, `get_resort_forecast`, and `get_travel_corridor`) to rank the top upcoming storm windows and road/traction status for:
+
+{{args}}
+"""

@@ -1,5 +1,5 @@
 {
-  "manifest_version": "0.2",
+  "manifest_version": "0.3",
   "name": "cirque",
   "display_name": "Cirque Mountain Weather",
   "version": "0.2.0",
@@ -9,6 +9,7 @@
     "url": "https://cirque.ski"
   },
   "homepage": "https://cirque.ski",
+  "documentation": "https://cirque.ski/research",
   "repository": {
     "type": "git",
     "url": "https://github.com/andrew-bierman/cirque"
@@ -22,8 +23,17 @@
       "command": "bunx",
       "args": ["@cirque/mcp"],
       "env": {
-        "CIRQUE_API_ORIGIN": "https://api.cirque.ski"
+        "CIRQUE_API_ORIGIN": "${user_config.api_origin}"
       }
+    }
+  },
+  "user_config": {
+    "api_origin": {
+      "type": "string",
+      "title": "Cirque API Origin",
+      "description": "Base HTTPS origin for Cirque weather and forecast endpoints.",
+      "default": "https://api.cirque.ski",
+      "required": false
     }
   },
   "tools": [
@@ -32,5 +42,28 @@
     { "name": "get_resort_observations", "description": "Read nearby SNOTEL / GHCN station observations" },
     { "name": "get_travel_corridor", "description": "Read mountain canyon road, traction, and closure status" },
     { "name": "get_snow_dashboard", "description": "Read ranked snowfall leaders across tracked resorts" }
-  ]
+  ],
+  "prompts": [
+    {
+      "name": "plan-powder-trip",
+      "description": "Find the best upcoming storm window and canyon road status for a ski region",
+      "arguments": ["region", "days"]
+    },
+    {
+      "name": "compare-resorts",
+      "description": "Compare snowfall, snow quality, wind scour, and elevation bands across resorts",
+      "arguments": ["resorts"]
+    },
+    {
+      "name": "explain-forecast-physics",
+      "description": "Break down NWP model spread, 700 hPa DGZ, SLR, and SNOTEL observations for a resort",
+      "arguments": ["resort"]
+    }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
 }

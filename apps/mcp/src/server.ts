@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, ResourceTemplate, completable } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 const DEFAULT_API = "https://api.cirque.ski";
@@ -21,15 +21,25 @@ function apiOrigin(value: string): URL {
   return base;
 }
 
-function output(value: JsonObject, isError = false, serialized = JSON.stringify(value)) {
+function output(
+  value: JsonObject,
+  isError = false,
+  serialized = JSON.stringify(value),
+  meta?: JsonObject,
+) {
   return {
     content: [{ type: "text" as const, text: serialized }],
     structuredContent: value,
     ...(isError ? { isError: true } : {}),
+    ...(meta ? { _meta: meta } : {}),
   };
 }
 
-function boundedOutput(value: JsonObject, onOversized: () => ReturnType<typeof output>) {
+function boundedOutput(
+  value: JsonObject,
+  onOversized: () => ReturnType<typeof output>,
+  meta?: JsonObject,
+) {
   let serialized: string;
   try {
     serialized = JSON.stringify(value);
@@ -39,7 +49,7 @@ function boundedOutput(value: JsonObject, onOversized: () => ReturnType<typeof o
   }
   return new TextEncoder().encode(serialized).byteLength > MAX_RESULT_BYTES
     ? onOversized()
-    : output(value, false, serialized);
+    : output(value, false, serialized, meta);
 }
 
 async function readApiBody(body: ReadableStream<Uint8Array>) {
@@ -66,7 +76,13 @@ async function readApiBody(body: ReadableStream<Uint8Array>) {
 /** Thin adapter. Travel freshness and regulatory status belong to Cirque's API, not MCP. */
 export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fetch): McpServer {
   const base = apiOrigin(api);
-  const server = new McpServer({ name: "cirque", version: "0.1.0" });
+  const server = new McpServer({
+    name: "cirque",
+    title: "Cirque Mountain Weather",
+    version: "0.2.0",
+    websiteUrl: "https://cirque.ski",
+    icons: [{ src: "https://cirque.ski/cirque-icon.png", mimeType: "image/png" }],
+  });
 
   async function get(path: string, query?: Record<string, string>, collection = false) {
     const url = new URL(path, base);
@@ -92,15 +108,43 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     }
   }
 
-  function result({ source, data, reason }: { source: JsonObject; data?: JsonObject; reason?: string }) {
+  function result({ source, data, reason }: { source: JsonObject; data?: JsonObject; reason?: string }, meta?: JsonObject) {
     return data
-      ? boundedOutput({ source, data }, () => output({ status: "unknown", reason: "response_too_large", source }, true))
+      ? boundedOutput({ source, data }, () => output({ status: "unknown", reason: "response_too_large", source }, true), meta)
       : output({ status: "unknown", reason, source }, true);
+  }
+
+  const FALLBACK_RESORTS = ["alta", "snowbird", "jackson-hole", "mammoth-mountain", "niseko"];
+  const CORRIDORS = ["little-cottonwood-canyon", "big-cottonwood-canyon"];
+  const REGIONS = ["Wasatch", "Colorado", "Tahoe", "Tetons", "Pacific Northwest", "Alps", "Japan", "British Columbia"];
+
+  async function completeResortSlug(value: string): Promise<string[]> {
+    const q = value.trim();
+    if (!q) return FALLBACK_RESORTS;
+    const res = await get("/v1/resorts/search", { q }, true);
+    const results = Array.isArray(res.data?.results) ? res.data.results : [];
+    const slugs = results
+      .map((item) => (typeof item === "object" && item && "slug" in item ? String((item as { slug: unknown }).slug) : ""))
+      .filter(Boolean)
+      .slice(0, 10);
+    if (slugs.length > 0) return slugs;
+    return FALLBACK_RESORTS.filter((s) => s.includes(q.toLowerCase()));
+  }
+
+  function completeCorridor(value: string): string[] {
+    const q = value.trim().toLowerCase();
+    return CORRIDORS.filter((c) => !q || c.includes(q));
+  }
+
+  function completeRegion(value: string): string[] {
+    const q = value.trim().toLowerCase();
+    return REGIONS.filter((r) => !q || r.toLowerCase().includes(q));
   }
 
   server.registerTool(
     "search_resorts",
     {
+      title: "Search Ski Resorts",
       description: "Find a resort slug by name or region. Use the slug for forecast and station observations.",
       inputSchema: z.object({ query: z.string().trim().min(1).max(100) }),
       annotations: readOnly,
@@ -111,30 +155,39 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   server.registerTool(
     "get_resort_forecast",
     {
+      title: "Get Resort Forecast",
       description: "Read Cirque's modeled storm briefing, separated from station observations or road weather.",
       inputSchema: z.object({ resort: identifier }),
       annotations: readOnly,
       _meta: {
         "openai/outputTemplate": "ui://widget/forecast-card.html",
+        "openai/widgetAccessible": true,
+        "openai/resultCanProduceWidget": true,
         "openai/toolInvocation/invoking": "Checking mountain forecast...",
         "openai/toolInvocation/invoked": "Forecast ready",
+        ui: { resourceUri: "ui://widget/forecast-card.html" },
       },
     },
     async ({ resort }) => {
       const res = await get(`/v1/resorts/${resort}/forecast`);
       if (!res.data) return result(res);
-      const { resortSlug, resortName, region, timezone, briefing, provenance } = res.data;
+      const { resortSlug, resortName, region, timezone, briefing, provenance, bands } = res.data;
       if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
         return result({ source: res.source, reason: "invalid_response" });
       }
-      // Do not flood the context with full model series; the source links to the full output.
-      return result({ source: res.source, data: { resortSlug, resortName, region, timezone, briefing, provenance } });
+      // Keep structuredContent lean for LLM context; pass UI-only band summary in _meta (toolResponseMetadata).
+      const uiBands = obj.safeParse(bands).success ? bands : undefined;
+      return result(
+        { source: res.source, data: { resortSlug, resortName, region, timezone, briefing, provenance } },
+        { resortUrl: `https://cirque.ski/forecast/${resortSlug}`, ...(uiBands ? { bands: uiBands } : {}) },
+      );
     },
   );
 
   server.registerTool(
     "get_resort_observations",
     {
+      title: "Get Station Observations",
       description: "Read snow and weather as measured at nearby stations. These are not resort-reported snowfall or road snow.",
       inputSchema: z.object({ resort: identifier }),
       annotations: readOnly,
@@ -151,6 +204,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   server.registerTool(
     "get_travel_corridor",
     {
+      title: "Get Canyon Travel Corridor",
       description: "Read sourced road observations, traction orders, and closures separately. Pilot IDs include little-cottonwood-canyon and big-cottonwood-canyon. Unknown is not clear or open; follow posted signs and officers.",
       inputSchema: z.object({ corridor: identifier }),
       annotations: readOnly,
@@ -182,6 +236,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   server.registerTool(
     "get_snow_dashboard",
     {
+      title: "Get Snowfall Dashboard",
       description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders.",
       inputSchema: z.object({
         slugs: z
@@ -204,6 +259,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         limit: z.number().int().min(1).max(100).optional(),
       }),
       annotations: readOnly,
+      _meta: {
+        "openai/outputTemplate": "ui://widget/snow-dashboard.html",
+        "openai/widgetAccessible": true,
+        "openai/resultCanProduceWidget": true,
+        "openai/toolInvocation/invoking": "Ranking storm leaders...",
+        "openai/toolInvocation/invoked": "Snowfall leaderboard ready",
+        ui: { resourceUri: "ui://widget/snow-dashboard.html" },
+      },
     },
     async ({ slugs, limit }) => {
       const query: Record<string, string> = {};
@@ -313,13 +376,69 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     }),
   );
 
+  async function readJsonResource(uri: URL, path: string, invalidReason: string, rawParam: string | string[]) {
+    const param = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+    const valid = identifier.safeParse(param);
+    if (!valid.success) {
+      return {
+        contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ source: { url: uri.href }, reason: invalidReason }, null, 2) }],
+      };
+    }
+    const payload = await get(path.replace("{id}", valid.data));
+    return {
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(payload.data ?? { source: payload.source, reason: payload.reason }, null, 2) }],
+    };
+  }
+
+  server.registerResource(
+    "cirque-resort-forecast",
+    new ResourceTemplate("cirque://resorts/{slug}/forecast", {
+      list: undefined,
+      complete: { slug: completeResortSlug },
+    }),
+    {
+      title: "Resort Snow Forecast (by slug)",
+      description: "Elevation-calibrated snowfall quantiles and storm briefing for any tracked resort slug.",
+      mimeType: "application/json",
+    },
+    async (uri, { slug }) => readJsonResource(uri, "/v1/resorts/{id}/forecast", "invalid_slug", slug),
+  );
+
+  server.registerResource(
+    "cirque-resort-observations",
+    new ResourceTemplate("cirque://resorts/{slug}/observations", {
+      list: undefined,
+      complete: { slug: completeResortSlug },
+    }),
+    {
+      title: "Resort Station Observations (by slug)",
+      description: "Nearby USDA SNOTEL / GHCN station observations for a tracked resort slug.",
+      mimeType: "application/json",
+    },
+    async (uri, { slug }) => readJsonResource(uri, "/v1/resorts/{id}/observations", "invalid_slug", slug),
+  );
+
+  server.registerResource(
+    "cirque-travel-corridor",
+    new ResourceTemplate("cirque://corridors/{corridor}", {
+      list: undefined,
+      complete: { corridor: completeCorridor },
+    }),
+    {
+      title: "Canyon Travel Corridor Status",
+      description: "Sourced road, traction, and closure status for canyon travel corridors.",
+      mimeType: "application/json",
+    },
+    async (uri, { corridor }) => readJsonResource(uri, "/v1/travel/corridors/{id}", "invalid_corridor", corridor),
+  );
+
   server.registerPrompt(
     "plan-powder-trip",
     {
       title: "Plan a Powder Trip",
       description: "Find the best upcoming storm window and canyon road status for a ski region.",
       argsSchema: {
-        region: z.string().min(1).describe("Mountain region or state (e.g. Wasatch, Colorado, Japan, Alps)"),
+        region: completable(z.string().min(1).describe("Mountain region or state (e.g. Wasatch, Colorado, Japan, Alps)"), completeRegion),
         days: z.string().optional().describe("Trip horizon in days (default 3-5)"),
       },
     },
@@ -364,7 +483,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Explain Resort Forecast Physics",
       description: "Break down NWP model spread, 700 hPa DGZ, SLR, and SNOTEL observations for a resort.",
       argsSchema: {
-        resort: z.string().min(1).describe("Resort slug (e.g. alta)"),
+        resort: completable(z.string().min(1).describe("Resort slug (e.g. alta)"), completeResortSlug),
       },
     },
     ({ resort }) => ({
@@ -387,6 +506,12 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Cirque Forecast Card (ChatGPT Apps SDK)",
       description: "Interactive Base, Mid, and Summit snowfall card rendered inside ChatGPT.",
       mimeType: "text/html+skybridge",
+      _meta: {
+        "openai/widgetDescription": "Interactive Base, Mid, and Summit snowfall card with follow-up actions.",
+        "openai/widgetPrefersBorder": true,
+        "openai/widgetCSP": { connect_domains: ["https://api.cirque.ski"], resource_domains: ["https://cirque.ski"] },
+        ui: { prefersBorder: true },
+      },
     },
     async (uri) => ({
       contents: [
@@ -399,14 +524,18 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <style>
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0b1e3d; color: #f8fafc; padding: 14px; }
-  .card { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 14px; }
+  :root { --bg: #0b1e3d; --card: rgba(255,255,255,0.08); --border: rgba(255,255,255,0.14); --fg: #f8fafc; --muted: #cbd5e1; --band: rgba(15,23,42,0.55); --accent: #7dd3fc; }
+  [data-theme="light"] { --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --fg: #0f172a; --muted: #475569; --band: #f1f5f9; --accent: #0284c7; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--fg); padding: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
   .title { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
-  .sub { font-size: 12px; color: #cbd5e1; margin: 0 0 12px; }
+  .sub { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .band { background: rgba(15,23,42,0.55); border-radius: 10px; padding: 10px; }
-  .lbl { font-size: 11px; text-transform: uppercase; color: #7dd3fc; font-weight: 600; }
+  .band { background: var(--band); border-radius: 10px; padding: 10px; }
+  .lbl { font-size: 11px; text-transform: uppercase; color: var(--accent); font-weight: 600; }
   .val { font-size: 16px; font-weight: 700; margin-top: 4px; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .btn { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -414,23 +543,105 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   <div class="title" id="name">Cirque Mountain Forecast</div>
   <div class="sub" id="summary">Loading forecast...</div>
   <div class="grid" id="bands"></div>
+  <div class="actions">
+    <button class="btn" id="btn-obs">Station Observations</button>
+    <button class="btn" id="btn-open">Open on cirque.ski</button>
+  </div>
 </div>
 <script>
-  const out = (window.openai && window.openai.toolOutput) || {};
-  const data = out.data || out;
-  document.getElementById("name").textContent = data.resortName || data.resortSlug || "Cirque Forecast";
-  document.getElementById("summary").textContent = (data.briefing && data.briefing.summary) || "Elevation-calibrated snowfall quantiles (p10-p90).";
-  const bands = data.bands || {};
-  const el = document.getElementById("bands");
-  ["base", "mid", "summit"].forEach((k) => {
-    const b = bands[k];
-    if (!b) return;
-    const div = document.createElement("div");
-    div.className = "band";
-    const snow = b.snow48hCm != null ? b.snow48hCm + " cm / 48h" : (b.snowQuality || "--");
-    div.innerHTML = '<div class="lbl">' + k + '</div><div class="val">' + snow + '</div>';
-    el.appendChild(div);
-  });
+  function render() {
+    const oa = window.openai || {};
+    document.documentElement.dataset.theme = oa.theme === "light" ? "light" : "dark";
+    const out = oa.toolOutput || {};
+    const meta = oa.toolResponseMetadata || {};
+    const data = out.data || out;
+    const slug = data.resortSlug || "";
+    document.getElementById("name").textContent = data.resortName || slug || "Cirque Forecast";
+    document.getElementById("summary").textContent = (data.briefing && data.briefing.summary) || "Elevation-calibrated snowfall quantiles (p10-p90).";
+    const bands = meta.bands || data.bands || {};
+    const el = document.getElementById("bands");
+    el.innerHTML = "";
+    ["base", "mid", "summit"].forEach((k) => {
+      const b = bands[k];
+      if (!b) return;
+      const div = document.createElement("div");
+      div.className = "band";
+      const snow = b.snow48hCm != null ? b.snow48hCm + " cm / 48h" : (b.snowQuality || "--");
+      div.innerHTML = '<div class="lbl">' + k + '</div><div class="val">' + snow + '</div>';
+      el.appendChild(div);
+    });
+    document.getElementById("btn-obs").onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Check SNOTEL observations and travel corridor for " + (data.resortName || slug || "this resort") });
+    document.getElementById("btn-open").onclick = () => oa.openExternal && oa.openExternal({ href: meta.resortUrl || ("https://cirque.ski/forecast/" + slug) });
+  }
+  render();
+  window.addEventListener("openai:set_globals", render, { passive: true });
+</script>
+</body>
+</html>`,
+        },
+      ],
+    }),
+  );
+
+  server.registerResource(
+    "cirque-dashboard-widget",
+    "ui://widget/snow-dashboard.html",
+    {
+      title: "Cirque Snowfall Leaderboard (ChatGPT Apps SDK)",
+      description: "Ranked storm snowfall leaderboard rendered inside ChatGPT.",
+      mimeType: "text/html+skybridge",
+      _meta: {
+        "openai/widgetDescription": "Ranked ski resort snowfall leaderboard with quick forecast drill-down.",
+        "openai/widgetPrefersBorder": true,
+        "openai/widgetCSP": { connect_domains: ["https://api.cirque.ski"], resource_domains: ["https://cirque.ski"] },
+        ui: { prefersBorder: true },
+      },
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "text/html+skybridge",
+          text: `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root { --bg: #0b1e3d; --card: rgba(255,255,255,0.08); --border: rgba(255,255,255,0.14); --fg: #f8fafc; --muted: #cbd5e1; --row: rgba(15,23,42,0.5); }
+  [data-theme="light"] { --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --fg: #0f172a; --muted: #475569; --row: #f1f5f9; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--fg); padding: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+  .title { font-size: 16px; font-weight: 700; margin: 0 0 10px; }
+  .row { display: flex; justify-content: space-between; align-items: center; background: var(--row); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; cursor: pointer; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="title">Cirque Snowfall Leaders</div>
+  <div id="rows"></div>
+</div>
+<script>
+  function render() {
+    const oa = window.openai || {};
+    document.documentElement.dataset.theme = oa.theme === "light" ? "light" : "dark";
+    const out = oa.toolOutput || {};
+    const data = out.data || out;
+    const leaders = Array.isArray(data.leaders) ? data.leaders.slice(0, 8) : [];
+    const el = document.getElementById("rows");
+    el.innerHTML = "";
+    leaders.forEach((r) => {
+      const div = document.createElement("div");
+      div.className = "row";
+      const snow = r.snow48hCm != null ? r.snow48hCm + " cm / 48h" : (r.snow7dCm != null ? r.snow7dCm + " cm / 7d" : "");
+      div.innerHTML = '<span>' + (r.name || r.slug) + '</span><span class="muted">' + snow + '</span>';
+      div.onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Show full Base/Mid/Summit forecast for " + (r.name || r.slug) });
+      el.appendChild(div);
+    });
+  }
+  render();
+  window.addEventListener("openai:set_globals", render, { passive: true });
 </script>
 </body>
 </html>`,

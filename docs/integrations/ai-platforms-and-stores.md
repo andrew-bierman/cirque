@@ -1,6 +1,12 @@
 # Cirque MCP & AI Platform Store Kit
 
-Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps/mcp`) with **5 tools** (`search_resorts`, `get_resort_forecast`, `get_resort_observations`, `get_travel_corridor`, `get_snow_dashboard`), **3 resources** (`cirque://resorts/catalog`, `cirque://accuracy/summary`, `cirque://research/paper`), and **3 prompts** (`plan-powder-trip`, `compare-resorts`, `explain-forecast-physics`), plus universal `.md` / `.json` page endpoints and `/llms.txt` on `https://cirque.ski`.
+Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps/mcp`) with:
+
+- **5 Tools:** `search_resorts`, `get_resort_forecast`, `get_resort_observations`, `get_travel_corridor`, `get_snow_dashboard` (with `title` and `readOnlyHint` annotations)
+- **5 Resources:** `cirque://resorts/catalog`, `cirque://accuracy/summary`, `cirque://research/paper`, `ui://widget/forecast-card.html`, `ui://widget/snow-dashboard.html`
+- **3 Resource Templates (with autocomplete):** `cirque://resorts/{slug}/forecast`, `cirque://resorts/{slug}/observations`, `cirque://corridors/{corridor}`
+- **3 Prompts (with autocomplete):** `plan-powder-trip`, `compare-resorts`, `explain-forecast-physics`
+- **Universal LLM Web Endpoints:** `.md` / `.json` page suffixes and `/llms.txt` on `https://cirque.ski`
 
 - **Remote MCP Endpoint (Zero-Install Streamable HTTP):** `https://mcp.cirque.ski/mcp`
 - **Local Stdio Alternative:** `bunx @cirque/mcp`
@@ -12,39 +18,44 @@ Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps
 
 ## 1. Claude (Claude Code / Claude Desktop `.mcpb` / Anthropic Plugin Marketplace)
 
-- **Files:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `skills/cirque-forecast/SKILL.md`, `integrations/claude-desktop-extension/manifest.json` (`.mcpb` one-click Desktop Extension)
+- **Files:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `skills/cirque-forecast/SKILL.md`, `integrations/claude-desktop-extension/manifest.json` (`.mcpb` v0.3 Desktop Extension)
 - **Install in Claude Code:**
   ```sh
   claude plugin marketplace add andrew-bierman/cirque
   claude plugin install cirque@cirque-marketplace
   ```
-- **Store / Marketplace Checklist:** Validate `.claude-plugin/marketplace.json` (`claude plugin validate .`) and pack `integrations/claude-desktop-extension/manifest.json` via `mcpb pack` for Claude Desktop.
+- **Remote Connector (Recommended for Claude Desktop / Web):** Add `https://mcp.cirque.ski/mcp` under Settings → Connectors.
+- **Store / Marketplace Checklist:** Validate `.claude-plugin/marketplace.json` (`claude plugin validate .`) and pack `integrations/claude-desktop-extension/manifest.json` via `mcpb pack`.
 
-## 2. OpenAI (ChatGPT Apps SDK Widget + GPT Action + Codex CLI)
+## 2. OpenAI (ChatGPT Apps SDK Widgets + GPT Action + Codex CLI)
 
-- **Files:** `apps/mcp/src/server.ts` (`ui://widget/forecast-card.html` Skybridge widget on `get_resort_forecast`), `integrations/openai/openapi-gpt-action.json`, `integrations/openai/codex-config.toml`
-- **ChatGPT Apps SDK / GPT Store Submission:** Connect `https://mcp.cirque.ski/mcp` as an Apps SDK MCP connector (renders the interactive Base/Mid/Summit widget) or import `integrations/openai/openapi-gpt-action.json` as a Custom GPT Action (Authentication: `None`, Privacy Policy: `https://cirque.ski/privacy`, Icon: `https://cirque.ski/cirque-icon.png`).
+- **Files:** `apps/mcp/src/server.ts` (`ui://widget/forecast-card.html` on `get_resort_forecast` and `ui://widget/snow-dashboard.html` on `get_snow_dashboard` with `text/html+skybridge`, `openai:set_globals`, theme sync, and follow-up buttons), `integrations/openai/openapi-gpt-action.json`, `integrations/openai/codex-config.toml`
+- **ChatGPT Apps SDK / GPT Store Submission:** Connect `https://mcp.cirque.ski/mcp` as an Apps SDK MCP connector or import `integrations/openai/openapi-gpt-action.json` as a Custom GPT Action (Authentication: `None`, Privacy Policy: `https://cirque.ski/privacy`, Icon: `https://cirque.ski/cirque-icon.png`).
 - **Codex CLI:** Append `integrations/openai/codex-config.toml` to `~/.codex/config.toml`.
 
-## 3. Cursor (Cursor Plugin & MCP Directory)
+## 3. Google Gemini (Gemini CLI Extension, Gemini SDK & Antigravity)
 
-- **Files:** `.cursor-plugin/plugin.json`, `integrations/cursor/mcp.json`
-- **Install:** Copy `integrations/cursor/mcp.json` into `~/.cursor/mcp.json` or `.cursor/mcp.json`.
-- **Directory Submission:** Submit `.cursor-plugin/plugin.json` (`https://github.com/andrew-bierman/cirque`) to Cursor's Plugin / MCP directory (`cursor.directory`).
+- **Gemini CLI Extension:** `integrations/gemini-cli/` (`gemini-extension.json` with `httpUrl: "https://mcp.cirque.ski/mcp"`, `GEMINI.md`, `commands/forecast.toml`, `commands/powder.toml`)
+  ```sh
+  gemini mcp add --transport http cirque https://mcp.cirque.ski/mcp
+  ```
+- **Gemini API / SDK (`@google/genai` & `google-genai`):** `integrations/gemini-sdk/interactions-remote-mcp.ts` (Interactions API server-side MCP) and `integrations/gemini-sdk/generate-content-mcp.py` (client-side MCP)
+- **Antigravity (`agy`):** `integrations/antigravity/mcp-config.json` (`serverUrl`) -> `~/.gemini/config/mcp_config.json`
 
-## 4. VS Code & GitHub Copilot (VS Code MCP Gallery)
+## 4. xAI / Grok & Grokbot (Grok Plugin, Responses API & SDKs)
 
-- **File:** `integrations/vscode/mcp.json`
-- **Install:** Copy into `.vscode/mcp.json` in any workspace, or publish via `@cirque/mcp` on npm for one-click VS Code MCP Gallery installation (`vscode:mcp/install?%7B%22name%22%3A%22cirque%22%2C%22command%22%3A%22bunx%22%2C%22args%22%3A%5B%22%40cirque%2Fmcp%22%5D%7D`).
+- **Grok Build / Grok Bot Plugin:** `.grok-plugin/plugin.json` + root `.mcp.json` + `skills/cirque-forecast/SKILL.md` (ready for `xai-org/plugin-marketplace` with 40-char commit SHA pinning)
+- **xAI Responses API & SDKs:** `integrations/xai/responses-mcp.sh` (`curl`), `integrations/xai/xai-sdk-mcp.py` (`xai_sdk.tools.mcp`), and `integrations/xai/vercel-ai-sdk-xai.ts` (`@ai-sdk/xai`)
 
-## 5. Windsurf, OpenCode & Antigravity (`agy`)
+## 5. VS Code & GitHub Copilot (Native Extension + MCP Gallery)
 
+- **Native Extension:** `integrations/vscode-extension/` (`package.json` + `src/extension.ts` wiring `mcpServerDefinitionProviders` -> `McpHttpServerDefinition("https://mcp.cirque.ski/mcp")` and `@cirque` `chatParticipants` with `/forecast`, `/powder`, `/corridor`, `/accuracy` and follow-up chips)
+- **Workspace Config:** `integrations/vscode/mcp.json` -> `.vscode/mcp.json`
+
+## 6. Cursor, Windsurf, OpenCode & MCP Directories
+
+- **Cursor:** `.cursor-plugin/plugin.json`, `integrations/cursor/mcp.json` -> `~/.cursor/mcp.json`
 - **Windsurf:** `integrations/windsurf/mcp-config.json` -> `~/.codeium/windsurf/mcp_config.json`
 - **OpenCode:** `integrations/opencode/opencode.json` -> `~/.config/opencode/opencode.json`
-- **Antigravity (`agy`):** `integrations/antigravity/mcp-config.json` -> `~/.gemini/antigravity-cli/mcp_config.json`
-
-## 6. Official MCP Registry, Smithery & Glama
-
-- **Official MCP Registry (`registry.modelcontextprotocol.io`):** `apps/mcp/server.json` (`name: "ski.cirque/cirque-mcp"`). Publish `@cirque/mcp` to npm (`cd apps/mcp && npm publish --access public`), then run `mcp-publisher publish` from `apps/mcp`.
-- **Smithery (`smithery.ai`):** `apps/mcp/smithery.yaml`
-- **Glama (`glama.ai`):** `apps/mcp/glama.json`
+- **Official MCP Registry (`registry.modelcontextprotocol.io`):** `apps/mcp/server.json` (`name: "ski.cirque/cirque-mcp"`)
+- **Smithery & Glama:** `apps/mcp/smithery.yaml`, `apps/mcp/glama.json`
