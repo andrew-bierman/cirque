@@ -2,6 +2,14 @@ import { z } from "zod";
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "../pipeline/physics";
 
 export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";
+export const EDGE_MODEL_GLOBAL_V4_R2_KEY = "models/edge_model_global_v4.json";
+
+/** Selects the regional EdgeModel R2 key (`v3` 3km HRRR for US, `global_v4` outside US). */
+export function selectEdgeModelKey(country: string): string {
+  return country.trim().toUpperCase() === "US"
+    ? EDGE_MODEL_V3_R2_KEY
+    : EDGE_MODEL_GLOBAL_V4_R2_KEY;
+}
 
 const QUANTILE_Z90 = 1.2816;
 const SLR_REL_UNCERTAINTY = 0.12;
@@ -92,27 +100,50 @@ export interface EdgeModelV3Output {
   snowP90Cm: number;
 }
 
+async function loadEdgeModelByKey(
+  bucket: R2Bucket | undefined,
+  key: string,
+): Promise<EdgeModelV3Weights | null> {
+  if (!bucket) {
+    return null;
+  }
+  try {
+    const obj = await bucket.get(key);
+    if (!obj) {
+      return null;
+    }
+    const raw: unknown = await obj.json();
+    const parsed = EdgeModelV3WeightsSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Loads `EdgeModelV3Weights` from R2 (`models/edge_model_v3.json`) with safe fallback
  * to `DEFAULT_EDGE_MODEL_V3` when R2 is unbound, missing the artifact, or invalid.
  */
 export async function loadEdgeModelV3(bucket?: R2Bucket): Promise<EdgeModelV3Weights> {
-  if (!bucket) {
-    return DEFAULT_EDGE_MODEL_V3;
-  }
+  return (await loadEdgeModelByKey(bucket, EDGE_MODEL_V3_R2_KEY)) ?? DEFAULT_EDGE_MODEL_V3;
+}
 
-  try {
-    const obj = await bucket.get(EDGE_MODEL_V3_R2_KEY);
-    if (!obj) {
-      return DEFAULT_EDGE_MODEL_V3;
+/**
+ * Loads regional EdgeModel weights (`v3` for US, `global_v4` for non-US) with safe fallback
+ * to `v3` and `DEFAULT_EDGE_MODEL_V3`.
+ */
+export async function loadEdgeModelForCountry(
+  bucket: R2Bucket | undefined,
+  country: string,
+): Promise<EdgeModelV3Weights> {
+  const key = selectEdgeModelKey(country);
+  if (key !== EDGE_MODEL_V3_R2_KEY) {
+    const globalModel = await loadEdgeModelByKey(bucket, key);
+    if (globalModel) {
+      return globalModel;
     }
-
-    const raw: unknown = await obj.json();
-    const parsed = EdgeModelV3WeightsSchema.safeParse(raw);
-    return parsed.success ? parsed.data : DEFAULT_EDGE_MODEL_V3;
-  } catch {
-    return DEFAULT_EDGE_MODEL_V3;
   }
+  return loadEdgeModelV3(bucket);
 }
 
 function softplus(x: number): number {

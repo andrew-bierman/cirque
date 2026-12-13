@@ -53,6 +53,20 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+### Phase 4: Global Multi-Continent Mountain Snow Benchmark (5 Regions, 5,453 Storms)
+
+Evaluated on [`global_mountain_era5_v1`](apps/engine/experiments/datasets/global_mountain_era5_v1.json) (`5,453` storm rows across North America, Europe/Alps, Japan, Nordics, and Southern Hemisphere; `4,084` train / `842` val / `527` `2024–25` holdout, run [`run-20261213-025354-global-p4`](apps/engine/experiments/runs/run-20261213-025354-global-p4.json) on NVIDIA L4):
+
+| Model | MAE (cm) | RMSE (cm) | Bias (cm) | CRPS (cm) | Brier (12") | 80% Cov |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque Global Quantile MLP (`edge_model_global_v4`)** | 5.06 | 10.74 | **-2.08** | 3.58 | 0.0320 | **78.6%** |
+| **Cirque Global LightGBM Quantile (18-feature)** | **4.96** | 10.99 | -2.29 | **3.49** | 0.0316 | 81.6% |
+| **Cirque Global CatBoost MultiQuantile (18-feature)** | 5.04 | **10.71** | -2.11 | 3.52 | **0.0310** | 77.4% |
+| ERA5 Snowfall (raw baseline) | 6.64 | 12.75 | -5.44 | 6.31 | 0.0327 | 10.8% |
+| ERA5 + Kuchera (global baseline) | 7.01 | 13.19 | -2.57 | 6.35 | 0.0453 | 13.9% |
+
+`edge_model_global_v4.json` (`121,907` bytes) is live in Cloudflare R2 for non-US global resorts, paired with `edge_model_v3.json` (`2.76 cm` CRPS / `4.38 cm` MAE on CONUS 3 km HRRR, run [`run-20261213-003649-hrrr3km-p3b`](apps/engine/experiments/runs/run-20261213-003649-hrrr3km-p3b.json)).
+
 ### Phase 3a: 197-Station 3km NOAA HRRR Benchmark (8 States, 33,522 Storms)
 
 Evaluated on [`snotel_hrrr_3km_v2`](apps/engine/experiments/datasets/snotel_hrrr_3km_v2.json) (`33,522` storm rows across `197` USDA NRCS SNOTEL stations in `8` Western US states (`CA`, `CO`, `ID`, `MT`, `OR`, `UT`, `WA`, `WY`) paired with 3km NOAA HRRR forecasts; `20,127` train / `6,632` validation / `6,763` chronological holdout storms, run [`run-20261212-072358-hrrr3km-p3a`](apps/engine/experiments/runs/run-20261212-072358-hrrr3km-p3a.json) on NVIDIA L4):

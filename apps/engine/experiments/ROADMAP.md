@@ -9,12 +9,12 @@ Cirque's forecasting engine is built as a reproducible, open-source meteorologic
 4. **Open Lineage & Copyleft**: Datasets are versioned as Parquet in Cloudflare R2 with SHA-256 manifests (`experiments/datasets/`), every training run is tracked in `experiments/runs/` + `experiments/leaderboard.md`, code & weights are `GPL-3.0`, and public dataset releases target `CC-BY-SA-4.0` on Hugging Face.
 
 ## Phases
-- **Phase 1 — 10-Winter Multi-Region 3D ARCO-ERA5 + USDA SNOTEL** *(Active)*
-  - Join 10 winters (`2015–16` → `2024–25`) of active Western US USDA SNOTEL stations with Google Cloud **ARCO-ERA5 3D Zarr** on Colab GPU.
-  - Benchmark `EdgeModelV3` (LightGBM Joint Quantile + Split-Conformal, `< 200 KB` Cloudflare Worker weights) and `CatBoost GPU MultiQuantile` against raw ERA5 `10:1` and ERA5 `Kuchera`.
-- **Phase 2 — Operational 3 km NOAA HRRR + NBM Forecast Archive (`Herbie`)**
-  - Pull real historical 24h/48h/72h operational `s3://hrrrzarr` and NBM forecasts via `Herbie` across 500–800+ SNOTEL stations on Colab A100 so Cirque is scored head-to-head against real operational NWP forecast errors.
-- **Phase 3 — Elevation-Band Microclimates & Hugging Face Open Release**
-  - Model Base / Mid / Summit vertical profiles (inversions, rain-snow snowline transitions, ridge wind-scour) and publish the versioned `CC-BY-SA-4.0` Parquet dataset + `GPL-3.0` model cards to Hugging Face.
-- **Phase 4 — Continuous Live WeatherBench-Style Verification**
-  - Automated Cloudflare Cron + D1 SNOTEL verification ledger scoring Cirque vs. raw HRRR, ECMWF IFS, NBM, ICON, and GFS every day of the winter season.
+- **Phase 1 — 10-Winter Multi-Region 3D ARCO-ERA5 + USDA SNOTEL** *(Complete — `snotel_era5_western_us_v1`, `2.90 cm` CRPS)*
+  - Joined 10 winters (`2015–16` → `2024–25`) of active Western US USDA SNOTEL stations with ERA5-Land on Colab L4 GPU.
+- **Phase 2 & 3a/3b — Operational 3 km NOAA HRRR (`197` SNOTEL Stations, `33,522` Storms) + Distilled Quantile MLP** *(Complete & Live in R2 `models/edge_model_v3.json`)*
+  - Teacher-distilled PyTorch Quantile MLP (`2.76 cm` CRPS / `4.38 cm` MAE / `81.5%` 80% coverage vs. raw 3 km HRRR `5.76 cm` CRPS / `7.19 cm` MAE) + `snotel_hrrr_3km_v2.parquet` archived in R2 and Hugging Face kit ready.
+- **Phase 4 — Global Multi-Continent Mountain Snow ML + Live Verification** *(Complete & Live in R2 `models/edge_model_global_v4.json`)*
+  - Trained on `global_mountain_era5_v1` (GHCN-Daily + ERA5-Land across North America, Europe/Alps, Japan, Nordics, and S. Hemisphere): **`3.58 cm` CRPS / `5.06 cm` MAE / `78.6%` Cov** vs. raw ERA5 **`6.31 cm` CRPS / `6.64 cm` MAE / `10.8%` Cov**.
+  - Elevation-band microclimate physics (valley inversion damping + summit wind-scour) and automated D1 SNOTEL verification ledger live via `GET /v1/accuracy/live-summary`.
+- **Phase 5 — Scale to 500+ SNOTEL, Operational NBM, & Hugging Face Public Release** *(Next)*
+  - Publish `CC-BY-SA-4.0` Parquet datasets & `GPL-3.0` weights to Hugging Face (`publish_hf.py`), scale CONUS training to 500+ SNOTEL stations + multi-horizon (24h/48h/72h) NBM, and expand Japanese/Southern Hemisphere station density.

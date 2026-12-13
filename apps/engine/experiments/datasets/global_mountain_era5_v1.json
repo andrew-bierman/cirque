@@ -1,0 +1,27 @@
+{
+  "dataset_id": "global_mountain_era5_v1",
+  "created_at_utc": "2026-12-13T02:47:56.904629Z",
+  "source": "GHCN-Daily + Open-Meteo ERA5-Land",
+  "seasons": [
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "states": [
+    "Europe",
+    "Japan",
+    "Nordics",
+    "North America",
+    "S. Hemisphere"
+  ],
+  "station_count": 32,
+  "row_count": 5453,
+  "r2_key": "datasets/global_mountain_era5_v1.parquet",
+  "size_bytes": 168872,
+  "sha256": "8bd1e48aab765ffdc0a7a7336d12f6917d7c583240e9e41ce54e552c10a9b09e",
+  "columns": []
+}
