@@ -1889,4 +1889,16 @@ describe("@cirque/api routes", () => {
     expect(hrrrModel?.maeCm).toBe(7.0);
     expect(hrrrModel?.brier12in).toBe(1);
   });
+
+  it("caps band.snow7d and model snow7dCm to first 168h instead of 15-day window", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const res = await app.request("/v1/resorts/alta/forecast");
+    expect(res.status).toBe(200);
+    const forecast = ForecastResponseSchema.parse(await res.json());
+    const mid = forecast.bands.mid;
+    const sum168 = mid.hourly.slice(0, 168).reduce((s, h) => s + h.snowfallCm, 0);
+    expect(mid.snow7d.p50Cm).toBeCloseTo(sum168, 0);
+    expect(mid.hourlyHighlights?.total7dSnowCm).toBeCloseTo(mid.snow7d.p50Cm, 0);
+  });
 });

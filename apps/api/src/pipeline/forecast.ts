@@ -589,7 +589,7 @@ function buildBandForecast(params: {
       if (totals) {
         if (i < 24) totals.snow24hCm += out.snowfallCm;
         if (i < 48) totals.snow48hCm += out.snowfallCm;
-        totals.snow7dCm += out.snowfallCm;
+        if (i < 168) totals.snow7dCm += out.snowfallCm;
       }
     }
 
@@ -678,6 +678,7 @@ function buildBandForecast(params: {
 
   const slice24 = hourly.slice(0, 24);
   const slice48 = hourly.slice(0, 48);
+  const slice7d = hourly.slice(0, 168);
 
   const computeHorizonRange = (hours: HourlyPoint[], horizonHours: number) => {
     const p50 = hours.reduce((s, p) => s + p.snowfallCm, 0);
@@ -694,7 +695,7 @@ function buildBandForecast(params: {
 
   const snow24h = computeHorizonRange(slice24, 24);
   const snow48h = computeHorizonRange(slice48, 48);
-  const snow7d = computeHorizonRange(hourly, 168);
+  const snow7d = computeHorizonRange(slice7d, 168);
 
   const snowOvernightCm = roundTo(
     slice24
