@@ -1,4 +1,4 @@
-import { ResortHeroCard, ResortSwitcherSelect } from "@/components/resort-header-card";
+import { ResortHeroCard } from "@/components/resort-header-card";
 import { Badge } from "@/components/ui/badge";
 import { getStormSlabAdvisory, copyForecastUrl } from "@/lib/resort-header-utils";
 import type { SavedMountain } from "@/lib/store";
@@ -23,7 +23,7 @@ import {
   Compass,
   Share2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface ResortHeaderProps {
   resort: Resort;
@@ -43,40 +43,11 @@ export interface ResortHeaderProps {
   pointLocationName?: string;
 }
 
-const POINT_SENTINEL = "__point__";
-const EMPTY_RESORTS: Resort[] = [];
-const EMPTY_SAVED_MOUNTAINS: SavedMountain[] = [];
-
-const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
-
-function partitionResorts(resorts: Resort[]) {
-  const resortList: Resort[] = [];
-  const backcountryList: Resort[] = [];
-  for (const item of resorts) {
-    if (item.region.toLowerCase().includes("backcountry")) {
-      backcountryList.push(item);
-    } else {
-      resortList.push(item);
-    }
-  }
-  return { resortOptions: resortList, backcountryOptions: backcountryList };
-}
-
 function getPowderTier(powderScore: number): string {
   if (powderScore >= 9) return "Deep Powder";
   if (powderScore >= 8) return "Powder Day";
   if (powderScore >= 6.5) return "Good Riding";
   return "Steady";
-}
-
-function getSelectorValue(
-  matchedSavedPoint: Extract<SavedMountain, { kind: "point" }> | undefined,
-  pointLocationName: string | undefined,
-  selectedSlug: string,
-): string {
-  if (matchedSavedPoint) return `saved-point:${matchedSavedPoint.id}`;
-  if (pointLocationName) return POINT_SENTINEL;
-  return selectedSlug;
 }
 
 export function ResortHeader({
@@ -88,33 +59,9 @@ export function ResortHeader({
   unit,
   isSaved = false,
   onToggleSave,
-  resorts = EMPTY_RESORTS,
-  selectedSlug = resort.slug,
-  onSelectResort,
-  savedMountains = EMPTY_SAVED_MOUNTAINS,
-  onSelectSavedMountain,
-  activePointId,
-  pointLocationName,
 }: ResortHeaderProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const { resortOptions, backcountryOptions } = useMemo(
-    () => partitionResorts(resorts),
-    [resorts],
-  );
-
-  const matchedSavedPoint = useMemo(() => {
-    if (!pointLocationName || !activePointId) {
-      return undefined;
-    }
-    return savedMountains.find(
-      (m): m is Extract<SavedMountain, { kind: "point" }> =>
-        m.kind === "point" && m.id === activePointId,
-    );
-  }, [activePointId, pointLocationName, savedMountains]);
-
-  const selectorValue = getSelectorValue(matchedSavedPoint, pointLocationName, selectedSlug);
 
   useEffect(() => {
     return () => {
@@ -155,26 +102,32 @@ export function ResortHeader({
 
   return (
     <section className="space-y-4">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-y-1.5">
-        <div className="col-start-1 row-start-1 flex min-w-0 flex-wrap items-baseline gap-2.5">
-          <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h1 className="w-fit max-w-full truncate text-2xl font-semibold tracking-tight text-ink sm:text-3xl lg:text-4xl">
             {forecast.resortName}
           </h1>
-          {resorts.length > 0 && onSelectResort && (
-            <ResortSwitcherSelect
-              selectorValue={selectorValue}
-              pointLocationName={pointLocationName}
-              matchedSavedPoint={matchedSavedPoint}
-              savedMountains={savedMountains}
-              resortOptions={resortOptions}
-              backcountryOptions={backcountryOptions}
-              onSelectResort={onSelectResort}
-              onSelectSavedMountain={onSelectSavedMountain}
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span className="font-medium text-ink-secondary">{forecast.region}</span>
+            <span className="text-ink-muted/40" aria-hidden="true">•</span>
+            <span className="inline-flex items-center gap-1">
+              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+              {resort.primaryAspect} aspect
+            </span>
+            <span className="text-ink-muted/40" aria-hidden="true">•</span>
+            <span className="tabular-nums">
+              {activeBandMeta.label} (
+              {formatElevation(
+                bandForecast.elevationM,
+                unit,
+                bandForecast.elevationFt,
+              )}
+              )
+            </span>
+          </div>
         </div>
 
-        <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:col-start-3 sm:row-span-2 sm:self-start sm:pt-0.5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:justify-end sm:pt-0.5">
           {onToggleSave && (
             <button
               type="button"
@@ -214,61 +167,6 @@ export function ResortHeader({
             <span>{copied ? "Copied" : "Share"}</span>
           </button>
         </div>
-
-        <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted sm:col-span-1 sm:col-start-1">
-          <span className="font-medium text-ink-secondary">{forecast.region}</span>
-          <span className="text-ink-muted/40" aria-hidden="true">•</span>
-          <span className="inline-flex items-center gap-1">
-            <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-            {resort.primaryAspect} aspect
-          </span>
-          <span className="text-ink-muted/40" aria-hidden="true">•</span>
-          <span className="tabular-nums">
-            {activeBandMeta.label} (
-            {formatElevation(
-              bandForecast.elevationM,
-              unit,
-              bandForecast.elevationFt,
-            )}
-            )
-          </span>
-        </div>
-
-        {/* Base / Mid / Summit Pill Segmented Control */}
-        <fieldset
-          aria-label="Elevation band"
-          className="cirque-glass-pill col-span-2 row-start-3 m-0 grid w-full grid-cols-3 p-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:inline-grid sm:w-auto sm:self-start sm:pt-0.5"
-        >
-          {BAND_ORDER.map((bandKey) => {
-            const bandInfo = resort.bands[bandKey];
-            const active = selectedBand === bandKey;
-            return (
-              <button
-                key={bandKey}
-                type="button"
-                onClick={() => onSelectBand(bandKey)}
-                aria-pressed={active}
-                className={cn(
-                  "flex flex-col items-center rounded-full px-3.5 py-1.5 text-center transition-all cursor-pointer sm:px-4",
-                  active
-                    ? "bg-surface text-ink shadow-sm dark:bg-surface-elevated"
-                    : "text-ink-muted hover:text-ink",
-                )}
-              >
-                <span className="text-xs font-semibold capitalize">
-                  {bandKey}
-                </span>
-                <span className="text-[11px] text-ink-muted tabular-nums">
-                  {formatElevation(
-                    bandInfo.elevationM,
-                    unit,
-                    bandInfo.elevationFt,
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </fieldset>
       </div>
 
       {slabAdvisory.active && (
@@ -298,6 +196,9 @@ export function ResortHeader({
       )}
 
       <ResortHeroCard
+        resort={resort}
+        selectedBand={selectedBand}
+        onSelectBand={onSelectBand}
         forecast={forecast}
         observations={observations}
         bandForecast={bandForecast}

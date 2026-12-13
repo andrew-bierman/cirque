@@ -363,9 +363,6 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
     ).toBeVisible();
-    await expect(
-      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
-    ).toHaveValue("mt-superior");
 
     await page.goto("/?resort=alta&tab=map");
     await expect(page).toHaveURL(/\/map\/alta/);
@@ -375,8 +372,8 @@ test.describe("Cirque Web E2E", () => {
     await page.getByRole("tab", { name: "Forecast" }).click();
     await expect(page).toHaveURL(/\/forecast\/alta/);
     await expect(
-      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
-    ).toHaveValue("alta");
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
   });
 
   test("Spotlight Search switches forecast to Jackson Hole", async ({ page }) => {
@@ -807,7 +804,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).not.toHaveClass(/\bdark\b/);
 
     // Outside click dismisses the Settings popover
-    await page.getByRole("heading", { level: 1, name: "Alta Ski Area" }).click();
+    await page.getByRole("heading", { level: 1, name: "Alta Ski Area" }).click({ position: { x: 16, y: 16 } });
     await expect(settingsDialog).toBeHidden();
   });
 
@@ -996,8 +993,8 @@ test.describe("Cirque Web E2E", () => {
     await page.getByRole("tab", { name: "Forecast" }).click();
     await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
     await expect(
-      page.locator('select[aria-label="Select resort or backcountry peak"]:visible'),
-    ).toHaveValue("jackson-hole");
+      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
+    ).toBeVisible();
   });
 
   test("SSR emits OpenGraph/Twitter meta tags on /forecast/alta and serves /sitemap.xml and /robots.txt", async ({

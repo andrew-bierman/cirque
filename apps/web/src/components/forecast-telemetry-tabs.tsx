@@ -110,7 +110,7 @@ export function ForecastTelemetryTabs({
             <CardDescription>{activeTabMeta.description}</CardDescription>
           </div>
 
-          <TabsList className="grid w-full shrink-0 grid-cols-2 gap-1 rounded-2xl p-1 sm:inline-flex sm:w-auto sm:rounded-full">
+          <TabsList className="grid w-full shrink-0 grid-cols-2 gap-1 rounded-2xl p-1 sm:grid-cols-4 lg:inline-flex lg:w-fit lg:rounded-full">
             {TELEMETRY_TABS.map((tab) => (
               <TabsTrigger
                 key={tab.value}

@@ -78,7 +78,7 @@ function SnowfallChartCanvas({
 
   return (
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+      <ComposedChart data={data} margin={{ top: 10, right: 4, left: -16, bottom: 0 }}>
         <defs>
           <linearGradient id="cirqueUncertainty" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity={0.28} />
@@ -100,7 +100,11 @@ function SnowfallChartCanvas({
           tickLine={false}
           unit={unit === "imperial" ? '"' : " cm"}
         />
-        <YAxis yAxisId="cumul" hide domain={[0, "dataMax + 1"]} />
+        <YAxis
+          yAxisId="cumul"
+          hide
+          domain={[0, (dataMax: number) => Math.max(0.5, dataMax * 1.15)]}
+        />
         <YAxis
           yAxisId="elev"
           orientation="right"
@@ -109,8 +113,10 @@ function SnowfallChartCanvas({
           tickLine={false}
           domain={["dataMin - 400", "dataMax + 400"]}
           hide={false}
-          width={58}
-          tickFormatter={(v: number) => `${v.toLocaleString()} ${elevLabel}`}
+          width={52}
+          tickFormatter={(v: number) =>
+            v >= 1000 ? `${(v / 1000).toFixed(1)}k ${elevLabel}` : `${v} ${elevLabel}`
+          }
         />
         <Tooltip
           contentStyle={{
@@ -274,13 +280,16 @@ export function SnowfallChart({
 
   const windowTabs = (
     <Tabs value={windowMode} onValueChange={(v) => handleWindowChange(v as ChartWindow)}>
-      <TabsList aria-label="Snowfall chart horizon">
+      <TabsList
+        aria-label="Snowfall chart horizon"
+        className="grid w-full grid-cols-5 sm:inline-flex sm:w-fit"
+      >
         {FORECAST_HORIZONS.map((opt) => (
-          <TabsTrigger key={opt.value} value={opt.value} className="px-2.5 py-1 text-xs tabular-nums">
+          <TabsTrigger key={opt.value} value={opt.value} className="px-2 py-1 text-xs tabular-nums sm:px-2.5">
             {opt.label}
           </TabsTrigger>
         ))}
-        <TabsTrigger value="daily" className="px-2.5 py-1 text-xs tabular-nums">
+        <TabsTrigger value="daily" className="px-2 py-1 text-xs tabular-nums sm:px-2.5">
           {band.daily.length}d Daily
         </TabsTrigger>
       </TabsList>

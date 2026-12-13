@@ -44,7 +44,7 @@ export function HourlyDayAndLensToolbar({
       <div
         role="group"
         aria-label="Jump to day"
-        className="cirque-scroll flex max-w-full items-center gap-1 overflow-x-auto py-0.5"
+        className="cirque-scroll flex w-full max-w-full items-center gap-1 overflow-x-auto py-0.5 pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] sm:w-auto sm:pr-0 sm:[mask-image:none]"
       >
         {days.map((day) => {
           const isSelected = selectedDate === day.date;
