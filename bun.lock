@@ -12,7 +12,7 @@
     },
     "apps/api": {
       "name": "@cirque/api",
-      "version": "0.8.4",
+      "version": "0.10.4",
       "dependencies": {
         "@cirque/contracts": "workspace:*",
         "@elysiajs/cors": "^1.4.3",
@@ -34,7 +34,7 @@
     },
     "apps/web": {
       "name": "@cirque/web",
-      "version": "0.8.4",
+      "version": "0.10.4",
       "dependencies": {
         "@cirque/api": "workspace:*",
         "@cirque/contracts": "workspace:*",
@@ -77,7 +77,7 @@
     },
     "packages/contracts": {
       "name": "@cirque/contracts",
-      "version": "0.8.4",
+      "version": "0.10.4",
       "dependencies": {
         "zod": "^3.24.2",
       },

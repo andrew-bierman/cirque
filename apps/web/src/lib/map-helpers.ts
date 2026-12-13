@@ -1,0 +1,647 @@
+import {
+  OPENSKIMAP_TILE_URL,
+  SATELLITE_TILE_URL,
+  TERRARIUM_TILE_URL,
+  TOPO_TILE_URL,
+  type TerrariumPointAnalysis,
+  WINTER_BASE_TILE_URL,
+  sampleTerrariumPoint,
+} from "@/lib/map-terrain";
+import { type ContinentKey, getContinentForResort } from "@/lib/regions";
+import type { ThemeMode } from "@/lib/theme";
+import { type UnitSystem, formatSnow, mToFt } from "@/lib/units";
+import { cn } from "@/lib/utils";
+import type { CompareResortItem } from "@cirque/contracts";
+import {
+  type Map as MapLibreMap,
+  Marker,
+  Popup,
+  type SkySpecification,
+  type StyleSpecification,
+} from "maplibre-gl";
+
+export type SnowWindow = "24h" | "48h" | "7d";
+export type RegionPreset = "all" | ContinentKey;
+export type BasemapMode = "winter" | "topo" | "satellite";
+
+export const BASEMAP_OPTIONS: ReadonlyArray<{ value: BasemapMode; label: string }> = [
+  { value: "winter", label: "Winter 3D" },
+  { value: "topo", label: "Topo" },
+  { value: "satellite", label: "Satellite 3D" },
+];
+
+export interface ResortPinDatum {
+  item: CompareResortItem;
+  latitude: number;
+  longitude: number;
+}
+
+export interface ClickedPointState {
+  lat: number;
+  lng: number;
+  elevationM: number;
+}
+
+export interface RadarTimelineFrame {
+  tileUrl: string;
+  frameTime: number;
+  isNowcast: boolean;
+}
+
+interface RainViewerPayload {
+  host?: string;
+  radar?: {
+    past?: Array<{ time: number; path: string }>;
+    nowcast?: Array<{ time: number; path: string }>;
+  };
+}
+
+const RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json";
+
+export const DEFAULT_3D_PITCH = 56;
+export const DEFAULT_3D_BEARING = -18;
+export const WINTER_TERRAIN_EXAGGERATION = 1.35;
+export const TERRAIN_EXAGGERATION = 1.45;
+export const DEFAULT_SNOWLINE_M = 2400;
+
+export function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function getPowderScoreColors(score: number): { bg: string; border: string; label: string } {
+  if (score >= 9.0) return { bg: "#0284c7", border: "#38bdf8", label: "Epic (9.0+)" };
+  if (score >= 8.0) return { bg: "#0d9488", border: "#2dd4bf", label: "Powder (8.0+)" };
+  if (score >= 6.5) return { bg: "#2563eb", border: "#60a5fa", label: "Good (6.5+)" };
+  return { bg: "#475569", border: "#94a3b8", label: "Moderate (<6.5)" };
+}
+
+export function matchesPreset(resort: ResortPinDatum, preset: RegionPreset): boolean {
+  if (preset === "all") return true;
+  return (
+    getContinentForResort({
+      country: resort.item.country,
+      latitude: resort.latitude,
+    }) === preset
+  );
+}
+
+export function getSnowCmForWindow(
+  source: {
+    snow24h: { p50Cm: number };
+    snow48h: { p50Cm: number };
+    snow7d: { p50Cm: number };
+  },
+  snowWindow: SnowWindow,
+): number {
+  if (snowWindow === "24h") return source.snow24h.p50Cm;
+  if (snowWindow === "48h") return source.snow48h.p50Cm;
+  return source.snow7d.p50Cm;
+}
+
+function getSkySpecification(theme: ThemeMode, is3d: boolean): SkySpecification {
+  if (!is3d) return { "atmosphere-blend": 0 };
+  if (theme === "dark") {
+    return {
+      "sky-color": "#0b1930",
+      "horizon-color": "#1e3a5f",
+      "fog-color": "#0f172a",
+      "sky-horizon-blend": 0.72,
+      "horizon-fog-blend": 0.65,
+      "fog-ground-blend": 0.35,
+      "atmosphere-blend": 0.85,
+    };
+  }
+  return {
+    "sky-color": "#5ba4e5",
+    "horizon-color": "#dbeafe",
+    "fog-color": "#e2e8f0",
+    "sky-horizon-blend": 0.78,
+    "horizon-fog-blend": 0.68,
+    "fog-ground-blend": 0.3,
+    "atmosphere-blend": 0.88,
+  };
+}
+
+function getWinterShadowColor(theme: ThemeMode): string {
+  return theme === "dark" ? "#1e3a8a" : "#334155";
+}
+
+export function createInitialMapStyle(theme: ThemeMode, initialSnowLineM: number): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      "terrain-dem": {
+        type: "raster-dem",
+        tiles: [TERRARIUM_TILE_URL],
+        encoding: "terrarium",
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Mapzen / AWS Open Data Terrarium",
+      },
+      "basemap-winter": {
+        type: "raster",
+        tiles: [WINTER_BASE_TILE_URL],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "&copy; Esri",
+      },
+      "basemap-satellite": {
+        type: "raster",
+        tiles: [SATELLITE_TILE_URL],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "&copy; Esri, Maxar, Earthstar Geographics",
+      },
+      "basemap-topo": {
+        type: "raster",
+        tiles: [TOPO_TILE_URL],
+        tileSize: 256,
+        maxzoom: 17,
+        attribution: "&copy; OpenStreetMap contributors, &copy; OpenTopoMap (CC-BY-SA)",
+      },
+      "snow-line": {
+        type: "raster",
+        tiles: [`snowline://{z}/{x}/{y}?elev=${initialSnowLineM}`],
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Cirque Live Snow Line",
+      },
+      "aspect-shading": {
+        type: "raster",
+        tiles: ["aspect://{z}/{x}/{y}"],
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Cirque Backcountry Aspect Shading",
+      },
+      "slope-angle": {
+        type: "raster",
+        tiles: ["slope://{z}/{x}/{y}"],
+        tileSize: 256,
+        maxzoom: 15,
+        attribution: "&copy; Cirque Backcountry Slope Shading",
+      },
+      "ski-runs": {
+        type: "raster",
+        tiles: [OPENSKIMAP_TILE_URL],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: "&copy; OpenSnowMap / OpenStreetMap",
+      },
+      "snow-halos": {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      },
+    },
+    layers: [
+      { id: "basemap-winter-layer", type: "raster", source: "basemap-winter", layout: { visibility: "visible" } },
+      { id: "basemap-satellite-layer", type: "raster", source: "basemap-satellite", layout: { visibility: "none" } },
+      { id: "basemap-topo-layer", type: "raster", source: "basemap-topo", layout: { visibility: "none" } },
+      {
+        id: "terrain-hillshade",
+        type: "hillshade",
+        source: "terrain-dem",
+        paint: {
+          "hillshade-illumination-direction": 315,
+          "hillshade-exaggeration": 0.55,
+          "hillshade-shadow-color": getWinterShadowColor(theme),
+          "hillshade-highlight-color": "#f8fafc",
+          "hillshade-accent-color": "#38bdf8",
+        },
+      },
+      {
+        id: "snow-line-layer",
+        type: "raster",
+        source: "snow-line",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.8, "raster-resampling": "linear" },
+      },
+      {
+        id: "aspect-shading-layer",
+        type: "raster",
+        source: "aspect-shading",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.82, "raster-resampling": "linear" },
+      },
+      {
+        id: "slope-angle-layer",
+        type: "raster",
+        source: "slope-angle",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.85, "raster-resampling": "linear" },
+      },
+      {
+        id: "ski-runs-layer",
+        type: "raster",
+        source: "ski-runs",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.82 },
+      },
+      {
+        id: "snow-halos-fill",
+        type: "fill",
+        source: "snow-halos",
+        paint: { "fill-color": ["get", "fillColor"], "fill-opacity": ["get", "fillOpacity"] },
+      },
+      {
+        id: "snow-halos-outline",
+        type: "line",
+        source: "snow-halos",
+        paint: { "line-color": ["get", "borderColor"], "line-width": ["get", "lineWidth"], "line-opacity": 0.65 },
+      },
+    ],
+    sky: getSkySpecification(theme, true),
+  };
+}
+
+function setLayerVisibility(map: MapLibreMap, layerId: string, visible: boolean): void {
+  if (map.getLayer(layerId)) {
+    map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+  }
+}
+
+export function applyMapVisualState(
+  map: MapLibreMap,
+  state: {
+    is3d: boolean;
+    basemap: BasemapMode;
+    showSnowLine: boolean;
+    showAspect: boolean;
+    showSlopeAngle: boolean;
+    showSkiRuns: boolean;
+    theme: ThemeMode;
+  },
+): void {
+  setLayerVisibility(map, "basemap-winter-layer", state.basemap === "winter");
+  setLayerVisibility(map, "basemap-satellite-layer", state.basemap === "satellite");
+  setLayerVisibility(map, "basemap-topo-layer", state.basemap === "topo");
+  setLayerVisibility(map, "snow-line-layer", state.showSnowLine);
+  setLayerVisibility(map, "aspect-shading-layer", state.showAspect);
+  setLayerVisibility(map, "slope-angle-layer", state.showSlopeAngle);
+  setLayerVisibility(map, "ski-runs-layer", state.showSkiRuns);
+
+  const isWinter = state.basemap === "winter";
+  if (map.getLayer("terrain-hillshade")) {
+    map.setPaintProperty("terrain-hillshade", "hillshade-illumination-direction", isWinter ? 315 : 335);
+    map.setPaintProperty(
+      "terrain-hillshade",
+      "hillshade-shadow-color",
+      isWinter ? getWinterShadowColor(state.theme) : "#0f172a",
+    );
+    map.setPaintProperty("terrain-hillshade", "hillshade-highlight-color", isWinter ? "#f8fafc" : "#ffffff");
+    map.setPaintProperty("terrain-hillshade", "hillshade-accent-color", "#38bdf8");
+    map.setPaintProperty(
+      "terrain-hillshade",
+      "hillshade-exaggeration",
+      isWinter ? (state.is3d ? 0.55 : 0.32) : state.is3d ? 0.48 : 0.26,
+    );
+  }
+
+  if (state.is3d) {
+    map.setTerrain({
+      source: "terrain-dem",
+      exaggeration: isWinter ? WINTER_TERRAIN_EXAGGERATION : TERRAIN_EXAGGERATION,
+    });
+  } else {
+    map.setTerrain(null);
+  }
+  map.setSky(getSkySpecification(state.theme, state.is3d));
+}
+
+export interface PinMarkerConfig {
+  map: MapLibreMap;
+  name: string;
+  latitude: number;
+  longitude: number;
+  snowCm: number | null;
+  powderScore: number | null;
+  snowWindow: SnowWindow;
+  unit: UnitSystem;
+  isSelected: boolean;
+  isCustomPoint?: boolean;
+  onClick?: () => void;
+}
+
+export function createSnowPinMarker({
+  map,
+  name,
+  latitude,
+  longitude,
+  snowCm,
+  powderScore,
+  snowWindow,
+  unit,
+  isSelected,
+  isCustomPoint = false,
+  onClick,
+}: PinMarkerConfig): Marker {
+  const snowLabel = snowCm !== null ? formatSnow(snowCm, unit) : null;
+  const colors =
+    powderScore !== null
+      ? getPowderScoreColors(powderScore)
+      : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
+
+  const badgeText = snowLabel ?? (isCustomPoint ? "Peak" : "Selected");
+  const wrapper = document.createElement("button");
+  wrapper.type = "button";
+  wrapper.className = "cirque-map-pin-wrapper";
+  wrapper.setAttribute("aria-label", snowLabel ? `${name} — ${snowLabel} (${snowWindow})` : name);
+  wrapper.title = snowLabel ? `${name} — ${snowLabel} (${snowWindow})` : name;
+  wrapper.style.zIndex = isSelected ? "10" : "2";
+
+  const pill = document.createElement("span");
+  pill.className = cn("cirque-map-pin", isSelected && "cirque-map-pin-selected");
+  pill.style.background = colors.bg;
+  pill.style.border = `2px solid ${isSelected ? "#ffffff" : colors.border}`;
+  pill.style.color = "#ffffff";
+  if (isSelected) {
+    pill.style.boxShadow = `0 0 0 2px ${colors.bg}, 0 6px 18px rgba(2, 132, 199, 0.48)`;
+  }
+
+  const snowEl = document.createElement("span");
+  snowEl.className = "cirque-map-pin-snow";
+  snowEl.textContent = badgeText;
+
+  const nameEl = document.createElement("span");
+  nameEl.className = "cirque-map-pin-name";
+  nameEl.textContent = isCustomPoint ? `Custom: ${name}` : name;
+
+  pill.append(snowEl, nameEl);
+  wrapper.append(pill);
+
+  const tooltipLines = [`<strong>${escapeHtml(name)}</strong>${isCustomPoint ? " <span>(Custom Peak)</span>" : ""}`];
+  if (snowLabel !== null) {
+    tooltipLines.push(`<span>${snowWindow} Snow: <strong>${escapeHtml(snowLabel)}</strong></span>`);
+  }
+  if (powderScore !== null) {
+    tooltipLines.push(`<span>Powder Score: <strong>${powderScore.toFixed(1)}</strong> / 10</span>`);
+  }
+  if (snowLabel === null && powderScore === null) {
+    tooltipLines.push(`<span class="tabular-nums">${latitude.toFixed(3)}°, ${longitude.toFixed(3)}°</span>`);
+  }
+
+  const tooltip = new Popup({
+    offset: 18,
+    closeButton: false,
+    closeOnClick: false,
+    className: "cirque-maplibre-tooltip",
+  }).setHTML(`<div>${tooltipLines.join("<br/>")}</div>`);
+
+  const showTooltip = () => {
+    tooltip.setLngLat([longitude, latitude]).addTo(map);
+  };
+  const hideTooltip = () => {
+    tooltip.remove();
+  };
+
+  wrapper.addEventListener("mouseenter", showTooltip);
+  wrapper.addEventListener("mouseleave", hideTooltip);
+  wrapper.addEventListener("focus", showTooltip);
+  wrapper.addEventListener("blur", hideTooltip);
+  wrapper.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideTooltip();
+    onClick?.();
+  });
+
+  const marker = new Marker({ element: wrapper, anchor: "center" })
+    .setLngLat([longitude, latitude])
+    .addTo(map);
+
+  const originalRemove = marker.remove.bind(marker);
+  marker.remove = () => {
+    hideTooltip();
+    return originalRemove();
+  };
+
+  return marker;
+}
+
+function formatDualElevation(elevationM: number, unit: UnitSystem): string {
+  const roundedM = Math.round(elevationM);
+  const roundedFt = Math.round(mToFt(roundedM));
+  return unit === "imperial"
+    ? `${roundedFt.toLocaleString("en-US")} ft / ${roundedM.toLocaleString("en-US")} m`
+    : `${roundedM.toLocaleString("en-US")} m / ${roundedFt.toLocaleString("en-US")} ft`;
+}
+
+function createInspectorRow(label: string): { row: HTMLDivElement; valueEl: HTMLDivElement } {
+  const row = document.createElement("div");
+  row.className = "flex items-center justify-between gap-2 text-xs";
+  const labelEl = document.createElement("span");
+  labelEl.className = "text-ink-muted";
+  labelEl.textContent = label;
+  const valueEl = document.createElement("div");
+  valueEl.className = "flex items-center gap-1.5 font-medium text-ink tabular-nums";
+  row.append(labelEl, valueEl);
+  return { row, valueEl };
+}
+
+export function renderTerrainInspectorContent(
+  container: HTMLElement,
+  options: {
+    elevationM: number;
+    unit: UnitSystem;
+    analysis: TerrariumPointAnalysis | null;
+    isLoading: boolean;
+  },
+): void {
+  const { elevationM, unit, analysis, isLoading } = options;
+  container.replaceChildren();
+
+  const headerEl = document.createElement("p");
+  headerEl.className = "text-xs font-semibold tracking-wide text-ink-secondary uppercase";
+  headerEl.textContent = "Terrain Inspector";
+  container.append(headerEl);
+
+  const elevRow = createInspectorRow("Elevation");
+  const displayElevM = analysis ? analysis.elevationM : elevationM;
+  elevRow.valueEl.textContent = formatDualElevation(displayElevM, unit);
+  container.append(elevRow.row);
+
+  if (isLoading) {
+    const statusEl = document.createElement("p");
+    statusEl.className = "text-xs text-ink-muted";
+    statusEl.textContent = "Sampling DEM slope & aspect…";
+    container.append(statusEl);
+    return;
+  }
+
+  if (!analysis) {
+    const unavailableEl = document.createElement("p");
+    unavailableEl.className = "text-xs text-ink-muted";
+    unavailableEl.textContent = "DEM slope & aspect unavailable";
+    container.append(unavailableEl);
+    return;
+  }
+
+  const slopeRow = createInspectorRow("Slope");
+  const slopeDegText = document.createElement("span");
+  slopeDegText.textContent = `${Math.round(analysis.slopeDeg)}°`;
+  const avyBadge = document.createElement("span");
+  avyBadge.className =
+    "inline-flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 text-xs font-medium text-ink";
+  const avyDot = document.createElement("span");
+  avyDot.className = "h-2 w-2 shrink-0 rounded-full";
+  avyDot.style.backgroundColor = analysis.avalancheBand.color;
+  avyDot.setAttribute("aria-hidden", "true");
+  const avyLabel = document.createElement("span");
+  avyLabel.textContent = analysis.avalancheBand.label;
+  avyBadge.append(avyDot, avyLabel);
+  slopeRow.valueEl.append(slopeDegText, avyBadge);
+
+  const aspectRow = createInspectorRow("Aspect");
+  aspectRow.valueEl.textContent =
+    analysis.slopeDeg < 2 ? "Flat" : `${analysis.aspectLabel} (${Math.round(analysis.aspectDeg)}°)`;
+
+  container.append(slopeRow.row, aspectRow.row);
+}
+
+export function attachClickedPointOverlay(
+  map: MapLibreMap,
+  clickedPoint: ClickedPointState,
+  unitRef: { current: UnitSystem },
+  onSelectLocation: (loc: {
+    name: string;
+    region: string;
+    country: string;
+    latitude: number;
+    longitude: number;
+    elevationM: number;
+    timezone: string;
+    isCurated: boolean;
+  }) => void,
+  onClose: () => void,
+): () => void {
+  let isActive = true;
+  const abortController = new AbortController();
+  const { lat, lng, elevationM } = clickedPoint;
+  let resolvedElevationM = elevationM;
+
+  const crosshairEl = document.createElement("div");
+  crosshairEl.className = "cirque-custom-crosshair";
+  crosshairEl.setAttribute("aria-hidden", "true");
+  crosshairEl.innerHTML = `
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+      <circle cx="14" cy="14" r="9" stroke="#0284c7" stroke-width="2" fill="rgba(2, 132, 199, 0.14)" />
+      <circle cx="14" cy="14" r="2.5" fill="#0284c7" />
+      <path d="M14 2V7M14 21V26M2 14H7M21 14H26" stroke="#0284c7" stroke-width="2" stroke-linecap="round" />
+    </svg>
+  `;
+
+  const popupEl = document.createElement("div");
+  popupEl.className = "cirque-map-popup";
+
+  const titleEl = document.createElement("p");
+  titleEl.className = "cirque-map-popup-title";
+  titleEl.textContent = "Custom Mountain Point";
+
+  const coordsEl = document.createElement("p");
+  coordsEl.className = "cirque-map-popup-meta tabular-nums";
+  coordsEl.textContent = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+
+  const inspectorEl = document.createElement("div");
+  inspectorEl.dataset.testid = "terrain-inspector";
+  inspectorEl.className =
+    "mt-1 flex flex-col gap-1.5 rounded-lg border border-border bg-surface-subtle/75 p-2";
+  renderTerrainInspectorContent(inspectorEl, {
+    elevationM: resolvedElevationM,
+    unit: unitRef.current,
+    analysis: null,
+    isLoading: true,
+  });
+
+  const ctaButton = document.createElement("button");
+  ctaButton.type = "button";
+  ctaButton.className = "cirque-map-popup-cta";
+  ctaButton.textContent = "Forecast this peak";
+  const handleCtaClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    onSelectLocation({
+      name: `Peak ${lat.toFixed(2)}°, ${lng.toFixed(2)}°`,
+      region: "Custom Point",
+      country: "GL",
+      latitude: lat,
+      longitude: lng,
+      elevationM: resolvedElevationM,
+      timezone: "auto",
+      isCurated: false,
+    });
+  };
+  ctaButton.addEventListener("click", handleCtaClick);
+
+  popupEl.append(titleEl, coordsEl, inspectorEl, ctaButton);
+
+  const marker = new Marker({ element: crosshairEl, anchor: "center" }).setLngLat([lng, lat]).addTo(map);
+  const popup = new Popup({ closeButton: true, closeOnClick: false, offset: 18, maxWidth: "264px" })
+    .setLngLat([lng, lat])
+    .setDOMContent(popupEl)
+    .addTo(map);
+
+  const handlePopupClose = () => {
+    if (isActive) onClose();
+  };
+  popup.on("close", handlePopupClose);
+
+  void sampleTerrariumPoint(lat, lng, 12, abortController.signal).then((analysis) => {
+    if (!isActive || abortController.signal.aborted) return;
+    if (analysis && Number.isFinite(analysis.elevationM)) {
+      resolvedElevationM = Math.round(analysis.elevationM);
+    }
+    renderTerrainInspectorContent(inspectorEl, {
+      elevationM: resolvedElevationM,
+      unit: unitRef.current,
+      analysis,
+      isLoading: false,
+    });
+  });
+
+  return () => {
+    isActive = false;
+    abortController.abort();
+    ctaButton.removeEventListener("click", handleCtaClick);
+    popup.off("close", handlePopupClose);
+    marker.remove();
+    popup.remove();
+  };
+}
+
+export async function fetchRainViewerRadar(signal?: AbortSignal): Promise<{ frames: RadarTimelineFrame[] } | null> {
+  try {
+    const res = await fetch(RAINVIEWER_URL, { signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as RainViewerPayload;
+    const host = data.host || "https://tilecache.rainviewer.com";
+    const past = (data.radar?.past ?? []).map((f) => ({
+      tileUrl: `${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,
+      frameTime: f.time,
+      isNowcast: false,
+    }));
+    const nowcast = (data.radar?.nowcast ?? []).map((f) => ({
+      tileUrl: `${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,
+      frameTime: f.time,
+      isNowcast: true,
+    }));
+    const frames = [...past.slice(-6), ...nowcast.slice(0, 4)];
+    return frames.length > 0 ? { frames } : null;
+  } catch {
+    return null;
+  }
+}
+
+const RADAR_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+
+export function formatRadarTimeLabel(frame: RadarTimelineFrame | undefined): string | null {
+  const ts = frame?.frameTime;
+  if (!ts) return null;
+  try {
+    const formatted = RADAR_TIME_FORMATTER.format(new Date(ts * 1000));
+    return frame.isNowcast ? `Forecast ${formatted}` : formatted;
+  } catch {
+    return null;
+  }
+}

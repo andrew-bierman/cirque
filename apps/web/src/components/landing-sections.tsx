@@ -1,0 +1,519 @@
+import { CIRQUE_GITHUB_URL } from "@/components/site-footer";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatSnow, type UnitSystem } from "@/lib/units";
+import {
+  ELEVATION_CHAPTERS,
+  type ElevationStageChapter,
+  type ElevationStageKey,
+} from "@/lib/use-elevation-ascent";
+import { cn } from "@/lib/utils";
+import type { CompareResortItem } from "@cirque/contracts";
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, ArrowUpRight, Compass, Mountain } from "lucide-react";
+import type { RefObject } from "react";
+
+const QUICK_JUMP_RESORTS: ReadonlyArray<{ label: string; slug: string }> = [
+  { label: "Alta", slug: "alta" },
+  { label: "Jackson Hole", slug: "jackson-hole" },
+  { label: "Mt. Superior", slug: "mt-superior" },
+  { label: "Chamonix", slug: "chamonix" },
+  { label: "Niseko", slug: "niseko" },
+];
+
+export function LandingHeroSection() {
+  return (
+    <section aria-labelledby="landing-hero-title" className="space-y-6 pb-10 sm:pb-14">
+      <h1
+        id="landing-hero-title"
+        className="max-w-4xl text-4xl font-semibold tracking-tight text-ink sm:text-6xl sm:leading-[1.04]"
+      >
+        Mountain snow forecasts, calibrated by elevation.
+      </h1>
+
+      <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary sm:text-xl">
+        Cirque combines multi-model NWP consensus with learned snow-liquid ratios
+        across Base, Mid, and Summit elevations. Free, open-source, and verified
+        against SNOTEL for alpine skiing and backcountry travel.
+      </p>
+
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        <Link
+          to="/forecast/$slug"
+          params={{ slug: "alta" }}
+          className="inline-flex h-11 items-center gap-2 rounded-full bg-ink px-6 text-sm font-medium text-surface shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+        >
+          Open Forecast
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+        <Link
+          to="/map"
+          className="inline-flex h-11 items-center gap-2 rounded-full border border-border-strong bg-surface px-6 text-sm font-medium text-ink shadow-2xs transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+        >
+          <Compass className="h-4 w-4 text-glacier" aria-hidden="true" />
+          Explore 3D Map
+        </Link>
+      </div>
+
+      <nav
+        aria-label="Quick-jump resort forecasts"
+        className="flex flex-wrap items-center gap-2 pt-2"
+      >
+        <span className="mr-1 text-xs font-medium text-ink-muted">
+          Jump to forecast:
+        </span>
+        {QUICK_JUMP_RESORTS.map((resort) => (
+          <Link
+            key={resort.slug}
+            to="/forecast/$slug"
+            params={{ slug: resort.slug }}
+            className="cirque-glass-pill inline-flex h-8 items-center px-3.5 text-xs font-medium text-ink transition-colors hover:border-glacier/50 hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            {resort.label}
+          </Link>
+        ))}
+      </nav>
+    </section>
+  );
+}
+
+function TelemetryChapterContent({
+  chapter,
+  isInteractive,
+}: {
+  chapter: ElevationStageChapter;
+  isInteractive: boolean;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-glacier tabular-nums">
+          {chapter.bandTitle} · {chapter.elevationLabel}
+        </span>
+      </div>
+
+      <h3 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+        {chapter.title}
+      </h3>
+
+      <p className="text-sm leading-relaxed text-ink-secondary">
+        {chapter.description}
+      </p>
+
+      <dl className="divide-y divide-border/70 border-t border-border/70 pt-1">
+        {chapter.specs.map((spec) => (
+          <div
+            key={spec.label}
+            className="flex items-baseline justify-between gap-4 py-2.5 text-xs"
+          >
+            <dt className="text-ink-muted">{spec.label}</dt>
+            <dd className="font-medium text-ink tabular-nums">{spec.value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {chapter.links && chapter.links.length > 0 && (
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          {chapter.links.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              tabIndex={isInteractive ? undefined : -1}
+              className="inline-flex items-center gap-1 text-xs font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+            >
+              {item.label}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AscentMountainSvg({
+  activeStageKey,
+  summitParallaxY,
+  midParallaxY,
+  baseParallaxY,
+  contourDashOffset,
+  beaconY,
+  railScale,
+}: {
+  activeStageKey: ElevationStageKey;
+  summitParallaxY: number;
+  midParallaxY: number;
+  baseParallaxY: number;
+  contourDashOffset: number;
+  beaconY: number;
+  railScale: number;
+}) {
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-border/70 bg-surface-subtle/60 md:col-span-7">
+      <svg
+        viewBox="0 0 720 420"
+        className="h-56 w-full sm:h-72 md:h-[360px]"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="cirque-sky-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="var(--cirque-glacier)" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="cirque-summit-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="var(--cirque-ink)" stopOpacity="0.06" />
+          </linearGradient>
+          <linearGradient id="cirque-mid-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-alpine)" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="var(--cirque-ink)" stopOpacity="0.1" />
+          </linearGradient>
+          <linearGradient id="cirque-base-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-ink)" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="var(--cirque-ink)" stopOpacity="0.28" />
+          </linearGradient>
+        </defs>
+
+        <rect x="0" y="0" width="720" height="420" fill="url(#cirque-sky-grad)" />
+
+        <g className="text-ink-muted" fontSize="11" fontWeight="500">
+          <line x1="20" y1="104" x2="700" y2="104" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
+          <text x="24" y="96" fill="currentColor">Summit 11,068 ft</text>
+          <line x1="20" y1="212" x2="700" y2="212" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
+          <text x="24" y="204" fill="currentColor">Mid 9,662 ft</text>
+          <line x1="20" y1="304" x2="700" y2="304" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
+          <text x="24" y="296" fill="currentColor">Base 8,530 ft</text>
+        </g>
+
+        <g style={{ transform: `translate3d(0, ${summitParallaxY.toFixed(2)}px, 0)` }}>
+          <path
+            d="M 0 360 L 115 248 L 220 198 L 325 124 L 408 82 L 492 146 L 598 112 L 720 220 L 720 420 L 0 420 Z"
+            fill="url(#cirque-summit-grad)"
+          />
+          <path
+            d="M 115 248 L 220 198 L 325 124 L 408 82 L 492 146 L 598 112 L 720 220"
+            fill="none"
+            stroke="var(--cirque-glacier)"
+            strokeWidth={activeStageKey === "summit" ? 2.2 : 1.2}
+            strokeOpacity={activeStageKey === "summit" ? 0.92 : 0.45}
+          />
+        </g>
+
+        <g fill="none" stroke="var(--cirque-glacier)">
+          <path
+            d="M 48 278 Q 210 218 372 178 T 690 210"
+            strokeWidth="1.5"
+            strokeOpacity="0.55"
+            strokeDasharray="680"
+            strokeDashoffset={contourDashOffset}
+          />
+          <path
+            d="M 78 318 Q 260 258 430 226 T 684 252"
+            strokeWidth="1.25"
+            strokeOpacity="0.42"
+            strokeDasharray="660"
+            strokeDashoffset={Math.round(contourDashOffset * 0.75)}
+          />
+        </g>
+
+        <g style={{ transform: `translate3d(0, ${midParallaxY.toFixed(2)}px, 0)` }}>
+          <path
+            d="M 0 375 L 92 276 L 198 228 L 310 250 L 420 184 L 542 224 L 642 192 L 720 264 L 720 420 L 0 420 Z"
+            fill="url(#cirque-mid-grad)"
+          />
+          <path
+            d="M 0 375 L 92 276 L 198 228 L 310 250 L 420 184 L 542 224 L 642 192 L 720 264"
+            fill="none"
+            stroke="var(--cirque-alpine)"
+            strokeWidth={activeStageKey === "mid" ? 2.2 : 1.2}
+            strokeOpacity={activeStageKey === "mid" ? 0.92 : 0.45}
+          />
+        </g>
+
+        <g style={{ transform: `translate3d(0, ${baseParallaxY.toFixed(2)}px, 0)` }}>
+          <path
+            d="M 0 342 L 136 306 L 268 326 L 392 288 L 520 314 L 638 294 L 720 328 L 720 420 L 0 420 Z"
+            fill="url(#cirque-base-grad)"
+          />
+          <path
+            d="M 0 342 L 136 306 L 268 326 L 392 288 L 520 314 L 638 294 L 720 328"
+            fill="none"
+            stroke="var(--cirque-ink)"
+            strokeWidth={activeStageKey === "base" ? 2 : 1.1}
+            strokeOpacity={activeStageKey === "base" ? 0.72 : 0.32}
+          />
+        </g>
+
+        <g style={{ transform: `translate3d(0, ${beaconY.toFixed(1)}px, 0)` }}>
+          <line x1="20" y1="0" x2="700" y2="0" stroke="var(--cirque-glacier)" strokeWidth="1.5" strokeOpacity="0.7" />
+          <circle cx="408" cy="0" r="5.5" fill="var(--cirque-surface)" stroke="var(--cirque-glacier)" strokeWidth="2.5" />
+        </g>
+      </svg>
+
+      <div className="border-t border-border/60 px-4 py-2.5">
+        <div className="h-1 w-full overflow-hidden rounded-full bg-border-strong/50" aria-hidden="true">
+          <div
+            className="h-full w-full origin-left rounded-full bg-glacier"
+            style={{ transform: `scaleX(${railScale.toFixed(4)})` }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface LandingAscentStageProps {
+  stageSectionRef: RefObject<HTMLElement | null>;
+  activeStageKey: ElevationStageKey;
+  currentElevationFt: number;
+  onSelectStage: (stage: ElevationStageChapter) => void;
+  summitParallaxY: number;
+  midParallaxY: number;
+  baseParallaxY: number;
+  contourDashOffset: number;
+  beaconY: number;
+  railScale: number;
+}
+
+export function LandingAscentStage({
+  stageSectionRef,
+  activeStageKey,
+  currentElevationFt,
+  onSelectStage,
+  summitParallaxY,
+  midParallaxY,
+  baseParallaxY,
+  contourDashOffset,
+  beaconY,
+  railScale,
+}: LandingAscentStageProps) {
+  return (
+    <section
+      ref={stageSectionRef}
+      aria-labelledby="ascent-stage-heading"
+      className="relative pb-12 md:h-[260vh] md:pb-0"
+    >
+      <div className="flex flex-col justify-center gap-4 md:sticky md:top-16 md:h-[calc(100vh-4rem)] md:py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2
+              id="ascent-stage-heading"
+              className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-ink sm:text-xl"
+            >
+              <Mountain className="h-4 w-4 text-glacier" aria-hidden="true" />
+              <span>Elevation Ascent</span>
+            </h2>
+            <span data-testid="ascent-altitude-readout" className="text-sm font-semibold text-glacier tabular-nums">
+              {currentElevationFt.toLocaleString("en-US")} ft
+            </span>
+            <span className="text-xs text-ink-muted tabular-nums">8,530 ft → 11,068 ft</span>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Elevation ascent stages"
+            className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-border-strong/80 bg-surface-subtle/80 p-1"
+          >
+            {ELEVATION_CHAPTERS.map((stage) => {
+              const isActive = stage.key === activeStageKey;
+              return (
+                <button
+                  key={stage.key}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => onSelectStage(stage)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                    isActive ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  <span>{stage.pillLabel}</span>
+                  <span className="hidden sm:inline">{stage.elevationLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="cirque-glass alpine-depth-card relative overflow-hidden rounded-3xl p-4 sm:p-6">
+          <div className="grid gap-5 md:grid-cols-12 md:items-center md:gap-6">
+            <AscentMountainSvg
+              activeStageKey={activeStageKey}
+              summitParallaxY={summitParallaxY}
+              midParallaxY={midParallaxY}
+              baseParallaxY={baseParallaxY}
+              contourDashOffset={contourDashOffset}
+              beaconY={beaconY}
+              railScale={railScale}
+            />
+
+            <div className="cirque-glass hidden p-6 md:col-span-5 md:grid">
+              {ELEVATION_CHAPTERS.map((chapter) => {
+                const isActive = chapter.key === activeStageKey;
+                return (
+                  <div
+                    key={chapter.key}
+                    aria-hidden={!isActive}
+                    className={cn(
+                      "[grid-area:1/1] transition-all duration-300 ease-out",
+                      isActive ? "opacity-100 translate-y-0" : "pointer-events-none opacity-0 translate-y-2",
+                    )}
+                  >
+                    <TelemetryChapterContent chapter={chapter} isInteractive={isActive} />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-4 md:hidden">
+              {ELEVATION_CHAPTERS.map((chapter) => (
+                <div key={chapter.key} className="cirque-liquid-card p-5">
+                  <TelemetryChapterContent chapter={chapter} isInteractive />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function LandingStormLeadersSection({
+  isPending,
+  stormLeaders,
+  unit,
+}: {
+  isPending: boolean;
+  stormLeaders: CompareResortItem[];
+  unit: UnitSystem;
+}) {
+  return (
+    <section aria-labelledby="storm-leaders-heading" className="pt-4 pb-10 sm:pt-6 sm:pb-12">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="storm-leaders-heading" className="text-lg font-semibold tracking-tight text-ink sm:text-xl">
+          Live 48-hour storm leaders
+        </h2>
+        <Link
+          to="/compare"
+          className="inline-flex items-center gap-1 text-xs font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+        >
+          Full storm comparison
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </div>
+
+      <Card className="cirque-glass overflow-hidden">
+        {isPending ? (
+          <div className="grid divide-y divide-border/50 md:grid-cols-3 md:divide-x md:divide-y-0">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="space-y-4 p-5 sm:p-6">
+                <div className="space-y-2">
+                  <Skeleton className="h-5 w-36" />
+                  <Skeleton className="h-3.5 w-24" />
+                </div>
+                <Skeleton className="h-7 w-28" />
+              </div>
+            ))}
+          </div>
+        ) : stormLeaders.length > 0 ? (
+          <div className="grid divide-y divide-border/50 md:grid-cols-3 md:divide-x md:divide-y-0">
+            {stormLeaders.map((item) => (
+              <Link
+                key={item.slug}
+                to="/forecast/$slug"
+                params={{ slug: item.slug }}
+                className="group flex flex-col justify-between gap-5 p-5 transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:p-6"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-base font-semibold tracking-tight text-ink transition-colors group-hover:text-glacier">
+                      {item.name}
+                    </p>
+                    <p className="truncate text-xs text-ink-muted">{item.region}</p>
+                  </div>
+                  <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"} className="shrink-0 tabular-nums">
+                    {item.powderScore.toFixed(1)} score
+                  </Badge>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+                    {formatSnow(item.snow48h.p50Cm, unit)}
+                    <span className="ml-1.5 text-xs font-normal text-ink-muted">48h mid</span>
+                  </p>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-glacier">
+                    Open
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-5 text-sm text-ink-secondary">
+            <span>Storm rankings are unavailable right now.</span>
+            <Link to="/compare" className="font-medium text-glacier underline-offset-4 hover:underline">
+              Open comparison table
+            </Link>
+          </div>
+        )}
+      </Card>
+    </section>
+  );
+}
+
+export function LandingOpenSourceCtaSection() {
+  return (
+    <section aria-labelledby="opensource-telemetry-heading" className="py-6 sm:py-10">
+      <div className="cirque-liquid-card grid gap-6 p-6 sm:p-8 md:grid-cols-12 md:items-center md:gap-8">
+        <div className="space-y-3 md:col-span-7">
+          <h2 id="opensource-telemetry-heading" className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+            Open-source telemetry and SNOTEL verification.
+          </h2>
+          <p className="max-w-[65ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
+            GPL v3 forecast pipeline combining multi-model NWP consensus,
+            elevation-band downscaling, and chronological SNOTEL holdout benchmarks.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3 md:col-span-5 md:items-end">
+          <div className="flex flex-wrap gap-2.5 md:justify-end">
+            <Link
+              to="/dashboard"
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-surface shadow-xs transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+            >
+              Open Dashboard
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <a
+              href={CIRQUE_GITHUB_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+            >
+              GitHub (GPL v3)
+              <ArrowUpRight className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+            </a>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-ink-secondary md:justify-end">
+            <Link to="/forecast/$slug" params={{ slug: "alta" }} className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
+              Forecast
+            </Link>
+            <Link to="/map" className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
+              3D Map
+            </Link>
+            <Link to="/accuracy" className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
+              SNOTEL Accuracy
+            </Link>
+            <Link to="/privacy" className="transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
+              Privacy Policy
+            </Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -15,8 +15,15 @@ import {
   formatTemp,
   formatWind,
 } from "@/lib/units";
-import type { BandForecast, ElevationBand, ForecastResponse, Resort } from "@cirque/contracts";
-import { ChevronDown, Snowflake, Wind } from "lucide-react";
+import type {
+  BandForecast,
+  ElevationBand,
+  ForecastResponse,
+  ObservationsResponse,
+  Resort,
+  SnotelObservation,
+} from "@cirque/contracts";
+import { ChevronDown, Radio, Snowflake, Wind } from "lucide-react";
 
 const POINT_SENTINEL = "__point__";
 
@@ -111,8 +118,23 @@ export function ResortSwitcherSelect({
   );
 }
 
+function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObservation | null {
+  const stations = observations?.stations ?? [];
+  if (stations.length === 0) return null;
+  const withRecent = stations.filter((s) => s.snow24hCm > 0);
+  if (withRecent.length > 0) {
+    return [...withRecent].sort((a, b) => b.snow24hCm - a.snow24hCm || b.snowDepthCm - a.snowDepthCm)[0] ?? null;
+  }
+  const withDepth = stations.filter((s) => s.snowDepthCm > 0);
+  if (withDepth.length > 0) {
+    return [...withDepth].sort((a, b) => b.snowDepthCm - a.snowDepthCm)[0] ?? null;
+  }
+  return null;
+}
+
 export function ResortHeroCard({
   forecast,
+  observations,
   bandForecast,
   activeBandMeta,
   unit,
@@ -120,6 +142,7 @@ export function ResortHeroCard({
   powderTier,
 }: {
   forecast: ForecastResponse;
+  observations?: ObservationsResponse;
   bandForecast: BandForecast;
   activeBandMeta: ElevationBand;
   unit: UnitSystem;
@@ -127,6 +150,7 @@ export function ResortHeroCard({
   powderTier: string;
 }) {
   const today = bandForecast.daily[0];
+  const primaryObs = pickPrimaryObservation(observations);
 
   return (
     <Card className="rounded-3xl">
@@ -226,9 +250,28 @@ export function ResortHeroCard({
 
       {/* Quiet Briefing Line */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 px-5 py-3.5 text-xs sm:px-6">
-        <p className="font-medium text-ink-secondary">
-          {formatBriefingHeadline(bandForecast, activeBandMeta.label, unit)}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="font-medium text-ink-secondary">
+            {formatBriefingHeadline(bandForecast, activeBandMeta.label, unit)}
+          </p>
+          {primaryObs && (
+            <span
+              data-testid="hero-observed-snotel"
+              className="inline-flex items-center gap-1.5 rounded-full border border-alpine/30 bg-alpine/10 px-2.5 py-0.5 text-[11px] font-medium text-ink tabular-nums"
+            >
+              <Radio className="h-3 w-3 shrink-0 text-alpine" aria-hidden="true" />
+              <span>
+                {primaryObs.snow24hCm > 0
+                  ? `Last 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
+                  : "Observed"}
+                {primaryObs.snowDepthCm > 0
+                  ? ` · Base depth ${formatSnow(primaryObs.snowDepthCm, unit)}`
+                  : ""}
+                {` (${primaryObs.stationName} SNOTEL)`}
+              </span>
+            </span>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2.5 text-ink-muted">
           <span>
             Peak: <strong className="font-medium text-ink">{forecast.briefing.bestWindow}</strong>
