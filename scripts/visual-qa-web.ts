@@ -2,16 +2,34 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { RESORTS_CATALOG } from "../packages/contracts/src/index";
+import {
+  getFixtureAccuracy,
+  getFixtureAlerts,
+  getFixtureCompare,
+  getFixtureDashboard,
+  getFixtureForecast,
+  getFixtureObservations,
+  getFixtureSearchLocations,
+} from "../apps/web/src/lib/fixtures";
+
+type ViewportName = "mobile" | "tablet" | "laptop" | "desktop";
+
+interface DomIssue {
+  kind: "overflow" | "header-wrap" | "misaligned-actions" | "clipped" | "overlap";
+  detail: string;
+}
 
 interface CaptureResult {
   route: string;
-  viewport: "desktop" | "mobile";
+  viewport: ViewportName;
   theme: "light" | "dark";
   file: string;
   headerHeight: number | null;
   scrollWidth: number;
-  clientWidth: number;
+  innerWidth: number;
   overflow: boolean;
+  issues: DomIssue[];
   ok: boolean;
   error?: string;
 }
@@ -20,14 +38,18 @@ const ROUTES = [
   { key: "home", path: "/" },
   { key: "dashboard", path: "/dashboard" },
   { key: "forecast-alta", path: "/forecast/alta" },
-  { key: "map", path: "/map" },
+  { key: "forecast-alta-mid", path: "/forecast/alta?band=mid" },
+  { key: "forecast-niseko", path: "/forecast/niseko" },
   { key: "compare", path: "/compare" },
+  { key: "map", path: "/map" },
   { key: "accuracy", path: "/accuracy" },
 ] as const;
 
-const VIEWPORTS = [
-  { name: "desktop" as const, width: 1280, height: 900 },
-  { name: "mobile" as const, width: 390, height: 844 },
+const VIEWPORTS: ReadonlyArray<{ name: ViewportName; width: number; height: number }> = [
+  { name: "mobile", width: 390, height: 844 },
+  { name: "tablet", width: 768, height: 1024 },
+  { name: "laptop", width: 1280, height: 800 },
+  { name: "desktop", width: 1440, height: 900 },
 ];
 
 const THEMES = ["light", "dark"] as const;
@@ -81,15 +103,22 @@ function buildGalleryHtml(results: CaptureResult[], generatedAt: string): string
     .map((r) => {
       const statusBadge = r.ok
         ? `<span style="color:#059669;font-weight:600">OK</span>`
-        : `<span style="color:#dc2626;font-weight:600">FAIL${r.overflow ? " (overflow)" : ""}</span>`;
+        : `<span style="color:#dc2626;font-weight:600">FAIL (${r.issues.length} issue${r.issues.length === 1 ? "" : "s"})</span>`;
       const headerInfo =
         r.headerHeight !== null ? `header ${Math.round(r.headerHeight)}px` : "no header";
+      const issueList =
+        r.issues.length > 0
+          ? `<ul style="margin:6px 0 8px;padding-left:18px;font-size:12px;color:#b91c1c">${r.issues
+              .map((issue) => `<li><strong>${issue.kind}:</strong> ${issue.detail}</li>`)
+              .join("")}</ul>`
+          : "";
       return `<article style="border:1px solid #cbd5e1;border-radius:12px;padding:12px;background:#fff">
   <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:13px">
     <strong>${r.route} · ${r.viewport} · ${r.theme}</strong>
     ${statusBadge}
   </div>
-  <div style="font-size:12px;color:#475569;margin-bottom:8px">${headerInfo} · scroll ${r.scrollWidth}/${r.clientWidth}px</div>
+  <div style="font-size:12px;color:#475569;margin-bottom:8px">${headerInfo} · scroll ${r.scrollWidth}/${r.innerWidth}px</div>
+  ${issueList}
   <a href="${r.file}" target="_blank" rel="noreferrer">
     <img src="${r.file}" alt="${r.route} ${r.viewport} ${r.theme}" style="width:100%;height:auto;border-radius:8px;border:1px solid #e2e8f0" loading="lazy" />
   </a>
@@ -157,6 +186,42 @@ async function main() {
           viewport: { width: viewport.width, height: viewport.height },
         });
         const page = await context.newPage();
+        await page.route("**/v1/**", async (route) => {
+          const reqUrl = new URL(route.request().url());
+          const pathname = reqUrl.pathname;
+          let payload: unknown = null;
+
+          if (pathname === "/v1/resorts") {
+            payload = { resorts: RESORTS_CATALOG };
+          } else if (pathname === "/v1/resorts/search") {
+            payload = { results: getFixtureSearchLocations(reqUrl.searchParams.get("q") ?? "") };
+          } else if (pathname === "/v1/compare") {
+            payload = getFixtureCompare();
+          } else if (pathname === "/v1/dashboard") {
+            payload = getFixtureDashboard();
+          } else if (pathname === "/v1/accuracy") {
+            payload = getFixtureAccuracy();
+          } else {
+            const resortMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/(forecast|observations|alerts)$/);
+            if (resortMatch) {
+              const slug = decodeURIComponent(resortMatch[1]);
+              const kind = resortMatch[2];
+              if (kind === "forecast") payload = getFixtureForecast(slug);
+              else if (kind === "observations") payload = getFixtureObservations(slug);
+              else if (kind === "alerts") payload = getFixtureAlerts(slug);
+            }
+          }
+
+          if (payload !== null) {
+            await route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              body: JSON.stringify(payload),
+            });
+            return;
+          }
+          await route.continue();
+        });
 
         for (const theme of THEMES) {
           for (const route of ROUTES) {
@@ -183,16 +248,160 @@ async function main() {
                 root.classList.add(mode);
                 root.dataset.theme = mode;
               }, theme);
-              await page.waitForTimeout(route.key === "map" ? 1500 : 650);
+              await page.waitForFunction(
+                () => document.querySelectorAll('[class*="animate-pulse"]').length === 0,
+                { timeout: 4_000 },
+              ).catch(() => {});
+              await page.waitForTimeout(route.key === "map" ? 1500 : 1000);
 
               const metrics = await page.evaluate(() => {
                 const doc = document.documentElement;
+                const innerWidth = window.innerWidth;
+                const scrollWidth = doc.scrollWidth;
+                const issues: DomIssue[] = [];
+
+                const describe = (el: Element) => {
+                  const tag = el.tagName.toLowerCase();
+                  const label = (el.getAttribute("aria-label") || el.textContent || "")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .slice(0, 40);
+                  return label ? `${tag}("${label}")` : tag;
+                };
+
+                const isVisible = (el: Element) => {
+                  const style = window.getComputedStyle(el);
+                  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+                    return false;
+                  }
+                  const r = el.getBoundingClientRect();
+                  return r.width > 1 && r.height > 1;
+                };
+
+                const hasScrollableAncestor = (el: Element) => {
+                  let cur = el.parentElement;
+                  while (cur && cur !== document.body) {
+                    const ox = window.getComputedStyle(cur).overflowX;
+                    if (ox === "auto" || ox === "scroll") return true;
+                    cur = cur.parentElement;
+                  }
+                  return false;
+                };
+
+                if (scrollWidth > innerWidth + 1) {
+                  issues.push({
+                    kind: "overflow",
+                    detail: `document scrollWidth (${scrollWidth}px) > innerWidth (${innerWidth}px)`,
+                  });
+                }
+
                 const header = document.querySelector("header");
                 const headerHeight = header ? header.getBoundingClientRect().height : null;
+
+                if (header) {
+                  const headerRect = header.getBoundingClientRect();
+                  if (headerHeight !== null && headerHeight > 68) {
+                    issues.push({
+                      kind: "header-wrap",
+                      detail: `header height ${Math.round(headerHeight)}px > 68px`,
+                    });
+                  }
+
+                  const headerItems = Array.from(
+                    header.querySelectorAll("a, button, [role='button'], input"),
+                  ).filter(isVisible);
+
+                  if (headerItems.length > 1) {
+                    const centers = headerItems.map((el) => {
+                      const r = el.getBoundingClientRect();
+                      return { el, r, cy: r.top + r.height / 2 };
+                    });
+                    const minCy = Math.min(...centers.map((c) => c.cy));
+                    const maxCy = Math.max(...centers.map((c) => c.cy));
+                    if (maxCy - minCy > 16) {
+                      issues.push({
+                        kind: "header-wrap",
+                        detail: `header controls span ${Math.round(maxCy - minCy)}px vertically`,
+                      });
+                    }
+
+                    // Check right-side actions alignment & clipping
+                    const rightItems = centers.filter((c) => c.r.left >= headerRect.left + headerRect.width * 0.55);
+                    if (rightItems.length > 1) {
+                      const rMin = Math.min(...rightItems.map((c) => c.cy));
+                      const rMax = Math.max(...rightItems.map((c) => c.cy));
+                      if (rMax - rMin > 6) {
+                        issues.push({
+                          kind: "misaligned-actions",
+                          detail: `top-right actions vertical centers differ by ${Math.round(rMax - rMin)}px`,
+                        });
+                      }
+                    }
+
+                    // Check pairwise overlap inside header
+                    for (let i = 0; i < centers.length; i += 1) {
+                      for (let j = i + 1; j < centers.length; j += 1) {
+                        const a = centers[i].r;
+                        const b = centers[j].r;
+                        const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                        if (overlapX > 2 && overlapY > 2) {
+                          issues.push({
+                            kind: "overlap",
+                            detail: `header ${describe(centers[i].el)} overlaps ${describe(centers[j].el)}`,
+                          });
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // Check clipped buttons, headers, badges, cards
+                const checkSelectors = "button, a, h1, h2, h3, [data-slot='badge'], article";
+                const elements = Array.from(document.querySelectorAll(checkSelectors)).filter(
+                  (el) => isVisible(el) && !el.closest(".maplibregl-map"),
+                );
+                for (const el of elements) {
+                  const r = el.getBoundingClientRect();
+                  if (!hasScrollableAncestor(el)) {
+                    if (r.right > innerWidth + 2 || r.left < -2) {
+                      issues.push({
+                        kind: "clipped",
+                        detail: `${describe(el)} extends outside viewport [${Math.round(r.left)}, ${Math.round(r.right)}] vs ${innerWidth}px`,
+                      });
+                      continue;
+                    }
+                  }
+                  const style = window.getComputedStyle(el);
+                  const clipsText =
+                    (style.overflowX === "hidden" || style.overflowX === "clip") &&
+                    style.textOverflow !== "ellipsis";
+                  if (
+                    clipsText &&
+                    (el.tagName === "BUTTON" || el.tagName === "H1" || el.tagName === "H2") &&
+                    el.scrollWidth > el.clientWidth + 4
+                  ) {
+                    issues.push({
+                      kind: "clipped",
+                      detail: `${describe(el)} text clipped (${el.scrollWidth}px > ${el.clientWidth}px)`,
+                    });
+                  }
+                }
+
+                // Deduplicate identical issue strings
+                const seen = new Set<string>();
+                const uniqueIssues = issues.filter((issue) => {
+                  const key = `${issue.kind}:${issue.detail}`;
+                  if (seen.has(key)) return false;
+                  seen.add(key);
+                  return true;
+                });
+
                 return {
-                  scrollWidth: doc.scrollWidth,
-                  clientWidth: doc.clientWidth,
+                  scrollWidth,
+                  innerWidth,
                   headerHeight,
+                  issues: uniqueIssues,
                 };
               });
 
@@ -201,8 +410,7 @@ async function main() {
                 fullPage: true,
               });
 
-              const overflow = metrics.scrollWidth > metrics.clientWidth + 2;
-              const headerBad = metrics.headerHeight !== null && metrics.headerHeight > 64;
+              const overflow = metrics.scrollWidth > metrics.innerWidth + 1;
               results.push({
                 route: route.path,
                 viewport: viewport.name,
@@ -210,12 +418,16 @@ async function main() {
                 file: filename,
                 headerHeight: metrics.headerHeight,
                 scrollWidth: metrics.scrollWidth,
-                clientWidth: metrics.clientWidth,
+                innerWidth: metrics.innerWidth,
                 overflow,
-                ok: !overflow && !headerBad,
-                ...(headerBad ? { error: `header height ${metrics.headerHeight}px > 64px` } : {}),
+                issues: metrics.issues,
+                ok: metrics.issues.length === 0,
+                ...(metrics.issues.length > 0
+                  ? { error: metrics.issues.map((i) => `${i.kind}: ${i.detail}`).join("; ") }
+                  : {}),
               });
             } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
               results.push({
                 route: route.path,
                 viewport: viewport.name,
@@ -223,10 +435,11 @@ async function main() {
                 file: filename,
                 headerHeight: null,
                 scrollWidth: 0,
-                clientWidth: viewport.width,
+                innerWidth: viewport.width,
                 overflow: false,
+                issues: [{ kind: "clipped", detail: message }],
                 ok: false,
-                error: err instanceof Error ? err.message : String(err),
+                error: message,
               });
             }
           }
@@ -255,7 +468,7 @@ async function main() {
     );
     for (const r of failures) {
       console.error(
-        `  FAIL ${r.route} (${r.viewport}/${r.theme}): ${r.error ?? `overflow ${r.scrollWidth}>${r.clientWidth}`}`,
+        `  FAIL ${r.route} (${r.viewport}/${r.theme}): ${r.error ?? `overflow ${r.scrollWidth}>${r.innerWidth}`}`,
       );
     }
     if (failures.length > 0) {

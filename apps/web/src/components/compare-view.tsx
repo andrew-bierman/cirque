@@ -128,8 +128,8 @@ export function CompareView({
     return (
       <Card>
         <CardHeader>
-          <Skeleton className="h-6 w-56" />
-          <Skeleton className="h-4 w-80" />
+          <Skeleton className="h-6 w-56 max-w-full" />
+          <Skeleton className="h-4 w-full max-w-80" />
         </CardHeader>
         <CardContent className="space-y-3">
           <Skeleton className="h-14 w-full" />
@@ -144,7 +144,7 @@ export function CompareView({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1 space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             Powder Chase Comparison

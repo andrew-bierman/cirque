@@ -143,10 +143,12 @@ export function HistoricalStormReplayCard({
                   className="flex w-full cursor-pointer flex-col gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-subtle/40 focus-visible:bg-surface-subtle/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier/50 focus-visible:ring-inset sm:px-6"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
                       <span className="text-sm font-semibold text-ink">{storm.name}</span>
-                      <span className="text-xs text-ink-muted tabular-nums">{storm.dateRange}</span>
-                      <Badge variant="outline">{storm.stormType}</Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-ink-muted tabular-nums">{storm.dateRange}</span>
+                        <Badge variant="outline">{storm.stormType}</Badge>
+                      </div>
                     </div>
                     <ChevronDown
                       className={cn(
