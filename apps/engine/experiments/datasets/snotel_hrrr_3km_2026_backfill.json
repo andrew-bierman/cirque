@@ -1,0 +1,9 @@
+{
+  "dataset_id": "snotel_hrrr_3km_2026_backfill",
+  "season": 2026,
+  "n_storms": 11654,
+  "n_stations": 506,
+  "date_min": "2025-11-01",
+  "date_max": "2026-04-30",
+  "source": "usda-nrcs-snotel+noaa-hrrr-3km-00z-fcst-zarr+noaa-nbm-2.5km"
+}

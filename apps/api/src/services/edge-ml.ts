@@ -3,15 +3,17 @@ import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "../pip
 
 export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";
 export const EDGE_MODEL_V4_R2_KEY = "models/edge_model_v4.json";
+export const EDGE_MODEL_V5_R2_KEY = "models/edge_model_v5.json";
 export const EDGE_MODEL_GLOBAL_V4_R2_KEY = "models/edge_model_global_v4.json";
 export const EDGE_MODEL_GLOBAL_V5_R2_KEY = "models/edge_model_global_v5.json";
 export const EDGE_MODEL_GLOBAL_V6_R2_KEY = "models/edge_model_global_v6.json";
+export const EDGE_MODEL_GLOBAL_V7_R2_KEY = "models/edge_model_global_v7.json";
 
-/** Selects the regional EdgeModel R2 key (`v4` 3km HRRR for US, `global_v6` outside US). */
+/** Selects the regional EdgeModel R2 key (`v5` Mondrian CONUS for US, `global_v7` Mondrian outside US). */
 export function selectEdgeModelKey(country: string): string {
   return country.trim().toUpperCase() === "US"
-    ? EDGE_MODEL_V4_R2_KEY
-    : EDGE_MODEL_GLOBAL_V6_R2_KEY;
+    ? EDGE_MODEL_V5_R2_KEY
+    : EDGE_MODEL_GLOBAL_V7_R2_KEY;
 }
 
 const QUANTILE_Z90 = 1.2816;
@@ -24,10 +26,22 @@ export const QuantileMlpLayerSchema = z.object({
   lnBias: z.array(z.number().finite()).optional(),
 });
 
+export const MondrianConformalSchema = z.object({
+  featureIndex: z.number().int().min(0).max(13),
+  binEdges: z.array(z.number().finite()),
+  lowerOffsetsCm: z.array(z.number().finite()).min(1),
+  upperOffsetsCm: z.array(z.number().finite()).min(1),
+  binCounts: z.array(z.number().int().nonnegative()).optional(),
+  alpha: z.number().finite().positive().max(1).optional(),
+});
+
+export type MondrianConformal = z.infer<typeof MondrianConformalSchema>;
+
 export const QuantileMlpWeightsSchema = z.object({
   inputMean: z.array(z.number().finite()).length(14),
   inputStd: z.array(z.number().finite().min(0)).length(14),
   conformalOffsetCm: z.number().finite(),
+  mondrianConformal: MondrianConformalSchema.optional(),
   layers: z.array(QuantileMlpLayerSchema).min(2),
 });
 
@@ -141,12 +155,14 @@ export async function loadEdgeModelForCountry(
 ): Promise<EdgeModelV3Weights> {
   const primaryKey = selectEdgeModelKey(country);
   const candidateKeys =
-    primaryKey === EDGE_MODEL_V4_R2_KEY
-      ? [EDGE_MODEL_V4_R2_KEY]
+    primaryKey === EDGE_MODEL_V5_R2_KEY
+      ? [EDGE_MODEL_V5_R2_KEY, EDGE_MODEL_V4_R2_KEY]
       : [
           primaryKey,
+          EDGE_MODEL_GLOBAL_V6_R2_KEY,
           EDGE_MODEL_GLOBAL_V5_R2_KEY,
           EDGE_MODEL_GLOBAL_V4_R2_KEY,
+          EDGE_MODEL_V5_R2_KEY,
           EDGE_MODEL_V4_R2_KEY,
         ];
   for (const key of candidateKeys) {
@@ -214,9 +230,26 @@ export function evaluateQuantileMlp(
   const q10 = softplus(x[0] ?? 0);
   const q50 = q10 + softplus(x[1] ?? 0);
   const q90 = q50 + softplus(x[2] ?? 0);
-  const p10Cm = roundTo(Math.max(0, q10 - mlp.conformalOffsetCm), 2);
+  let lowerOffset = mlp.conformalOffsetCm;
+  let upperOffset = mlp.conformalOffsetCm;
+  if (mlp.mondrianConformal) {
+    const cond = features[mlp.mondrianConformal.featureIndex] ?? 0;
+    let bin = 0;
+    for (const edge of mlp.mondrianConformal.binEdges) {
+      if (cond >= edge) bin += 1;
+      else break;
+    }
+    const maxBin = Math.min(
+      mlp.mondrianConformal.lowerOffsetsCm.length,
+      mlp.mondrianConformal.upperOffsetsCm.length,
+    ) - 1;
+    const clampedBin = Math.max(0, Math.min(maxBin, bin));
+    lowerOffset = mlp.mondrianConformal.lowerOffsetsCm[clampedBin] ?? lowerOffset;
+    upperOffset = mlp.mondrianConformal.upperOffsetsCm[clampedBin] ?? upperOffset;
+  }
+  const p10Cm = roundTo(Math.max(0, q10 - lowerOffset), 2);
   const p50Cm = roundTo(Math.max(p10Cm, q50), 2);
-  const p90Cm = roundTo(Math.max(p50Cm, q90 + mlp.conformalOffsetCm), 2);
+  const p90Cm = roundTo(Math.max(p50Cm, q90 + upperOffset), 2);
   return { p10Cm, p50Cm, p90Cm };
 }
 

@@ -20,7 +20,9 @@ library_name: pytorch
 
 | Model | Artifact | Size | Domain | Holdout CRPS | MAE | 80% Cov |
 | --- | --- | ---: | --- | ---: | ---: | ---: |
-| **`Cirque-1.4-Edge-CONUS`** | `edge_model_v4.json` | `171.14 KB` | Western US (`486` SNOTEL, `24h`) | **2.61 cm** `[2.46, 2.75]` | **4.13 cm** | **80.8%** |
+| **`Cirque-2.0-Edge-CONUS`** | `edge_model_v5.json` | `202.09 KB` | Western US (`506` SNOTEL, unseen `2025–26`) | **2.71 cm** `[2.51, 2.90]` | **4.31 cm** | **80.6%** |
+| **`Cirque-2.0-Edge-Global`** | `edge_model_global_v7.json` | `132.14 KB` | Global (`65` GHCN, `24h/48h/72h`) | **4.15 cm** | **6.07 cm** | **80.6%** |
+| **`Cirque-1.4-Edge-CONUS`** | `edge_model_v4.json` | `171.14 KB` | Western US (`486` SNOTEL, `2024–25`) | **2.61 cm** `[2.46, 2.75]` | **4.13 cm** | **80.8%** |
 | **`Cirque-1.6-Edge-Global`** | `edge_model_global_v6.json` | `122.14 KB` | Global (`65` GHCN, `24h/48h/72h`) | **4.18 cm** | **6.07 cm** | **80.7%** |
 
 ## CONUS Chronological Holdout (`2024–25`, `15,933` Storms, `176` Days)

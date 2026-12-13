@@ -60,4 +60,21 @@ describe("EdgeML v3 Quantile MLP inference", () => {
     expect(storm.snowP50Cm).toBeLessThanOrEqual(storm.snowP90Cm);
     expect(storm.snowP50Cm).toBeGreaterThan(0);
   });
+
+  test("evaluateQuantileMlp applies regime-specific mondrianConformal offsets", () => {
+    const mondrianMlp: QuantileMlpWeights = {
+      ...TINY_MLP,
+      conformalOffsetCm: 0.5,
+      mondrianConformal: {
+        featureIndex: 2,
+        binEdges: [10, 25],
+        lowerOffsetsCm: [0.1, 0.5, 1.0],
+        upperOffsetsCm: [0.5, 2.0, 5.0],
+      },
+    };
+    const light = evaluateQuantileMlp([4, 5, 6, 1, -6, -12, 0.8, 15, 0.4, 200, 24, 0.1, 0.9, 0.2], mondrianMlp);
+    const heavy = evaluateQuantileMlp([4, 5, 30, 1, -6, -12, 0.8, 15, 0.4, 200, 24, 0.1, 0.9, 0.2], mondrianMlp);
+    expect(heavy.p90Cm - heavy.p50Cm).toBeGreaterThan(light.p90Cm - light.p50Cm);
+    expect(heavy.p10Cm).toBeLessThanOrEqual(heavy.p50Cm);
+  });
 });

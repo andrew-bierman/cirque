@@ -34,7 +34,11 @@ const METRIC_GLOSSARY: ReadonlyArray<{ term: string; plain: string }> = [
   },
   {
     term: "700 hPa DGZ (~10,000 ft)",
-    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; distilled into Cirque-1.4-Edge-CONUS (171 KB, < 5 ms).",
+    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; distilled into Cirque-2.0-Edge-CONUS (edge_model_v5.json, 202 KB, < 5 ms).",
+  },
+  {
+    term: "Unseen 2025–26 Winter & NOAA NBM 2.5km",
+    plain: "On unseen 2025–26 storms (n = 11,654), Cirque-2.0 reaches 2.71 cm CRPS (41.7% >=30 cm cov vs 29.8% in v4) and beats operational NOAA NBM 2.5km on 15 major storm days (3.22 vs 7.32 cm CRPS, p = 7.43e-11).",
   },
   {
     term: "Statistical Baselines & DM Significance",

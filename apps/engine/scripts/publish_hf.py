@@ -56,6 +56,24 @@ def main() -> None:
         help="Path to Cirque-1.6-Edge-Global (edge_model_global_v6.json).",
     )
     parser.add_argument(
+        "--weights-v5",
+        type=Path,
+        default=Path.home() / ".cache/cirque/cirque2/edge_model_v5.json",
+        help="Path to Cirque-2.0-Edge-CONUS (edge_model_v5.json).",
+    )
+    parser.add_argument(
+        "--global-weights-v7",
+        type=Path,
+        default=Path.home() / ".cache/cirque/cirque2/edge_model_global_v7.json",
+        help="Path to Cirque-2.0-Edge-Global (edge_model_global_v7.json).",
+    )
+    parser.add_argument(
+        "--backfill-2026",
+        type=Path,
+        default=Path.home() / ".cache/cirque/cirque2/snotel_hrrr_3km_2026_backfill.parquet",
+        help="Path to 2025-26 unseen winter backfill Parquet.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Validate local files and print planned uploads without calling Hugging Face Hub.",
@@ -70,9 +88,14 @@ def main() -> None:
     paper_md = repo_root / "docs" / "research" / "cirque-mountain-snowfall-paper.md"
     bench_json = engine_dir / "experiments" / "scientific_benchmark_v1.json"
     bench_md = engine_dir / "experiments" / "scientific_benchmark_v1.md"
+    bench2_json = engine_dir / "experiments" / "scientific_benchmark_v2.json"
+    bench2_md = engine_dir / "experiments" / "scientific_benchmark_v2.md"
     ghcn_manifest = engine_dir / "experiments" / "datasets" / "ghcn_mountain_global_v1.json"
     global_manifest = engine_dir / "experiments" / "datasets" / "global_mountain_era5_v3.json"
     hrrr_v3_manifest = engine_dir / "experiments" / "datasets" / "snotel_hrrr_3km_v3.json"
+    backfill_manifest = (
+        engine_dir / "experiments" / "datasets" / "snotel_hrrr_3km_2026_backfill.json"
+    )
 
     required_files = [
         dataset_card,
@@ -98,10 +121,18 @@ def main() -> None:
         (bench_json, "scientific_benchmark_v1.json"),
         (bench_md, "scientific_benchmark_v1.md"),
     ]
+    if backfill_manifest.exists():
+        dataset_uploads.append((backfill_manifest, "snotel_hrrr_3km_2026_backfill.json"))
+    if bench2_json.exists():
+        dataset_uploads.append((bench2_json, "scientific_benchmark_v2.json"))
+    if bench2_md.exists():
+        dataset_uploads.append((bench2_md, "scientific_benchmark_v2.md"))
     if args.parquet_v3.exists():
         dataset_uploads.append((args.parquet_v3, "snotel_hrrr_3km_v3.parquet"))
     if args.global_parquet.exists():
         dataset_uploads.append((args.global_parquet, "global_mountain_era5_v3.parquet"))
+    if args.backfill_2026.exists():
+        dataset_uploads.append((args.backfill_2026, "snotel_hrrr_3km_2026_backfill.parquet"))
 
     model_uploads: list[tuple[Path, str]] = [
         (model_card, "README.md"),
@@ -110,10 +141,18 @@ def main() -> None:
         (bench_json, "scientific_benchmark_v1.json"),
         (bench_md, "scientific_benchmark_v1.md"),
     ]
+    if bench2_json.exists():
+        model_uploads.append((bench2_json, "scientific_benchmark_v2.json"))
+    if bench2_md.exists():
+        model_uploads.append((bench2_md, "scientific_benchmark_v2.md"))
     if args.weights_v4.exists():
         model_uploads.append((args.weights_v4, "edge_model_v4.json"))
+    if args.weights_v5.exists():
+        model_uploads.append((args.weights_v5, "edge_model_v5.json"))
     if args.global_weights.exists():
         model_uploads.append((args.global_weights, "edge_model_global_v6.json"))
+    if args.global_weights_v7.exists():
+        model_uploads.append((args.global_weights_v7, "edge_model_global_v7.json"))
 
     if args.dry_run:
         ds_repo = args.dataset_repo or "andrew-bierman/cirque-snotel-hrrr-3km"

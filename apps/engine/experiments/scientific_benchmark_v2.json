@@ -1,0 +1,616 @@
+{
+  "generated_at": "2026-12-13T20:30:24.711414+00:00",
+  "winter_2025_2026": {
+    "n_storms": 11654,
+    "n_stations": 506,
+    "n_days": 169,
+    "date_min": "2025-11-01",
+    "date_max": "2026-04-30",
+    "models": {
+      "raw_hrrr_10to1": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 6.0639,
+          "mae_cm": 7.529,
+          "rmse_cm": 12.2288,
+          "bias_cm": 3.3382,
+          "brier_6in": 0.1849,
+          "brier_12in": 0.0626,
+          "coverage_80pct": 0.1945
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 6.0639,
+            "ci_low": 5.516,
+            "ci_high": 6.6114
+          },
+          "mae_cm": {
+            "point": 7.529,
+            "ci_low": 6.7921,
+            "ci_high": 8.2223
+          },
+          "coverage_80pct": {
+            "point": 0.1945,
+            "ci_low": 0.1798,
+            "ci_high": 0.2082
+          },
+          "brier_6in": {
+            "point": 0.1849,
+            "ci_low": 0.1654,
+            "ci_high": 0.2009
+          },
+          "brier_12in": {
+            "point": 0.0626,
+            "ci_low": 0.0495,
+            "ci_high": 0.0758
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 4.836,
+            "bias_cm": 3.073,
+            "coverage_80pct": 0.1068
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 7.412,
+            "bias_cm": 3.706,
+            "coverage_80pct": 0.201
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 11.17,
+            "bias_cm": 2.912,
+            "coverage_80pct": 0.2921
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 15.783,
+            "bias_cm": 1.906,
+            "coverage_80pct": 0.4011
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -10.0827,
+          "p_value": 5.415926416654007e-19,
+          "mean_diff": -3.34309,
+          "n_days": 169
+        }
+      },
+      "hrrr_kuchera": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 5.6134,
+          "mae_cm": 6.9719,
+          "rmse_cm": 10.6775,
+          "bias_cm": 2.5754,
+          "brier_6in": 0.1768,
+          "brier_12in": 0.0542,
+          "coverage_80pct": 0.1994
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 5.6134,
+            "ci_low": 5.2394,
+            "ci_high": 6.0465
+          },
+          "mae_cm": {
+            "point": 6.9719,
+            "ci_low": 6.4532,
+            "ci_high": 7.517
+          },
+          "coverage_80pct": {
+            "point": 0.1994,
+            "ci_low": 0.1845,
+            "ci_high": 0.2138
+          },
+          "brier_6in": {
+            "point": 0.1768,
+            "ci_low": 0.1584,
+            "ci_high": 0.1931
+          },
+          "brier_12in": {
+            "point": 0.0542,
+            "ci_low": 0.0432,
+            "ci_high": 0.0654
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 4.37,
+            "bias_cm": 2.57,
+            "coverage_80pct": 0.1051
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 6.933,
+            "bias_cm": 3.089,
+            "coverage_80pct": 0.2061
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 10.274,
+            "bias_cm": 1.579,
+            "coverage_80pct": 0.3078
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 14.796,
+            "bias_cm": -0.728,
+            "coverage_80pct": 0.409
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -18.0965,
+          "p_value": 2.6350194151247255e-41,
+          "mean_diff": -2.67484,
+          "n_days": 169
+        }
+      },
+      "hrrr_asnow": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 5.4494,
+          "mae_cm": 6.7655,
+          "rmse_cm": 10.3024,
+          "bias_cm": 2.2801,
+          "brier_6in": 0.1715,
+          "brier_12in": 0.0499,
+          "coverage_80pct": 0.2056
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 5.4494,
+            "ci_low": 5.0287,
+            "ci_high": 5.8253
+          },
+          "mae_cm": {
+            "point": 6.7655,
+            "ci_low": 6.2099,
+            "ci_high": 7.2679
+          },
+          "coverage_80pct": {
+            "point": 0.2056,
+            "ci_low": 0.1909,
+            "ci_high": 0.2189
+          },
+          "brier_6in": {
+            "point": 0.1715,
+            "ci_low": 0.1529,
+            "ci_high": 0.1865
+          },
+          "brier_12in": {
+            "point": 0.0499,
+            "ci_low": 0.0382,
+            "ci_high": 0.061
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 3.996,
+            "bias_cm": 2.099,
+            "coverage_80pct": 0.1163
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 6.627,
+            "bias_cm": 2.598,
+            "coverage_80pct": 0.2103
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 10.2,
+            "bias_cm": 1.502,
+            "coverage_80pct": 0.3203
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 17.039,
+            "bias_cm": 2.614,
+            "coverage_80pct": 0.372
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -16.288,
+          "p_value": 2.1349835787049373e-36,
+          "mean_diff": -2.34127,
+          "n_days": 169
+        }
+      },
+      "climatology": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 3.6196,
+          "mae_cm": 5.5708,
+          "rmse_cm": 8.7402,
+          "bias_cm": -1.5701,
+          "brier_6in": 0.1572,
+          "brier_12in": 0.0325,
+          "coverage_80pct": 0.9238
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 3.6196,
+            "ci_low": 3.2634,
+            "ci_high": 4.0117
+          },
+          "mae_cm": {
+            "point": 5.5708,
+            "ci_low": 5.0833,
+            "ci_high": 6.0463
+          },
+          "coverage_80pct": {
+            "point": 0.9238,
+            "ci_low": 0.9092,
+            "ci_high": 0.9402
+          },
+          "brier_6in": {
+            "point": 0.1572,
+            "ci_low": 0.137,
+            "ci_high": 0.1751
+          },
+          "brier_12in": {
+            "point": 0.0325,
+            "ci_low": 0.0223,
+            "ci_high": 0.0427
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 5.08,
+            "bias_cm": 5.08,
+            "coverage_80pct": 1.0
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 2.228,
+            "bias_cm": -0.209,
+            "coverage_80pct": 1.0
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 11.757,
+            "bias_cm": -11.757,
+            "coverage_80pct": 0.7237
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 33.214,
+            "bias_cm": -33.214,
+            "coverage_80pct": 0.0
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -9.0581,
+          "p_value": 3.2915915080294253e-16,
+          "mean_diff": -1.11826,
+          "n_days": 169
+        }
+      },
+      "emos_censored_normal": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 3.0008,
+          "mae_cm": 4.7027,
+          "rmse_cm": 7.0889,
+          "bias_cm": -0.0631,
+          "brier_6in": 0.1208,
+          "brier_12in": 0.0272,
+          "coverage_80pct": 0.8546
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 3.0008,
+            "ci_low": 2.7684,
+            "ci_high": 3.2106
+          },
+          "mae_cm": {
+            "point": 4.7027,
+            "ci_low": 4.3633,
+            "ci_high": 5.0225
+          },
+          "coverage_80pct": {
+            "point": 0.8546,
+            "ci_low": 0.8386,
+            "ci_high": 0.8704
+          },
+          "brier_6in": {
+            "point": 0.1208,
+            "ci_low": 0.1079,
+            "ci_high": 0.1319
+          },
+          "brier_12in": {
+            "point": 0.0272,
+            "ci_low": 0.0207,
+            "ci_high": 0.0338
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 3.817,
+            "bias_cm": 3.817,
+            "coverage_80pct": 0.9625
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 3.254,
+            "bias_cm": 0.902,
+            "coverage_80pct": 0.9077
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 7.936,
+            "bias_cm": -6.343,
+            "coverage_80pct": 0.5945
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 20.012,
+            "bias_cm": -19.608,
+            "coverage_80pct": 0.3061
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -8.1743,
+          "p_value": 6.91187510514237e-14,
+          "mean_diff": -0.34485,
+          "n_days": 169
+        }
+      },
+      "linear_quantile_reg": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 2.846,
+          "mae_cm": 4.5427,
+          "rmse_cm": 7.0496,
+          "bias_cm": -0.8969,
+          "brier_6in": 0.1206,
+          "brier_12in": 0.0266,
+          "coverage_80pct": 0.788
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 2.846,
+            "ci_low": 2.628,
+            "ci_high": 3.0529
+          },
+          "mae_cm": {
+            "point": 4.5427,
+            "ci_low": 4.1916,
+            "ci_high": 4.8683
+          },
+          "coverage_80pct": {
+            "point": 0.788,
+            "ci_low": 0.7771,
+            "ci_high": 0.7997
+          },
+          "brier_6in": {
+            "point": 0.1206,
+            "ci_low": 0.1075,
+            "ci_high": 0.1316
+          },
+          "brier_12in": {
+            "point": 0.0266,
+            "ci_low": 0.0203,
+            "ci_high": 0.0331
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 2.942,
+            "bias_cm": 2.931,
+            "coverage_80pct": 0.6001
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 3.238,
+            "bias_cm": 0.096,
+            "coverage_80pct": 0.9552
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 8.422,
+            "bias_cm": -7.152,
+            "coverage_80pct": 0.6688
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 20.811,
+            "bias_cm": -20.547,
+            "coverage_80pct": 0.3799
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": -4.062,
+          "p_value": 7.452237682315587e-05,
+          "mean_diff": -0.18065,
+          "n_days": 169
+        }
+      },
+      "cirque_1_4_edge_v4": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 2.717,
+          "mae_cm": 4.3098,
+          "rmse_cm": 6.5848,
+          "bias_cm": -1.0061,
+          "brier_6in": 0.1163,
+          "brier_12in": 0.0244,
+          "coverage_80pct": 0.7966
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 2.717,
+            "ci_low": 2.5048,
+            "ci_high": 2.9251
+          },
+          "mae_cm": {
+            "point": 4.3098,
+            "ci_low": 3.9875,
+            "ci_high": 4.6118
+          },
+          "coverage_80pct": {
+            "point": 0.7966,
+            "ci_low": 0.7841,
+            "ci_high": 0.8095
+          },
+          "brier_6in": {
+            "point": 0.1163,
+            "ci_low": 0.103,
+            "ci_high": 0.1266
+          },
+          "brier_12in": {
+            "point": 0.0244,
+            "ci_low": 0.0182,
+            "ci_high": 0.0304
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 2.713,
+            "bias_cm": 2.711,
+            "coverage_80pct": 0.7355
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 3.053,
+            "bias_cm": -0.065,
+            "coverage_80pct": 0.9112
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 8.23,
+            "bias_cm": -7.137,
+            "coverage_80pct": 0.6352
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 19.58,
+            "bias_cm": -19.456,
+            "coverage_80pct": 0.2982
+          }
+        },
+        "dm_vs_cirque_2_0": {
+          "dm_stat": 0.6502,
+          "p_value": 0.516451747220347,
+          "mean_diff": 0.00385,
+          "n_days": 169
+        }
+      },
+      "cirque_2_0_edge_v5_mondrian": {
+        "summary": {
+          "n": 11654,
+          "crps_cm": 2.7097,
+          "mae_cm": 4.3098,
+          "rmse_cm": 6.5848,
+          "bias_cm": -1.0061,
+          "brier_6in": 0.1155,
+          "brier_12in": 0.0241,
+          "coverage_80pct": 0.8061
+        },
+        "ci95": {
+          "crps_cm": {
+            "point": 2.7097,
+            "ci_low": 2.5071,
+            "ci_high": 2.9041
+          },
+          "mae_cm": {
+            "point": 4.3098,
+            "ci_low": 3.9875,
+            "ci_high": 4.6118
+          },
+          "coverage_80pct": {
+            "point": 0.8061,
+            "ci_low": 0.794,
+            "ci_high": 0.8165
+          },
+          "brier_6in": {
+            "point": 0.1155,
+            "ci_low": 0.1026,
+            "ci_high": 0.1257
+          },
+          "brier_12in": {
+            "point": 0.0241,
+            "ci_low": 0.0181,
+            "ci_high": 0.0298
+          }
+        },
+        "by_storm_size": {
+          "light_<5cm": {
+            "n": 3388,
+            "mae_cm": 2.713,
+            "bias_cm": 2.711,
+            "coverage_80pct": 0.688
+          },
+          "moderate_5_15cm": {
+            "n": 6045,
+            "mae_cm": 3.053,
+            "bias_cm": -0.065,
+            "coverage_80pct": 0.934
+          },
+          "significant_15_30cm": {
+            "n": 1842,
+            "mae_cm": 8.23,
+            "bias_cm": -7.137,
+            "coverage_80pct": 0.6835
+          },
+          "heavy_ge30cm": {
+            "n": 379,
+            "mae_cm": 19.58,
+            "bias_cm": -19.456,
+            "coverage_80pct": 0.4169
+          }
+        },
+        "dm_vs_cirque_2_0": null
+      }
+    }
+  },
+  "noaa_nbm_comparison_top15_storm_days": {
+    "status": "ok",
+    "n_events": 3619,
+    "n_days": 15,
+    "noaa_nbm_2_5km": {
+      "n": 3619,
+      "crps_cm": 7.3188,
+      "mae_cm": 8.5238,
+      "rmse_cm": 12.0281,
+      "bias_cm": -5.573,
+      "brier_6in": 0.208,
+      "brier_12in": 0.0407,
+      "coverage_80pct": 0.3716
+    },
+    "raw_hrrr_10to1": {
+      "n": 3619,
+      "crps_cm": 6.2711,
+      "mae_cm": 7.886,
+      "rmse_cm": 12.0226,
+      "bias_cm": 3.1366,
+      "brier_6in": 0.2147,
+      "brier_12in": 0.0675,
+      "coverage_80pct": 0.22
+    },
+    "cirque_2_0_edge_v5_mondrian": {
+      "n": 3619,
+      "crps_cm": 3.2165,
+      "mae_cm": 5.1091,
+      "rmse_cm": 7.6877,
+      "bias_cm": -1.7768,
+      "brier_6in": 0.1513,
+      "brier_12in": 0.0315,
+      "coverage_80pct": 0.7947
+    },
+    "dm_cirque_vs_nbm": {
+      "dm_stat": -17.3301,
+      "p_value": 7.42930163492534e-11,
+      "mean_diff": -4.02107,
+      "n_days": 15
+    }
+  }
+}

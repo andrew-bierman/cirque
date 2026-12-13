@@ -1052,9 +1052,9 @@ describe("@cirque/api routes", () => {
     } as unknown as R2Bucket;
     expect(await loadEdgeModelV3(failingBucket)).toEqual(DEFAULT_EDGE_MODEL_V3);
 
-    expect(selectEdgeModelKey("US")).toBe("models/edge_model_v4.json");
-    expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v6.json");
-    expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v6.json");
+    expect(selectEdgeModelKey("US")).toBe("models/edge_model_v5.json");
+    expect(selectEdgeModelKey("JP")).toBe("models/edge_model_global_v7.json");
+    expect(selectEdgeModelKey("CH")).toBe("models/edge_model_global_v7.json");
     const usV4Weights = EdgeModelV3WeightsSchema.parse({
       ...customWeights,
       version: "edge-ml-v4-trained-2026",

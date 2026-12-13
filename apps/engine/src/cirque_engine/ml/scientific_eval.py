@@ -106,6 +106,82 @@ def _layernorm_np(
     return normed
 
 
+def fit_mondrian_conformal(
+    q_preds: np.ndarray,
+    obs: np.ndarray,
+    conditioning_values: np.ndarray,
+    bin_edges: list[float],
+    *,
+    feature_index: int = 2,
+    alpha: float = 0.20,
+    min_bin_samples: int = 25,
+) -> dict[str, Any]:
+    """Fit asymmetric Mondrian conformal lower/upper offsets per conditioning regime."""
+    q = np.asarray(q_preds, dtype=np.float64)
+    y = np.asarray(obs, dtype=np.float64)
+    cond = np.asarray(conditioning_values, dtype=np.float64)
+    edges = sorted(float(e) for e in bin_edges)
+    if len(q) != len(y) or len(q) != len(cond):
+        raise ValueError("q_preds, obs, and conditioning_values must have equal length")
+
+    s_lo = q[:, 0] - y
+    s_hi = y - q[:, 2]
+
+    def _q_offset(scores: np.ndarray) -> float:
+        n = len(scores)
+        if n == 0:
+            return 0.0
+        level = min(1.0, max(0.0, math.ceil((n + 1) * (1.0 - alpha / 2.0)) / n))
+        return round(float(np.quantile(scores, level, method="higher")), 4)
+
+    global_lo = _q_offset(s_lo)
+    global_hi = _q_offset(s_hi)
+
+    bin_idx = np.digitize(cond, edges, right=False)
+    n_bins = len(edges) + 1
+    lower_offsets: list[float] = []
+    upper_offsets: list[float] = []
+    bin_counts: list[int] = []
+    for b in range(n_bins):
+        mask = bin_idx == b
+        cnt = int(np.sum(mask))
+        bin_counts.append(cnt)
+        if cnt >= min_bin_samples:
+            lower_offsets.append(_q_offset(s_lo[mask]))
+            upper_offsets.append(_q_offset(s_hi[mask]))
+        else:
+            lower_offsets.append(global_lo)
+            upper_offsets.append(global_hi)
+
+    return {
+        "featureIndex": int(feature_index),
+        "binEdges": edges,
+        "lowerOffsetsCm": lower_offsets,
+        "upperOffsetsCm": upper_offsets,
+        "binCounts": bin_counts,
+        "alpha": float(alpha),
+    }
+
+
+def apply_mondrian_conformal(
+    q_preds: np.ndarray,
+    conditioning_values: np.ndarray,
+    mondrian: dict[str, Any],
+) -> np.ndarray:
+    """Apply regime-specific asymmetric Mondrian conformal offsets while preserving monotonicity."""
+    q = np.asarray(q_preds, dtype=np.float64)
+    cond = np.asarray(conditioning_values, dtype=np.float64)
+    edges = [float(e) for e in mondrian["binEdges"]]
+    lo_offs = np.asarray(mondrian["lowerOffsetsCm"], dtype=np.float64)
+    hi_offs = np.asarray(mondrian["upperOffsetsCm"], dtype=np.float64)
+
+    bin_idx = np.clip(np.digitize(cond, edges, right=False), 0, len(lo_offs) - 1)
+    p10 = np.maximum(0.0, q[:, 0] - lo_offs[bin_idx])
+    p50 = np.maximum(p10, q[:, 1])
+    p90 = np.maximum(p50, q[:, 2] + hi_offs[bin_idx])
+    return np.column_stack([p10, p50, p90])
+
+
 def evaluate_exported_mlp(
     x_matrix: np.ndarray,
     mlp_dict: dict[str, Any],
@@ -113,9 +189,10 @@ def evaluate_exported_mlp(
     apply_conformal: bool = True,
 ) -> np.ndarray:
     """Run vectorized forward pass of exported Quantile MLP matching edge-ml.ts."""
+    x_arr = np.asarray(x_matrix, dtype=np.float64)
     mean_x = np.asarray(mlp_dict["inputMean"], dtype=np.float64)
     std_x = np.maximum(1e-6, np.asarray(mlp_dict["inputStd"], dtype=np.float64))
-    h = (np.asarray(x_matrix, dtype=np.float64) - mean_x) / std_x
+    h = (x_arr - mean_x) / std_x
 
     layers = mlp_dict["layers"]
     for idx, layer in enumerate(layers):
@@ -130,6 +207,12 @@ def evaluate_exported_mlp(
     q10 = _softplus_np(h[:, 0])
     q50 = q10 + _softplus_np(h[:, 1])
     q90 = q50 + _softplus_np(h[:, 2])
+    raw_q = np.column_stack([q10, q50, q90])
+
+    if apply_conformal and "mondrianConformal" in mlp_dict and mlp_dict["mondrianConformal"]:
+        mondrian = mlp_dict["mondrianConformal"]
+        feat_idx = int(mondrian.get("featureIndex", 2))
+        return apply_mondrian_conformal(raw_q, x_arr[:, feat_idx], mondrian)
 
     offset = float(mlp_dict.get("conformalOffsetCm", 0.0)) if apply_conformal else 0.0
     if offset != 0.0:
@@ -137,7 +220,7 @@ def evaluate_exported_mlp(
         for i in range(len(q10)):
             out[i] = apply_conformal_quantile_calibration(q10[i], q50[i], q90[i], offset)
         return out
-    return np.column_stack([q10, q50, q90])
+    return raw_q
 
 
 def per_sample_crps_quantiles(
