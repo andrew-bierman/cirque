@@ -20,6 +20,7 @@
     "qa:visual": "bun scripts/visual-qa-web.ts",
     "qa:visual:web": "bun scripts/visual-qa-web.ts",
     "qa:visual:apple": "bash scripts/visual-qa-apple.sh",
+    "marketing:assets": "bun scripts/generate-marketing-assets.ts",
     "typecheck": "turbo run typecheck",
     "lint": "bun lint && bun run check:filenames",
     "check:filenames": "bun scripts/check-kebab-case.ts",
