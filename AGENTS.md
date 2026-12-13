@@ -48,3 +48,8 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 - Use bulk-friendly public archives for multi-year ML training (`hrrrzarr` / `noaa-nbm-grib2-pds` on AWS S3 for CONUS, `gs://gcp-public-data-arco-era5` on GCS for Global) instead of repeatedly hitting `archive-api.open-meteo.com`, and cache per-station downloads under `~/.cache/cirque/` so stations are never re-fetched across phases.
 - Store Parquets and `< 200 KB` live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
 - Always shut down Colab GPUs immediately after runs (`colab stop --all && colab sessions` → 0 active).
+
+## 7. Versioning
+
+- **Monorepo (`0.x.y`)**: Keep all apps, packages, MCP, and AI platform manifests (`apps/api`, `apps/web`, `apps/apple`, `apps/mcp`, `apps/engine`, `packages/contracts`, `.claude-plugin`, `.cursor-plugin`, `.grok-plugin`, `integrations/*`) locked to the single root `package.json` version via `scripts/bump-version.ts` and `.github/workflows/semver-bump.yml`.
+- **ML Models & Benchmarks**: Models version independently like frontier labs (`Cirque-1.4`, `Cirque-2.0`, `Cirque-2.1`) and are paired with seasonal/dataset identifiers (`CirqueBench-CONUS-v3`, `CirqueBench-Global-v4`).
