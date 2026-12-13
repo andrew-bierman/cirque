@@ -14,6 +14,7 @@ public struct AccuracyView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if let scorecard = store.accuracyScorecard {
                     headerCard(scorecard)
+                    plainEnglishCard(scorecard)
                     horizonChartCard(scorecard)
                     modelTableCard(scorecard)
                     notesCard(scorecard)
@@ -60,6 +61,66 @@ public struct AccuracyView: View {
         }
         .padding(16)
         .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func plainEnglishCard(_ scorecard: AccuracyScorecard) -> some View {
+        let cirqueModel = scorecard.models.first { $0.category == .cirqueML } ?? scorecard.models.first
+        let h24 = scorecard.horizons.first { $0.horizonHours == 24 } ?? scorecard.horizons.first
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Label("In Plain English", systemImage: "text.bubble")
+                .font(.headline)
+
+            if let cirqueModel {
+                let typicalError = CirqueUnits.formatSnow(cirqueModel.maeCm, unit: store.unitSystem)
+                Text(
+                    "Raw weather models miss mountain storms because their grids flatten steep peaks and assume a flat 10:1 snow ratio. Cirque's ML ensemble learns from real SNOTEL snow stakes—keeping typical forecast error within \(typicalError) across \(cirqueModel.sampleCount.formatted()) verified events."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(
+                    "Cirque calibrates raw weather models against real SNOTEL snow stakes so mountain snowfall totals and snow quality match what actually falls on the hill."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let h24 {
+                    plainEnglishBullet(
+                        icon: "target",
+                        text: "\(Int(h24.improvementPct.rounded()))% lower 24h snowfall error than raw global weather models."
+                    )
+                }
+                plainEnglishBullet(
+                    icon: "snowflake",
+                    text: "Predicts snow density (SLR) so you know if a storm is light blower powder or wet cement."
+                )
+                plainEnglishBullet(
+                    icon: "chart.bar.doc.horizontal",
+                    text: "Full technical scorecard, horizon breakdown, and SNOTEL metrics follow below."
+                )
+            }
+        }
+        .padding(16)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func plainEnglishBullet(icon: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.cyan)
+                .frame(width: 16, alignment: .center)
+                .padding(.top, 2)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.primary.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func horizonChartCard(_ scorecard: AccuracyScorecard) -> some View {

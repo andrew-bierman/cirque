@@ -1,0 +1,28 @@
+{
+  "generatedAt": "2026-12-10T05:00:00Z",
+  "engineVersion": "0.10.4",
+  "mlModelVersion": "edge-v3-lgbm",
+  "leaders": [
+    {
+      "slug": "alta",
+      "name": "Alta Ski Area",
+      "region": "Utah Wasatch",
+      "country": "US",
+      "midElevationM": 2945,
+      "snow24h": { "p10Cm": 12.4, "p50Cm": 18.2, "p90Cm": 25.4 },
+      "snow48h": { "p10Cm": 19.5, "p50Cm": 28.4, "p90Cm": 39.2 },
+      "snow7d": { "p10Cm": 35.0, "p50Cm": 51.0, "p90Cm": 70.0 },
+      "avgSlr24h": 14.4,
+      "snowQuality": "blower",
+      "powderScore": 9.1,
+      "confidencePct": 86,
+      "currentTempC": -8.6,
+      "windHoldRisk": "low"
+    }
+  ],
+  "totalResortsTracked": 42,
+  "activeStormCount": 6,
+  "maxSnow7dCm": 51.0,
+  "topResortSlug": "alta",
+  "summaryHeadline": "6 active storms across 42 tracked resorts; Alta Ski Area leads with 51 cm 7d."
+}

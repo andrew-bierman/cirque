@@ -505,6 +505,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let hourly: [HourlyPoint]
     public let daily: [DailySummary]
     public let hourlyHighlights: HourlyHighlights?
+    public let microclimateNote: String?
 
     public init(
         band: ElevationBandKey,
@@ -521,7 +522,8 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         powderScore: Double,
         hourly: [HourlyPoint],
         daily: [DailySummary],
-        hourlyHighlights: HourlyHighlights? = nil
+        hourlyHighlights: HourlyHighlights? = nil,
+        microclimateNote: String? = nil
     ) {
         self.band = band
         self.elevationM = elevationM
@@ -538,6 +540,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         self.hourly = hourly
         self.daily = daily
         self.hourlyHighlights = hourlyHighlights
+        self.microclimateNote = microclimateNote
     }
 }
 
@@ -859,6 +862,60 @@ public struct AccuracyScorecard: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public enum LiveVerificationSource: String, Codable, Sendable, Equatable, Hashable {
+    case d1
+    case empty
+}
+
+public struct LiveModelVerification: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let modelId: String
+    public let displayName: String
+    public let sampleCount: Int
+    public let maeCm: Double
+    public let crpsCm: Double
+    public let coverage80pct: Double?
+    public let brier12in: Double
+
+    public var id: String { modelId }
+
+    public init(
+        modelId: String,
+        displayName: String,
+        sampleCount: Int,
+        maeCm: Double,
+        crpsCm: Double,
+        coverage80pct: Double?,
+        brier12in: Double
+    ) {
+        self.modelId = modelId
+        self.displayName = displayName
+        self.sampleCount = sampleCount
+        self.maeCm = maeCm
+        self.crpsCm = crpsCm
+        self.coverage80pct = coverage80pct
+        self.brier12in = brier12in
+    }
+}
+
+public struct LiveVerificationSummary: Codable, Sendable, Equatable, Hashable {
+    public let sampleCount: Int
+    public let lastVerifiedAt: String?
+    public let source: LiveVerificationSource
+    public let models: [LiveModelVerification]
+
+    public init(
+        sampleCount: Int,
+        lastVerifiedAt: String?,
+        source: LiveVerificationSource,
+        models: [LiveModelVerification]
+    ) {
+        self.sampleCount = sampleCount
+        self.lastVerifiedAt = lastVerifiedAt
+        self.source = source
+        self.models = models
+    }
+}
+
 // MARK: - Weather Alerts & Global Search
 
 public enum AlertSeverity: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
@@ -1004,6 +1061,16 @@ public enum CirqueFixtures: Sendable {
     public static func loadAccuracyScorecard() throws -> AccuracyScorecard {
         let data = try loadData(named: "accuracy-scorecard")
         return try JSONDecoder().decode(AccuracyScorecard.self, from: data)
+    }
+
+    public static func loadDashboard() throws -> DashboardResponse {
+        let data = try loadData(named: "dashboard")
+        return try JSONDecoder().decode(DashboardResponse.self, from: data)
+    }
+
+    public static func loadLiveVerificationSummary() throws -> LiveVerificationSummary {
+        let data = try loadData(named: "live-verification-summary")
+        return try JSONDecoder().decode(LiveVerificationSummary.self, from: data)
     }
 
     public static func sampleObservations(for resort: Resort) -> ObservationsResponse {

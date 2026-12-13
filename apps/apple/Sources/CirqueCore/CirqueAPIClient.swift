@@ -81,6 +81,11 @@ public actor CirqueAPIClient {
         return try decoder.decode(AccuracyScorecard.self, from: data)
     }
 
+    public func fetchLiveVerificationSummary() async throws -> LiveVerificationSummary {
+        let data = try await getData(path: "v1/accuracy/live-summary")
+        return try decoder.decode(LiveVerificationSummary.self, from: data)
+    }
+
     public func fetchDashboard(slugs: [String]? = nil, limit: Int? = nil) async throws -> DashboardResponse {
         var queryItems: [URLQueryItem] = []
         if let slugs, !slugs.isEmpty {
