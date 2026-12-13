@@ -12,8 +12,11 @@ public enum CompareSortOption: String, CaseIterable, Identifiable {
 
 public enum CompareRegionFilter: String, CaseIterable, Identifiable {
     case all = "All"
-    case wasatch = "Wasatch"
-    case global = "Non-Wasatch"
+    case northAmerica = "N. America"
+    case europe = "Europe"
+    case japan = "Japan"
+    case southernHemisphere = "S. Hemisphere"
+    case saved = "Saved"
 
     public var id: String { rawValue }
 }
@@ -31,10 +34,20 @@ public struct CompareView: View {
 
     private var filteredItems: [CompareResortItem] {
         let base = store.compareItems.filter { item in
+            let country = item.country.uppercased()
             switch regionFilter {
-            case .all: true
-            case .wasatch: item.region.localizedCaseInsensitiveContains("Wasatch")
-            case .global: !item.region.localizedCaseInsensitiveContains("Wasatch")
+            case .all:
+                return true
+            case .northAmerica:
+                return ["US", "CA", "MX", "USA", "CANADA"].contains(country)
+            case .europe:
+                return ["FR", "AT", "CH", "IT", "SE", "NO", "ES", "AD", "DE", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"].contains(country)
+            case .japan:
+                return country == "JP"
+            case .southernHemisphere:
+                return ["CL", "AR", "NZ", "AU"].contains(country)
+            case .saved:
+                return store.favoriteSlugs.contains(item.slug)
             }
         }
         return base.sorted { lhs, rhs in

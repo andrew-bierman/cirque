@@ -181,7 +181,7 @@ public final class ResortStore {
             self.selectedBand = .mid
         }
 
-        let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites) ?? ["alta", "snowbird"]
+        let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites) ?? []
         self.favoriteSlugs = Set(savedFavs)
 
         if let rawUnit = defaults.string(forKey: DefaultsKey.unitSystem),

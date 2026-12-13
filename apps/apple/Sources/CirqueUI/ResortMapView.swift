@@ -3,7 +3,6 @@ import MapKit
 import SwiftUI
 
 public enum MapCameraPreset: String, CaseIterable, Identifiable, Sendable {
-    case wasatch = "Wasatch"
     case northAmerica = "N. America"
     case europe = "Europe"
     case japan = "Japan"
@@ -54,7 +53,7 @@ public struct ResortMapView: View {
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
         self.onSelectResort = onSelectResort
-        let initialState = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: true)
+        let initialState = Self.targetCameraState(for: store)
         _preset = State(initialValue: initialState.preset)
         _cameraPosition = State(initialValue: initialState.position)
     }
@@ -126,7 +125,7 @@ public struct ResortMapView: View {
             presetPickerBar
         }
         .onAppear {
-            let target = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: true)
+            let target = Self.targetCameraState(for: store)
             preset = target.preset
             cameraPosition = target.position
         }
@@ -271,7 +270,7 @@ public struct ResortMapView: View {
     }
 
     private func animateCameraToSelection() {
-        let target = Self.targetCameraState(for: store, preferWasatchOverviewForAlta: false)
+        let target = Self.targetCameraState(for: store)
         withAnimation(.easeInOut(duration: 0.45)) {
             preset = target.preset
             cameraPosition = target.position
@@ -279,13 +278,11 @@ public struct ResortMapView: View {
     }
 
     private static func targetCameraState(
-        for store: ResortStore,
-        preferWasatchOverviewForAlta: Bool
+        for store: ResortStore
     ) -> (preset: MapCameraPreset, position: MapCameraPosition) {
         if let point = store.activePointLocation {
             return (
                 matchingPreset(
-                    region: point.region,
                     country: point.country,
                     latitude: point.latitude,
                     longitude: point.longitude
@@ -293,10 +290,9 @@ public struct ResortMapView: View {
                 focusedCameraPosition(latitude: point.latitude, longitude: point.longitude)
             )
         }
-        if let resort = store.selectedResort, !(preferWasatchOverviewForAlta && resort.slug == "alta") {
+        if let resort = store.selectedResort {
             return (
                 matchingPreset(
-                    region: resort.region,
                     country: resort.country,
                     latitude: resort.latitude,
                     longitude: resort.longitude
@@ -304,7 +300,7 @@ public struct ResortMapView: View {
                 focusedCameraPosition(latitude: resort.latitude, longitude: resort.longitude)
             )
         }
-        return (.wasatch, cameraPosition(for: .wasatch))
+        return (.global, cameraPosition(for: .global))
     }
 
     private static func focusedCameraPosition(latitude: Double, longitude: Double) -> MapCameraPosition {
@@ -317,7 +313,6 @@ public struct ResortMapView: View {
     }
 
     private static func matchingPreset(
-        region: String,
         country: String,
         latitude: Double,
         longitude: Double
@@ -325,10 +320,6 @@ public struct ResortMapView: View {
         let normalizedCountry = country.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if latitude < 0 || ["CL", "AR", "NZ", "AU"].contains(normalizedCountry) {
             return .southernHemisphere
-        }
-        if region.localizedCaseInsensitiveContains("wasatch")
-            || (latitude >= 40.3 && latitude <= 41.6 && longitude >= -112.2 && longitude <= -111.2) {
-            return .wasatch
         }
         if normalizedCountry == "JP"
             || (latitude >= 30.0 && latitude <= 46.0 && longitude >= 128.0 && longitude <= 146.0) {
@@ -347,13 +338,6 @@ public struct ResortMapView: View {
 
     private static func cameraPosition(for preset: MapCameraPreset) -> MapCameraPosition {
         switch preset {
-        case .wasatch:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: 40.98, longitude: -111.67),
-                    span: MKCoordinateSpan(latitudeDelta: 1.05, longitudeDelta: 0.75)
-                )
-            )
         case .northAmerica:
             .region(
                 MKCoordinateRegion(
