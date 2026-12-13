@@ -109,8 +109,7 @@ public struct DashboardView: View {
             }
         }
         .padding(16)
-        .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .cirqueGlassCard(cornerRadius: 20)
+        .cirqueGlassCard(cornerRadius: 20, tint: .cyan)
     }
 
     private func summaryStatTile(title: String, value: String, subtitle: String) -> some View {

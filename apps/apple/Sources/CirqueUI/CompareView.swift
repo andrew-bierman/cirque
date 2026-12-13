@@ -130,25 +130,22 @@ public struct CompareView: View {
                 HStack(spacing: 8) {
                     ForEach(CompareRegionFilter.allCases) { region in
                         let isSelected = regionFilter == region
-                        Button {
-                            regionFilter = region
-                        } label: {
-                            Text(region.rawValue)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(
-                                    isSelected ? Color.cyan.opacity(0.22) : Color.primary.opacity(0.06),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(isSelected ? Color.cyan.opacity(0.5) : Color.clear, lineWidth: 1)
-                                )
+                        if isSelected {
+                            Button(region.rawValue) {
+                                regionFilter = region
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .accessibilityAddTraits(.isSelected)
+                        } else {
+                            Button(region.rawValue) {
+                                regionFilter = region
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }
