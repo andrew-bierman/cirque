@@ -456,17 +456,18 @@ async function decodeTileImage(blob: Blob): Promise<ImageBitmap | HTMLImageEleme
   if (typeof createImageBitmap !== "undefined") {
     return createImageBitmap(blob);
   }
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    return await new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error("Failed to decode Terrarium tile image"));
-      img.src = objectUrl;
-    });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Failed to read Terrarium tile blob"));
+    reader.readAsDataURL(blob);
+  });
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Failed to decode Terrarium tile image"));
+    img.src = dataUrl;
+  });
 }
 
 interface DecodedTerrariumTile {

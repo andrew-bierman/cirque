@@ -1,4 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { loadRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cmToIn,
@@ -10,18 +12,7 @@ import {
   snowUnitLabel,
 } from "@/lib/units";
 import type { ElevationBandKey, ForecastResponse } from "@cirque/contracts";
-import { useMemo } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Suspense, use, useMemo } from "react";
 
 export interface ElevationProfileChartProps {
   forecast: ForecastResponse;
@@ -200,6 +191,174 @@ function DensityTooltip({ active, payload, label, unit }: DensityTooltipProps) {
   );
 }
 
+function BandAccumulationChartCanvas({
+  bandData,
+  selectedBand,
+  unit,
+}: {
+  bandData: BandBarDatum[];
+  selectedBand: ElevationBandKey;
+  unit: UnitSystem;
+}) {
+  const {
+    Bar,
+    BarChart,
+    CartesianGrid,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = use(loadRecharts());
+
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
+        <CartesianGrid
+          stroke="var(--cirque-border)"
+          strokeDasharray="3 3"
+          vertical={false}
+        />
+        <XAxis
+          dataKey="bandKey"
+          axisLine={false}
+          tickLine={false}
+          interval={0}
+          height={36}
+          tick={(tickProps) => (
+            <BandAxisTick
+              x={tickProps.x}
+              y={tickProps.y}
+              payload={tickProps.payload}
+              bands={bandData}
+              selectedBand={selectedBand}
+            />
+          )}
+        />
+        <YAxis
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          unit={unit === "imperial" ? '"' : " cm"}
+        />
+        <Tooltip
+          cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
+          content={<BandAccumulationTooltip unit={unit} />}
+        />
+        <Bar
+          dataKey="snow24h"
+          name="24h"
+          fill="var(--cirque-glacier)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={false}
+        />
+        <Bar
+          dataKey="snow48h"
+          name="48h"
+          fill="var(--cirque-powder)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={false}
+        />
+        <Bar
+          dataKey="snow7d"
+          name="7d"
+          fill="var(--cirque-alpine)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={false}
+        />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+function DensitySlrChartCanvas({
+  densityData,
+  unit,
+}: {
+  densityData: DensityDatum[];
+  unit: UnitSystem;
+}) {
+  const {
+    Bar,
+    CartesianGrid,
+    ComposedChart,
+    Line,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = use(loadRecharts());
+
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart
+        data={densityData}
+        margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
+      >
+        <CartesianGrid
+          stroke="var(--cirque-border)"
+          strokeDasharray="3 3"
+          vertical={false}
+        />
+        <XAxis
+          dataKey="label"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          minTickGap={26}
+        />
+        <YAxis
+          yAxisId="swe"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          width={56}
+          tickFormatter={(v: number) => {
+            if (unit === "imperial") {
+              if (v === 0) return "0 in";
+              return `${Number(v.toFixed(v < 0.05 ? 3 : 2))} in`;
+            }
+            return `${Number(v.toFixed(v < 2 ? 1 : 0))} mm`;
+          }}
+        />
+        <YAxis
+          yAxisId="slr"
+          orientation="right"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          width={42}
+          domain={[0, (dataMax: number) => Math.max(20, Math.ceil(dataMax + 2))]}
+          tickFormatter={(v: number) => `${Math.round(v)}:1`}
+        />
+        <Tooltip content={<DensityTooltip unit={unit} />} />
+        <Bar
+          yAxisId="swe"
+          dataKey="precip"
+          fill="var(--cirque-glacier)"
+          fillOpacity={0.78}
+          radius={[3, 3, 0, 0]}
+          maxBarSize={14}
+          isAnimationActive={false}
+        />
+        <Line
+          yAxisId="slr"
+          type="monotone"
+          dataKey="slr"
+          stroke="var(--cirque-amber)"
+          strokeWidth={2}
+          dot={false}
+          activeDot={{ r: 4 }}
+          connectNulls={false}
+          isAnimationActive={false}
+        />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function ElevationProfileChart({
   forecast,
   selectedBand,
@@ -259,65 +418,13 @@ export function ElevationProfileChart({
         </div>
 
         <div className="h-[248px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
-              <CartesianGrid
-                stroke="var(--cirque-border)"
-                strokeDasharray="3 3"
-                vertical={false}
-              />
-              <XAxis
-                dataKey="bandKey"
-                axisLine={false}
-                tickLine={false}
-                interval={0}
-                height={36}
-                tick={(tickProps) => (
-                  <BandAxisTick
-                    x={tickProps.x}
-                    y={tickProps.y}
-                    payload={tickProps.payload}
-                    bands={bandData}
-                    selectedBand={selectedBand}
-                  />
-                )}
-              />
-              <YAxis
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                unit={unit === "imperial" ? '"' : " cm"}
-              />
-              <Tooltip
-                cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
-                content={<BandAccumulationTooltip unit={unit} />}
-              />
-              <Bar
-                dataKey="snow24h"
-                name="24h"
-                fill="var(--cirque-glacier)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={22}
-                isAnimationActive={false}
-              />
-              <Bar
-                dataKey="snow48h"
-                name="48h"
-                fill="var(--cirque-powder)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={22}
-                isAnimationActive={false}
-              />
-              <Bar
-                dataKey="snow7d"
-                name="7d"
-                fill="var(--cirque-alpine)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={22}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+            <BandAccumulationChartCanvas
+              bandData={bandData}
+              selectedBand={selectedBand}
+              unit={unit}
+            />
+          </Suspense>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">
@@ -345,70 +452,9 @@ export function ElevationProfileChart({
         </div>
 
         <div className="h-[248px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart
-              data={densityData}
-              margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
-            >
-              <CartesianGrid
-                stroke="var(--cirque-border)"
-                strokeDasharray="3 3"
-                vertical={false}
-              />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                minTickGap={26}
-              />
-              <YAxis
-                yAxisId="swe"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                width={56}
-                tickFormatter={(v: number) => {
-                  if (unit === "imperial") {
-                    if (v === 0) return "0 in";
-                    return `${Number(v.toFixed(v < 0.05 ? 3 : 2))} in`;
-                  }
-                  return `${Number(v.toFixed(v < 2 ? 1 : 0))} mm`;
-                }}
-              />
-              <YAxis
-                yAxisId="slr"
-                orientation="right"
-                tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-                axisLine={false}
-                tickLine={false}
-                width={42}
-                domain={[0, (dataMax: number) => Math.max(20, Math.ceil(dataMax + 2))]}
-                tickFormatter={(v: number) => `${Math.round(v)}:1`}
-              />
-              <Tooltip content={<DensityTooltip unit={unit} />} />
-              <Bar
-                yAxisId="swe"
-                dataKey="precip"
-                fill="var(--cirque-glacier)"
-                fillOpacity={0.78}
-                radius={[3, 3, 0, 0]}
-                maxBarSize={14}
-                isAnimationActive={false}
-              />
-              <Line
-                yAxisId="slr"
-                type="monotone"
-                dataKey="slr"
-                stroke="var(--cirque-amber)"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4 }}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+            <DensitySlrChartCanvas densityData={densityData} unit={unit} />
+          </Suspense>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">

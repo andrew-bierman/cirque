@@ -1,21 +1,11 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FORECAST_HORIZONS, type ForecastHorizon, getHorizonHours } from "@/lib/hourly";
+import { loadRecharts } from "@/lib/recharts-loader";
 import { type UnitSystem, cmToIn, elevationUnitLabel, mToFt, snowUnitLabel } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
-import { useMemo, useState } from "react";
-import {
-  Area,
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Suspense, use, useMemo, useState } from "react";
 
 export interface SnowfallChartProps {
   band: BandForecast;
@@ -38,9 +28,172 @@ interface ChartDatum {
   snowLine: number;
 }
 
+const HOURLY_LABEL_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function getHourlyLabelFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = HOURLY_LABEL_FORMATTERS.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      hour: "numeric",
+      timeZone: timezone,
+    });
+    HOURLY_LABEL_FORMATTERS.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 function roundMetric(n: number, decimals = 1): number {
   const factor = 10 ** decimals;
   return Math.round(n * factor) / factor;
+}
+
+function SnowfallChartCanvas({
+  data,
+  windowMode,
+  unit,
+  snowLabel,
+  elevLabel,
+  bandElevation,
+}: {
+  data: ChartDatum[];
+  windowMode: ChartWindow;
+  unit: UnitSystem;
+  snowLabel: string;
+  elevLabel: string;
+  bandElevation: number;
+}) {
+  const {
+    Area,
+    Bar,
+    CartesianGrid,
+    ComposedChart,
+    Line,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = use(loadRecharts());
+
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ComposedChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+        <defs>
+          <linearGradient id="cirqueUncertainty" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity={0.28} />
+            <stop offset="100%" stopColor="var(--cirque-glacier)" stopOpacity={0.04} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid stroke="var(--cirque-border)" strokeDasharray="3 3" vertical={false} />
+        <XAxis
+          dataKey="label"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          minTickGap={windowMode === "7d" ? 36 : 22}
+        />
+        <YAxis
+          yAxisId="snow"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          unit={unit === "imperial" ? '"' : " cm"}
+        />
+        <YAxis yAxisId="cumul" hide domain={[0, "dataMax + 1"]} />
+        <YAxis
+          yAxisId="elev"
+          orientation="right"
+          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+          axisLine={false}
+          tickLine={false}
+          domain={["dataMin - 400", "dataMax + 400"]}
+          hide={false}
+          width={58}
+          tickFormatter={(v: number) => `${v.toLocaleString()} ${elevLabel}`}
+        />
+        <Tooltip
+          contentStyle={{
+            backgroundColor: "var(--cirque-surface-elevated)",
+            border: "1px solid var(--cirque-border-strong)",
+            borderRadius: "12px",
+            fontSize: "12px",
+            color: "var(--cirque-ink)",
+          }}
+          formatter={(value, name, item) => {
+            const payload = item?.payload as ChartDatum | undefined;
+            if (name === "p50" && payload) {
+              return [
+                `${payload.p50} ${snowLabel} (p10–p90: ${payload.p10}–${payload.p90} ${snowLabel})`,
+                "Expected Snow",
+              ];
+            }
+            if (name === "cumulative" && payload) {
+              return [`${payload.cumulative} ${snowLabel}`, "Cumulative Total"];
+            }
+            if (name === "snowLine") {
+              return [`${Number(value).toLocaleString()} ${elevLabel}`, "Snow Line"];
+            }
+            return null;
+          }}
+        />
+        <Area
+          yAxisId="snow"
+          type="monotone"
+          dataKey="p10"
+          stackId="range"
+          stroke="none"
+          fill="transparent"
+          isAnimationActive={false}
+        />
+        <Area
+          yAxisId="snow"
+          type="monotone"
+          dataKey="spread"
+          stackId="range"
+          stroke="none"
+          fill="url(#cirqueUncertainty)"
+          isAnimationActive={false}
+        />
+        <Bar
+          yAxisId="snow"
+          dataKey="p50"
+          fill="var(--cirque-glacier)"
+          radius={[4, 4, 0, 0]}
+          maxBarSize={windowMode === "7d" ? 8 : windowMode === "72h" ? 14 : 26}
+          isAnimationActive={false}
+        />
+        <Line
+          yAxisId="cumul"
+          type="monotone"
+          dataKey="cumulative"
+          stroke="var(--cirque-glacier)"
+          strokeWidth={1.75}
+          strokeDasharray="4 3"
+          dot={false}
+          activeDot={{ r: 3.5 }}
+          isAnimationActive={false}
+        />
+        <Line
+          yAxisId="elev"
+          type="monotone"
+          dataKey="snowLine"
+          stroke="var(--cirque-alpine)"
+          strokeWidth={2}
+          dot={false}
+          activeDot={{ r: 4 }}
+          isAnimationActive={false}
+        />
+        <ReferenceLine
+          yAxisId="elev"
+          y={bandElevation}
+          stroke="var(--cirque-ink-muted)"
+          strokeDasharray="4 4"
+          strokeOpacity={0.55}
+        />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
 }
 
 export function SnowfallChart({
@@ -83,11 +236,7 @@ export function SnowfallChart({
         runningCm += h.snowfallCm;
         let label = `${idx}h`;
         try {
-          label = new Intl.DateTimeFormat("en-US", {
-            weekday: "short",
-            hour: "numeric",
-            timeZone: timezone,
-          }).format(new Date(h.time));
+          label = getHourlyLabelFormatter(timezone).format(new Date(h.time));
         } catch {
           // Keep fallback index label.
         }
@@ -155,122 +304,16 @@ export function SnowfallChart({
       )}
 
       <div className="min-h-[260px] w-full flex-1">
-        <ResponsiveContainer width="100%" height={260}>
-          <ComposedChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-            <defs>
-              <linearGradient id="cirqueUncertainty" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--cirque-glacier)" stopOpacity={0.28} />
-                <stop offset="100%" stopColor="var(--cirque-glacier)" stopOpacity={0.04} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid stroke="var(--cirque-border)" strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="label"
-              tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-              axisLine={false}
-              tickLine={false}
-              minTickGap={windowMode === "7d" ? 36 : 22}
-            />
-            <YAxis
-              yAxisId="snow"
-              tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-              axisLine={false}
-              tickLine={false}
-              unit={unit === "imperial" ? '"' : " cm"}
-            />
-            <YAxis yAxisId="cumul" hide domain={[0, "dataMax + 1"]} />
-            <YAxis
-              yAxisId="elev"
-              orientation="right"
-              tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-              axisLine={false}
-              tickLine={false}
-              domain={["dataMin - 400", "dataMax + 400"]}
-              hide={false}
-              width={58}
-              tickFormatter={(v: number) => `${v.toLocaleString()} ${elevLabel}`}
-            />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "var(--cirque-surface-elevated)",
-                border: "1px solid var(--cirque-border-strong)",
-                borderRadius: "12px",
-                fontSize: "12px",
-                color: "var(--cirque-ink)",
-              }}
-              formatter={(value, name, item) => {
-                const payload = item?.payload as ChartDatum | undefined;
-                if (name === "p50" && payload) {
-                  return [
-                    `${payload.p50} ${snowLabel} (p10–p90: ${payload.p10}–${payload.p90} ${snowLabel})`,
-                    "Expected Snow",
-                  ];
-                }
-                if (name === "cumulative" && payload) {
-                  return [`${payload.cumulative} ${snowLabel}`, "Cumulative Total"];
-                }
-                if (name === "snowLine") {
-                  return [`${Number(value).toLocaleString()} ${elevLabel}`, "Snow Line"];
-                }
-                return null;
-              }}
-            />
-            <Area
-              yAxisId="snow"
-              type="monotone"
-              dataKey="p10"
-              stackId="range"
-              stroke="none"
-              fill="transparent"
-              isAnimationActive={false}
-            />
-            <Area
-              yAxisId="snow"
-              type="monotone"
-              dataKey="spread"
-              stackId="range"
-              stroke="none"
-              fill="url(#cirqueUncertainty)"
-              isAnimationActive={false}
-            />
-            <Bar
-              yAxisId="snow"
-              dataKey="p50"
-              fill="var(--cirque-glacier)"
-              radius={[4, 4, 0, 0]}
-              maxBarSize={windowMode === "7d" ? 8 : windowMode === "72h" ? 14 : 26}
-              isAnimationActive={false}
-            />
-            <Line
-              yAxisId="cumul"
-              type="monotone"
-              dataKey="cumulative"
-              stroke="var(--cirque-glacier)"
-              strokeWidth={1.75}
-              strokeDasharray="4 3"
-              dot={false}
-              activeDot={{ r: 3.5 }}
-              isAnimationActive={false}
-            />
-            <Line
-              yAxisId="elev"
-              type="monotone"
-              dataKey="snowLine"
-              stroke="var(--cirque-alpine)"
-              strokeWidth={2}
-              dot={false}
-              activeDot={{ r: 4 }}
-              isAnimationActive={false}
-            />
-            <ReferenceLine
-              yAxisId="elev"
-              y={bandElevation}
-              stroke="var(--cirque-ink-muted)"
-              strokeDasharray="4 4"
-              strokeOpacity={0.55}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
+        <Suspense fallback={<Skeleton className="h-[260px] w-full rounded-xl" />}>
+          <SnowfallChartCanvas
+            data={data}
+            windowMode={windowMode}
+            unit={unit}
+            snowLabel={snowLabel}
+            elevLabel={elevLabel}
+            bandElevation={bandElevation}
+          />
+        </Suspense>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-5 border-t border-border pt-3 text-xs text-ink-muted">

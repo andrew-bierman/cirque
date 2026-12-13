@@ -1,13 +1,9 @@
+import { useIsHydrated } from "@/lib/use-hydrated";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
-import { useEffect, useState } from "react";
 
 export default function TanStackDevtools() {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useIsHydrated();
 
   if (!mounted) {
     return null;

@@ -53,6 +53,22 @@
 
 All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
+### Phase 3a: 197-Station 3km NOAA HRRR Benchmark (8 States, 33,522 Storms)
+
+Evaluated on [`snotel_hrrr_3km_v2`](apps/engine/experiments/datasets/snotel_hrrr_3km_v2.json) (`33,522` storm rows across `197` USDA NRCS SNOTEL stations in `8` Western US states (`CA`, `CO`, `ID`, `MT`, `OR`, `UT`, `WA`, `WY`) paired with 3km NOAA HRRR forecasts; `20,127` train / `6,632` validation / `6,763` chronological holdout storms, run [`run-20261212-072358-hrrr3km-p3a`](apps/engine/experiments/runs/run-20261212-072358-hrrr3km-p3a.json) on NVIDIA L4):
+
+| Model | MAE (cm) | RMSE (cm) | Bias (cm) | CRPS (cm) | Brier (12") | 80% Cov |
+|---|---:|---:|---:|---:|---:|---:|
+| **Cirque PyTorch Quantile MLP (CUDA)** | 4.46 | 6.73 | -1.43 | **2.85** | 0.0266 | **80.8%** |
+| **Cirque Physics-18 Residual MLP (CUDA)** | 4.50 | 6.69 | -1.16 | 2.85 | **0.0255** | 80.7% |
+| **Cirque CatBoost MultiQuantile (18-feature)** | **4.43** | **6.48** | -0.87 | 3.33 | 0.0256 | 97.3% |
+| **Cirque EdgeModelV3 (LGBM + Conformal)** | 5.02 | 7.28 | **-0.56** | 3.52 | 0.0317 | 81.1% |
+| NOAA HRRR 3km + Kuchera (raw) | 7.19 | 10.61 | +2.82 | 5.76 | 0.0607 | 21.6% |
+| NOAA HRRR 3km 10:1 (raw) | 7.34 | 11.48 | +2.73 | 5.90 | 0.0652 | 20.9% |
+| NOAA HRRR 3km ASNOW (raw) | 7.40 | 11.05 | +3.04 | 5.92 | 0.0628 | 20.5% |
+
+`EdgeModelV3` exports to `models/edge_model_v3.json` (`105,280` bytes) in Cloudflare R2 for edge inference on Cloudflare Workers.
+
 ### 10-Winter Multi-State Benchmark (2016–2025, 2024–25 Holdout)
 
 Evaluated on [`snotel_era5_western_us_v1`](apps/engine/experiments/datasets/snotel_era5_western_us_v1.json) (`4,180` storm rows across `10` winters from `10` USDA NRCS SNOTEL stations in `ID`, `MT`, `UT`, and `WY` paired with Open-Meteo ERA5-Land reanalysis; `3,315` train / `443` validation / `422` `2024–25` holdout rows, run [`run-20261212-012203-era5-10yr`](apps/engine/experiments/runs/run-20261212-012203-era5-10yr.json) on NVIDIA L4):

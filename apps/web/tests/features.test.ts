@@ -1,23 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import type { BandForecast, CompareResortItem } from "@cirque/contracts";
+import { isChunkLoadError } from "../src/lib/chunk-reload";
 import {
   POWDER_THRESHOLD_OPTIONS,
   filterCompareItems,
   getPowderThresholdLabel,
-} from "../src/components/compare-view";
-import { sortDashboardResorts } from "../src/components/dashboard-view";
-import { ML_HOLDOUT_LEADERBOARD } from "../src/components/ml-holdout-leaderboard";
+} from "../src/lib/compare-utils";
+import { sortDashboardResorts } from "../src/lib/dashboard-utils";
+import { ML_HOLDOUT_LEADERBOARD } from "../src/lib/ml-holdout-data";
 import {
   copyForecastUrl,
   getStormSlabAdvisory,
-} from "../src/components/resort-header";
+} from "../src/lib/resort-header-utils";
 import { getFixtureCompare, getFixtureForecast } from "../src/lib/fixtures";
 import {
   DEFAULT_DASHBOARD_STORAGE_KEY,
   loadDefaultToDashboard,
   saveDefaultToDashboard,
 } from "../src/lib/preferences";
-import { isChunkLoadError } from "../src/router";
 
 function cloneBand(band: BandForecast): BandForecast {
   return structuredClone(band);
@@ -212,24 +212,24 @@ describe("Dashboard preferences and rankings", () => {
     expect(ML_HOLDOUT_LEADERBOARD).toHaveLength(4);
     const byId = new Map(ML_HOLDOUT_LEADERBOARD.map((m) => [m.id, m]));
     expect(byId.get("pytorch-quantile-mlp")).toMatchObject({
-      maeCm: 4.61,
-      crpsCm: 2.9,
-      coverage80Pct: 76.5,
+      maeCm: 4.46,
+      crpsCm: 2.85,
+      coverage80Pct: 80.8,
     });
     expect(byId.get("catboost-multiquantile")).toMatchObject({
-      maeCm: 4.38,
-      crpsCm: 3.34,
-      brier12In: 0.0303,
+      maeCm: 4.43,
+      crpsCm: 3.33,
+      brier12In: 0.0256,
     });
     expect(byId.get("edgemodel-v3")).toMatchObject({
-      maeCm: 4.53,
-      crpsCm: 3.34,
-      coverage80Pct: 78.4,
+      maeCm: 5.02,
+      crpsCm: 3.52,
+      coverage80Pct: 81.1,
     });
-    expect(byId.get("era5-land-raw")).toMatchObject({
-      maeCm: 5.97,
-      crpsCm: 5.35,
-      coverage80Pct: 14.4,
+    expect(byId.get("hrrr-3km-raw")).toMatchObject({
+      maeCm: 7.19,
+      crpsCm: 5.76,
+      coverage80Pct: 21.6,
     });
   });
 });

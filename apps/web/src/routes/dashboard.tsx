@@ -47,7 +47,7 @@ export const Route = createFileRoute("/dashboard")({
       {
         property: "og:description",
         content:
-          "Live featured resort snowfall rankings and 10-winter Cirque ML holdout leaderboard.",
+          "Live featured resort snowfall rankings and 197-station 3km HRRR Cirque ML holdout leaderboard.",
       },
     ],
   }),

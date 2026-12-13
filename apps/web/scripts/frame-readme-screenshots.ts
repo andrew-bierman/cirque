@@ -126,19 +126,24 @@ async function main(): Promise<void> {
     args: ["--no-sandbox"],
   });
 
-  const page = await browser.newPage({
-    viewport: { width: 1600, height: 1040 },
-    deviceScaleFactor: 1,
-  });
-
-  for (const screen of SCREENS) {
-    const filePath = path.join(ASSETS_DIR, screen.file);
-    const pngBase64 = fs.readFileSync(filePath).toString("base64");
-    const dataUrl = `data:image/png;base64,${pngBase64}`;
-    await page.setContent(buildFrameHtml(dataUrl, screen.urlLabel), { waitUntil: "load" });
-    await page.screenshot({ path: filePath, animations: "disabled" });
-    console.log(`Framed ${screen.file}`);
-  }
+  await Promise.all(
+    SCREENS.map(async (screen) => {
+      const page = await browser.newPage({
+        viewport: { width: 1600, height: 1040 },
+        deviceScaleFactor: 1,
+      });
+      try {
+        const filePath = path.join(ASSETS_DIR, screen.file);
+        const pngBase64 = fs.readFileSync(filePath).toString("base64");
+        const dataUrl = `data:image/png;base64,${pngBase64}`;
+        await page.setContent(buildFrameHtml(dataUrl, screen.urlLabel), { waitUntil: "load" });
+        await page.screenshot({ path: filePath, animations: "disabled" });
+        console.log(`Framed ${screen.file}`);
+      } finally {
+        await page.close();
+      }
+    }),
+  );
 
   await browser.close();
 }

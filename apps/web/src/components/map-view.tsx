@@ -662,10 +662,28 @@ async function fetchRainViewerRadar(signal?: AbortSignal): Promise<{
   }
 }
 
+const EMPTY_OBSERVATIONS: SnotelObservation[] = [];
+
+const RADAR_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+function formatRadarTimeLabel(frame: RadarTimelineFrame | undefined): string | null {
+  const ts = frame?.frameTime;
+  if (!ts) return null;
+  try {
+    const formatted = RADAR_TIME_FORMATTER.format(new Date(ts * 1000));
+    return frame.isNowcast ? `Forecast ${formatted}` : formatted;
+  } catch {
+    return null;
+  }
+}
+
 export function MapView({
   resorts,
   compareItems,
-  observations = [],
+  observations = EMPTY_OBSERVATIONS,
   isLoading,
   unit,
   theme,
@@ -1619,19 +1637,10 @@ export function MapView({
   }, []);
 
   const radarAvailable = radarFrames.length > 0;
-  const radarTimeLabel = useMemo(() => {
-    const ts = activeRadarFrame?.frameTime;
-    if (!ts) return null;
-    try {
-      const formatted = new Intl.DateTimeFormat("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-      }).format(new Date(ts * 1000));
-      return activeRadarFrame.isNowcast ? `Forecast ${formatted}` : formatted;
-    } catch {
-      return null;
-    }
-  }, [activeRadarFrame]);
+  const radarTimeLabel = useMemo(
+    () => formatRadarTimeLabel(activeRadarFrame),
+    [activeRadarFrame],
+  );
 
   const filteredFallbackPins = useMemo(
     () => pins.filter((p) => matchesPreset(p, regionPreset)),

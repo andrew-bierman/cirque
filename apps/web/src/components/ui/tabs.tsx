@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { type HTMLAttributes, createContext, useContext } from "react";
+import { type HTMLAttributes, createContext, useContext, useMemo } from "react";
 
 interface TabsContextValue {
   value: string;
@@ -14,8 +14,9 @@ export interface TabsProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export function Tabs({ value, onValueChange, className, ...props }: TabsProps) {
+  const contextValue = useMemo(() => ({ value, onValueChange }), [value, onValueChange]);
   return (
-    <TabsContext.Provider value={{ value, onValueChange }}>
+    <TabsContext.Provider value={contextValue}>
       <div className={cn("flex flex-col", className)} {...props} />
     </TabsContext.Provider>
   );
