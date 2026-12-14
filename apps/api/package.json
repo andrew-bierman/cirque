@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@cirque/contracts": "workspace:*",
+    "@cirque/weather-core": "workspace:*",
     "@elysiajs/cors": "^1.4.3",
     "@elysiajs/openapi": "^1.4.17",
     "@elysiajs/server-timing": "^1.4.1",

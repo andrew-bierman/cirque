@@ -12,9 +12,10 @@
     },
     "apps/api": {
       "name": "@cirque/api",
-      "version": "0.19.1",
+      "version": "0.19.15",
       "dependencies": {
         "@cirque/contracts": "workspace:*",
+        "@cirque/weather-core": "workspace:*",
         "@elysiajs/cors": "^1.4.3",
         "@elysiajs/openapi": "^1.4.17",
         "@elysiajs/server-timing": "^1.4.1",
@@ -34,7 +35,7 @@
     },
     "apps/web": {
       "name": "@cirque/web",
-      "version": "0.19.1",
+      "version": "0.19.15",
       "dependencies": {
         "@cirque/api": "workspace:*",
         "@cirque/contracts": "workspace:*",
@@ -79,8 +80,20 @@
     },
     "packages/contracts": {
       "name": "@cirque/contracts",
-      "version": "0.19.1",
+      "version": "0.19.15",
       "dependencies": {
+        "zod": "^3.24.2",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.2.4",
+        "typescript": "^5.8.2",
+      },
+    },
+    "packages/weather-core": {
+      "name": "@cirque/weather-core",
+      "version": "0.19.15",
+      "dependencies": {
+        "@cirque/contracts": "workspace:*",
         "zod": "^3.24.2",
       },
       "devDependencies": {
@@ -129,6 +142,8 @@
     "@cirque/api": ["@cirque/api@workspace:apps/api"],
 
     "@cirque/contracts": ["@cirque/contracts@workspace:packages/contracts"],
+
+    "@cirque/weather-core": ["@cirque/weather-core@workspace:packages/weather-core"],
 
     "@cirque/web": ["@cirque/web@workspace:apps/web"],
 
