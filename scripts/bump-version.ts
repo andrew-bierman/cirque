@@ -111,6 +111,7 @@ function main(): void {
     const jsonManifests = [
       "package.json",
       "packages/contracts/package.json",
+      "packages/ui-spec/package.json",
       "packages/weather-core/package.json",
       "apps/api/package.json",
       "apps/web/package.json",

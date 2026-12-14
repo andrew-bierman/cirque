@@ -15,6 +15,7 @@
   "dependencies": {
     "@cirque/api": "workspace:*",
     "@cirque/contracts": "workspace:*",
+    "@cirque/ui-spec": "workspace:*",
     "@elysiajs/eden": "^1.4.9",
     "@tanstack/query-db-collection": "^1.5.4",
     "@tanstack/query-sync-storage-persister": "^5.108.7",

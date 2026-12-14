@@ -1,0 +1,26 @@
+{
+  "name": "@cirque/ui-spec",
+  "version": "1.0.4",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun check",
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@cirque/contracts": "workspace:*",
+    "@json-render/core": "^0.24.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cirque/weather-core": "workspace:*",
+    "@types/bun": "^1.2.4",
+    "typescript": "^5.8.2"
+  }
+}

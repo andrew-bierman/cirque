@@ -3,6 +3,7 @@ import {
   type ForecastResponse,
   RESORTS_CATALOG,
 } from "@cirque/contracts";
+import { buildForecastBriefingSpec, renderUiSpecToMarkdown } from "@cirque/ui-spec";
 import whitePaperMarkdown from "../../../../docs/research/cirque-mountain-snowfall-paper.md?raw";
 import engineeringOverviewMarkdown from "../../../../docs/research/how-cirque-works.md?raw";
 import {
@@ -81,101 +82,6 @@ function toLlmDocument(doc: StructuredPageDoc): LlmPageDocument {
 
 function formatSnowRange(p10: number, p50: number, p90: number): string {
   return `${p50.toFixed(1)} cm (${p10.toFixed(1)}–${p90.toFixed(1)})`;
-}
-
-function buildForecastBlocks(resort: ResortCatalogItem, forecast: ForecastResponse | null): DocBlock[] {
-  const blocks: DocBlock[] = [
-    {
-      type: "kv",
-      items: [
-        {
-          label: "Elevations",
-          value: `Base ${resort.bands.base.elevationM} m · Mid ${resort.bands.mid.elevationM} m · Summit ${resort.bands.summit.elevationM} m`,
-        },
-        {
-          label: "Coordinates",
-          value: `${resort.latitude.toFixed(4)}, ${resort.longitude.toFixed(4)}`,
-        },
-      ],
-    },
-  ];
-
-  if (!forecast) {
-    blocks.push({
-      type: "paragraph",
-      text: `Live forecast payload temporarily unavailable; use \`/forecast/${resort.slug}.json\` or \`${DEFAULT_API_ORIGIN}/v1/resorts/${resort.slug}/forecast\` to query directly.`,
-    });
-    return blocks;
-  }
-
-  blocks.push({
-    type: "kv",
-    items: [
-      { label: "Headline", value: forecast.briefing.headline },
-      { label: "Best Window", value: forecast.briefing.bestWindow },
-      { label: "Wind Hold Risk", value: forecast.briefing.windHoldRisk },
-      { label: "Model Agreement", value: `${forecast.briefing.modelAgreementPct}%` },
-      {
-        label: "Engine / ML",
-        value: `${forecast.provenance.engineVersion} · ${forecast.provenance.mlModelVersion} (${forecast.provenance.cacheStatus})`,
-      },
-    ],
-  });
-
-  const bandOrder = [forecast.bands.base, forecast.bands.mid, forecast.bands.summit];
-  blocks.push(
-    { type: "heading", level: 2, text: "Elevation Bands" },
-    {
-      type: "table",
-      headers: ["Band", "Elevation (m)", "24h Snow", "48h Snow", "7d Snow", "Snow Quality"],
-      rows: bandOrder.map((b) => [
-        b.band,
-        String(b.elevationM),
-        formatSnowRange(b.snow24h.p10Cm, b.snow24h.p50Cm, b.snow24h.p90Cm),
-        formatSnowRange(b.snow48h.p10Cm, b.snow48h.p50Cm, b.snow48h.p90Cm),
-        formatSnowRange(b.snow7d.p10Cm, b.snow7d.p50Cm, b.snow7d.p90Cm),
-        b.snowQuality,
-      ]),
-    },
-  );
-
-  if (forecast.bands.mid.daily.length > 0) {
-    blocks.push(
-      { type: "heading", level: 2, text: "Daily Mid-Mountain Outlook" },
-      {
-        type: "table",
-        headers: ["Date", "Snow (p50)", "Range (p10–p90)", "Temp Min/Max (°C)", "Max Wind (kph)"],
-        rows: forecast.bands.mid.daily.slice(0, 7).map((d) => [
-          d.date,
-          `${d.snow.p50Cm.toFixed(1)} cm`,
-          `${d.snow.p10Cm.toFixed(1)}–${d.snow.p90Cm.toFixed(1)} cm`,
-          `${d.tempMinC.toFixed(1)} / ${d.tempMaxC.toFixed(1)}`,
-          String(Math.round(d.windMaxKph)),
-        ]),
-      },
-    );
-  }
-
-  if (forecast.models.length > 0) {
-    blocks.push(
-      { type: "heading", level: 2, text: "NWP Model Breakdown (Mid-Mountain)" },
-      {
-        type: "table",
-        headers: ["Model", "Provider", "Res (km)", "Weight", "24h (cm)", "48h (cm)", "7d (cm)"],
-        rows: forecast.models.map((m) => [
-          m.displayName,
-          m.provider,
-          String(m.resolutionKm),
-          m.weight.toFixed(2),
-          m.snow24hCm.toFixed(1),
-          m.snow48hCm.toFixed(1),
-          m.snow7dCm.toFixed(1),
-        ]),
-      },
-    );
-  }
-
-  return blocks;
 }
 
 const PAGE_REGISTRY: readonly PageRouteSpec[] = [
@@ -597,19 +503,22 @@ export async function buildLlmPageDocument(
     const forecast = await fetchJsonSafe<ForecastResponse>(
       `${apiOrigin}/v1/resorts/${encodeURIComponent(slug)}/forecast`,
     );
-    return toLlmDocument({
+    const title = `${resort.name} (${resort.region}, ${resort.country}) — Mountain Forecast`;
+    const uiSpec = buildForecastBriefingSpec(resort, forecast);
+    return {
       path: pagePath,
       canonicalUrl: canonicalFor(pagePath),
-      title: `${resort.name} (${resort.region}, ${resort.country}) — Mountain Forecast`,
+      title,
       description: `Elevation-calibrated Base, Mid, and Summit snowfall forecast for ${resort.name}.`,
-      blocks: buildForecastBlocks(resort, forecast),
-      data: {
+      markdown: renderUiSpecToMarkdown(uiSpec, title),
+      json: {
         path: pagePath,
         canonicalUrl: canonicalFor(pagePath),
         resort,
         forecast,
+        uiSpec,
       },
-    });
+    };
   }
 
   return null;
