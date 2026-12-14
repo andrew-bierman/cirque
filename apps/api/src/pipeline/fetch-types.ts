@@ -1,1 +1,1 @@
-export type FetcherLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+export type { FetcherLike } from "@cirque/weather-core";
