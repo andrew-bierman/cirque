@@ -1,5 +1,5 @@
 {
   "name": "cirque",
-  "version": "0.19.18",
+  "version": "1.0.2",
   "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL observations, canyon travel corridors, and Cirque-1 verification metrics."
 }

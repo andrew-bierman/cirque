@@ -45,16 +45,16 @@ function isFeatureCommit(commitSubject: string): boolean {
   return /^feat(?::|\()/i.test(firstLine);
 }
 
-/** Compute the next strictly pre-1.0 (`0.x.y`, `< 1.0.0`) SemVer version. */
-export function computeNextPreV1Version(currentVersion: string, commitSubject: string): string {
+/** Compute the next SemVer version (`major.minor.patch`), preserving `major`. */
+export function computeNextVersion(currentVersion: string, commitSubject: string): string {
   const { major, minor, patch } = parseSemver(currentVersion);
-  if (major !== 0) {
-    throw new Error(
-      `Pre-1.0 SemVer policy violated: major must be 0 (< 1.0.0), got "${currentVersion}"`,
-    );
-  }
-  return isFeatureCommit(commitSubject) ? `0.${minor + 1}.0` : `0.${minor}.${patch + 1}`;
+  return isFeatureCommit(commitSubject)
+    ? `${major}.${minor + 1}.0`
+    : `${major}.${minor}.${patch + 1}`;
 }
+
+/** @deprecated Use `computeNextVersion`. */
+export const computeNextPreV1Version = computeNextVersion;
 
 function replaceInFile(filePath: string, pattern: RegExp, replacement: string): void {
   const original = readFileSync(filePath, "utf8");
@@ -104,7 +104,7 @@ function main(): void {
       encoding: "utf8",
     }).trim();
 
-  const nextVersion = computeNextPreV1Version(currentVersion, commitSubject);
+  const nextVersion = computeNextVersion(currentVersion, commitSubject);
   const tag = `v${nextVersion}`;
 
   if (!dryRun) {

@@ -51,5 +51,5 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 
 ## 7. Versioning
 
-- **Monorepo (`0.x.y`)**: Keep all apps, packages, MCP, and AI platform manifests (`apps/api`, `apps/web`, `apps/apple`, `apps/mcp`, `apps/engine`, `packages/contracts`, `.claude-plugin`, `.cursor-plugin`, `.grok-plugin`, `integrations/*`) locked to the single root `package.json` version via `scripts/bump-version.ts` and `.github/workflows/semver-bump.yml`.
+- **Monorepo (`1.x.y`)**: Keep all apps, packages, MCP, and AI platform manifests (`apps/api`, `apps/web`, `apps/apple`, `apps/mcp`, `apps/engine`, `packages/contracts`, `packages/weather-core`, `.claude-plugin`, `.cursor-plugin`, `.grok-plugin`, `integrations/*`) locked to the single root `package.json` version via `scripts/bump-version.ts` and `.github/workflows/semver-bump.yml`.
 - **ML Models & Benchmarks**: Models version independently like frontier labs (`Cirque-1.4`, `Cirque-2.0`, `Cirque-2.1`) and are paired with seasonal/dataset identifiers (`CirqueBench-CONUS-v3`, `CirqueBench-Global-v4`).
