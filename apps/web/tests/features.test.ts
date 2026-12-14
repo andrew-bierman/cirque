@@ -212,10 +212,10 @@ describe("Dashboard preferences and rankings", () => {
     expect(ML_HOLDOUT_LEADERBOARD).toHaveLength(4);
     const byId = new Map(ML_HOLDOUT_LEADERBOARD.map((m) => [m.id, m]));
     expect(byId.get("pytorch-quantile-mlp")).toMatchObject({
-      modelName: "Cirque Distilled Quantile MLP v4 (CONUS 487-Stn)",
-      maeCm: 4.13,
-      crpsCm: 2.61,
-      coverage80Pct: 80.8,
+      modelName: "Cirque-2.0-Edge-CONUS (Mondrian, 506-Stn 2025–26)",
+      maeCm: 4.31,
+      crpsCm: 2.71,
+      coverage80Pct: 80.6,
       brier12In: 0.0214,
     });
     expect(byId.get("catboost-multiquantile")).toMatchObject({
@@ -224,10 +224,10 @@ describe("Dashboard preferences and rankings", () => {
       brier12In: 0.0256,
     });
     expect(byId.get("global-quantile-mlp")).toMatchObject({
-      modelName: "Cirque Global Quantile MLP v6 (24h, 5-Region)",
-      maeCm: 5.04,
-      crpsCm: 3.46,
-      coverage80Pct: 79.5,
+      modelName: "Cirque-2.1-Edge-Global (ARCO-ERA5, 227-Stn)",
+      maeCm: 5.05,
+      crpsCm: 3.36,
+      coverage80Pct: 81.7,
     });
     expect(byId.get("hrrr-3km-raw")).toMatchObject({
       maeCm: 7.19,
