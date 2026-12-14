@@ -11,6 +11,7 @@ import {
   LandingStormLeadersSection,
 } from "@/components/landing-sections";
 import { fetchCompare } from "@/lib/api";
+import { HOLDOUT_METRICS } from "@/lib/site-content";
 import { unitAtom } from "@/lib/store";
 import { useElevationAscent } from "@/lib/use-elevation-ascent";
 import { useIsHydrated } from "@/lib/use-hydrated";
@@ -19,35 +20,6 @@ import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ArrowRight } from "lucide-react";
 import { useMemo, useRef } from "react";
-
-interface HoldoutMetric {
-  label: string;
-  value: string;
-  detail: string;
-}
-
-const HOLDOUT_METRICS: ReadonlyArray<HoldoutMetric> = [
-  {
-    label: "Mountain stations",
-    value: "506 SNOTEL + 227 Global",
-    detail: "Live USDA NRCS snowpack sensors and global GHCN-Daily mountain stations.",
-  },
-  {
-    label: "Storm history",
-    value: "164,407 storms",
-    detail: "Out-of-time winter storms used to calibrate snowfall totals and snow quality.",
-  },
-  {
-    label: "US mountain accuracy",
-    value: "2.71 cm CONUS CRPS",
-    detail: "Full-season 2025–26 holdout vs 6.26 cm operational NOAA NBM 2.5 km.",
-  },
-  {
-    label: "Global accuracy",
-    value: "3.36 cm Global CRPS",
-    detail: "227 global mountain stations via Google Cloud ARCO-ERA5 (81.7% 80% coverage).",
-  },
-];
 
 function LandingVerificationSection() {
   return (

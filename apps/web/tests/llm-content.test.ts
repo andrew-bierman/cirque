@@ -8,6 +8,37 @@ import {
   negotiateAcceptFormat,
   normalizePagePath,
 } from "../src/lib/llm-content";
+import { renderMarkdownDocument } from "../src/lib/markdown-renderer";
+import { getFixtureForecast } from "../src/lib/fixtures";
+
+describe("markdown-renderer", () => {
+  test("renders structured headings, kv lists, and GFM tables with escaped pipes", () => {
+    const md = renderMarkdownDocument({
+      path: "/test",
+      canonicalUrl: "https://cirque.ski/test",
+      title: "Test Document",
+      description: "Test",
+      summary: "Summary line.",
+      blocks: [
+        { type: "heading", level: 2, text: "Metrics" },
+        { type: "kv", items: [{ label: "CRPS", value: "2.71 cm" }] },
+        {
+          type: "table",
+          headers: ["Name", "Notes"],
+          rows: [["Alta | Little Cottonwood", "Deep powder"]],
+        },
+        { type: "list", items: ["First", "Second"] },
+      ],
+      data: {},
+    });
+
+    expect(md).toContain("# Test Document");
+    expect(md).toContain("## Metrics");
+    expect(md).toContain("- **CRPS:** 2.71 cm");
+    expect(md).toContain("| Alta \\| Little Cottonwood | Deep powder |");
+    expect(md).toContain("- First");
+  });
+});
 
 describe("llm-content negotiation and markdown/json generation", () => {
   test("normalizes .md and .json suffixes and index routes", () => {
@@ -36,10 +67,10 @@ describe("llm-content negotiation and markdown/json generation", () => {
     expect(isEligibleLlmRoute("/assets/app.js")).toBe(false);
   });
 
-  test("builds /research markdown & json and llms.txt index", async () => {
+  test("builds /research, /, /accuracy, and /map markdown & json from shared registry", async () => {
     const doc = await buildLlmPageDocument("/research");
     expect(doc).not.toBeNull();
-    expect(doc?.markdown).toContain("Cirque-1");
+    expect(doc?.markdown).toContain("Cirque-2");
     expect(doc?.markdown).toContain("Diebold");
 
     const mdRes = formatLlmResponse(doc!, "md");
@@ -48,8 +79,37 @@ describe("llm-content negotiation and markdown/json generation", () => {
     const jsonRes = formatLlmResponse(doc!, "json");
     expect(jsonRes.headers.get("Content-Type")).toContain("application/json");
 
-    expect(buildLlmsTxtIndex()).toContain("/research.md");
+    const homeDoc = await buildLlmPageDocument("/");
+    expect(homeDoc?.markdown).toContain("506 SNOTEL + 227 Global");
+    expect(homeDoc?.markdown).toContain("3.36 cm Global CRPS");
+
+    const mapDoc = await buildLlmPageDocument("/map");
+    expect(mapDoc?.markdown).toContain("| Slug | Resort | Region | Country | Summit (m) |");
+
+    const indexTxt = buildLlmsTxtIndex();
+    expect(indexTxt).toContain("/research.md");
+    expect(indexTxt).toContain("Cirque-2");
     expect(buildLlmsFullTxt()).toContain("Cirque-2.0-Edge-CONUS");
     expect(buildLlmsFullTxt()).toContain("Cirque-2.1-Edge-Global");
+  });
+
+  test("renders readable Markdown tables for /forecast/:slug when live payload is returned", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(getFixtureForecast("alta")), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    try {
+      const doc = await buildLlmPageDocument("/forecast/alta", "https://api.cirque.ski");
+      expect(doc).not.toBeNull();
+      expect(doc?.markdown).toContain("## Elevation Bands");
+      expect(doc?.markdown).toContain("| Band | Elevation (m) | 24h Snow |");
+      expect(doc?.markdown).not.toContain("```json");
+      expect(doc?.json.forecast).toBeDefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
