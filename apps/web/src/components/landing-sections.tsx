@@ -29,13 +29,12 @@ export function LandingHeroSection() {
         id="landing-hero-title"
         className="max-w-4xl text-4xl font-semibold tracking-tight text-ink sm:text-6xl sm:leading-[1.04]"
       >
-        Mountain snow forecasts, built for every elevation.
+        The best mountain snow data, completely free.
       </h1>
 
       <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary sm:text-xl">
-        See real snowfall ranges, snow quality, and wind risk from base to summit—not
-        a single valley guess. Free, open-source, and checked daily against real
-        mountain snow stakes.
+        Real snowfall ranges, snow quality, and wind risk from base to summit—verified
+        daily against real mountain snow stakes, with zero paywalls or ads.
       </p>
 
       <div className="flex flex-wrap items-center gap-3 pt-1">
