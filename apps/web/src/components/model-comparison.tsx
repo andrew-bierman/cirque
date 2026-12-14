@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { loadRecharts } from "@/lib/recharts-loader";
+import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cmToIn,
@@ -12,7 +12,7 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelBreakdown } from "@cirque/contracts";
-import { Suspense, use, useMemo, useState } from "react";
+import { Suspense, use, useMemo, useRef, useState } from "react";
 
 export interface ModelComparisonProps {
   models: ModelBreakdown[];
@@ -167,6 +167,8 @@ function ModelSpreadChartCanvas({
 
 export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
   const [horizon, setHorizon] = useState<HorizonKey>("24h");
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartReady = useDeferredRecharts(chartContainerRef);
   const maxVal = Math.max(1, ...models.map((m) => getHorizonValue(m, horizon)));
   const snowLabel = snowUnitLabel(unit);
   const consensusModel = models.find((m) => m.modelId.includes("cirque")) ?? models[0];
@@ -225,10 +227,14 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
           </div>
         </div>
 
-        <div className="h-[208px] w-full">
-          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-            <ModelSpreadChartCanvas chartData={chartData} unit={unit} />
-          </Suspense>
+        <div ref={chartContainerRef} className="h-[208px] w-full">
+          {chartReady ? (
+            <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+              <ModelSpreadChartCanvas chartData={chartData} unit={unit} />
+            </Suspense>
+          ) : (
+            <Skeleton className="h-full w-full rounded-xl" />
+          )}
         </div>
       </div>
 

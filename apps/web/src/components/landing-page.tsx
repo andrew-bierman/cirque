@@ -55,13 +55,11 @@ function LandingVerificationSection() {
               key={metric.label}
               className="flex flex-col justify-between gap-2 p-5 sm:border-b sm:border-border/60 sm:odd:border-r sm:odd:border-border/60 lg:border-b-0 lg:odd:border-r-0 sm:p-6"
             >
-              <div className="space-y-1">
-                <dt className="text-xs font-medium text-ink-muted">{metric.label}</dt>
-                <dd className="text-base font-semibold tracking-tight text-ink tabular-nums sm:text-lg">
-                  {metric.value}
-                </dd>
-              </div>
-              <p className="text-xs leading-relaxed text-ink-secondary">{metric.detail}</p>
+              <dt className="text-xs font-medium text-ink-muted">{metric.label}</dt>
+              <dd className="text-base font-semibold tracking-tight text-ink tabular-nums sm:text-lg">
+                {metric.value}
+              </dd>
+              <dd className="mt-1 text-xs leading-relaxed text-ink-secondary">{metric.detail}</dd>
             </div>
           ))}
         </dl>
