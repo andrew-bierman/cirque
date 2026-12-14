@@ -1,4 +1,4 @@
-import type { FetcherLike } from "./pipeline/fetch-types";
+import type { FetcherLike, OpenMeteoModelSpec } from "@cirque/weather-core";
 
 export interface Env {
   UDOT_BULLETIN_CANARY?: string;
@@ -18,11 +18,4 @@ export interface AppBindings {
   Bindings: Env;
 }
 
-export interface OpenMeteoModelSpec {
-  openMeteoId: string;
-  modelId: string;
-  displayName: string;
-  provider: string;
-  resolutionKm: number;
-  baseWeight: number;
-}
+export type { OpenMeteoModelSpec };
