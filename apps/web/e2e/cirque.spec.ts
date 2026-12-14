@@ -816,7 +816,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "Mountain snow forecasts, calibrated by elevation.",
+        name: "The best mountain snow data, completely free.",
       }),
     ).toBeVisible();
 
@@ -837,7 +837,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       ascentStage.getByRole("heading", {
         level: 3,
-        name: "Live Snow Line & Wet-Bulb Physics",
+        name: "Know the Rain–Snow Line Before Lifts Spin",
       }),
     ).toBeVisible();
 
@@ -856,7 +856,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       ascentStage.getByRole("heading", {
         level: 3,
-        name: "Multi-Model Consensus & Learned SLR",
+        name: "Honest Ranges & Real Snow Quality",
       }),
     ).toBeVisible();
 
@@ -866,14 +866,14 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       ascentStage.getByRole("heading", {
         level: 3,
-        name: "FATMAP-Style Winter 3D & Provable SNOTEL Accuracy",
+        name: "Ridge Winds, 3D Terrain & Live Proof",
       }),
     ).toBeVisible();
 
     await expect(
       page.getByRole("heading", {
         level: 2,
-        name: "Open-source telemetry and SNOTEL verification.",
+        name: "Open-source forecasts, checked against real snow stakes.",
       }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: /GitHub \(GPL v3\)/i })).toBeVisible();
@@ -894,7 +894,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "Mountain snow forecasts, calibrated by elevation.",
+        name: "The best mountain snow data, completely free.",
       }),
     ).toBeVisible();
   });
@@ -907,7 +907,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "Mountain snow forecasts, calibrated by elevation.",
+        name: "The best mountain snow data, completely free.",
       }),
     ).toBeVisible();
 
