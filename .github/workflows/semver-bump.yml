@@ -28,7 +28,7 @@ jobs:
         with:
           bun-version: "canary"
 
-      - name: Compute and apply next pre-1.0 version
+      - name: Compute and apply next SemVer version
         id: bump
         env:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
@@ -77,7 +77,7 @@ jobs:
               --base main \
               --head "$BRANCH" \
               --title "🔖 Release ${TAG}" \
-              --body "Automated pre-1.0 SemVer bump to \`${TAG}\` triggered by \`${GITHUB_SHA}\`.")"
+              --body "Automated SemVer bump to \`${TAG}\` triggered by \`${GITHUB_SHA}\`.")"
           fi
 
           if ! gh pr merge "$PR_URL" --auto --merge --delete-branch; then
@@ -89,7 +89,7 @@ jobs:
           fi
 
   publish-release:
-    name: Tag & Publish GitHub Pre-release
+    name: Tag & Publish GitHub Release
     if: ${{ startsWith(github.event.head_commit.message, '🔖 Release v') }}
     runs-on: ubuntu-latest
     steps:
@@ -98,7 +98,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Tag main and publish GitHub Pre-release
+      - name: Tag main and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -114,8 +114,12 @@ jobs:
           fi
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
+            PRERELEASE_FLAG=()
+            if [[ "$VERSION" == 0.* ]]; then
+              PRERELEASE_FLAG=(--prerelease)
+            fi
             gh release create "$TAG" \
               --title "$TAG" \
               --generate-notes \
-              --prerelease
+              "${PRERELEASE_FLAG[@]}"
           fi

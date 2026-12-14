@@ -3,7 +3,7 @@
   "name": "ski.cirque/cirque-mcp",
   "title": "Cirque Mountain Weather",
   "description": "Read-only mountain snowfall forecasts, Base/Mid/Summit elevations, SNOTEL telemetry, canyon travel corridors, and Cirque-1 verification metrics.",
-  "version": "0.19.18",
+  "version": "1.0.2",
   "repository": {
     "url": "https://github.com/andrew-bierman/cirque",
     "source": "github",
@@ -27,7 +27,7 @@
     {
       "registryType": "npm",
       "identifier": "@cirque/mcp",
-      "version": "0.19.18",
+      "version": "1.0.2",
       "transport": {
         "type": "stdio"
       }
