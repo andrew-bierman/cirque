@@ -23,9 +23,9 @@ export const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     elevationLabel: "8,530 ft",
     elevationFt: 8530,
     targetProgress: 0,
-    title: "Live Snow Line & Wet-Bulb Physics",
+    title: "Know the Rain–Snow Line Before Lifts Spin",
     description:
-      "Valley air temperatures mislead during saturated storms. Cirque computes wet-bulb temperature and lapse rates down to base elevation to find the rain-snow line before lifts open.",
+      "Valley temperatures often lie during wet storms. Cirque tracks humidity and cooling down to the base so you know whether it's snowing to the parking lot or turning to rain.",
     specs: [
       { label: "Phase boundary", value: "Wet-bulb 33.2 °F" },
       { label: "Freezing level", value: "7,940 ft" },
@@ -39,9 +39,9 @@ export const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     elevationLabel: "9,662 ft",
     elevationFt: 9662,
     targetProgress: 0.446,
-    title: "Multi-Model Consensus & Learned SLR",
+    title: "Honest Ranges & Real Snow Quality",
     description:
-      "Cirque blends ECMWF IFS, NOAA HRRR, NBM, DWD ICON, and GFS into calibrated p10/p50/p90 bands, adjusting snow-to-liquid ratio by elevation from wet coastal snow to dry powder.",
+      "Instead of one brittle guess, Cirque blends 5 weather models to show the likely snow range and whether the storm will fall as light blower powder or heavy coastal snow.",
     specs: [
       { label: "NWP ensemble", value: "5 global & mesoscale feeds" },
       { label: "Spread calibration", value: "p10 / p50 / p90" },
@@ -55,9 +55,9 @@ export const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
     elevationLabel: "11,068 ft",
     elevationFt: 11068,
     targetProgress: 1,
-    title: "FATMAP-Style Winter 3D & Provable SNOTEL Accuracy",
+    title: "Ridge Winds, 3D Terrain & Live Proof",
     description:
-      "Inspect summit ridge gusts, 30°–45° avalanche terrain shading, and snow-line contours on a 3D winter map, scored continuously against SNOTEL and mountain weather stations.",
+      "Check upper-mountain wind-hold risk, slope steepness, and aspect on a 3D winter map—scored every day against real mountain snow stakes.",
     specs: [
       { label: "3D winter terrain", value: "Slope angle & aspect" },
       { label: "Live contour overlay", value: "Dynamic snow line" },

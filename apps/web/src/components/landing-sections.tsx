@@ -29,13 +29,13 @@ export function LandingHeroSection() {
         id="landing-hero-title"
         className="max-w-4xl text-4xl font-semibold tracking-tight text-ink sm:text-6xl sm:leading-[1.04]"
       >
-        Mountain snow forecasts, calibrated by elevation.
+        Mountain snow forecasts, built for every elevation.
       </h1>
 
       <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary sm:text-xl">
-        Cirque combines multi-model NWP consensus with learned snow-liquid ratios
-        across Base, Mid, and Summit elevations. Free, open-source, and verified
-        against SNOTEL for alpine skiing and backcountry travel.
+        See real snowfall ranges, snow quality, and wind risk from base to summit—not
+        a single valley guess. Free, open-source, and checked daily against real
+        mountain snow stakes.
       </p>
 
       <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -470,11 +470,11 @@ export function LandingOpenSourceCtaSection() {
       <div className="cirque-liquid-card grid gap-6 p-6 sm:p-8 md:grid-cols-12 md:items-center md:gap-8">
         <div className="space-y-3 md:col-span-7">
           <h2 id="opensource-telemetry-heading" className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            Open-source telemetry and SNOTEL verification.
+            Open-source forecasts, checked against real snow stakes.
           </h2>
           <p className="max-w-[65ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
-            GPL v3 forecast pipeline combining multi-model NWP consensus,
-            elevation-band downscaling, and chronological SNOTEL holdout benchmarks.
+            Built in the open (GPL v3) from public weather models and verified every
+            day against real mountain sensors—no ads, no paywalls.
           </p>
         </div>
 
