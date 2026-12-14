@@ -49,6 +49,7 @@ describe("llm-content negotiation and markdown/json generation", () => {
     expect(jsonRes.headers.get("Content-Type")).toContain("application/json");
 
     expect(buildLlmsTxtIndex()).toContain("/research.md");
-    expect(buildLlmsFullTxt()).toContain("Cirque-1.4-Edge-CONUS");
+    expect(buildLlmsFullTxt()).toContain("Cirque-2.0-Edge-CONUS");
+    expect(buildLlmsFullTxt()).toContain("Cirque-2.1-Edge-Global");
   });
 });

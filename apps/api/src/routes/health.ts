@@ -13,7 +13,7 @@ export function createHealthRouter() {
       status: "ok" as const,
       service: "cirque-api",
       version: resolveEngineVersion(env),
-      mlModelVersion: env.ML_MODEL_VERSION ?? "slr-rf-lgbm-v1",
+      mlModelVersion: env.ML_MODEL_VERSION ?? "cirque-2.0-conus / cirque-2.1-global",
       timestamp: new Date().toISOString(),
       dataSources: [
         "Open-Meteo (ECMWF IFS, NOAA HRRR, NOAA NBM, DWD ICON, NOAA GFS)",

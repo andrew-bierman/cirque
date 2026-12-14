@@ -2,8 +2,8 @@
 
 **Authors:** Andrew Bierman (Bierman Collective / Cirque)  
 **Release:** `2026-12` · **License:** Code & weights `GPL-3.0-or-later`; benchmark datasets (`CirqueBench`) `CC-BY-SA-4.0`  
-**Model Family:** `Cirque-1.4-Edge-CONUS` (`edge_model_v4.json`), `Cirque-1.6-Edge-Global` (`edge_model_global_v6.json`)  
-**Benchmark Datasets:** `CirqueBench-CONUS-v3` (`snotel_hrrr_3km_v3`), `CirqueBench-Global-v3` (`global_mountain_era5_v3`)
+**Model Family:** `Cirque-2.0-Edge-CONUS` (`models/cirque-2.0-conus.json`), `Cirque-2.1-Edge-Global` (`models/cirque-2.1-global.json`)  
+**Benchmark Datasets:** `CirqueBench-CONUS-v3` (`snotel_hrrr_3km_v3`), `CirqueBench-Global-v4` (`global_mountain_era5_v4`)
 
 ---
 
@@ -150,6 +150,12 @@ Calibrating regime-conditional asymmetric **Mondrian conformal offsets** (5 `nwp
 - **Heavy-Storm Tail Coverage (`>= 30 cm`):** Improves from `31.5% -> 41.0%` on `2024–25` CONUS (`2.61 cm` CRPS), `31.1% -> 38.4%` on `2024–25` Global (`4.15 cm` CRPS, down from `4.18 cm`), and **`29.8% -> 41.7%`** on the unseen `2025–26` winter.
 - **Unseen Winter `2025–26` Backfill (`11,654` storms, `506` SNOTEL stations, `169` days):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`[2.51, 2.90]`), **4.31 cm** MAE, and **80.6%** 80% coverage, beating `Raw HRRR 10:1` (`6.06 cm`, `p = 5.42e-19`), `HRRR Kuchera` (`5.61 cm`, `p = 2.64e-41`), `HRRR ASNOW` (`5.45 cm`, `p = 2.13e-36`), `Climatology` (`3.62 cm`, `p = 3.29e-16`), `EMOS` (`3.00 cm`, `p = 6.91e-14`), and `LQR` (`2.85 cm`, `p = 7.45e-05`).
 - **Operational NOAA NBM `2.5 km` Full-Season Head-to-Head (`11,654` storms across all `169` days of `2025–26`):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`4.31 cm` MAE, `80.6%` coverage) versus `NOAA NBM 2.5 km` (`6.26 cm` CRPS, `7.49 cm` MAE, `35.2%` coverage; `DM = -15.59, p = 1.78e-34`) and `Raw HRRR 10:1` (`6.06 cm` CRPS, `19.4%` coverage).
+
+### 6.7 Cirque-2.1-Edge-Global via Google Cloud ARCO-ERA5 (`227` Stations, `84,986` Storms)
+
+Scaling global training to Google Cloud's public **ARCO-ERA5** Zarr archive (`CirqueBench-Global-v4`, `84,986` rows across **`227` GHCN-Daily mountain stations** in 5 macro-regions, `2021–2025`) with Mondrian conformal calibration produces **`Cirque-2.1-Edge-Global`** (`models/cirque-2.1-global.json`):
+
+- **Untouched `2024–25` Holdout (`11,886` storms):** Achieves **3.36 cm** CRPS (`[3.15, 3.58]` 95% CI), **5.05 cm** MAE, and **81.7%** 80% coverage, outperforming `Cirque-2.0 Global` (`3.77 cm`, `p = 3.11e-06`), `Raw ERA5` (`5.75 cm`), `EMOS` (`3.69 cm`), and `Linear Quantile Regression` (`3.53 cm`).
 
 ---
 

@@ -29,23 +29,23 @@ interface HoldoutMetric {
 const HOLDOUT_METRICS: ReadonlyArray<HoldoutMetric> = [
   {
     label: "Mountain stations",
-    value: "487 SNOTEL stations",
-    detail: "Live USDA NRCS snowpack sensors across western US basins.",
+    value: "506 SNOTEL + 227 Global",
+    detail: "Live USDA NRCS snowpack sensors and global GHCN-Daily mountain stations.",
   },
   {
     label: "Storm history",
-    value: "79,421 storms",
+    value: "164,407 storms",
     detail: "Out-of-time winter storms used to calibrate snowfall totals and snow quality.",
   },
   {
     label: "US mountain accuracy",
-    value: "2.61 cm CONUS CRPS",
-    detail: "24-hour snowfall interval accuracy across 3 km HRRR terrain.",
+    value: "2.71 cm CONUS CRPS",
+    detail: "Full-season 2025–26 holdout vs 6.26 cm operational NOAA NBM 2.5 km.",
   },
   {
     label: "Global accuracy",
-    value: "3.46 cm 24h Global CRPS",
-    detail: "24-hour global snowfall accuracy verified against GHCN-Daily stations.",
+    value: "3.36 cm Global CRPS",
+    detail: "227 global mountain stations via Google Cloud ARCO-ERA5 (81.7% 80% coverage).",
   },
 ];
 
