@@ -406,4 +406,39 @@ struct CirqueCoreTests {
         #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2h ago")
         #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Bundled preview")
     }
+
+    @Test("JsonRenderSpec decodes flat @cirque/ui-spec wire payload")
+    func jsonRenderSpecDecodes() throws {
+        let json = """
+        {
+          "root": "root",
+          "elements": {
+            "root": {
+              "type": "Stack",
+              "props": { "direction": "vertical", "gap": "lg" },
+              "children": ["elevation-bands-section"]
+            },
+            "elevation-bands-section": {
+              "type": "Section",
+              "props": { "title": "Elevation Bands" },
+              "children": ["elevation-bands-table"]
+            },
+            "elevation-bands-table": {
+              "type": "Table",
+              "props": {
+                "headers": ["Band", "24h Snow"],
+                "rows": [["summit", "22.0 cm"]]
+              }
+            }
+          },
+          "state": { "resortSlug": "alta" }
+        }
+        """
+        let spec = try JSONDecoder().decode(JsonRenderSpec.self, from: Data(json.utf8))
+        #expect(spec.root == "root")
+        #expect(spec.elements["root"]?.type == "Stack")
+        #expect(spec.elements["root"]?.children == ["elevation-bands-section"])
+        #expect(spec.elements["elevation-bands-table"]?.type == "Table")
+        #expect(spec.state?["resortSlug"] == .string("alta"))
+    }
 }
