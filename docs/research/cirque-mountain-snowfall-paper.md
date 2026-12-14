@@ -149,14 +149,13 @@ Calibrating regime-conditional asymmetric **Mondrian conformal offsets** (5 `nwp
 
 - **Heavy-Storm Tail Coverage (`>= 30 cm`):** Improves from `31.5% -> 41.0%` on `2024–25` CONUS (`2.61 cm` CRPS), `31.1% -> 38.4%` on `2024–25` Global (`4.15 cm` CRPS, down from `4.18 cm`), and **`29.8% -> 41.7%`** on the unseen `2025–26` winter.
 - **Unseen Winter `2025–26` Backfill (`11,654` storms, `506` SNOTEL stations, `169` days):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`[2.51, 2.90]`), **4.31 cm** MAE, and **80.6%** 80% coverage, beating `Raw HRRR 10:1` (`6.06 cm`, `p = 5.42e-19`), `HRRR Kuchera` (`5.61 cm`, `p = 2.64e-41`), `HRRR ASNOW` (`5.45 cm`, `p = 2.13e-36`), `Climatology` (`3.62 cm`, `p = 3.29e-16`), `EMOS` (`3.00 cm`, `p = 6.91e-14`), and `LQR` (`2.85 cm`, `p = 7.45e-05`).
-- **Operational NOAA NBM `2.5 km` Head-to-Head (`3,619` storms across `15` major `2025–26` storm days):** `Cirque-2.0-Edge-CONUS` achieves **3.22 cm** CRPS (`5.11 cm` MAE, `79.5%` coverage) versus `NOAA NBM 2.5 km` (`7.32 cm` CRPS, `8.52 cm` MAE, `37.2%` coverage; `DM = -17.33, p = 7.43e-11`) and `Raw HRRR 10:1` (`6.27 cm` CRPS, `22.0%` coverage).
+- **Operational NOAA NBM `2.5 km` Full-Season Head-to-Head (`11,654` storms across all `169` days of `2025–26`):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`4.31 cm` MAE, `80.6%` coverage) versus `NOAA NBM 2.5 km` (`6.26 cm` CRPS, `7.49 cm` MAE, `35.2%` coverage; `DM = -15.59, p = 1.78e-34`) and `Raw HRRR 10:1` (`6.06 cm` CRPS, `19.4%` coverage).
 
 ---
 
 ## 7. Limitations and Threats to Validity
 
-1. **Full-Season Retrospective NBM Archive:** Section 6.6 evaluates operational `NOAA NBM 2.5 km` across `15` major `2025–26` storm days (`3,619` storms); multi-winter full-season NBM archival remains open.
-2. **Residual Extreme-Storm Tail Compression (`>= 30 cm`):** Mondrian conformal calibration lifts `>= 30 cm` coverage by `+9.5–11.9 pp` (`29.8% -> 41.7%` in `2025–26`), but raw HRRR SWE under-dispersion on extreme events still limits single-stage quantile coverage below `80%` in the `>= 30 cm` bucket.
+1. **Residual Extreme-Storm Tail Compression (`>= 30 cm`):** Mondrian conformal calibration (`alpha=0.20`) lifts `>= 30 cm` coverage by `+9.5–11.9 pp` (`29.8% -> 41.7%` in `2025–26`) at `2.71 cm` CRPS. Tightening upper calibration to `alpha=0.10` raises `>= 30 cm` coverage to `54.1%` (`2025–26`) / `59.0%` (`2024–25`) at the cost of `90.2%` overall coverage and `+0.09 cm` CRPS (`2.80 cm`), confirming `alpha=0.20` as the balanced operating point until multi-model NWP spread is included.
 3. **Single-Season Live Sample Size:** The live D1 verification ledger (`n = 176`) continues accumulating toward a full `2026–27` winter (`> 1,000` live storms).
 4. **Coarse Reanalysis Outside CONUS:** International stations in `CirqueBench-Global-v3` pair point GHCN-Daily gauges with 9 km ERA5-Land rather than convection-allowing regional NWP, explaining the higher global CRPS floor (`7.05 cm` in Japan's steep coastal mountains vs. `2.28 cm` in the Nordics).
 
