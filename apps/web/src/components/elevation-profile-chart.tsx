@@ -1,6 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadRecharts } from "@/lib/recharts-loader";
+import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cmToIn,
@@ -12,7 +12,7 @@ import {
   snowUnitLabel,
 } from "@/lib/units";
 import type { ElevationBandKey, ForecastResponse } from "@cirque/contracts";
-import { Suspense, use, useMemo } from "react";
+import { Suspense, use, useMemo, useRef } from "react";
 
 export interface ElevationProfileChartProps {
   forecast: ForecastResponse;
@@ -365,6 +365,10 @@ export function ElevationProfileChart({
   unit,
   embedded = false,
 }: ElevationProfileChartProps) {
+  const bandChartRef = useRef<HTMLDivElement>(null);
+  const densityChartRef = useRef<HTMLDivElement>(null);
+  const bandChartReady = useDeferredRecharts(bandChartRef);
+  const densityChartReady = useDeferredRecharts(densityChartRef);
   const activeBand = forecast.bands[selectedBand];
   const snowLabel = snowUnitLabel(unit);
   const sweUnit = unit === "imperial" ? "in" : "mm";
@@ -417,14 +421,18 @@ export function ElevationProfileChart({
           </span>
         </div>
 
-        <div className="h-[248px] w-full">
-          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-            <BandAccumulationChartCanvas
-              bandData={bandData}
-              selectedBand={selectedBand}
-              unit={unit}
-            />
-          </Suspense>
+        <div ref={bandChartRef} className="h-[248px] w-full">
+          {bandChartReady ? (
+            <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+              <BandAccumulationChartCanvas
+                bandData={bandData}
+                selectedBand={selectedBand}
+                unit={unit}
+              />
+            </Suspense>
+          ) : (
+            <Skeleton className="h-full w-full rounded-xl" />
+          )}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">
@@ -451,10 +459,14 @@ export function ElevationProfileChart({
           </span>
         </div>
 
-        <div className="h-[248px] w-full">
-          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-            <DensitySlrChartCanvas densityData={densityData} unit={unit} />
-          </Suspense>
+        <div ref={densityChartRef} className="h-[248px] w-full">
+          {densityChartReady ? (
+            <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+              <DensitySlrChartCanvas densityData={densityData} unit={unit} />
+            </Suspense>
+          ) : (
+            <Skeleton className="h-full w-full rounded-xl" />
+          )}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">

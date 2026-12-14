@@ -1,7 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { loadRecharts } from "@/lib/recharts-loader";
+import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cToF,
@@ -13,7 +13,7 @@ import {
   windUnitLabel,
 } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
-import { Suspense, use, useMemo, useState } from "react";
+import { Suspense, use, useMemo, useRef, useState } from "react";
 
 export interface AtmosphericChartProps {
   band: BandForecast;
@@ -324,6 +324,8 @@ export function AtmosphericChart({
   lockedMode,
 }: AtmosphericChartProps) {
   const [selectedMode, setSelectedMode] = useState<AtmosphericMode>(lockedMode ?? "temp");
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartReady = useDeferredRecharts(chartContainerRef);
   const mode = lockedMode ?? selectedMode;
   const tempUnit = tempUnitLabel(unit);
   const windUnit = windUnitLabel(unit);
@@ -407,18 +409,22 @@ export function AtmosphericChart({
         </div>
       )}
 
-      <div className="h-[270px] w-full">
-        <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-          <AtmosphericChartCanvas
-            data={data}
-            mode={mode}
-            unit={unit}
-            tempUnit={tempUnit}
-            windUnit={windUnit}
-            freezingThreshold={freezingThreshold}
-            windHoldThreshold={windHoldThreshold}
-          />
-        </Suspense>
+      <div ref={chartContainerRef} className="h-[270px] w-full">
+        {chartReady ? (
+          <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+            <AtmosphericChartCanvas
+              data={data}
+              mode={mode}
+              unit={unit}
+              tempUnit={tempUnit}
+              windUnit={windUnit}
+              freezingThreshold={freezingThreshold}
+              windHoldThreshold={windHoldThreshold}
+            />
+          </Suspense>
+        ) : (
+          <Skeleton className="h-full w-full rounded-xl" />
+        )}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
