@@ -1,6 +1,6 @@
 {
   "name": "cirque",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Elevation-calibrated mountain snowfall forecasts, SNOTEL observations, canyon travel corridors, and Cirque-1 verification metrics.",
   "author": {
     "name": "Andrew Bierman",
