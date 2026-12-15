@@ -1,9 +1,8 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { type TravelCorridorResponse, fetchTravelCorridor } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
-import { Car, ExternalLink, ShieldAlert } from "lucide-react";
+import { Car, ExternalLink } from "lucide-react";
 
 const RESORT_CORRIDORS: Record<string, string> = {
   alta: "little-cottonwood-canyon",
@@ -15,6 +14,14 @@ const RESORT_CORRIDORS: Record<string, string> = {
 
 export function corridorIdForResort(slug: string): string | null {
   return RESORT_CORRIDORS[slug] ?? null;
+}
+
+export function hasVerifiedTravelData(data: TravelCorridorResponse): boolean {
+  const hasRoadObservations = data.road.status === "reported" && data.road.observations.length > 0;
+  const hasTraction = data.traction.status !== "unknown";
+  const hasClosure = data.closure.status !== "unknown";
+  const hasAlerts = data.alerts.status === "reported" && data.alerts.items.length > 0;
+  return hasRoadObservations || hasTraction || hasClosure || hasAlerts;
 }
 
 function formatCheckedTimestamp(iso: string | null | undefined): string {
@@ -31,28 +38,28 @@ function formatCheckedTimestamp(iso: string | null | undefined): string {
 
 function tractionBadge(traction: TravelCorridorResponse["traction"]): {
   label: string;
-  variant: "rose" | "glacier" | "outline";
-} {
+  variant: "rose" | "glacier";
+} | null {
   if (traction.status === "required") {
     return { label: "Traction Law Required", variant: "rose" };
   }
   if (traction.status === "not_required") {
     return { label: "No Active Traction Order", variant: "glacier" };
   }
-  return { label: "Traction Status Unknown", variant: "outline" };
+  return null;
 }
 
 function closureBadge(closure: TravelCorridorResponse["closure"]): {
   label: string;
-  variant: "rose" | "outline";
-} {
+  variant: "rose";
+} | null {
   if (closure.status === "closed") {
     return { label: "Road Closed", variant: "rose" };
   }
   if (closure.status === "directional") {
     return { label: "Directional Hold / Closure", variant: "rose" };
   }
-  return { label: "Closure Status Unknown", variant: "outline" };
+  return null;
 }
 
 export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
@@ -66,24 +73,15 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
     retry: 1,
   });
 
-  if (!corridorId) return null;
-
-  if (query.isPending) {
-    return <Skeleton className="h-36 w-full rounded-2xl" />;
-  }
-
-  if (query.isError || !query.data) {
-    return (
-      <Card>
-        <CardContent className="flex items-center gap-3 pt-6 text-xs text-ink-muted">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-          <span>Ski-access road status is currently unavailable from the agency feed.</span>
-        </CardContent>
-      </Card>
-    );
+  if (!corridorId || query.isPending || query.isError || !query.data) {
+    return null;
   }
 
   const data = query.data;
+  if (!hasVerifiedTravelData(data)) {
+    return null;
+  }
+
   const traction = tractionBadge(data.traction);
   const closure = closureBadge(data.closure);
   const updatedLabel = formatCheckedTimestamp(data.road.source.updatedAt ?? data.checkedAt);
@@ -110,15 +108,17 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
         </div>
       </CardHeader>
       <CardContent className="space-y-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={traction.variant}>{traction.label}</Badge>
-          <Badge variant={closure.variant}>{closure.label}</Badge>
-          {data.traction.scope === "sampled_checkpoints_only" && (
-            <span className="text-ink-muted">Sampled checkpoints only</span>
-          )}
-        </div>
+        {(traction || closure) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {traction && <Badge variant={traction.variant}>{traction.label}</Badge>}
+            {closure && <Badge variant={closure.variant}>{closure.label}</Badge>}
+            {data.traction.scope === "sampled_checkpoints_only" && (
+              <span className="text-ink-muted">Sampled checkpoints only</span>
+            )}
+          </div>
+        )}
 
-        {data.road.status === "reported" && data.road.observations.length > 0 ? (
+        {data.road.status === "reported" && data.road.observations.length > 0 && (
           <ul className="space-y-1 text-ink-secondary">
             {data.road.observations.slice(0, 3).map((obs) => (
               <li key={`${obs.segment}-${obs.condition}`}>
@@ -127,10 +127,14 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-ink-muted">
-            {data.road.reason ?? "No road surface observations currently reported."}
-          </p>
+        )}
+
+        {data.alerts.status === "reported" && data.alerts.items.length > 0 && (
+          <ul className="space-y-1 text-ink-secondary">
+            {data.alerts.items.slice(0, 2).map((alert) => (
+              <li key={alert.id}>{alert.message}</li>
+            ))}
+          </ul>
         )}
 
         <p className="text-[11px] text-ink-muted">
