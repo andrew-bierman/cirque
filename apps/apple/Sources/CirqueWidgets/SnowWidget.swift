@@ -116,6 +116,10 @@ public struct SnowWidgetEntryView: View {
 
     public var body: some View {
         switch family {
+        case .accessoryCircular:
+            accessoryCircularView
+        case .accessoryInline:
+            accessoryInlineView
         case .accessoryRectangular:
             accessoryView
         case .systemMedium:
@@ -192,10 +196,30 @@ public struct SnowWidgetEntryView: View {
             }
             Text("24h \(CirqueUnits.formatSnow(entry.snow24hCm, unit: entry.unitSystem)) • 48h \(CirqueUnits.formatSnow(entry.snow48hCm, unit: entry.unitSystem))")
                 .font(.caption)
+                .monospacedDigit()
             Text(String(format: "Score %.1f • %@", entry.powderScore, entry.snowQuality))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    private var accessoryCircularView: some View {
+        Gauge(value: min(10.0, max(0.0, entry.powderScore)), in: 0...10) {
+            Image(systemName: "snowflake")
+        } currentValueLabel: {
+            Text(CirqueUnits.formatSnow(entry.snow24hCm, unit: entry.unitSystem, decimals: 0))
+                .monospacedDigit()
+        }
+        .gaugeStyle(.accessoryCircular)
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    private var accessoryInlineView: some View {
+        Label(
+            "\(entry.resortName): \(CirqueUnits.formatSnow(entry.snow24hCm, unit: entry.unitSystem, decimals: 0))",
+            systemImage: "snowflake"
+        )
         .containerBackground(.fill.tertiary, for: .widget)
     }
 }
@@ -212,8 +236,10 @@ public struct CirqueSnowWidget: Widget {
         }
         .configurationDisplayName("Cirque Snow Report")
         .description("Live 24h & 48h consensus snowfall and powder score.")
-        #if os(iOS)
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+        #if os(watchOS)
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
+        #elseif os(iOS)
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
         #else
         .supportedFamilies([.systemSmall, .systemMedium])
         #endif
