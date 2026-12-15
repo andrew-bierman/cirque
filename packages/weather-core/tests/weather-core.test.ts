@@ -18,7 +18,7 @@ describe("@cirque/weather-core", () => {
     expect(computeSnowFraction(5)).toBe(0);
   });
 
-  test("selects Cirque-2.0 CONUS and Cirque-2.1 Global keys", () => {
+  test("selects Cirque-2.0 CONUS and Cirque-2.2 Global keys", () => {
     expect(selectEdgeModelKey("US")).toBe(CIRQUE_CONUS_MODEL_R2_KEY);
     expect(selectEdgeModelKey("JP")).toBe(CIRQUE_GLOBAL_MODEL_R2_KEY);
   });
