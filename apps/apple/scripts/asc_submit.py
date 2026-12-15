@@ -512,7 +512,7 @@ def print_status(client: ASCClient, app_id: str) -> None:
     for platform in ("IOS", "MAC_OS"):
         builds = client.request(
             "GET",
-            f"/builds?filter[app]={app_id}&filter[preReleaseVersion.platform]={platform}&sort=-version&limit=5",
+            f"/builds?filter[app]={app_id}&filter[preReleaseVersion.platform]={platform}&sort=-uploadedDate&limit=5",
         ).get("data", [])
         print(f"=== builds {platform} ({len(builds)}) ===")
         for b in builds:
@@ -525,6 +525,50 @@ def print_status(client: ASCClient, app_id: str) -> None:
         ga = g.get("attributes", {})
         testers = client.request("GET", f"/betaGroups/{g['id']}/betaTesters").get("data", [])
         print(f"  {ga.get('name')} internal={ga.get('isInternalGroup')} allBuilds={ga.get('hasAccessToAllBuilds')} testers={len(testers)}")
+
+
+def _numeric_parts(value: str | None) -> tuple[int, ...]:
+    """Parse a dotted version like "1.0.15" into (1, 0, 15); non-numeric parts become 0."""
+    if not value:
+        return ()
+    parts: list[int] = []
+    for piece in str(value).split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def select_latest_build(
+    builds_resp: dict[str, Any],
+) -> tuple[dict[str, Any], str | None] | None:
+    """Return (build, marketing_version) for the newest build in a /builds response.
+
+    Ranks by numeric marketing version (preReleaseVersion), then numeric build
+    number, then uploadedDate, so build "16" of 1.0.15 beats stale build "211" of 1.0.0.
+    """
+    builds = builds_resp.get("data", [])
+    if not builds:
+        return None
+    pre_release_versions = {
+        item["id"]: item.get("attributes", {}).get("version")
+        for item in builds_resp.get("included", [])
+        if item.get("type") == "preReleaseVersions"
+    }
+
+    def marketing_version(build: dict[str, Any]) -> str | None:
+        rel = (build.get("relationships", {}).get("preReleaseVersion", {}) or {}).get("data") or {}
+        return pre_release_versions.get(rel.get("id"))
+
+    def sort_key(build: dict[str, Any]) -> tuple[tuple[int, ...], tuple[int, ...], str]:
+        attrs = build.get("attributes", {})
+        return (
+            _numeric_parts(marketing_version(build)),
+            _numeric_parts(attrs.get("version")),
+            attrs.get("uploadedDate") or "",
+        )
+
+    best = max(builds, key=sort_key)
+    return best, marketing_version(best)
 
 
 def process_platform(
@@ -609,24 +653,21 @@ def process_platform(
     else:
         print(f"Skipping {label} screenshot upload (pass --upload-screenshots to enable).")
 
-    # Attach latest VALID build for this platform
+    # Attach latest VALID build for this platform. ASC sorts `version` (the
+    # build number) as a string, so `sort=-version` ranks "211" above "16".
+    # Fetch by upload date and pick the highest numeric build locally.
     builds_resp = client.request(
         "GET",
-        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-version&limit=5",
+        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-uploadedDate&limit=25",
     )
-    builds = builds_resp.get("data", [])
-    pre_release_versions = {
-        item["id"]: item.get("attributes", {}).get("version")
-        for item in builds_resp.get("included", [])
-        if item.get("type") == "preReleaseVersions"
-    }
-    if builds:
-        build = builds[0]
+    selected = select_latest_build(builds_resp)
+    if selected:
+        build, build_marketing_version = selected
         build_id = build["id"]
-        pre_rel_id = (
-            build.get("relationships", {}).get("preReleaseVersion", {}).get("data", {}).get("id")
+        print(
+            f"Selected {label} build {build_marketing_version or '?'} "
+            f"({build.get('attributes', {}).get('version')}) id={build_id}"
         )
-        build_marketing_version = pre_release_versions.get(pre_rel_id) if pre_rel_id else None
         if (
             build_marketing_version
             and version.get("attributes", {}).get("versionString") != build_marketing_version

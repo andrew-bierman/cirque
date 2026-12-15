@@ -15,6 +15,10 @@ struct TVResortDetailView: View {
         store.forecasts[slug]
     }
 
+    private var observedStation: SnotelObservation? {
+        store.observations[slug]?.stations.first
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
@@ -70,6 +74,21 @@ struct TVResortDetailView: View {
                     }
                 } else {
                     ProgressView("Loading forecast…")
+                }
+
+                if let station = observedStation {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Observed")
+                            .font(.title2)
+                        HStack(spacing: 32) {
+                            TVMetricBlock(title: "Past 24h", value: store.formatSnow(station.snow24hCm))
+                            TVMetricBlock(title: "Past 72h", value: store.formatSnow(station.snow72hCm))
+                            TVMetricBlock(title: "Snow Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0))
+                        }
+                        Text(station.stationName)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Button {

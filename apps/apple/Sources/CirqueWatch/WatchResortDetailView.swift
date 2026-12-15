@@ -15,6 +15,10 @@ struct WatchResortDetailView: View {
         store.forecasts[slug]
     }
 
+    private var observedStation: SnotelObservation? {
+        store.observations[slug]?.stations.first
+    }
+
     var body: some View {
         List {
             if let forecast {
@@ -52,6 +56,17 @@ struct WatchResortDetailView: View {
             } else {
                 Section {
                     ProgressView("Loading forecast…")
+                }
+            }
+
+            if let station = observedStation {
+                Section {
+                    LabeledContent("Past 24h", value: store.formatSnow(station.snow24hCm))
+                    LabeledContent("Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0))
+                } header: {
+                    Text("Observed")
+                } footer: {
+                    Text(station.stationName)
                 }
             }
 
