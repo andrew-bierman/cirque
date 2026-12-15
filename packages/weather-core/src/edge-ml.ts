@@ -6,7 +6,8 @@ export interface ObjectBucketLike {
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "./physics";
 
 export const CIRQUE_CONUS_MODEL_R2_KEY = "models/cirque-2.0-conus.json";
-export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-2.2-global.json";
+export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-2.3-global.json";
+export const CIRQUE_GLOBAL_V22_MODEL_R2_KEY = "models/cirque-2.2-global.json";
 export const CIRQUE_GLOBAL_V21_MODEL_R2_KEY = "models/cirque-2.1-global.json";
 export const CIRQUE_GLOBAL_V20_MODEL_R2_KEY = "models/cirque-2.0-global.json";
 export const EDGE_MODEL_V3_R2_KEY = "models/edge_model_v3.json";

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build CirqueBench-Global-v4 from NOAA GHCN-Daily + Google ARCO-ERA5 (0 Open-Meteo calls)."""
+"""Build CirqueBench-Global-v5 from NOAA GHCN-Daily + Google ARCO-ERA5 (0 Open-Meteo calls)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,26 @@ from cirque_engine.ml.tracking import DatasetManifest, save_dataset_manifest, sh
 ARCO_ERA5_URL = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
 DEFAULT_OUT_DIR = Path.home() / ".cache/cirque/arco_era5"
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_MANIFEST = REPO_ROOT / "apps/engine/experiments/datasets/global_mountain_era5_v4.json"
+DEFAULT_MANIFEST = REPO_ROOT / "apps/engine/experiments/datasets/global_mountain_era5_v5.json"
+
+V5_REGION_RULES: dict[str, tuple[str, str, float, int]] = {
+    "AU": ("Europe", "AT", 700.0, 50),
+    "SZ": ("Europe", "CH", 700.0, 50),
+    "IT": ("Europe", "IT", 700.0, 40),
+    "FR": ("Europe", "FR", 700.0, 40),
+    "GM": ("Europe", "DE", 700.0, 30),
+    "SP": ("Europe", "ES", 700.0, 20),
+    "JA": ("Japan", "JP", 150.0, 100),
+    "CA": ("North America", "CA", 700.0, 50),
+    "US": ("North America", "US", 1800.0, 80),
+    "NO": ("Nordics", "NO", 200.0, 60),
+    "SW": ("Nordics", "SE", 200.0, 50),
+    "FI": ("Nordics", "FI", 200.0, 30),
+    "CI": ("S. Hemisphere", "CL", 500.0, 50),
+    "AR": ("S. Hemisphere", "AR", 500.0, 50),
+    "NZ": ("S. Hemisphere", "NZ", 500.0, 50),
+    "AS": ("S. Hemisphere", "AU", 500.0, 50),
+}
 
 
 def _compute_rh_pct(t_c: np.ndarray, td_c: np.ndarray) -> np.ndarray:
@@ -94,7 +113,7 @@ def _fetch_era5_day_grid(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build Global ARCO-ERA5 + GHCN dataset (v4).")
+    parser = argparse.ArgumentParser(description="Build Global ARCO-ERA5 + GHCN dataset (v5).")
     parser.add_argument("--start-season", type=int, default=2021)
     parser.add_argument("--end-season", type=int, default=2025)
     parser.add_argument("--workers", type=int, default=4)
@@ -104,9 +123,10 @@ def main() -> None:
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     ghcn_cache = out_dir / "ghcn"
-    parquet_path = out_dir / "global_mountain_arco_era5_v4.parquet"
+    parquet_path = out_dir / "global_mountain_arco_era5_v5.parquet"
     daily_cache_path = out_dir / "era5_daily_cache.parquet"
 
+    phase7.GLOBAL_REGION_RULES = V5_REGION_RULES
     stations_df = phase7._discover_global_stations(ghcn_cache)
     station_rows = stations_df.to_dict(orient="records")
 
@@ -284,7 +304,7 @@ def main() -> None:
     print("By season:", out_df["season"].value_counts().sort_index().to_dict(), flush=True)
 
     manifest = DatasetManifest(
-        dataset_id="global_mountain_era5_v4",
+        dataset_id="global_mountain_era5_v5",
         created_at_utc=datetime.now(tz=None).astimezone().isoformat(),
         source="noaa-ghcn-daily+gcp-public-data-arco-era5-zarr",
         station_count=int(out_df["station_id"].nunique()),
@@ -293,10 +313,10 @@ def main() -> None:
         row_count=int(len(out_df)),
         size_bytes=int(parquet_path.stat().st_size),
         sha256=sha256_file(parquet_path),
-        r2_key="datasets/global_mountain_era5_v4.parquet",
+        r2_key="datasets/global_mountain_era5_v5.parquet",
     )
     save_dataset_manifest(manifest, REPO_ROOT / "apps/engine/experiments")
-    manifest_path = REPO_ROOT / "apps/engine/experiments/datasets/global_mountain_era5_v4.json"
+    manifest_path = REPO_ROOT / "apps/engine/experiments/datasets/global_mountain_era5_v5.json"
     print(f"Saved manifest -> {manifest_path}", flush=True)
 
 
