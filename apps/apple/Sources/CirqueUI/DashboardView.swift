@@ -39,6 +39,7 @@ public struct DashboardView: View {
         .refreshable {
             await store.refreshDashboard()
         }
+        #if os(macOS)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -50,9 +51,11 @@ public struct DashboardView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 .accessibilityLabel("Refresh Dashboard")
             }
         }
+        #endif
     }
 
     private var offlineBanner: some View {

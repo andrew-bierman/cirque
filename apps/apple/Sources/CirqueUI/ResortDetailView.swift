@@ -106,6 +106,7 @@ public struct ResortDetailView: View {
         .refreshable {
             await store.refreshCurrentResort()
         }
+        #if os(macOS)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -117,9 +118,11 @@ public struct ResortDetailView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 .accessibilityLabel("Refresh Forecast")
             }
         }
+        #endif
     }
 
     private var cirqueSystemGroupedBackground: Color {
