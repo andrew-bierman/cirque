@@ -156,8 +156,8 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
         path: "/research",
         canonicalUrl: canonicalFor("/research"),
         models: {
-          conus: "Cirque-2.4-Edge-CONUS (models/cirque-2.4-conus.json, Mondrian conformal)",
-          global: "Cirque-2.3-Edge-Global (models/cirque-2.3-global.json, ARCO-ERA5 v5 + Mondrian conformal)",
+          conus: "Cirque-3.0-Edge-CONUS (models/cirque-3.0-conus.json, Mondrian conformal)",
+          global: "Cirque-3.0-Edge-Global (models/cirque-3.0-global.json, ARCO-ERA5 v5 + Mondrian conformal)",
         },
         datasets: {
           conus:

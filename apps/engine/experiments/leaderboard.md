@@ -4,6 +4,8 @@ Chronological holdout benchmarks (`2024-25` winter, zero future leakage).
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261215-210929-cirque30-global` | 2026-12-15 | `global_mountain_era5_v5` (ARCO-ERA5, 286 stns) | Colab L4 (5f CB+LGBM -> 5-seed EMA MLP) | 4.75 cm | 3.15 cm | 81.6% | 6.45 cm |
+| `run-20261215-210103-cirque30-conus` | 2026-12-15 | `snotel_hrrr_3km_2026_backfill` (unseen, 5f CB+LGBM+XGB) | Colab L4 (5f 3-family -> 5-seed EMA MLP) | 4.29 cm | 2.70 cm | 80.4% | 6.97 cm |
 | `run-20261215-084746-cirque24-conus` | 2026-12-15 | `snotel_hrrr_3km_2026_backfill` (unseen, 5f 18f LGBM Teacher) | CPU (LGBM Teacher -> Distilled MLP+Mondrian) | 4.29 cm | 2.70 cm | 79.8% | 6.97 cm |
 | `run-20261215-061536-cirque23-global` | 2026-12-15 | `global_mountain_era5_v5` (ARCO-ERA5, 286 stns, v5 holdout) | CPU (LGBM Teacher -> Distilled MLP+Mondrian) | 4.76 cm | 3.15 cm | 81.2% | 6.45 cm |
 | `run-20261215-032908-cirque22-global` | 2026-12-15 | `global_mountain_era5_v4` (ARCO-ERA5, 227 stns) | CPU (LGBM Teacher -> Distilled MLP+Mondrian) | 5.01 cm | 3.33 cm | 81.3% | 6.78 cm |
