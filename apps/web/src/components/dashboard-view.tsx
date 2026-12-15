@@ -194,7 +194,7 @@ export function DashboardView({
                 <div className="min-w-0 flex-1 space-y-1">
                   <CardTitle>Live Resort Snowfall Rankings</CardTitle>
                   <CardDescription>
-                    Mid-mountain consensus snowfall and SLR. Select any resort for hourly bands.
+                    Mid-mountain consensus snowfall and snow density. Select any resort for hourly bands.
                   </CardDescription>
                 </div>
 
