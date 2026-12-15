@@ -3,7 +3,7 @@
   "info": {
     "title": "Cirque Mountain Weather API",
     "version": "1.0.0",
-    "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, canyon travel corridors, and live Cirque-1 verification scores."
+    "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, canyon travel corridors, and live cirque-3.0-conus / cirque-3.0-global verification scores."
   },
   "servers": [
     {

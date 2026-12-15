@@ -10,6 +10,44 @@ const identifier = z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const obj = z.object({}).catchall(z.unknown());
 type JsonObject = Record<string, unknown>;
 
+/** Live production models (mirrors the API's `ML_MODEL_VERSION`) with their unseen-holdout benchmarks. */
+export const CIRQUE_MODELS = {
+  conus: { id: "cirque-3.0-conus", model: "Cirque-3.0-Edge-CONUS", benchmark: "Unseen winter 2025-26 vs operational NOAA NBM 2.5 km (11,654 storms, 506 SNOTEL stations)", crpsCm: 2.7, maeCm: 4.29, coverage80pct: 0.804 },
+  global: { id: "cirque-3.0-global", model: "Cirque-3.0-Edge-Global", benchmark: "CirqueBench-Global-v5 (15,074 holdout storms, 286 stations)", crpsCm: 3.15, maeCm: 4.75, coverage80pct: 0.816 },
+} as const;
+
+/** Plain-language messages. Raw internal reason codes are never shown to the model or the user. */
+const MESSAGES: Record<string, string> = {
+  not_found: "Cirque has no record for that identifier.",
+  upstream_unavailable: "The Cirque API did not answer in time. Try again shortly.",
+  invalid_response: "The Cirque API returned data in an unexpected shape, so nothing is reported.",
+  response_too_large: "The Cirque API response was too large to return safely.",
+  invalid_slug: "That resort identifier is not valid. Use a lowercase slug such as alta.",
+  invalid_corridor: "That corridor identifier is not valid. Use an ID such as little-cottonwood-canyon.",
+};
+const UNQUALIFIED_SOURCE =
+  "No qualified public source is currently available for this signal, so its status is unknown, not clear or open.";
+const explain = (reason: string | undefined) =>
+  reason === undefined ? undefined : MESSAGES[reason] ?? MESSAGES.invalid_response;
+
+const TRAVEL_SECTIONS = ["road", "traction", "closure", "alerts"] as const;
+
+/**
+ * Replaces the API's machine reason codes (for example `no_qualified_keyless_feed`)
+ * inside each travel section with a plain-language sentence. Evidence is otherwise untouched.
+ */
+export function sanitizeTravelData(data: JsonObject): JsonObject {
+  const clean: JsonObject = { ...data };
+  for (const key of TRAVEL_SECTIONS) {
+    const section = clean[key];
+    if (section && typeof section === "object" && !Array.isArray(section) && "reason" in section) {
+      const { reason, ...rest } = section as JsonObject;
+      clean[key] = typeof reason === "string" ? { ...rest, reason: UNQUALIFIED_SOURCE } : rest;
+    }
+  }
+  return clean;
+}
+
 function apiOrigin(value: string): URL {
   const base = new URL(value);
   const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
@@ -111,12 +149,12 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
 
   function result({ source, data, reason }: { source: JsonObject; data?: JsonObject; reason?: string }, meta?: JsonObject) {
     return data
-      ? boundedOutput({ source, data }, () => output({ status: "unknown", reason: "response_too_large", source }, true), meta)
-      : output({ status: "unknown", reason, source }, true);
+      ? boundedOutput({ source, data }, () => output({ status: "unknown", reason: "response_too_large", message: explain("response_too_large"), source }, true), meta)
+      : output({ status: "unknown", reason, message: explain(reason), source }, true);
   }
 
   const FALLBACK_RESORTS = ["alta", "snowbird", "jackson-hole", "mammoth-mountain", "niseko"];
-  const CORRIDORS = ["little-cottonwood-canyon", "big-cottonwood-canyon"];
+  const CORRIDORS = ["little-cottonwood-canyon", "big-cottonwood-canyon", "donner-pass-i80"];
   const REGIONS = ["Wasatch", "Colorado", "Tahoe", "Tetons", "Pacific Northwest", "Alps", "Japan", "British Columbia"];
 
   async function completeResortSlug(value: string): Promise<string[]> {
@@ -206,7 +244,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "get_travel_corridor",
     {
       title: "Get Canyon Travel Corridor",
-      description: "Read sourced road observations, traction orders, and closures separately. Pilot IDs include little-cottonwood-canyon and big-cottonwood-canyon. Unknown is not clear or open; follow posted signs and officers.",
+      description: "Read sourced road observations, traction orders, and closures separately. Corridor IDs include little-cottonwood-canyon, big-cottonwood-canyon, and donner-pass-i80. Unknown is not clear or open; follow posted signs and officers.",
       inputSchema: z.object({ corridor: identifier }),
       annotations: readOnly,
     },
@@ -220,6 +258,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       const unknown = (reason: string) => ({
         status: "unknown",
         reason,
+        message: explain(reason),
         corridor: { id: corridor },
         road: { status: "unknown" },
         traction: { status: "unknown" },
@@ -228,7 +267,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       });
       if (data && obj.safeParse(data.corridor).success && typeof data.checkedAt === "string" &&
         hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure)) {
-        return boundedOutput({ source: res.source, data }, () => output(unknown("response_too_large")));
+        return boundedOutput({ source: res.source, data: sanitizeTravelData(data) }, () => output(unknown("response_too_large")));
       }
       return output(unknown(res.reason ?? "invalid_response"));
     },
@@ -292,7 +331,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "cirque://accuracy/summary",
     {
       title: "Cirque Accuracy & Verification Summary",
-      description: "Live D1 operational verification ledger and Cirque-1 chronological holdout benchmarks.",
+      description: "Live operational verification ledger plus holdout benchmarks for the production models cirque-3.0-conus and cirque-3.0-global.",
       mimeType: "application/json",
     },
     async (uri) => {
@@ -305,20 +344,10 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
             text: JSON.stringify(
               {
                 source: res.source,
-                holdoutConus: {
-                  model: "Cirque-1.4-Edge-CONUS",
-                  crpsCm: 2.61,
-                  maeCm: 4.13,
-                  coverage80pct: 0.808,
-                  emosCrpsCm: 2.79,
-                },
-                holdoutGlobal: {
-                  model: "Cirque-1.6-Edge-Global",
-                  crpsCm: 4.18,
-                  maeCm: 6.07,
-                  coverage80pct: 0.807,
-                },
-                liveSummary: res.data ?? { reason: res.reason ?? "unavailable" },
+                models: `${CIRQUE_MODELS.conus.id} / ${CIRQUE_MODELS.global.id}`,
+                holdoutConus: CIRQUE_MODELS.conus,
+                holdoutGlobal: CIRQUE_MODELS.global,
+                liveSummary: res.data ?? { message: explain(res.reason) ?? "Live summary is unavailable." },
               },
               null,
               2,
@@ -344,7 +373,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           {
             uri: uri.href,
             mimeType: "application/json",
-            text: JSON.stringify(res.data ?? { source: res.source, reason: res.reason ?? "unavailable" }, null, 2),
+            text: JSON.stringify(res.data ?? { source: res.source, message: explain(res.reason) ?? "Dashboard is unavailable." }, null, 2),
           },
         ],
       };
@@ -355,8 +384,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "cirque-research-paper",
     "cirque://research/paper",
     {
-      title: "Cirque-1 White Paper & LLM Index",
-      description: "Links and summary for Cirque-1 white paper, CirqueBench datasets, and .md/.json LLM endpoints.",
+      title: "Cirque Research Paper & LLM Index",
+      description: "Links and summary for the Cirque white paper, CirqueBench datasets, and .md/.json LLM endpoints.",
       mimeType: "text/markdown",
     },
     async (uri) => ({
@@ -365,29 +394,35 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           uri: uri.href,
           mimeType: "text/markdown",
           text: [
-            "# Cirque-1: Physics-Informed Conformal Distillation for Mountain Snowfall",
+            "# Cirque: Physics-Informed Conformal Distillation for Mountain Snowfall",
             "",
             "- **White Paper (Web & Markdown):** https://cirque.ski/research · https://cirque.ski/research.md",
             "- **LLM Index:** https://cirque.ski/llms.txt · https://cirque.ski/llms-full.txt",
             "- **Hugging Face Datasets (`CirqueBench`, CC-BY-SA-4.0):** https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km",
-            "- **Hugging Face Weights (`Cirque-1`, GPL-3.0-or-later):** https://huggingface.co/andrewbierman/cirque-1-edge",
+            "- **Hugging Face Weights (`Cirque-3.0-Edge-CONUS` / `Cirque-3.0-Edge-Global`, GPL-3.0-or-later):** https://huggingface.co/andrewbierman/cirque-1-edge",
           ].join("\n"),
         },
       ],
     }),
   );
 
-  async function readJsonResource(uri: URL, path: string, invalidReason: string, rawParam: string | string[]) {
+  async function readJsonResource(
+    uri: URL,
+    path: string,
+    invalidReason: string,
+    rawParam: string | string[],
+    transform: (data: JsonObject) => JsonObject = (data) => data,
+  ) {
     const param = Array.isArray(rawParam) ? rawParam[0] : rawParam;
     const valid = identifier.safeParse(param);
     if (!valid.success) {
       return {
-        contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ source: { url: uri.href }, reason: invalidReason }, null, 2) }],
+        contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ source: { url: uri.href }, reason: invalidReason, message: explain(invalidReason) }, null, 2) }],
       };
     }
     const payload = await get(path.replace("{id}", valid.data));
     return {
-      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(payload.data ?? { source: payload.source, reason: payload.reason }, null, 2) }],
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(payload.data ? transform(payload.data) : { source: payload.source, reason: payload.reason, message: explain(payload.reason) }, null, 2) }],
     };
   }
 
@@ -430,7 +465,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Sourced road, traction, and closure status for canyon travel corridors.",
       mimeType: "application/json",
     },
-    async (uri, { corridor }) => readJsonResource(uri, "/v1/travel/corridors/{id}", "invalid_corridor", corridor),
+    async (uri, { corridor }) => readJsonResource(uri, "/v1/travel/corridors/{id}", "invalid_corridor", corridor, sanitizeTravelData),
   );
 
   server.registerPrompt(
