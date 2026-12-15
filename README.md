@@ -59,9 +59,9 @@ All runs use SHA-256 dataset manifests, chronological seasonal splits (zero futu
 - **Engineering Overview:** [How Cirque Forecasts Mountain Snow](docs/research/how-cirque-works.md)
 - **MCP & AI Platform Store Kit:** [Claude, OpenAI, Cursor, VS Code, Windsurf/OpenCode/Antigravity & MCP Registry](docs/integrations/ai-platforms-and-stores.md) (plus `/llms.txt` and `.md`/`.json` on every `cirque.ski` route)
 - **Hugging Face Datasets (`CirqueBench`, `CC-BY-SA-4.0`):** [andrewbierman/cirque-snotel-hrrr-3km](https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km)
-- **Hugging Face Model Weights (`Cirque-2`, `GPL-3.0-or-later`):** [andrewbierman/cirque-1-edge](https://huggingface.co/andrewbierman/cirque-1-edge) (`Cirque-2.0-Edge-CONUS` / `cirque-2.0-conus.json`, `Cirque-2.1-Edge-Global` / `cirque-2.1-global.json`)
+- **Hugging Face Model Weights (`Cirque-2`, `GPL-3.0-or-later`):** [andrewbierman/cirque-1-edge](https://huggingface.co/andrewbierman/cirque-1-edge) (`Cirque-2.0-Edge-CONUS` / `cirque-2.0-conus.json`, `Cirque-2.3-Edge-Global` / `cirque-2.3-global.json`)
 - **Unseen Winter `2025–26` & Operational NOAA NBM `2.5 km` (`11,654` storms, `506` SNOTEL stations, `169` days):** `Cirque-2.0-Edge-CONUS` achieves **`2.71 cm` CRPS** (`[2.49, 2.89]` 95% CI, `4.31 cm` MAE, `80.6%` coverage, `41.7%` `>= 30 cm` coverage), beating `NOAA NBM 2.5 km` (`6.26 cm` CRPS, `7.49 cm` MAE, `35.2%` coverage, `DM=-15.59, p=1.78e-34`), `HRRR ASNOW` (`5.45 cm`), `HRRR Kuchera` (`5.61 cm`), `EMOS` (`3.00 cm`, `p=6.92e-14`), and `LQR` (`2.85 cm`, `p=8.25e-05`) — see [scientific_benchmark_v2.md](apps/engine/experiments/scientific_benchmark_v2.md) and [CITATION.cff](CITATION.cff).
-- **Global ARCO-ERA5 Holdout (`CirqueBench-Global-v4`, `227` stations, `84,986` rows, `11,886` `2024–25` holdout storms):** `Cirque-2.1-Edge-Global` achieves **`3.36 cm` CRPS** (`[3.15, 3.58]` 95% CI, `5.05 cm` MAE, `81.7%` coverage), beating `Cirque-2.0 Global` (`3.77 cm`, `p=3.11e-06`), `Raw ERA5` (`5.75 cm`), `EMOS` (`3.69 cm`), and `LQR` (`3.53 cm`) — see [scientific_benchmark_global_v4.md](apps/engine/experiments/scientific_benchmark_global_v4.md).
+- **Global ARCO-ERA5 Holdout (`CirqueBench-Global-v5`, `286` stations, `106,275` rows, `15,074` `2024–25` holdout storms):** `Cirque-2.3-Edge-Global` achieves **`3.15 cm` CRPS** (`4.76 cm` MAE, `81.2%` coverage on `v5`; `3.32 cm` CRPS, `4.99 cm` MAE, `80.7%` coverage on `v4`), beating `Cirque-2.2-Edge-Global` (`3.16 cm` / `3.33 cm`) and `Raw ERA5` (`5.75 cm`) — see [scientific_benchmark_global_v5.md](apps/engine/experiments/scientific_benchmark_global_v5.md).
 
 <details>
 <summary>Reading the weather feeds, mountain physics, and ML metrics</summary>
@@ -73,13 +73,13 @@ All runs use SHA-256 dataset manifests, chronological seasonal splits (zero futu
 
 </details>
 
-### Phase 9 & 10: `Cirque-2.0` Full-Season NOAA NBM `2.5 km` & `Cirque-2.1` Global ARCO-ERA5 (`227` Stations)
+### Phase 9–11: `Cirque-2.0` Full-Season NOAA NBM `2.5 km` & `Cirque-2.3` Global ARCO-ERA5 (`286` Stations)
 
 | Model | Dataset | MAE (cm) | CRPS (cm) | 80% Cov |
 |---|---|---:|---:|---:|
 | **`Cirque-2.0-Edge-CONUS`** (`cirque-2.0-conus.json`) | Unseen `2025–26` (`11,654` storms, `506` stns) | **4.31** | **2.71** | **80.6%** |
 | Operational `NOAA NBM 2.5 km` | Unseen `2025–26` (`11,654` storms, `169` days) | 7.49 | 6.26 | 35.2% |
-| **`Cirque-2.1-Edge-Global`** (`cirque-2.1-global.json`) | `CirqueBench-Global-v4` (`11,886` holdout, `227` stns) | **5.05** | **3.36** | **81.7%** |
+| **`Cirque-2.3-Edge-Global`** (`cirque-2.3-global.json`) | `CirqueBench-Global-v5` (`15,074` holdout, `286` stns) | **4.76** | **3.15** | **81.2%** |
 | Raw `ERA5` | `CirqueBench-Global-v4` (`11,886` holdout) | 6.78 | 5.75 | 25.4% |
 
 ### Phase 7: Global Multi-Horizon Mountain Snow Benchmark (`global_mountain_era5_v3`)

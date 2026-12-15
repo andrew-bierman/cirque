@@ -49,11 +49,11 @@ export const CIRQUE_BENCHMARKS = {
     hrrrKucheraCrpsCm: 5.61,
   },
   globalV4: {
-    model: "Cirque-2.1-Edge-Global",
-    dataset: "CirqueBench-Global-v4 (11,886 holdout storms, 227 stations via ARCO-ERA5)",
-    crpsCm: 3.36,
-    maeCm: 5.05,
-    coverage80pct: 0.817,
+    model: "Cirque-2.3-Edge-Global",
+    dataset: "CirqueBench-Global-v5 (15,074 holdout storms, 286 stations via ARCO-ERA5)",
+    crpsCm: 3.15,
+    maeCm: 4.76,
+    coverage80pct: 0.812,
     rawEra5CrpsCm: 5.75,
   },
 } as const;

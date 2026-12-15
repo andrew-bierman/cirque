@@ -117,7 +117,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
               "**Routes:** `/dashboard`, `/forecast/<slug>`, `/compare`, `/map`, `/accuracy`, `/research`, `/about`, `/privacy`",
               `**CONUS 2024–25 Holdout:** \`${conus2025.crpsCm} cm\` CRPS (\`${(conus2025.coverage80pct * 100).toFixed(1)}%\` cov) vs. \`${conus2025.emosCrpsCm} cm\` EMOS and \`${conus2025.hrrrKucheraCrpsCm} cm\` HRRR Kuchera.`,
               `**Unseen Winter 2025–26:** \`${conus2026Unseen.crpsCm} cm\` CRPS (\`${(conus2026Unseen.coverage80pct * 100).toFixed(1)}%\` cov) vs. \`${conus2026Unseen.noaaNbmCrpsCm} cm\` operational NOAA NBM 2.5 km (\`DM = -15.59, p = 1.78e-34\`).`,
-              `**Global ARCO-ERA5 Holdout:** \`${globalV4.crpsCm} cm\` CRPS (\`${(globalV4.coverage80pct * 100).toFixed(1)}%\` cov) across 227 mountain stations.`,
+              `**Global ARCO-ERA5 Holdout:** \`${globalV4.crpsCm} cm\` CRPS (\`${(globalV4.coverage80pct * 100).toFixed(1)}%\` cov) across 286 mountain stations.`,
               "**Machine-Readable Endpoints:** Append `.md` or `.json` to any page URL, or send `Accept: text/markdown` / `Accept: application/json`.",
             ],
           },
@@ -157,12 +157,12 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
         canonicalUrl: canonicalFor("/research"),
         models: {
           conus: "Cirque-2.0-Edge-CONUS (models/cirque-2.0-conus.json, Mondrian conformal)",
-          global: "Cirque-2.1-Edge-Global (models/cirque-2.1-global.json, ARCO-ERA5 + Mondrian conformal)",
+          global: "Cirque-2.3-Edge-Global (models/cirque-2.3-global.json, ARCO-ERA5 v5 + Mondrian conformal)",
         },
         datasets: {
           conus:
             "CirqueBench-CONUS-v3 (snotel_hrrr_3km_v3, 79,421 storms, 487 stations) + Unseen 2025–26 (11,654 storms, 506 stations)",
-          global: "CirqueBench-Global-v4 (global_mountain_era5_v4, 84,986 rows, 227 stations via ARCO-ERA5)",
+          global: "CirqueBench-Global-v5 (global_mountain_era5_v5, 106,275 rows, 286 stations via ARCO-ERA5)",
         },
         huggingFace: {
           datasets: "https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km",

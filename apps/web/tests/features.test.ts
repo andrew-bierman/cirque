@@ -224,10 +224,10 @@ describe("Dashboard preferences and rankings", () => {
       brier12In: 0.0256,
     });
     expect(byId.get("global-quantile-mlp")).toMatchObject({
-      modelName: "Cirque-2.1-Edge-Global (ARCO-ERA5, 227-Stn)",
-      maeCm: 5.05,
-      crpsCm: 3.36,
-      coverage80Pct: 81.7,
+      modelName: "Cirque-2.3-Edge-Global (ARCO-ERA5, 286-Stn)",
+      maeCm: 4.76,
+      crpsCm: 3.15,
+      coverage80Pct: 81.2,
     });
     expect(byId.get("hrrr-3km-raw")).toMatchObject({
       maeCm: 7.19,
