@@ -1,0 +1,20 @@
+# Cirque ML Research Radar
+
+Living log maintained by the daily ML Research Scout (`0 14 * * *`) to surface high-signal meteorological ML, probabilistic calibration, and edge distillation ideas into [ROADMAP.md](./ROADMAP.md).
+
+## Tracked Themes & Benchmarks
+1. **Probabilistic Weather Verification (`WeatherBench 2 / WeatherBench-X`)**: Strict chronological holdouts, Leave-Region-Out (LRO) spatial CV, CRPS, Brier skill on extreme events (`>= 6"` / `>= 12"`), and cluster-robust Diebold-Mariano significance tests.
+2. **Data-Driven Global & Regional NWP (`ECMWF Anemoi`, `NVIDIA Earth2Studio`, `GraphCast/GenCast`)**: Upper-air `700 hPa` / `500 hPa` vertical structure, terrain elevation anomalies, and multi-model ensemble spread as uncertainty features.
+3. **Mountain Snow Physics & SLR (`Pletcher / Steenburgh`, `SnoLIMIT`)**: Dendritic Growth Zone (`-12°C` to `-18°C`) residence, wet-bulb snow-level partitioning, orographic lift / rain-shadow asymmetry, and residual modeling over Kuchera/physical SLR baselines.
+4. **Conformalized Quantile Regression (`CQR` & `Mondrian Conformal`)**: Regime-conditional split-conformal offsets across precipitation/SWE bins to preserve `78–83%` overall coverage without under-covering rare `>= 30 cm` powder storms.
+5. **Edge Teacher-Student Distillation**: Distilling multi-family 3D-feature GBDT teachers (`CatBoost + LightGBM + XGBoost`) into `< 400 KB` monotonic PyTorch Quantile MLPs with EMA + cosine annealing for `< 5 ms` pure-TypeScript inference on Cloudflare Workers.
+
+## Promotion Gate Policy
+- Any candidate model must strictly beat the live champion's CRPS on untouched holdout data while maintaining `78–83%` 80%-interval coverage (and `>= 40%` `>= 30 cm` heavy-storm coverage for CONUS).
+
+## Scout Log
+### 2026-12-15 (Iteration 1)
+- **Extreme-Tail Multi-Quantile Supervision (`Q-SRDRN`, Najafi et al., May 2026)**: Training multi-quantile networks with explicit upper-tail quantiles (`0.95`, `0.99`) alongside monotonicity constraints eliminates mean-seeking under-prediction on atmospheric-river / heavy-snowfall events.
+  - *Action queued*: Test auxiliary `q95` pinball head during teacher distillation (keeping exported `q10/q50/q90` edge runtime unchanged) to boost `>= 30 cm` storm sharpness.
+- **Conformalized Quantile Regression for Microphysics (Simm et al., Mar 2026)**: CQR delivers tighter, more consistent coverage than vanilla split conformal across skewed, multi-order-of-magnitude precipitation rates.
+- **Topographic Elevation MLPs (2025–2026 Mountain Downscaling)**: Elevation-anomaly and topographic-position features are essential in complex terrain (Alps/Himalaya) to prevent model divergence and overconfident spreads, reinforced by post-hoc conformal layers.
