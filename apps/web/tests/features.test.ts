@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { BandForecast, CompareResortItem } from "@cirque/contracts";
 import { isChunkLoadError } from "../src/lib/chunk-reload";
-import { corridorIdForResort } from "../src/components/travel-corridor-card";
+import {
+  corridorIdForResort,
+  hasVerifiedTravelData,
+} from "../src/components/travel-corridor-card";
 import {
   POWDER_THRESHOLD_OPTIONS,
   filterCompareItems,
@@ -266,5 +269,66 @@ describe("corridorIdForResort", () => {
     expect(corridorIdForResort("solitude")).toBe("big-cottonwood-canyon");
     expect(corridorIdForResort("palisades-tahoe")).toBe("donner-pass-i80");
     expect(corridorIdForResort("jackson-hole")).toBeNull();
+  });
+
+  test("hasVerifiedTravelData hides all-unknown feeds and allows verified observations/orders", () => {
+    const base = {
+      corridor: {
+        id: "little-cottonwood-canyon",
+        name: "Little Cottonwood Canyon",
+        provider: "udot",
+        roadway: "SR-210",
+      },
+      checkedAt: "2026-12-15T18:00:00Z",
+      road: {
+        status: "unknown" as const,
+        observations: [],
+        source: { url: "https://www.udottraffic.utah.gov", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      traction: {
+        status: "unknown" as const,
+        publishedOrder: null,
+        source: { url: "https://www.udottraffic.utah.gov", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      closure: {
+        status: "unknown" as const,
+        events: [],
+        source: { url: "https://www.udottraffic.utah.gov", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      alerts: {
+        status: "unknown" as const,
+        items: [],
+        source: { url: "https://www.udottraffic.utah.gov", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+    };
+    expect(hasVerifiedTravelData(base)).toBe(false);
+    expect(
+      hasVerifiedTravelData({
+        ...base,
+        traction: { ...base.traction, status: "required" },
+      }),
+    ).toBe(true);
+    expect(
+      hasVerifiedTravelData({
+        ...base,
+        road: {
+          ...base.road,
+          status: "reported",
+          observations: [
+            {
+              segment: "SR-210",
+              condition: "Snow Packed",
+              weather: "Snowing",
+              restriction: null,
+              updatedAt: "2026-12-15T17:55:00Z",
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
   });
 });
