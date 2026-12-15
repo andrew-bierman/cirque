@@ -281,7 +281,7 @@ export function ResortHeroCard({
                   {formatSnow(bandForecast.snow24h.p50Cm, unit)}
                 </p>
                 <p className="text-xs text-ink-muted tabular-nums">
-                  {formatSnowInterval(bandForecast.snow24h, unit)} expected range (p10–p90)
+                  {formatSnowInterval(bandForecast.snow24h, unit)} likely range
                 </p>
               </div>
 
@@ -298,17 +298,6 @@ export function ResortHeroCard({
                 <strong className="font-medium text-ink">
                   {formatSnow(bandForecast.snow7d.p50Cm, unit)}
                 </strong>
-                {primaryObs && (
-                  <>
-                    <span className="mx-2 text-ink-muted/50" aria-hidden="true">
-                      •
-                    </span>
-                    Past 24h:{" "}
-                    <strong className="font-medium text-ink">
-                      {formatSnow(primaryObs.snow24hCm, unit)}
-                    </strong>
-                  </>
-                )}
               </p>
             </div>
 
@@ -335,7 +324,7 @@ export function ResortHeroCard({
               </div>
 
               <p className="text-xs text-ink-muted tabular-nums">
-                {formatSlr(bandForecast.avgSlr24h)} SLR • {forecast.briefing.modelAgreementPct}% agreement
+                {formatSlr(bandForecast.avgSlr24h)} snow-to-liquid ratio • {forecast.briefing.modelAgreementPct}% model agreement
               </p>
             </div>
           </>
@@ -351,13 +340,13 @@ export function ResortHeroCard({
           {primaryObs && (
             <span
               data-testid="hero-observed-snotel"
-              className="inline-flex items-center gap-1.5 rounded-full border border-alpine/30 bg-alpine/10 px-2.5 py-0.5 text-[11px] font-medium text-ink tabular-nums"
+              className="inline-flex items-center gap-1.5 max-w-full rounded-2xl border border-alpine/30 bg-alpine/10 px-2.5 py-1 text-[11px] leading-snug font-medium text-ink tabular-nums"
             >
               <Radio className="h-3 w-3 shrink-0 text-alpine" aria-hidden="true" />
               <span>
                 {primaryObs.snow24hCm > 0
                   ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
-                  : "Observed"}
+                  : "No new snow in past 24h"}
                 {primaryObs.snowDepthCm > 0
                   ? ` · Base depth ${formatSnow(primaryObs.snowDepthCm, unit)}`
                   : ""}

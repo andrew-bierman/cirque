@@ -298,7 +298,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               Average miss on unseen storms ({cirqueModel?.sampleCount.toLocaleString()}{" "}
-              events across 8-state Leave-Region-Out)
+              events, each tested in a region the model never trained on)
             </p>
           </div>
 
