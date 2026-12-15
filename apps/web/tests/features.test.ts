@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BandForecast, CompareResortItem } from "@cirque/contracts";
 import { isChunkLoadError } from "../src/lib/chunk-reload";
+import { corridorIdForResort } from "../src/components/travel-corridor-card";
 import {
   POWDER_THRESHOLD_OPTIONS,
   filterCompareItems,
@@ -254,5 +255,16 @@ describe("isChunkLoadError", () => {
     expect(isChunkLoadError(null)).toBe(false);
     expect(isChunkLoadError(undefined)).toBe(false);
     expect(isChunkLoadError(404)).toBe(false);
+  });
+});
+
+describe("corridorIdForResort", () => {
+  test("maps verified Utah and Tahoe resorts to supported corridors and returns null otherwise", () => {
+    expect(corridorIdForResort("alta")).toBe("little-cottonwood-canyon");
+    expect(corridorIdForResort("snowbird")).toBe("little-cottonwood-canyon");
+    expect(corridorIdForResort("brighton")).toBe("big-cottonwood-canyon");
+    expect(corridorIdForResort("solitude")).toBe("big-cottonwood-canyon");
+    expect(corridorIdForResort("palisades-tahoe")).toBe("donner-pass-i80");
+    expect(corridorIdForResort("jackson-hole")).toBeNull();
   });
 });

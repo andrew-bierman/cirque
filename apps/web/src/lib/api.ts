@@ -295,3 +295,52 @@ export async function fetchAlerts(
   );
   return result.data;
 }
+
+export interface TravelCorridorObservation {
+  segment: string;
+  condition: string;
+  weather: string | null;
+  restriction: string | null;
+  updatedAt: string | null;
+}
+
+export interface TravelCorridorResponse {
+  corridor: { id: string; name: string; provider: string; roadway: string };
+  checkedAt: string;
+  road: {
+    status: "reported" | "unknown";
+    observations: TravelCorridorObservation[];
+    source: { url: string; updatedAt: string | null };
+    reason?: string;
+  };
+  traction: {
+    status: "required" | "not_required" | "unknown";
+    publishedOrder: { devicesRequired: boolean; type: string; direction: string | null } | null;
+    scope?: "sampled_checkpoints_only";
+    source: { url: string; updatedAt: string | null };
+    reason?: string;
+  };
+  closure: {
+    status: "closed" | "directional" | "unknown";
+    events: { id: number; scope: string; direction: string | null; updatedAt: string | null }[];
+    source: { url: string; updatedAt: string | null };
+    reason?: string;
+  };
+  alerts: {
+    status: "reported" | "unknown";
+    items: { id: number; message: string; updatedAt: string }[];
+    source: { url: string; updatedAt: string | null };
+    reason?: string;
+  };
+}
+
+export async function fetchTravelCorridor(
+  corridorId: string,
+  options?: FetchClientOptions,
+): Promise<TravelCorridorResponse> {
+  const result = await requestJson<TravelCorridorResponse>(
+    `/v1/travel/corridors/${encodeURIComponent(corridorId)}`,
+    options,
+  );
+  return result.data;
+}

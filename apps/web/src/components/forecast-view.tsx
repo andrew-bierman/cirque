@@ -3,6 +3,7 @@ import { DailyForecastList } from "@/components/daily-forecast-list";
 import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
 import { ResortHeader } from "@/components/resort-header";
+import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -246,6 +247,8 @@ export function ForecastView({
           onHorizonChange={handleHorizonChange}
         />
       </section>
+
+      {!pointLocation && <TravelCorridorCard resortSlug={resort.slug} />}
     </div>
   );
 }
