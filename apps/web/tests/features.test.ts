@@ -212,10 +212,10 @@ describe("Dashboard preferences and rankings", () => {
     expect(ML_HOLDOUT_LEADERBOARD).toHaveLength(4);
     const byId = new Map(ML_HOLDOUT_LEADERBOARD.map((m) => [m.id, m]));
     expect(byId.get("pytorch-quantile-mlp")).toMatchObject({
-      modelName: "Cirque-2.0-Edge-CONUS (Mondrian, 506-Stn 2025–26)",
-      maeCm: 4.31,
-      crpsCm: 2.71,
-      coverage80Pct: 80.6,
+      modelName: "Cirque-2.4-Edge-CONUS (Mondrian, 506-Stn 2025–26)",
+      maeCm: 4.29,
+      crpsCm: 2.70,
+      coverage80Pct: 79.8,
       brier12In: 0.0214,
     });
     expect(byId.get("catboost-multiquantile")).toMatchObject({
