@@ -298,6 +298,17 @@ export function ResortHeroCard({
                 <strong className="font-medium text-ink">
                   {formatSnow(bandForecast.snow7d.p50Cm, unit)}
                 </strong>
+                {primaryObs && (
+                  <>
+                    <span className="mx-2 text-ink-muted/50" aria-hidden="true">
+                      •
+                    </span>
+                    Past 24h:{" "}
+                    <strong className="font-medium text-ink">
+                      {formatSnow(primaryObs.snow24hCm, unit)}
+                    </strong>
+                  </>
+                )}
               </p>
             </div>
 
@@ -345,7 +356,7 @@ export function ResortHeroCard({
               <Radio className="h-3 w-3 shrink-0 text-alpine" aria-hidden="true" />
               <span>
                 {primaryObs.snow24hCm > 0
-                  ? `Last 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
+                  ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
                   : "Observed"}
                 {primaryObs.snowDepthCm > 0
                   ? ` · Base depth ${formatSnow(primaryObs.snowDepthCm, unit)}`

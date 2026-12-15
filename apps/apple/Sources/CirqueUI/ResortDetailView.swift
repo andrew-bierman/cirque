@@ -328,8 +328,9 @@ public struct ResortDetailView: View {
 
                     if isCompactWidth {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Last 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+                            Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
                                 .font(.caption.weight(.semibold))
+                                .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                             Text("\(station.stationName) (\(station.network))")
@@ -339,8 +340,9 @@ public struct ResortDetailView: View {
                         }
                         Spacer(minLength: 0)
                     } else {
-                        Text("Last 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+                        Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
                             .font(.caption.weight(.semibold))
+                            .monospacedDigit()
                             .lineLimit(1)
                         Spacer()
                         Text("\(station.stationName) (\(station.network))")
