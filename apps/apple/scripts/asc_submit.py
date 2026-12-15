@@ -610,13 +610,45 @@ def process_platform(
         print(f"Skipping {label} screenshot upload (pass --upload-screenshots to enable).")
 
     # Attach latest VALID build for this platform
-    builds = client.request(
+    builds_resp = client.request(
         "GET",
-        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&sort=-version&limit=5",
-    ).get("data", [])
+        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-version&limit=5",
+    )
+    builds = builds_resp.get("data", [])
+    pre_release_versions = {
+        item["id"]: item.get("attributes", {}).get("version")
+        for item in builds_resp.get("included", [])
+        if item.get("type") == "preReleaseVersions"
+    }
     if builds:
         build = builds[0]
         build_id = build["id"]
+        pre_rel_id = (
+            build.get("relationships", {}).get("preReleaseVersion", {}).get("data", {}).get("id")
+        )
+        build_marketing_version = pre_release_versions.get(pre_rel_id) if pre_rel_id else None
+        if (
+            build_marketing_version
+            and version.get("attributes", {}).get("versionString") != build_marketing_version
+        ):
+            try:
+                client.request(
+                    "PATCH",
+                    f"/appStoreVersions/{version_id}",
+                    {
+                        "data": {
+                            "type": "appStoreVersions",
+                            "id": version_id,
+                            "attributes": {"versionString": build_marketing_version},
+                        }
+                    },
+                )
+                print(
+                    f"Synced {label} versionString -> {build_marketing_version}"
+                )
+            except ASCHttpError as exc:
+                print(f"Note syncing {label} versionString to {build_marketing_version}: {exc}")
+
         if build.get("attributes", {}).get("usesNonExemptEncryption") is None:
             try:
                 client.request(
@@ -657,6 +689,31 @@ def process_platform(
     # Submit for Review
     if args.submit:
         try:
+            existing_subs = client.request(
+                "GET",
+                f"/apps/{app_id}/reviewSubmissions?filter[platform]={asc_platform}",
+            ).get("data", [])
+            for old_sub in existing_subs:
+                old_state = old_sub.get("attributes", {}).get("state")
+                if old_state in {"READY_FOR_REVIEW", "UNRESOLVED_ISSUES"}:
+                    try:
+                        client.request(
+                            "PATCH",
+                            f"/reviewSubmissions/{old_sub['id']}",
+                            {
+                                "data": {
+                                    "type": "reviewSubmissions",
+                                    "id": old_sub["id"],
+                                    "attributes": {"canceled": True},
+                                }
+                            },
+                        )
+                        print(f"Cleared stale {label} reviewSubmission draft {old_sub['id']} ({old_state})")
+                    except ASCHttpError as exc:
+                        if exc.status not in (409, 422):
+                            raise
+                        print(f"Note clearing stale {label} reviewSubmission {old_sub['id']}: {exc}")
+
             sub = client.request(
                 "POST",
                 "/reviewSubmissions",
@@ -754,8 +811,22 @@ def main() -> int:
 
     # 2. Update AppInfo (primary category + en-US subtitle & privacy policy URL + 4+ Age Rating)
     app_infos = client.request("GET", f"/apps/{app_id}/appInfos").get("data", [])
-    if app_infos:
-        app_info_id = app_infos[0]["id"]
+    editable_app_info_states = {
+        "PREPARE_FOR_SUBMISSION",
+        "DEVELOPER_REJECTED",
+        "REJECTED",
+        "METADATA_REJECTED",
+    }
+    editable_app_info = next(
+        (
+            info
+            for info in app_infos
+            if info.get("attributes", {}).get("appStoreState") in editable_app_info_states
+        ),
+        None,
+    )
+    if editable_app_info:
+        app_info_id = editable_app_info["id"]
         try:
             client.request(
                 "PATCH",
@@ -784,23 +855,36 @@ def main() -> int:
             locs[0] if locs else None,
         )
         if en_loc:
-            client.request(
-                "PATCH",
-                f"/appInfoLocalizations/{en_loc['id']}",
-                {
-                    "data": {
-                        "type": "appInfoLocalizations",
-                        "id": en_loc["id"],
-                        "attributes": {
-                            "subtitle": SUBTITLE,
-                            "privacyPolicyUrl": PRIVACY_URL,
-                        },
-                    }
-                },
-            )
-            print("Updated AppInfo localization (subtitle + privacyPolicyUrl)")
+            try:
+                client.request(
+                    "PATCH",
+                    f"/appInfoLocalizations/{en_loc['id']}",
+                    {
+                        "data": {
+                            "type": "appInfoLocalizations",
+                            "id": en_loc["id"],
+                            "attributes": {
+                                "subtitle": SUBTITLE,
+                                "privacyPolicyUrl": PRIVACY_URL,
+                            },
+                        }
+                    },
+                )
+                print("Updated AppInfo localization (subtitle + privacyPolicyUrl)")
+            except ASCHttpError as exc:
+                if exc.status != 409:
+                    raise
+                print(f"Skipping AppInfo localization update (locked in current state): {exc}")
 
         ensure_age_rating_4_plus(client, app_info_id)
+    elif app_infos:
+        print(
+            "Skipping AppInfo update (no editable appInfo; current states: "
+            + ", ".join(
+                str(info.get("attributes", {}).get("appStoreState")) for info in app_infos
+            )
+            + ")"
+        )
 
     # 3. Process selected platform(s)
     selected_platforms = ("ios", "macos") if args.platforms == "both" else (args.platforms,)
