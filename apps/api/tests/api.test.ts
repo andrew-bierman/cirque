@@ -1053,7 +1053,7 @@ describe("@cirque/api routes", () => {
     } as unknown as R2Bucket;
     expect(await loadCirqueEdgeModel(failingBucket)).toEqual(DEFAULT_CIRQUE_EDGE_MODEL);
 
-    expect(selectEdgeModelKey("US")).toBe("models/cirque-2.0-conus.json");
+    expect(selectEdgeModelKey("US")).toBe("models/cirque-2.4-conus.json");
     expect(selectEdgeModelKey("JP")).toBe("models/cirque-2.3-global.json");
     expect(selectEdgeModelKey("CH")).toBe("models/cirque-2.3-global.json");
     const usV4Weights = CirqueEdgeModelWeightsSchema.parse({

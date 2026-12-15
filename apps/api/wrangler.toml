@@ -12,7 +12,7 @@ routes = [
 
 [vars]
 ENVIRONMENT = "production"
-ML_MODEL_VERSION = "cirque-2.0-conus / cirque-2.3-global"
+ML_MODEL_VERSION = "cirque-2.4-conus / cirque-2.3-global"
 
 [triggers]
 crons = ["0 */3 * * *"]
@@ -47,7 +47,7 @@ head_sampling_rate = 0.1
 
 [previews.vars]
 ENVIRONMENT = "preview"
-ML_MODEL_VERSION = "cirque-2.0-conus / cirque-2.3-global"
+ML_MODEL_VERSION = "cirque-2.4-conus / cirque-2.3-global"
 
 [[previews.d1_databases]]
 binding = "DB"

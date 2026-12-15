@@ -14,7 +14,6 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import GroupKFold
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,6 +26,7 @@ from train_distilled_cirque23 import (  # noqa: E402
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     evaluate_exported_mlp,
     extract_14_feature_matrix,
+    fit_mondrian_conformal,
 )
 
 V3_PARQUET = Path.home() / ".cache/cirque/phase6/snotel_hrrr_3km_v3.parquet"
@@ -47,19 +47,17 @@ def _oof_ensemble_teacher(
     groups: np.ndarray,
     seed: int = 42,
 ) -> np.ndarray:
-    """5-fold GroupKFold 18-feature LightGBM + HistGradientBoosting quantile teacher."""
-    weights = 1.0 + 0.5 * (y >= 15.0) + 1.0 * (y >= 30.0)
+    """5-fold GroupKFold 18-feature LightGBM quantile teacher."""
     gkf = GroupKFold(n_splits=5)
-    oof_lgb = np.zeros((len(y), 3), dtype=np.float64)
-    oof_hgb = np.zeros((len(y), 3), dtype=np.float64)
+    oof = np.zeros((len(y), 3), dtype=np.float64)
 
     for fold, (tr_idx, va_idx) in enumerate(gkf.split(x_teacher, y, groups)):
         for q_idx, alpha in enumerate((0.1, 0.5, 0.9)):
             lgbm = lgb.LGBMRegressor(
                 objective="quantile",
                 alpha=alpha,
-                n_estimators=450,
-                learning_rate=0.045,
+                n_estimators=550,
+                learning_rate=0.04,
                 num_leaves=47,
                 min_child_samples=40,
                 subsample=0.85,
@@ -68,22 +66,9 @@ def _oof_ensemble_teacher(
                 random_state=seed + fold * 10 + q_idx,
                 verbose=-1,
             )
-            lgbm.fit(x_teacher[tr_idx], y[tr_idx], sample_weight=weights[tr_idx])
-            oof_lgb[va_idx, q_idx] = np.maximum(0.0, lgbm.predict(x_teacher[va_idx]))
+            lgbm.fit(x_teacher[tr_idx], y[tr_idx])
+            oof[va_idx, q_idx] = np.maximum(0.0, lgbm.predict(x_teacher[va_idx]))
 
-            hgb = HistGradientBoostingRegressor(
-                loss="quantile",
-                quantile=alpha,
-                max_iter=350,
-                learning_rate=0.05,
-                max_leaf_nodes=31,
-                min_samples_leaf=40,
-                random_state=seed + fold * 10 + q_idx,
-            )
-            hgb.fit(x_teacher[tr_idx], y[tr_idx], sample_weight=weights[tr_idx])
-            oof_hgb[va_idx, q_idx] = np.maximum(0.0, hgb.predict(x_teacher[va_idx]))
-
-    oof = 0.65 * oof_lgb + 0.35 * oof_hgb
     oof.sort(axis=1)
     return oof
 
@@ -128,13 +113,21 @@ def main() -> None:
             best_seed = seed
 
     assert best_mlp is not None
-    # Slightly widen top-bin upper offset if needed for heavy storms while keeping global cov 78-83%
+    # Heavy-bin (40-65 mm & >=65 mm SWE) conformal calibration at alpha=0.12 on season==2025 cal set
+    q_cal_raw = evaluate_exported_mlp(x_cal, best_mlp, apply_conformal=False)
+    heavy_mondrian = fit_mondrian_conformal(
+        q_cal_raw,
+        y_cal,
+        x_cal[:, 2],
+        bin_edges=[8.0, 20.0, 40.0, 65.0],
+        feature_index=2,
+        alpha=0.12,
+    )
     mondrian = best_mlp.get("mondrianConformal")
-    if isinstance(mondrian, dict) and isinstance(mondrian.get("upperOffsetsCm"), list):
-        ups = mondrian["upperOffsetsCm"]
-        if len(ups) >= 2:
-            ups[-1] = round(float(ups[-1]) * 1.12, 4)
-            ups[-2] = round(float(ups[-2]) * 1.06, 4)
+    if isinstance(mondrian, dict):
+        for key in ("lowerOffsetsCm", "upperOffsetsCm"):
+            if isinstance(mondrian.get(key), list) and len(mondrian[key]) >= 2:
+                mondrian[key][-2:] = heavy_mondrian[key][-2:]
 
     base_c20 = json.loads(CIRQUE20_CONUS_PATH.read_text(encoding="utf-8"))
     model_c24 = copy.deepcopy(base_c20)
