@@ -91,6 +91,7 @@ targets:
     dependencies:
       - package: CirquePackage
         product: CirqueCore
+      - target: CirqueWatchWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.watchkitapp
@@ -98,6 +99,28 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+        GENERATE_INFOPLIST_FILE: YES
+
+  CirqueWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "11.0"
+    sources:
+      - path: Sources/CirqueWidgets
+        excludes:
+          - CirqueWidgets.entitlements
+          - Info.plist
+    dependencies:
+      - package: CirquePackage
+        product: CirqueCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.watchkitapp.widgets
+        INFOPLIST_KEY_CFBundleDisplayName: Cirque Watch Complications
+        INFOPLIST_FILE: Sources/CirqueWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/CirqueWidgets/CirqueWidgets.entitlements
         GENERATE_INFOPLIST_FILE: YES
 
   CirqueTV:
@@ -149,6 +172,7 @@ schemes:
     build:
       targets:
         CirqueWatch: all
+        CirqueWatchWidgets: all
     run:
       config: Debug
     profile:
