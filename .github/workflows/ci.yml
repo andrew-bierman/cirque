@@ -138,3 +138,23 @@ jobs:
           plist=apps/apple/.build/DerivedData/Build/Products/Release/Cirque.app/Contents/Info.plist
           value="$(/usr/bin/plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool -o - "$plist")"
           test "$value" = "false"
+
+      - name: Build watchOS Xcode target
+        run: >
+          xcodebuild -project apps/apple/Cirque.xcodeproj
+          -scheme Cirque_watchOS
+          -configuration Release
+          -destination 'generic/platform=watchOS Simulator'
+          -derivedDataPath apps/apple/.build/DerivedData
+          CODE_SIGNING_ALLOWED=NO
+          build
+
+      - name: Build tvOS Xcode target
+        run: >
+          xcodebuild -project apps/apple/Cirque.xcodeproj
+          -scheme Cirque_tvOS
+          -configuration Release
+          -destination 'generic/platform=tvOS Simulator'
+          -derivedDataPath apps/apple/.build/DerivedData
+          CODE_SIGNING_ALLOWED=NO
+          build

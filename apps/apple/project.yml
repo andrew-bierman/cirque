@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     iOS: "18.0"
     macOS: "15.0"
+    watchOS: "11.0"
+    tvOS: "18.0"
   xcodeVersion: "16.0"
 
 packages:
@@ -80,6 +82,41 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  CirqueWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "11.0"
+    sources:
+      - path: Sources/CirqueWatch
+    dependencies:
+      - package: CirquePackage
+        product: CirqueCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.watchkitapp
+        INFOPLIST_KEY_CFBundleDisplayName: Cirque
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_WKApplication: YES
+        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+        GENERATE_INFOPLIST_FILE: YES
+
+  CirqueTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Sources/CirqueTV
+    dependencies:
+      - package: CirquePackage
+        product: CirqueCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.app.tv
+        INFOPLIST_KEY_CFBundleDisplayName: Cirque
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "3"
+
 schemes:
   Cirque_iOS:
     build:
@@ -99,6 +136,32 @@ schemes:
       targets:
         Cirque_macOS: all
         CirqueWidgets_macOS: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  Cirque_watchOS:
+    build:
+      targets:
+        CirqueWatch: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  Cirque_tvOS:
+    build:
+      targets:
+        CirqueTV: all
     run:
       config: Debug
     profile:
