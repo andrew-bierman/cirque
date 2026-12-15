@@ -503,7 +503,7 @@ public final class ResortStore {
     }
 
     public func requestNotificationAuthorization() async -> Bool {
-        #if canImport(UserNotifications)
+        #if canImport(UserNotifications) && !os(tvOS)
         do {
             return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         } catch {

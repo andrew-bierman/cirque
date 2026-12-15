@@ -1,0 +1,74 @@
+import CirqueCore
+import SwiftUI
+
+struct WatchResortDetailView: View {
+    @Bindable var store: ResortStore
+    let slug: String
+
+    @State private var selectedBand: ElevationBandKey = .summit
+
+    private var resort: Resort? {
+        store.resorts.first { $0.slug == slug }
+    }
+
+    private var forecast: ForecastResponse? {
+        store.forecasts[slug]
+    }
+
+    var body: some View {
+        List {
+            if let forecast {
+                let band = forecast.bands[selectedBand]
+
+                Section {
+                    Picker("Elevation", selection: $selectedBand) {
+                        ForEach(ElevationBandKey.allCases) { key in
+                            Text(key.title).tag(key)
+                        }
+                    }
+                }
+
+                Section("Snow Forecast") {
+                    LabeledContent("24h", value: store.formatSnowRange(band.snow24h))
+                    LabeledContent("48h", value: store.formatSnowRange(band.snow48h))
+                    LabeledContent("7d", value: store.formatSnowRange(band.snow7d))
+                    LabeledContent("Overnight", value: store.formatSnow(band.snowOvernightCm, decimals: 0))
+                }
+
+                Section("Conditions") {
+                    LabeledContent("Temp", value: store.formatTemp(band.currentTempC))
+                    LabeledContent("Wind", value: store.formatWind(band.currentWindKph))
+                    LabeledContent("Elevation", value: store.formatElevation(band.elevationM))
+                    LabeledContent("SLR", value: String(format: "%.0f:1", band.avgSlr24h))
+                }
+
+                Section("Briefing") {
+                    Text(forecast.briefing.headline)
+                        .font(.footnote)
+                    if !forecast.briefing.bestWindow.isEmpty {
+                        LabeledContent("Best Window", value: forecast.briefing.bestWindow)
+                    }
+                }
+            } else {
+                Section {
+                    ProgressView("Loading forecast…")
+                }
+            }
+
+            Section {
+                Button {
+                    store.toggleFavorite(slug)
+                } label: {
+                    Label(
+                        store.isFavorite(slug) ? "Remove Favorite" : "Add Favorite",
+                        systemImage: store.isFavorite(slug) ? "star.fill" : "star"
+                    )
+                }
+            }
+        }
+        .navigationTitle(resort?.name ?? forecast?.resortName ?? "Resort")
+        .task(id: slug) {
+            await store.selectResort(slug)
+        }
+    }
+}
