@@ -21,6 +21,15 @@ const fixtures: Record<string, unknown> = {
   "/v1/resorts/alta/observations": { resortSlug: "alta", stations: [], updatedAt: checkedAt },
   "/v1/travel/corridors/little-cottonwood-canyon": corridor,
   "/v1/travel/corridors/big-cottonwood-canyon": {},
+  "/v1/travel/corridors/donner-pass-i80": {
+    corridor: { id: "donner-pass-i80", roadway: "I-80", provider: "caltrans" },
+    checkedAt,
+    road: { status: "unknown", observations: [], source: { url: "https://roads.example", updatedAt: null }, reason: "no_qualified_keyless_feed" },
+    traction: { status: "unknown", publishedOrder: null, source: { url: "https://orders.example", updatedAt: null }, reason: "no_qualified_timestamped_bulletin" },
+    closure: { status: "unknown", events: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "no_qualified_keyless_feed" },
+    alerts: { status: "unknown", items: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "feed_unavailable" },
+  },
+  "/v1/accuracy/live-summary": { verified: 12 },
   "/v1/resorts/broken/observations": "not a JSON object",
   "/v1/dashboard": {
     generatedAt: checkedAt,
@@ -113,7 +122,7 @@ test("stdio exposes Cirque resources, templates, completions, and prompts", asyn
 
   const paper = await client.readResource({ uri: "cirque://research/paper" });
   const first = paper.contents[0];
-  expect(first && "text" in first ? first.text : "").toContain("Cirque-1");
+  expect(first && "text" in first ? first.text : "").toContain("Cirque-3.0-Edge-CONUS");
 
   const { prompts } = await client.listPrompts();
   expect(prompts.map((p) => p.name).sort()).toEqual([
@@ -220,4 +229,54 @@ test("get_snow_dashboard fetches /v1/dashboard with optional slugs (string or ar
   });
   expect(malformed.isError).toBe(true);
   expect(malformed.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+});
+
+test("travel corridor never surfaces raw internal reason codes, tool or resource", async () => {
+  const forbidden = /no_qualified|feed_unavailable|keyless|timestamped_bulletin/;
+  const tool = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: "donner-pass-i80" } });
+  expect(JSON.stringify(tool)).not.toMatch(forbidden);
+  const data = (tool.structuredContent as { data: Record<string, Record<string, unknown>> }).data;
+  for (const section of ["road", "traction", "closure", "alerts"]) {
+    expect(data[section]?.status).toBe("unknown");
+    expect(data[section]?.reason).toContain("not clear or open");
+  }
+  expect(data.traction?.source).toEqual({ url: "https://orders.example", updatedAt: null });
+
+  const resource = await client.readResource({ uri: "cirque://corridors/donner-pass-i80" });
+  const first = resource.contents[0];
+  expect(first && "text" in first ? first.text : "").not.toMatch(forbidden);
+});
+
+test("failure results carry a plain-language message beside the stable reason", async () => {
+  const missing = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: "no-such-corridor" } });
+  expect(missing.structuredContent).toMatchObject({ reason: "not_found", message: expect.stringContaining("no record") });
+  const broken = await client.callTool({ name: "get_resort_observations", arguments: { resort: "broken" } });
+  expect(broken.structuredContent).toMatchObject({ reason: "invalid_response", message: expect.any(String) });
+  const bad = await client.readResource({ uri: "cirque://corridors/Bad_ID" });
+  const first = bad.contents[0];
+  expect(JSON.parse(first && "text" in first ? first.text : "{}")).toMatchObject({
+    reason: "invalid_corridor", message: expect.stringContaining("not valid"),
+  });
+});
+
+test("accuracy resource reports the live cirque-3.0-conus / cirque-3.0-global models", async () => {
+  const res = await client.readResource({ uri: "cirque://accuracy/summary" });
+  const first = res.contents[0];
+  const summary = JSON.parse(first && "text" in first ? first.text : "{}");
+  expect(summary.models).toBe("cirque-3.0-conus / cirque-3.0-global");
+  expect(summary.holdoutConus).toMatchObject({ model: "Cirque-3.0-Edge-CONUS", crpsCm: 2.7, maeCm: 4.29 });
+  expect(summary.holdoutGlobal).toMatchObject({ model: "Cirque-3.0-Edge-Global", crpsCm: 3.15, maeCm: 4.75 });
+  expect(summary.liveSummary).toEqual({ verified: 12 });
+  expect(JSON.stringify(summary)).not.toMatch(/Cirque-1\.[46]/);
+});
+
+test("travel tool and corridor completion advertise every supported corridor", async () => {
+  const { tools } = await client.listTools();
+  const description = tools.find((tool) => tool.name === "get_travel_corridor")?.description ?? "";
+  for (const id of ["little-cottonwood-canyon", "big-cottonwood-canyon", "donner-pass-i80"]) expect(description).toContain(id);
+  const completion = await client.complete({
+    ref: { type: "ref/resource", uri: "cirque://corridors/{corridor}" },
+    argument: { name: "corridor", value: "donner" },
+  });
+  expect(completion.completion.values).toEqual(["donner-pass-i80"]);
 });

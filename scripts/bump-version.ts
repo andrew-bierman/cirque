@@ -118,6 +118,7 @@ function main(): void {
       "apps/mcp/package.json",
       "apps/mcp/server.json",
       ".claude-plugin/plugin.json",
+      ".claude-plugin/marketplace.json",
       ".cursor-plugin/plugin.json",
       ".grok-plugin/plugin.json",
       "integrations/claude-desktop-extension/manifest.json",

@@ -27,7 +27,7 @@
           { "name": "forecast", "description": "Get Base/Mid/Summit snowfall forecast for a resort" },
           { "name": "powder", "description": "Rank upcoming snowfall leaders across tracked resorts" },
           { "name": "corridor", "description": "Check canyon road, traction, and closure status" },
-          { "name": "accuracy", "description": "Inspect live Cirque-1 verification metrics" }
+          { "name": "accuracy", "description": "Inspect live cirque-3.0-conus / cirque-3.0-global verification metrics" }
         ]
       }
     ],

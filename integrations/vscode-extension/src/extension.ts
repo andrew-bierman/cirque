@@ -61,11 +61,11 @@ async function fetchJson(path: string): Promise<Record<string, unknown> | null> 
 async function handleChatRequest(request: ChatRequestLike, stream: ChatStreamLike): Promise<void> {
   const query = request.prompt.trim();
   if (request.command === "accuracy") {
-    stream.progress("Fetching Cirque-1 live verification ledger...");
+    stream.progress("Fetching Cirque live verification ledger...");
     const data = await fetchJson("/v1/accuracy/live-summary");
     stream.markdown(
       data
-        ? `**Cirque-1 Live Verification**\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
+        ? `**Cirque Live Verification**\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
         : "Unable to reach `api.cirque.ski` right now. See [cirque.ski/accuracy](https://cirque.ski/accuracy).",
     );
     return;

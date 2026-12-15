@@ -14,6 +14,13 @@ Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps
 - **Privacy Policy:** `https://cirque.ski/privacy`
 - **Research & LLM Index:** `https://cirque.ski/research.md` · `https://cirque.ski/llms.txt`
 
+## Model metadata and error contract
+
+- **Live models:** `cirque-3.0-conus / cirque-3.0-global` (same string as the API's `mlModelVersion`). `cirque://accuracy/summary` returns it as `models` plus the unseen-holdout benchmarks: `Cirque-3.0-Edge-CONUS` (2.70 cm CRPS, 4.29 cm MAE, 80.4% 80% coverage) and `Cirque-3.0-Edge-Global` (3.15 cm CRPS, 4.75 cm MAE, 81.6%). Source of truth: `README.md` and `apps/engine/experiments/`. Update `CIRQUE_MODELS` in `apps/mcp/src/server.ts` when the API promotes a new model.
+- **Versions:** every manifest listed below carries the root `package.json` version and is bumped by `scripts/bump-version.ts`; `apps/mcp/tests/unit.test.ts` fails if one drifts.
+- **Errors:** tools return a stable `reason` (`not_found`, `upstream_unavailable`, `invalid_response`, `response_too_large`, `invalid_slug`, `invalid_corridor`) with a plain-language `message`. Travel corridor results replace the API's internal reason codes (for example `no_qualified_keyless_feed`) with a sentence stating the status is unknown, not clear or open. Raw internal codes are never shown to the model.
+- **Corridors:** `little-cottonwood-canyon`, `big-cottonwood-canyon`, `donner-pass-i80`.
+
 ---
 
 ## 1. Claude (Claude Code / Claude Desktop `.mcpb` / Anthropic Plugin Marketplace)
