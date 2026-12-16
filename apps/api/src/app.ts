@@ -116,6 +116,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         docs: "/v1/health",
         endpoints: [
           "/v1/health",
+          "/v1/travel/corridors",
           "/v1/travel/corridors/:id",
           "/v1/resorts",
           "/v1/resorts/search",
