@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.38] - 2026-12-16
+## [1.0.39] - 2026-12-16
 
 ### Added
 - `Cirque-3.0-Edge-CONUS` (`cirque-3.0-conus.json`) and `Cirque-3.0-Edge-Global` (`cirque-3.0-global.json`) conformal quantile models plus `Cirque-3.1-MH` multi-horizon routing (48h/72h CONUS).
