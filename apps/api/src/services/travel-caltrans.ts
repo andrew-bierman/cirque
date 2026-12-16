@@ -70,6 +70,7 @@ async function fetchQualifiedCaltransPayload(
   try {
     const response = await fetcher(CALTRANS_CHAIN_FEED, {
       redirect: "error",
+      headers: { "User-Agent": "CirqueWeather/1.0 (+https://cirque.ski)" },
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return null;
@@ -83,7 +84,7 @@ async function fetchQualifiedCaltransPayload(
 
 export async function refreshCaltransChainSnapshot(
   env: Env,
-  fetcher: FetcherLike = fetch,
+  fetcher: FetcherLike = (input, init) => fetch(input, init),
 ): Promise<unknown> {
   const fetched = await fetchQualifiedCaltransPayload(fetcher);
   if (!fetched) return null;
