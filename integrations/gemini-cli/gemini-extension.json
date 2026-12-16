@@ -1,6 +1,6 @@
 {
   "name": "cirque",
-  "version": "1.0.43",
+  "version": "1.0.44",
   "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, and canyon travel corridors via Cirque MCP.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
