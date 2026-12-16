@@ -190,9 +190,8 @@ jobs:
               -configuration Release \
               -destination 'generic/platform=macOS' \
               -archivePath "$RUNNER_TEMP/Cirque-macOS.xcarchive" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="-" \
               PROVISIONING_PROFILE_SPECIFIER="" \
               CIRQUE_APP_PROFILE="" \
               CIRQUE_WIDGET_PROFILE="" \
