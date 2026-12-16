@@ -51,7 +51,7 @@
 
 ## ML Benchmarks & Experiment Tracking
 
-All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation. Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
+All runs use SHA-256 dataset manifests, chronological seasonal splits (zero future leakage), and Leave-Region-Out cross-validation across **792 mountain stations** (`506` US SNOTEL + `286` global GHCN-Daily across `5` macro-regions) and **197,350 storm rows** (`26,728` `Cirque-3.0` holdout storms). Tracked runs and phase plans live in the [Experiment Leaderboard](apps/engine/experiments/leaderboard.md) and [ML Roadmap](apps/engine/experiments/ROADMAP.md).
 
 ### Research, White Paper & Open Artifacts (`Cirque-2` / `CirqueBench`)
 
