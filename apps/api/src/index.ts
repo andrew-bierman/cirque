@@ -4,6 +4,7 @@ import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
 import { loadEdgeModelForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
+import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
@@ -124,6 +125,11 @@ export default {
           await scoreClosedLedgerEntries(env, { maxBatch: 50 });
         } catch {
           // Best-effort scoring: never fail scheduled forecast refreshes
+        }
+        try {
+          await refreshCaltransChainSnapshot(env);
+        } catch {
+          // Best-effort travel snapshot refresh
         }
       })(),
     );

@@ -239,4 +239,61 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
     expect(result.traction.status).toBe("unknown");
     expect(result.closure.status).toBe("unknown");
   });
+
+  test("lists all supported corridors including i-70-vail-pass and serves i-70-vail-pass with 200", async () => {
+    const app = createApp({ fetchFn: async () => new Response(null, { status: 503 }) });
+
+    const listRes = await app.request("/v1/travel/corridors");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { corridors: Array<{ id: string; provider: string }> };
+    expect(listBody.corridors.map((c) => c.id)).toEqual([
+      "donner-pass-i80",
+      "little-cottonwood-canyon",
+      "big-cottonwood-canyon",
+      "i-70-vail-pass",
+    ]);
+
+    const vailRes = await app.request("/v1/travel/corridors/i-70-vail-pass");
+    expect(vailRes.status).toBe(200);
+    expect(vailRes.headers.get("cache-control")).toBe("no-store");
+    const vailBody = (await vailRes.json()) as TravelResult;
+    expect(vailBody.corridor.id).toBe("i-70-vail-pass");
+    expect(vailBody.corridor.provider).toBe("cdot");
+    expect(vailBody.road.status).toBe("unknown");
+    expect(vailBody.road.reason).toBe("no_qualified_keyless_feed");
+    expect(vailBody.road.source.url).toContain("cotrip.org");
+  });
+
+  test("coalesces R2-backed Caltrans refresh when writable bucket is missing or stale", async () => {
+    const upstreamCalls: string[] = [];
+    const puts: Array<{ key: string; value: string }> = [];
+    let stored: string | null = null;
+    const bucket = {
+      async get(key: string) {
+        if (key !== "travel/caltrans/d3-chain-controls.json" || stored === null) return null;
+        const body = new Response(stored);
+        return { size: new TextEncoder().encode(stored).byteLength, json: () => body.json() };
+      },
+      async put(key: string, value: string) {
+        puts.push({ key, value });
+        stored = value;
+      },
+    } as unknown as R2Bucket;
+
+    const provider = createCaltransProvider(async (url) => {
+      upstreamCalls.push(String(url));
+      return Response.json({ data: [fixture("R-2")] });
+    }, () => now);
+
+    const [first, second] = await Promise.all([
+      provider.read(donner, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket }),
+      provider.read(donner, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket }),
+    ]);
+
+    expect(upstreamCalls).toEqual([CALTRANS_CHAIN_FEED]);
+    expect(puts).toHaveLength(1);
+    expect(first.traction.status).toBe("required");
+    expect(second.traction.status).toBe("required");
+    expect(first.traction.checkpoints?.[0]?.fresh).toBe(true);
+  });
 });

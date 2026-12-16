@@ -1,4 +1,5 @@
 import type { FetcherLike } from "../pipeline/fetch-types";
+import type { Env } from "../types";
 import type { TravelProvider, TravelResult } from "./travel-status";
 
 export const CALTRANS_CHAIN_FEED = "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json";
@@ -63,22 +64,55 @@ export function parseCaltransCheckpoints(payload: unknown, now: number) {
   });
 }
 
+async function fetchQualifiedCaltransPayload(
+  fetcher: FetcherLike,
+): Promise<{ payload: unknown; rawText: string } | null> {
+  try {
+    const response = await fetcher(CALTRANS_CHAIN_FEED, {
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+    const rawText = await response.text();
+    if (rawText.length > MAX_RESPONSE_BYTES) return null;
+    return { payload: JSON.parse(rawText) as unknown, rawText };
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshCaltransChainSnapshot(
+  env: Env,
+  fetcher: FetcherLike = fetch,
+): Promise<unknown> {
+  const fetched = await fetchQualifiedCaltransPayload(fetcher);
+  if (!fetched) return null;
+  if (env.FORECAST_BUCKET && typeof env.FORECAST_BUCKET.put === "function") {
+    try {
+      await env.FORECAST_BUCKET.put(CALTRANS_CHAIN_SNAPSHOT, fetched.rawText, {
+        httpMetadata: { contentType: "application/json" },
+      });
+    } catch {
+      // Best-effort R2 cache write; still return the validated payload
+    }
+  }
+  return fetched.payload;
+}
+
 export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): TravelProvider {
   let canary: { expires: number; promise: Promise<unknown> } | undefined;
-  async function fetchCanary() {
-    try {
-      const response = await fetcher(CALTRANS_CHAIN_FEED, { redirect: "error", signal: AbortSignal.timeout(5000) });
-      if (!response.ok) return null;
-      const text = await response.text();
-      return text.length <= MAX_RESPONSE_BYTES ? JSON.parse(text) as unknown : null;
-    } catch { return null; }
-  }
+  let r2Refresh: { expires: number; promise: Promise<unknown> } | undefined;
   return {
     async read(corridor, env) {
       const now = clock();
       let payload: unknown = null;
       if (env.ENVIRONMENT === "development" && env.CALTRANS_CHAIN_CANARY === "true") {
-        if (!canary || canary.expires <= now) canary = { expires: now + 60_000, promise: fetchCanary() };
+        if (!canary || canary.expires <= now) {
+          canary = {
+            expires: now + 60_000,
+            promise: fetchQualifiedCaltransPayload(fetcher).then((res) => res?.payload ?? null),
+          };
+        }
         payload = await canary.promise;
       } else if (env.FORECAST_BUCKET) {
         try {
@@ -89,7 +123,22 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
               Number.isFinite(data.size) && data.size >= 0 && data.size <= MAX_RESPONSE_BYTES) {
             payload = await data.json();
           }
-        } catch { /* unavailable; never fall back to live per-request traffic */ }
+        } catch { /* unavailable; handled below */ }
+
+        const initialCheckpoints = parseCaltransCheckpoints(payload, now) ?? [];
+        const hasFreshCheckpoint = initialCheckpoints.some((cp) => cp.fresh);
+        if (!hasFreshCheckpoint && typeof env.FORECAST_BUCKET.put === "function") {
+          if (!r2Refresh || r2Refresh.expires <= now) {
+            r2Refresh = {
+              expires: now + 60_000,
+              promise: refreshCaltransChainSnapshot(env, fetcher),
+            };
+          }
+          const refreshedPayload = await r2Refresh.promise;
+          if (refreshedPayload !== null) {
+            payload = refreshedPayload;
+          }
+        }
       }
       const checkpoints = parseCaltransCheckpoints(payload, now) ?? [];
       // Point controls can show a current requirement somewhere, never that the

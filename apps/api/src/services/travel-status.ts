@@ -27,6 +27,12 @@ export const corridors: readonly Corridor[] = [
     provider: "udot",
     roadway: "SR-190",
   },
+  {
+    id: "i-70-vail-pass",
+    name: "I-70 Vail Pass & Eisenhower-Johnson Tunnel",
+    provider: "cdot",
+    roadway: "I-70",
+  },
 ];
 
 const TRAFFIC = "https://www.udottraffic.utah.gov";
@@ -127,6 +133,45 @@ export function createUdotProvider(fetcher: FetcherLike, clock = Date.now): Trav
         },
         alerts: {
           status: "unknown", items: [], source: { url: CANYON_NOTICES, updatedAt: null }, reason: unknown,
+        },
+      };
+    },
+  };
+}
+
+const COTRIP = "https://www.cotrip.org";
+
+export function createCdotProvider(clock = Date.now): TravelProvider {
+  return {
+    async read(corridor) {
+      const now = clock();
+      const reason = "no_qualified_keyless_feed";
+      return {
+        corridor,
+        checkedAt: new Date(now).toISOString(),
+        road: {
+          status: "unknown",
+          observations: [],
+          source: { url: `${COTRIP}/list/conditions`, updatedAt: null },
+          reason,
+        },
+        traction: {
+          status: "unknown",
+          publishedOrder: null,
+          source: { url: `${COTRIP}/list/conditions`, updatedAt: null },
+          reason,
+        },
+        closure: {
+          status: "unknown",
+          events: [],
+          source: { url: `${COTRIP}/map`, updatedAt: null },
+          reason,
+        },
+        alerts: {
+          status: "unknown",
+          items: [],
+          source: { url: `${COTRIP}/list/alerts`, updatedAt: null },
+          reason,
         },
       };
     },
