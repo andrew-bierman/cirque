@@ -22,15 +22,5 @@
       "type": "streamable-http",
       "url": "https://mcp.cirque.ski/mcp"
     }
-  ],
-  "packages": [
-    {
-      "registryType": "npm",
-      "identifier": "@cirque/mcp",
-      "version": "1.0.39",
-      "transport": {
-        "type": "stdio"
-      }
-    }
   ]
 }

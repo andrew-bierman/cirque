@@ -37,7 +37,7 @@
 ## Features
 
 - **15-Day Snow Forecasts:** Hourly and daily outlooks across Base, Mid-Mountain, and Summit elevation bands with no subscriptions or paywalls.
-- **Global Coverage (32 Curated Resorts + Any Peak Worldwide):** Pre-configured across 5 macro-regions (**Utah Wasatch**, **North America**, **Europe**, **Japan**, **Southern Hemisphere**) plus on-demand `/v1/forecast/point` forecasts via Open-Meteo Geocoding.
+- **Global Coverage (40 Curated Resorts + Any Peak Worldwide):** Pre-configured across 5 macro-regions (**Utah Wasatch**, **North America**, **Europe**, **Japan**, **Southern Hemisphere**) plus on-demand `/v1/forecast/point` forecasts via Open-Meteo Geocoding.
 - **Regional High-Resolution NWP Routing:**
   - **CONUS (US):** ECMWF IFS, NOAA HRRR (3 km), NOAA NBM (2.5 km), NOAA GFS
   - **Canada:** ECMWF IFS, MSC GEM Regional (2.5 km), NOAA GFS, DWD ICON
@@ -360,7 +360,7 @@ xcodegen generate && open Cirque.xcodeproj
 - [x] Native SwiftUI app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) with Swift Charts & MapKit snow pins
 - [x] Universal TestFlight release pipeline (iOS, iPadOS, macOS) via GitHub Actions on Xcode 26
 - [x] Repeatable App Store screenshot pipeline (Goldie + Argent, watermark-free) & ASC metadata
-- [ ] Public App Store launch (`v1.0`) across iOS, iPadOS & macOS
+- [ ] Public App Store launch across iOS, iPadOS & macOS (`v1.0.2` submitted for App Store Review on 2026-12-15; pending Apple review)
 - [ ] Optional cross-device sync (CloudKit) with zero mandatory accounts
 
 ---

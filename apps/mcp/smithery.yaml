@@ -9,8 +9,8 @@ startCommand:
         description: "Base HTTPS origin for the Cirque Weather API."
   commandFunction: |-
     (config) => ({
-      command: "bunx",
-      args: ["@cirque/mcp"],
+      command: "bun",
+      args: ["apps/mcp/src/index.ts"],
       env: {
         CIRQUE_API_ORIGIN: config.cirqueApiOrigin || "https://api.cirque.ski",
       },

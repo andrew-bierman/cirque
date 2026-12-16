@@ -20,8 +20,8 @@
     "type": "node",
     "entry_point": "apps/mcp/src/index.ts",
     "mcp_config": {
-      "command": "bunx",
-      "args": ["@cirque/mcp"],
+      "command": "bun",
+      "args": ["apps/mcp/src/index.ts"],
       "env": {
         "CIRQUE_API_ORIGIN": "${user_config.api_origin}"
       }

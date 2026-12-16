@@ -54,7 +54,7 @@ test("every platform manifest shares the MCP package version", () => {
   const version = pkg.version;
   expect(json("package.json").version).toBe(version);
   expect(json("apps/mcp/server.json").version).toBe(version);
-  expect((json("apps/mcp/server.json").packages as Array<{ version: string }>)[0].version).toBe(version);
+  expect(json("apps/mcp/server.json").packages).toBeUndefined();
   expect(json(".claude-plugin/plugin.json").version).toBe(version);
   expect((json(".claude-plugin/marketplace.json").metadata as { version: string }).version).toBe(version);
   expect((json(".claude-plugin/marketplace.json").plugins as Array<{ version: string }>)[0].version).toBe(version);
