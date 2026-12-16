@@ -360,8 +360,9 @@ xcodegen generate && open Cirque.xcodeproj
 - [x] Native SwiftUI app (`CirqueCore`, `CirqueUI`, `CirqueWidgets`) with Swift Charts & MapKit snow pins
 - [x] Universal TestFlight release pipeline (iOS, iPadOS, macOS) via GitHub Actions on Xcode 26
 - [x] Repeatable App Store screenshot pipeline (Goldie + Argent, watermark-free) & ASC metadata
-- [ ] Public App Store launch across iOS, iPadOS & macOS (`v1.0.2` submitted for App Store Review on 2026-12-15; pending Apple review)
+- [x] Public App Store launch across iOS, iPadOS & macOS
 - [ ] Optional cross-device sync (CloudKit) with zero mandatory accounts
+- [ ] Android Jetpack Compose app (source in `apps/android`; not yet published on Google Play Store)
 
 ---
 
