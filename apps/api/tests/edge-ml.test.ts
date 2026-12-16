@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CIRQUE_CONUS_MH_MODEL_R2_KEY,
   CIRQUE_CONUS_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_MODEL_R2_KEY,
   CirqueEdgeModelWeightsSchema,
   DEFAULT_CIRQUE_EDGE_MODEL,
   evaluateCirqueEdgeModel,
   evaluateQuantileMlp,
+  selectEdgeModelKey,
   type QuantileMlpWeights,
 } from "../src/services/edge-ml";
 
@@ -46,7 +49,8 @@ describe("EdgeML v3 Quantile MLP inference", () => {
     expect(CirqueEdgeModelWeightsSchema.safeParse({ ...DEFAULT_CIRQUE_EDGE_MODEL, mlp: TINY_MLP }).success).toBe(
       true,
     );
-    expect(CIRQUE_CONUS_MODEL_R2_KEY).toBe("models/cirque-2.0-conus.json");
+    expect(CIRQUE_CONUS_MODEL_R2_KEY).toBe("models/cirque-3.0-conus.json");
+    expect(CIRQUE_CONUS_MH_MODEL_R2_KEY).toBe("models/cirque-3.1-conus-mh.json");
   });
 
   test("evaluateCirqueEdgeModel uses mlp when present and preserves zero-precip guard", () => {
@@ -78,5 +82,20 @@ describe("EdgeML v3 Quantile MLP inference", () => {
     const heavy = evaluateQuantileMlp([4, 5, 30, 1, -6, -12, 0.8, 15, 0.4, 200, 24, 0.1, 0.9, 0.2], mondrianMlp);
     expect(heavy.p90Cm - heavy.p50Cm).toBeGreaterThan(light.p90Cm - light.p50Cm);
     expect(heavy.p10Cm).toBeLessThanOrEqual(heavy.p50Cm);
+  });
+
+  test("selectEdgeModelKey routes US >= 48h to Cirque-3.1-MH and clamps trace p10", () => {
+    expect(selectEdgeModelKey("US", 24)).toBe(CIRQUE_CONUS_MODEL_R2_KEY);
+    expect(selectEdgeModelKey("US", 48)).toBe(CIRQUE_CONUS_MH_MODEL_R2_KEY);
+    expect(selectEdgeModelKey("US", 72)).toBe(CIRQUE_CONUS_MH_MODEL_R2_KEY);
+    expect(selectEdgeModelKey("CH", 48)).toBe(CIRQUE_GLOBAL_MODEL_R2_KEY);
+
+    const withMlp = { ...DEFAULT_CIRQUE_EDGE_MODEL, mlp: TINY_MLP };
+    const trace = evaluateCirqueEdgeModel(
+      { precipMm: 1.5, precipSpreadMm: 0.2, tempC: -6, rhPct: 85, windKph: 15, elevationM: 2600 },
+      withMlp,
+    );
+    expect(trace.snowP10Cm).toBe(0);
+    expect(trace.snowP50Cm).toBeGreaterThanOrEqual(0);
   });
 });
