@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
   pull_request:
-    branches-ignore: ["chore/release-*"]
     paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
 
 permissions:

@@ -24,12 +24,13 @@
     "typecheck": "turbo run typecheck",
     "lint": "bun lint && bun run check:filenames",
     "check:filenames": "bun scripts/check-kebab-case.ts",
-    "doctor": "bunx react-doctor@latest apps/web -y --no-supply-chain --no-telemetry",
+    "doctor": "react-doctor apps/web -y --no-supply-chain --no-telemetry",
     "format": "bun fmt",
     "format:check": "bun fmt --check"
   },
   "devDependencies": {
     "portless": "^0.10.2",
+    "react-doctor": "^0.9.23",
     "turbo": "^2.5.4",
     "typescript": "^5.8.2"
   }
