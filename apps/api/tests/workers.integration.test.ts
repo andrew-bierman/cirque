@@ -320,4 +320,18 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(ecmwf).toBeDefined();
     expect(ecmwf?.coverage80pct).toBeNull();
   });
+
+  it("serves GET /v1/travel/corridors, i-70-vail-pass, and donner-pass-i80 in workerd", async () => {
+    const listRes = await SELF.fetch("https://cirque-api.local/v1/travel/corridors");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { corridors: Array<{ id: string }> };
+    expect(listBody.corridors.map((c) => c.id)).toContain("i-70-vail-pass");
+    expect(listBody.corridors.map((c) => c.id)).toContain("donner-pass-i80");
+
+    const vailRes = await SELF.fetch("https://cirque-api.local/v1/travel/corridors/i-70-vail-pass");
+    expect(vailRes.status).toBe(200);
+
+    const donnerRes = await SELF.fetch("https://cirque-api.local/v1/travel/corridors/donner-pass-i80");
+    expect(donnerRes.status).toBe(200);
+  });
 });
