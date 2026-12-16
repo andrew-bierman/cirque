@@ -75,4 +75,28 @@ describe("site and model consistency", () => {
     expect(citation).toContain(`version: "${pkg.version}"`);
     expect(citation).toContain("Cirque-3:");
   });
+
+  test("apps/mcp/README.md advertises live mcp.cirque.ski/mcp endpoint", () => {
+    const mcpReadme = readFileSync(path.join(REPO_ROOT, "apps/mcp/README.md"), "utf8");
+    expect(mcpReadme).toContain("https://mcp.cirque.ski/mcp");
+    expect(mcpReadme).not.toContain("does not claim a live MCP endpoint");
+  });
+
+  test("App Store copy matches canonical benchmark station and storm counts", () => {
+    const stations = String(CIRQUE_BENCHMARK_SUMMARY.totalStations);
+    const storms = CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US");
+    for (const rel of ["docs/app-store/asc-metadata.md", "apps/apple/scripts/asc_submit.py"]) {
+      const content = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      expect(content).toContain(`${stations} mountain stations`);
+      expect(content).toContain(`${storms} storms`);
+      expect(content).not.toContain("197 SNOTEL");
+      expect(content).not.toContain("33,500+");
+    }
+  });
+
+  test("README roadmap checks off App Store launch and notes Android Play Store status", () => {
+    const readme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+    expect(readme).toContain("- [x] Public App Store launch across iOS, iPadOS & macOS");
+    expect(readme).toContain("not yet published on Google Play Store");
+  });
 });
