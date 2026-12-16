@@ -42,7 +42,7 @@ Cirque's forecasting engine is built as a reproducible, open-source meteorologic
 
 ## Active Queue (Auto-Executed by 6h Loop)
 - [ ] **Colab GCP 10-Winter Global ARCO-ERA5 Backfill (`2016–2025`)**: Expand Japan and S. Hemisphere station/season coverage inside GCP (`0` Open-Meteo calls) into `global_mountain_era5_v6_10yr.parquet` and train `Cirque-3.1-Edge-Global`.
-- [ ] **Colab GPU Multi-Horizon (`24h/48h/72h`) Teacher Distillation**: Train 5-fold CatBoost+LightGBM+XGBoost multi-horizon teachers on Colab GPU and distill into edge MLPs with strict `>= 40%` heavy-storm coverage.
+- [x] **Colab GPU Multi-Horizon (`24h/48h/72h`) Teacher Distillation**: Trained 5-fold CB+LGBM+XGB multi-horizon teacher on Colab L4 (`colab_train_multihorizon_c31.py`): `3.4357 cm` overall MH CRPS (vs `3.7366 cm`), `6.4577 cm` at `72h` (vs `9.4163 cm`), `64.41%` heavy cov; `HOLD` on 24h-only gate (`2.7760 cm` vs `2.6967 cm`).
 - [x] **Residual-over-Kuchera & Heteroscedastic Pinball/CRPS Loss Sweep**: Evaluated 24-feature `res_kuchera` + 50/50 `blend` in PR #261 (`blend-q95` scored `2.7010 cm` CRPS vs `Cirque-3.0-Edge-CONUS` `2.6967 cm` on `2025–26` holdout -> `HOLD`).
 - [x] **Auxiliary `q95` Tail-Supervision Distillation (`Q-SRDRN`-inspired)**: Evaluated `AuxQ95QuantileMLP` (`14->128->64->32->4`, exporting 3-head runtime slice) in PR #261 (`39.84%` `>=30cm` cov vs `Cirque-3.0-Edge-CONUS` `40.37%` -> `HOLD`).
 - [x] **Live D1 Verification Drift Audit & Online Conformal Recalibration**: Audited live D1 (`n=929`, `39.4%` all-windows cov vs `80%` offline) in `audit_live_d1_drift.py` / `live_d1_drift_audit.{json,md}`; found `25/45` recent misses occur at `observedSnowCm == 0.0` due to storm-only training (`p10 > 0`).
