@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -19,6 +20,19 @@ import jwt
 
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
+WHATS_NEW = (
+    "Updated Cirque-3.0 snow forecasts, Past 24h observed snowfall on Apple Watch "
+    "and Apple TV, and cleaner SwiftUI polish."
+)
+
+
+def read_marketing_version() -> str:
+    project_yml = Path(__file__).resolve().parents[1] / "project.yml"
+    if project_yml.exists():
+        m = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', project_yml.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1).strip()
+    return "1.0.32"
 
 CONTENT_RIGHTS_DECLARATION = "DOES_NOT_USE_THIRD_PARTY_CONTENT"
 FREE_PRICE_TERRITORY = "USA"
@@ -582,16 +596,53 @@ def process_platform(
     label: str = cfg["label"]
     screenshot_targets: tuple[tuple[str, str], ...] = cfg["screenshot_targets"]
 
-    # Find editable appStoreVersion for this platform
+    # Find or create editable appStoreVersion for this platform
     versions = client.request(
         "GET",
         f"/apps/{app_id}/appStoreVersions?filter[platform]={asc_platform}",
     ).get("data", [])
     editable_states = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
+    in_flight_states = {
+        "IN_REVIEW",
+        "WAITING_FOR_REVIEW",
+        "PENDING_DEVELOPER_RELEASE",
+        "PROCESSING_FOR_APP_STORE",
+    }
     version = next(
         (v for v in versions if v.get("attributes", {}).get("appStoreState") in editable_states),
-        versions[0] if versions else None,
+        None,
     )
+    if not version:
+        in_flight = next(
+            (v for v in versions if v.get("attributes", {}).get("appStoreState") in in_flight_states),
+            None,
+        )
+        if in_flight:
+            attrs = in_flight.get("attributes", {})
+            print(
+                f"Skipping {label}: version {attrs.get('versionString')} is already "
+                f"{attrs.get('appStoreState')}."
+            )
+            return 0
+        target_version = read_marketing_version()
+        created = client.request(
+            "POST",
+            "/appStoreVersions",
+            {
+                "data": {
+                    "type": "appStoreVersions",
+                    "attributes": {
+                        "platform": asc_platform,
+                        "versionString": target_version,
+                    },
+                    "relationships": {
+                        "app": {"data": {"type": "apps", "id": app_id}},
+                    },
+                }
+            },
+        )
+        version = created.get("data")
+        print(f"Created {label} appStoreVersion {target_version} ({version['id']})")
     if not version:
         print(f"No editable {label} appStoreVersion found.", file=sys.stderr)
         return 1
@@ -625,6 +676,19 @@ def process_platform(
         print(f"No {label} appStoreVersionLocalization found.", file=sys.stderr)
         return 1
 
+    has_live_version = any(
+        v.get("attributes", {}).get("appStoreState") == "READY_FOR_SALE" for v in versions
+    )
+    loc_attrs: dict[str, Any] = {
+        "description": DESCRIPTION,
+        "keywords": KEYWORDS,
+        "promotionalText": PROMOTIONAL_TEXT,
+        "marketingUrl": MARKETING_URL,
+        "supportUrl": SUPPORT_URL,
+    }
+    if has_live_version:
+        loc_attrs["whatsNew"] = WHATS_NEW
+
     client.request(
         "PATCH",
         f"/appStoreVersionLocalizations/{en_vloc['id']}",
@@ -632,13 +696,7 @@ def process_platform(
             "data": {
                 "type": "appStoreVersionLocalizations",
                 "id": en_vloc["id"],
-                "attributes": {
-                    "description": DESCRIPTION,
-                    "keywords": KEYWORDS,
-                    "promotionalText": PROMOTIONAL_TEXT,
-                    "marketingUrl": MARKETING_URL,
-                    "supportUrl": SUPPORT_URL,
-                },
+                "attributes": loc_attrs,
             }
         },
     )
