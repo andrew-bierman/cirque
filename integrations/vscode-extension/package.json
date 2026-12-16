@@ -2,7 +2,7 @@
   "name": "cirque-weather",
   "displayName": "Cirque Mountain Weather",
   "description": "Copilot Chat participant (@cirque) and MCP provider for elevation-calibrated mountain snowfall forecasts and SNOTEL verification.",
-  "version": "1.0.41",
+  "version": "1.0.42",
   "publisher": "bierman-collective",
   "license": "GPL-3.0-or-later",
   "homepage": "https://cirque.ski",
