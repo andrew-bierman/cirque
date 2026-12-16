@@ -1,4 +1,5 @@
 import { Elysia, status } from "elysia";
+import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { createCaltransProvider } from "../services/travel-caltrans";
 import { getRequestRuntime } from "./runtime";
@@ -10,9 +11,11 @@ import {
 } from "../services/travel-status";
 
 export function createTravelRouter(deps?: RuntimeDeps) {
+  // Wrap global fetch so Cloudflare Workers never throws Illegal invocation when unbound.
+  const fetcher: FetcherLike = deps?.fetchFn ?? ((input, init) => fetch(input, init));
   const providers: Record<string, TravelProvider> = {
-    udot: createUdotProvider(deps?.fetchFn ?? fetch),
-    caltrans: createCaltransProvider(deps?.fetchFn ?? fetch),
+    udot: createUdotProvider(fetcher),
+    caltrans: createCaltransProvider(fetcher),
     cdot: createCdotProvider(),
   };
   return new Elysia()
