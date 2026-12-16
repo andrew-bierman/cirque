@@ -5,6 +5,7 @@ import {
   type CompareResortItem,
   type DashboardResponse,
   type ForecastResponse,
+  type LiveVerificationSummary,
   type ObservationsResponse,
   RESORTS_CATALOG,
   type Resort,
@@ -242,6 +243,12 @@ export async function fetchAccuracy(
     ...options,
     fallback: () => getFixtureAccuracy(),
   });
+}
+
+export async function fetchLiveVerificationSummary(
+  options?: FetchClientOptions,
+): Promise<ApiResult<LiveVerificationSummary>> {
+  return requestJson<LiveVerificationSummary>("/v1/accuracy/live-summary", options);
 }
 
 export async function searchLocations(

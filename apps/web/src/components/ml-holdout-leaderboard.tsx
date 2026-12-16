@@ -77,8 +77,8 @@ export function MlHoldoutLeaderboard({
         >
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-glacier" aria-hidden="true" />
           <p>
-            <span className="font-semibold text-ink">Within ~1.8&quot; on average</span>
-            {" — nearly 2× closer than raw NOAA HRRR — and 8 out of 10 storms land inside our predicted range."}
+            <span className="font-semibold text-ink">Offline 2024–25 CONUS holdout: 4.13 cm MAE</span>
+            {" vs 6.80 cm raw NOAA HRRR (80.8% storm-filtered holdout coverage; live operational coverage is tracked separately in the Live Verification Ledger)."}
           </p>
         </div>
 
