@@ -67,6 +67,7 @@ jobs:
             apps/api/wrangler.toml \
             apps/engine/pyproject.toml \
             apps/apple/project.yml \
+            CITATION.cff \
             apps/android/app/build.gradle.kts
 
           if git diff --cached --quiet; then

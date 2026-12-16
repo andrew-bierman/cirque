@@ -145,6 +145,18 @@ function main(): void {
       `$1"${nextVersion}"`,
     );
 
+    const releaseDate = new Date().toISOString().slice(0, 10);
+    replaceInFile(
+      path.join(repoRoot, "CITATION.cff"),
+      /^version:\s*"[^"]*"/m,
+      `version: "${nextVersion}"`,
+    );
+    replaceInFile(
+      path.join(repoRoot, "CITATION.cff"),
+      /^date-released:\s*"[^"]*"/m,
+      `date-released: "${releaseDate}"`,
+    );
+
     replaceInFile(
       path.join(repoRoot, "apps/android/app/build.gradle.kts"),
       /^(\s*versionName\s*=\s*)"[^"]*"/m,
