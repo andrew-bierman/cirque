@@ -145,6 +145,12 @@ function main(): void {
       `$1"${nextVersion}"`,
     );
 
+    replaceInFile(
+      path.join(repoRoot, "apps/android/app/build.gradle.kts"),
+      /^(\s*versionName\s*=\s*)"[^"]*"/m,
+      `$1"${nextVersion}"`,
+    );
+
     const githubOutput = process.env.GITHUB_OUTPUT;
     if (githubOutput) {
       appendFileSync(githubOutput, `NEW_VERSION=${nextVersion}\nTAG=${tag}\n`, "utf8");

@@ -1,0 +1,299 @@
+package com.biermancollective.cirque.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.biermancollective.cirque.data.CirqueApiClient
+import com.biermancollective.cirque.data.CirquePreferences
+import com.biermancollective.cirque.model.AccuracyScorecard
+import com.biermancollective.cirque.model.DashboardResponse
+import com.biermancollective.cirque.model.ElevationBandKey
+import com.biermancollective.cirque.model.ForecastResponse
+import com.biermancollective.cirque.model.LiveVerificationSummary
+import com.biermancollective.cirque.model.ObservationsResponse
+import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.SearchLocationResult
+import com.biermancollective.cirque.model.TravelCorridorResponse
+import com.biermancollective.cirque.util.ThemePreference
+import com.biermancollective.cirque.util.TravelVisibility
+import com.biermancollective.cirque.util.UnitSystem
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class MountainsUiState(
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val resorts: List<Resort> = emptyList(),
+    val dashboard: DashboardResponse? = null,
+    val searchQuery: String = "",
+    val isSearching: Boolean = false,
+    val searchResults: List<SearchLocationResult> = emptyList(),
+    val errorMessage: String? = null,
+)
+
+data class ForecastUiState(
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val selectedResortSlug: String? = null,
+    val selectedPointLocation: SearchLocationResult? = null,
+    val selectedBand: ElevationBandKey = ElevationBandKey.MID,
+    val forecast: ForecastResponse? = null,
+    val observations: ObservationsResponse? = null,
+    val travelCorridor: TravelCorridorResponse? = null,
+    val errorMessage: String? = null,
+)
+
+data class AccuracyUiState(
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val liveSummary: LiveVerificationSummary? = null,
+    val scorecard: AccuracyScorecard? = null,
+    val errorMessage: String? = null,
+)
+
+class CirqueViewModel(application: Application) : AndroidViewModel(application) {
+    private val apiClient = CirqueApiClient()
+    private val preferences = CirquePreferences(application.applicationContext)
+
+    val savedResortSlugs: StateFlow<Set<String>> = preferences.savedResortSlugs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CirquePreferences.DEFAULT_SAVED_RESORTS)
+
+    val unitSystem: StateFlow<UnitSystem> = preferences.unitSystem
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UnitSystem.IMPERIAL)
+
+    val themePreference: StateFlow<ThemePreference> = preferences.themePreference
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ThemePreference.SYSTEM)
+
+    private val _mountainsState = MutableStateFlow(MountainsUiState(isLoading = true))
+    val mountainsState: StateFlow<MountainsUiState> = _mountainsState.asStateFlow()
+
+    private val _forecastState = MutableStateFlow(ForecastUiState())
+    val forecastState: StateFlow<ForecastUiState> = _forecastState.asStateFlow()
+
+    private val _accuracyState = MutableStateFlow(AccuracyUiState(isLoading = true))
+    val accuracyState: StateFlow<AccuracyUiState> = _accuracyState.asStateFlow()
+
+    private var searchJob: Job? = null
+
+    init {
+        loadMountains(isRefresh = false)
+        loadAccuracy(isRefresh = false)
+    }
+
+    fun loadMountains(isRefresh: Boolean = true) {
+        viewModelScope.launch {
+            _mountainsState.update {
+                it.copy(
+                    isLoading = !isRefresh && it.resorts.isEmpty(),
+                    isRefreshing = isRefresh,
+                    errorMessage = null,
+                )
+            }
+            try {
+                val resortsDeferred = async { apiClient.fetchResorts() }
+                val dashboardDeferred = async { runCatching { apiClient.fetchDashboard() }.getOrNull() }
+                val resorts = resortsDeferred.await()
+                val dashboard = dashboardDeferred.await()
+                _mountainsState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        resorts = resorts,
+                        dashboard = dashboard,
+                        errorMessage = null,
+                    )
+                }
+            } catch (t: Throwable) {
+                _mountainsState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = t.message ?: "Unable to load mountains",
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _mountainsState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _mountainsState.update { it.copy(isSearching = false, searchResults = emptyList()) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(250)
+            _mountainsState.update { it.copy(isSearching = true) }
+            val results = runCatching { apiClient.searchLocations(trimmed) }.getOrDefault(emptyList())
+            _mountainsState.update { it.copy(isSearching = false, searchResults = results) }
+        }
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _mountainsState.update {
+            it.copy(searchQuery = "", isSearching = false, searchResults = emptyList())
+        }
+    }
+
+    fun openResortForecast(slug: String) {
+        _forecastState.value = ForecastUiState(
+            isLoading = true,
+            selectedResortSlug = slug,
+            selectedBand = ElevationBandKey.MID,
+        )
+        loadForecastInternal(slug = slug, pointLocation = null, isRefresh = false)
+    }
+
+    fun openPointForecast(location: SearchLocationResult) {
+        val curatedSlug = location.slug?.takeIf { location.isCurated && it.isNotBlank() }
+        if (curatedSlug != null) {
+            openResortForecast(curatedSlug)
+            return
+        }
+        _forecastState.value = ForecastUiState(
+            isLoading = true,
+            selectedPointLocation = location,
+            selectedBand = ElevationBandKey.MID,
+        )
+        loadForecastInternal(slug = null, pointLocation = location, isRefresh = false)
+    }
+
+    fun refreshForecast() {
+        val current = _forecastState.value
+        loadForecastInternal(
+            slug = current.selectedResortSlug,
+            pointLocation = current.selectedPointLocation,
+            isRefresh = true,
+        )
+    }
+
+    fun selectElevationBand(band: ElevationBandKey) {
+        _forecastState.update { it.copy(selectedBand = band) }
+    }
+
+    private fun loadForecastInternal(
+        slug: String?,
+        pointLocation: SearchLocationResult?,
+        isRefresh: Boolean,
+    ) {
+        viewModelScope.launch {
+            _forecastState.update {
+                it.copy(
+                    isLoading = !isRefresh && it.forecast == null,
+                    isRefreshing = isRefresh,
+                    errorMessage = null,
+                )
+            }
+            try {
+                if (slug != null) {
+                    val forecastDeferred = async { apiClient.fetchForecast(slug) }
+                    val obsDeferred = async { runCatching { apiClient.fetchObservations(slug) }.getOrNull() }
+                    val corridorId = TravelVisibility.corridorIdForResort(slug)
+                    val travelDeferred = async {
+                        corridorId?.let { id -> runCatching { apiClient.fetchTravelCorridor(id) }.getOrNull() }
+                    }
+                    val forecast = forecastDeferred.await()
+                    val obs = obsDeferred.await()
+                    val travel = travelDeferred.await()
+                    _forecastState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            forecast = forecast,
+                            observations = obs,
+                            travelCorridor = travel,
+                            errorMessage = null,
+                        )
+                    }
+                } else if (pointLocation != null) {
+                    val forecast = apiClient.fetchPointForecast(pointLocation)
+                    _forecastState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            forecast = forecast,
+                            observations = null,
+                            travelCorridor = null,
+                            errorMessage = null,
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                _forecastState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = t.message ?: "Unable to load forecast",
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadAccuracy(isRefresh: Boolean = true) {
+        viewModelScope.launch {
+            _accuracyState.update {
+                it.copy(
+                    isLoading = !isRefresh && it.liveSummary == null && it.scorecard == null,
+                    isRefreshing = isRefresh,
+                    errorMessage = null,
+                )
+            }
+            try {
+                val liveDeferred = async { runCatching { apiClient.fetchLiveVerificationSummary() }.getOrNull() }
+                val scorecardDeferred = async { runCatching { apiClient.fetchAccuracy() }.getOrNull() }
+                val live = liveDeferred.await()
+                val scorecard = scorecardDeferred.await()
+                if (live == null && scorecard == null) {
+                    throw IllegalStateException("Unable to load verification metrics")
+                }
+                _accuracyState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        liveSummary = live,
+                        scorecard = scorecard,
+                        errorMessage = null,
+                    )
+                }
+            } catch (t: Throwable) {
+                _accuracyState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = t.message ?: "Unable to load accuracy data",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleSavedResort(slug: String) {
+        viewModelScope.launch {
+            preferences.toggleSavedResort(slug)
+        }
+    }
+
+    fun setUnitSystem(unitSystem: UnitSystem) {
+        viewModelScope.launch {
+            preferences.setUnitSystem(unitSystem)
+        }
+    }
+
+    fun setThemePreference(themePreference: ThemePreference) {
+        viewModelScope.launch {
+            preferences.setThemePreference(themePreference)
+        }
+    }
+}

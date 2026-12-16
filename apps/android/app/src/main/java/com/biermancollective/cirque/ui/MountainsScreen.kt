@@ -1,0 +1,375 @@
+package com.biermancollective.cirque.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.DashboardResponse
+import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.SearchLocationResult
+import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.UnitSystem
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MountainsScreen(
+    state: MountainsUiState,
+    savedSlugs: Set<String>,
+    unitSystem: UnitSystem,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onRefresh: () -> Unit,
+    onToggleSave: (String) -> Unit,
+    onSelectResort: (String) -> Unit,
+    onSelectSearchResult: (SearchLocationResult) -> Unit,
+) {
+    val leadersBySlug = state.dashboard?.leaders?.associateBy { it.slug }.orEmpty()
+    val savedResorts = state.resorts.filter { it.slug in savedSlugs }
+    val otherResorts = state.resorts.filter { it.slug !in savedSlugs }
+
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (state.isLoading && state.resorts.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Search any ski resort or mountain peak") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = onClearSearch) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                    )
+                }
+
+                if (state.searchQuery.isNotBlank()) {
+                    item {
+                        if (state.isSearching) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Text(
+                                text = "Search Results",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (!state.isSearching && state.searchResults.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No matching mountains found for \"${state.searchQuery.trim()}\".",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        items(
+                            items = state.searchResults,
+                            key = { "${it.slug ?: "pt"}-${it.latitude}-${it.longitude}" },
+                        ) { result ->
+                            SearchResultRow(
+                                result = result,
+                                unitSystem = unitSystem,
+                                onClick = { onSelectSearchResult(result) },
+                            )
+                        }
+                    }
+                } else {
+                    if (state.errorMessage != null && state.resorts.isEmpty()) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(
+                                        text = "Could not load mountains",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = state.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    TextButton(onClick = onRefresh) {
+                                        Text("Retry")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    state.dashboard?.let { dashboard ->
+                        item {
+                            DashboardSummaryCard(dashboard = dashboard, unitSystem = unitSystem)
+                        }
+                    }
+
+                    if (savedResorts.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Saved Mountains",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        items(items = savedResorts, key = { "saved-${it.slug}" }) { resort ->
+                            ResortRowCard(
+                                resort = resort,
+                                compareItem = leadersBySlug[resort.slug],
+                                isSaved = true,
+                                unitSystem = unitSystem,
+                                onToggleSave = { onToggleSave(resort.slug) },
+                                onClick = { onSelectResort(resort.slug) },
+                            )
+                        }
+                    }
+
+                    if (otherResorts.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "All Tracked Resorts",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        items(items = otherResorts, key = { it.slug }) { resort ->
+                            ResortRowCard(
+                                resort = resort,
+                                compareItem = leadersBySlug[resort.slug],
+                                isSaved = false,
+                                unitSystem = unitSystem,
+                                onToggleSave = { onToggleSave(resort.slug) },
+                                onClick = { onSelectResort(resort.slug) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardSummaryCard(
+    dashboard: DashboardResponse,
+    unitSystem: UnitSystem,
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "ACTIVE STORM TRACKER",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = dashboard.summaryHeadline,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SummaryStatChip(
+                    label = "Active Storms",
+                    value = "${dashboard.activeStormCount}",
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryStatChip(
+                    label = "Peak 7d",
+                    value = CirqueUnits.formatSnow(dashboard.maxSnow7dCm, unitSystem, decimals = 0),
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryStatChip(
+                    label = "Tracked",
+                    value = "${dashboard.totalResortsTracked}",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResortRowCard(
+    resort: Resort,
+    compareItem: CompareResortItem?,
+    isSaved: Boolean,
+    unitSystem: UnitSystem,
+    onToggleSave: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = resort.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${resort.region} • Summit ${CirqueUnits.formatElevation(resort.bands.summit.elevationM, unitSystem)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (compareItem != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "24h: ${CirqueUnits.formatSnowRange(compareItem.snow24h, unitSystem)} • 7d: ${CirqueUnits.formatSnowRange(compareItem.snow7d, unitSystem)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            IconButton(onClick = onToggleSave) {
+                Icon(
+                    imageVector = if (isSaved) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = if (isSaved) "Remove from saved" else "Save mountain",
+                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    result: SearchLocationResult,
+    unitSystem: UnitSystem,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = result.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${result.region}, ${result.country} • ${CirqueUnits.formatElevation(result.elevationM, unitSystem)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (result.isCurated) {
+                AssistChip(
+                    onClick = onClick,
+                    label = { Text("Resort") },
+                )
+            }
+        }
+    }
+}
