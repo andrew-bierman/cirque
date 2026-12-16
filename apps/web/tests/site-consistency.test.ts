@@ -6,6 +6,7 @@ import {
   CIRQUE_HEALTH_MODEL_VERSION,
   CIRQUE_MODEL_DISPLAY_NAME,
   CIRQUE_MODEL_ID,
+  RESORTS_CATALOG,
 } from "@cirque/contracts";
 import { HOLDOUT_METRICS } from "../src/lib/site-content";
 
@@ -45,5 +46,33 @@ describe("site and model consistency", () => {
     expect(cacheTs).not.toContain("Cirque Edge ML v3");
     expect(cacheTs).toContain("CIRQUE_MODEL_DISPLAY_NAME");
     expect(healthTs).toContain("CIRQUE_HEALTH_MODEL_VERSION");
+  });
+
+  test("README resort count matches RESORTS_CATALOG.length", () => {
+    const readme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+    expect(readme).toContain(`${RESORTS_CATALOG.length} Curated Resorts`);
+  });
+
+  test("no active docs or manifests instruct running unpublished bunx/npx @cirque/mcp", () => {
+    const files = [
+      "README.md",
+      "docs/integrations/ai-platforms-and-stores.md",
+      "apps/mcp/server.json",
+      "apps/mcp/smithery.yaml",
+      "integrations/claude-desktop-extension/manifest.json",
+    ];
+    for (const rel of files) {
+      const content = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      expect(content).not.toMatch(/(?:bunx|npx)\s+@cirque\/mcp/);
+    }
+  });
+
+  test("CITATION.cff version matches package.json version", () => {
+    const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
+      version: string;
+    };
+    const citation = readFileSync(path.join(REPO_ROOT, "CITATION.cff"), "utf8");
+    expect(citation).toContain(`version: "${pkg.version}"`);
+    expect(citation).toContain("Cirque-3:");
   });
 });
