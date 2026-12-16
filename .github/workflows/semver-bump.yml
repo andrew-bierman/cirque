@@ -66,7 +66,8 @@ jobs:
             integrations/gemini-cli/gemini-extension.json \
             apps/api/wrangler.toml \
             apps/engine/pyproject.toml \
-            apps/apple/project.yml
+            apps/apple/project.yml \
+            apps/android/app/build.gradle.kts
 
           if git diff --cached --quiet; then
             echo "No manifest version changes to commit."

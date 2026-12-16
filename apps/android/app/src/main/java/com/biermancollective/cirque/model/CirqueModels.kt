@@ -1,0 +1,432 @@
+package com.biermancollective.cirque.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ElevationBandKey(val label: String) {
+    @SerialName("base")
+    BASE("Base"),
+
+    @SerialName("mid")
+    MID("Mid"),
+
+    @SerialName("summit")
+    SUMMIT("Summit"),
+}
+
+@Serializable
+data class ElevationBand(
+    val key: ElevationBandKey,
+    val label: String,
+    val elevationM: Double,
+    val elevationFt: Double,
+    val aspectDeg: Double? = null,
+    val slopeDeg: Double? = null,
+)
+
+@Serializable
+data class StationRef(
+    val network: String,
+    val stationId: String,
+    val name: String,
+    val elevationM: Double,
+    val latitude: Double,
+    val longitude: Double,
+)
+
+@Serializable
+data class ResortBands(
+    val base: ElevationBand,
+    val mid: ElevationBand,
+    val summit: ElevationBand,
+)
+
+@Serializable
+data class Resort(
+    val slug: String,
+    val name: String,
+    val region: String,
+    val country: String,
+    val timezone: String,
+    val latitude: Double,
+    val longitude: Double,
+    val primaryAspect: String,
+    val featured: Boolean = false,
+    val bands: ResortBands,
+    val stations: List<StationRef> = emptyList(),
+    val nwsGridId: String? = null,
+)
+
+@Serializable
+data class SearchLocationResult(
+    val slug: String? = null,
+    val name: String,
+    val region: String,
+    val country: String,
+    val latitude: Double,
+    val longitude: Double,
+    val elevationM: Double,
+    val timezone: String,
+    val isCurated: Boolean = false,
+)
+
+@Serializable
+enum class SnowQuality(val label: String) {
+    @SerialName("blower")
+    BLOWER("Blower Powder"),
+
+    @SerialName("dry_powder")
+    DRY_POWDER("Dry Powder"),
+
+    @SerialName("packed_powder")
+    PACKED_POWDER("Packed Powder"),
+
+    @SerialName("wet_heavy")
+    WET_HEAVY("Wet & Heavy"),
+
+    @SerialName("wind_affected")
+    WIND_AFFECTED("Wind-Affected"),
+
+    @SerialName("mixed_rain_snow")
+    MIXED_RAIN_SNOW("Mixed Rain/Snow"),
+
+    @SerialName("dry")
+    DRY("Dry"),
+}
+
+@Serializable
+data class SnowRange(
+    val p10Cm: Double,
+    val p50Cm: Double,
+    val p90Cm: Double,
+)
+
+@Serializable
+data class HourlyPoint(
+    val time: String,
+    val tempC: Double,
+    val apparentTempC: Double,
+    val precipMm: Double,
+    val snowfallCm: Double,
+    val snowP10Cm: Double,
+    val snowP90Cm: Double,
+    val slr: Double,
+    val windKph: Double,
+    val windGustKph: Double,
+    val windDirDeg: Double,
+    val freezingLevelM: Double,
+    val snowLineM: Double,
+    val precipProbPct: Double,
+    val cloudCoverPct: Double,
+    val visibilityM: Double,
+    val snowQuality: SnowQuality = SnowQuality.DRY,
+)
+
+@Serializable
+data class DailySummary(
+    val date: String,
+    val dayName: String,
+    val snow: SnowRange,
+    val overnightSnowCm: Double,
+    val daytimeSnowCm: Double,
+    val precipMm: Double,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val windMaxKph: Double,
+    val gustMaxKph: Double,
+    val avgSlr: Double,
+    val snowLineMinM: Double,
+    val snowLineMaxM: Double,
+    val snowQuality: SnowQuality = SnowQuality.DRY,
+    val confidencePct: Double,
+    val powderScore: Double,
+    val summary: String,
+)
+
+@Serializable
+data class ModelBreakdown(
+    val modelId: String,
+    val displayName: String,
+    val provider: String,
+    val resolutionKm: Double,
+    val weight: Double,
+    val snow24hCm: Double,
+    val snow48hCm: Double,
+    val snow7dCm: Double,
+    val initializedAt: String,
+)
+
+@Serializable
+data class StormBriefing(
+    val headline: String,
+    val powderDayAlert: Boolean,
+    val bestWindow: String,
+    val snowQualityNote: String,
+    val windHoldRisk: String,
+    val modelAgreementPct: Double,
+)
+
+@Serializable
+data class Provenance(
+    val generatedAt: String,
+    val engineVersion: String,
+    val mlModelVersion: String,
+    val modelsUsed: List<String> = emptyList(),
+    val dataSources: List<String> = emptyList(),
+    val cacheStatus: String,
+)
+
+@Serializable
+data class BandForecast(
+    val band: ElevationBandKey,
+    val elevationM: Double,
+    val elevationFt: Double,
+    val snowOvernightCm: Double,
+    val snow24h: SnowRange,
+    val snow48h: SnowRange,
+    val snow7d: SnowRange,
+    val currentTempC: Double,
+    val currentWindKph: Double,
+    val avgSlr24h: Double,
+    val snowQuality: SnowQuality = SnowQuality.DRY,
+    val powderScore: Double,
+    val hourly: List<HourlyPoint> = emptyList(),
+    val daily: List<DailySummary> = emptyList(),
+    val microclimateNote: String? = null,
+)
+
+@Serializable
+data class ForecastBands(
+    val base: BandForecast,
+    val mid: BandForecast,
+    val summit: BandForecast,
+) {
+    fun forKey(key: ElevationBandKey): BandForecast = when (key) {
+        ElevationBandKey.BASE -> base
+        ElevationBandKey.MID -> mid
+        ElevationBandKey.SUMMIT -> summit
+    }
+}
+
+@Serializable
+data class ForecastResponse(
+    val resortSlug: String,
+    val resortName: String,
+    val region: String,
+    val timezone: String,
+    val briefing: StormBriefing,
+    val bands: ForecastBands,
+    val models: List<ModelBreakdown> = emptyList(),
+    val provenance: Provenance,
+)
+
+@Serializable
+data class CompareResortItem(
+    val slug: String,
+    val name: String,
+    val region: String,
+    val country: String,
+    val midElevationM: Double,
+    val snow24h: SnowRange,
+    val snow48h: SnowRange,
+    val snow7d: SnowRange,
+    val avgSlr24h: Double,
+    val snowQuality: SnowQuality = SnowQuality.DRY,
+    val powderScore: Double,
+    val confidencePct: Double,
+    val currentTempC: Double,
+    val windHoldRisk: String,
+)
+
+@Serializable
+data class DashboardResponse(
+    val generatedAt: String,
+    val engineVersion: String,
+    val mlModelVersion: String,
+    val leaders: List<CompareResortItem> = emptyList(),
+    val totalResortsTracked: Int,
+    val activeStormCount: Int,
+    val maxSnow7dCm: Double,
+    val topResortSlug: String? = null,
+    val summaryHeadline: String,
+)
+
+@Serializable
+data class SnotelObservation(
+    val stationId: String,
+    val stationName: String,
+    val network: String,
+    val elevationM: Double,
+    val observedAt: String,
+    val snowDepthCm: Double,
+    val sweMm: Double,
+    val snow24hCm: Double,
+    val snow72hCm: Double,
+    val tempC: Double,
+    val densityPct: Double? = null,
+)
+
+@Serializable
+data class ObservationsResponse(
+    val resortSlug: String,
+    val resortName: String,
+    val stations: List<SnotelObservation> = emptyList(),
+    val updatedAt: String,
+)
+
+@Serializable
+data class ModelMetric(
+    val modelId: String,
+    val displayName: String,
+    val category: String,
+    val maeCm: Double,
+    val rmseCm: Double,
+    val biasCm: Double,
+    val slrMae: Double,
+    val brierScore15cm: Double,
+    val skillScoreVsRaw: Double,
+    val sampleCount: Int,
+)
+
+@Serializable
+data class HorizonAccuracy(
+    val horizonHours: Int,
+    val cirqueMaeCm: Double,
+    val rawNwpMaeCm: Double,
+    val nwsMaeCm: Double,
+    val improvementPct: Double,
+)
+
+@Serializable
+data class AccuracyScorecard(
+    val benchmarkName: String,
+    val powderBenchCompatible: Boolean,
+    val evaluationPeriod: String,
+    val referenceStation: String,
+    val region: String,
+    val updatedAt: String,
+    val models: List<ModelMetric> = emptyList(),
+    val horizons: List<HorizonAccuracy> = emptyList(),
+    val notes: List<String> = emptyList(),
+)
+
+@Serializable
+data class LiveModelVerification(
+    val modelId: String,
+    val displayName: String,
+    val sampleCount: Int,
+    val maeCm: Double,
+    val crpsCm: Double,
+    val coverage80pct: Double? = null,
+    val brier12in: Double,
+)
+
+@Serializable
+data class LiveVerificationBreakdown(
+    val key: String,
+    val label: String,
+    val sampleCount: Int,
+    val maeCm: Double,
+    val crpsCm: Double,
+    val coverage80pct: Double? = null,
+    val brier12in: Double,
+)
+
+@Serializable
+data class LiveVerificationSummary(
+    val sampleCount: Int,
+    val lastVerifiedAt: String? = null,
+    val source: String,
+    val models: List<LiveModelVerification> = emptyList(),
+    val regions: List<LiveVerificationBreakdown> = emptyList(),
+    val edgeModels: List<LiveVerificationBreakdown> = emptyList(),
+)
+
+@Serializable
+data class TravelCorridorObservation(
+    val segment: String,
+    val condition: String,
+    val weather: String? = null,
+    val restriction: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TravelCorridorSource(
+    val url: String,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TravelCorridorRoad(
+    val status: String,
+    val observations: List<TravelCorridorObservation> = emptyList(),
+    val source: TravelCorridorSource,
+    val reason: String? = null,
+)
+
+@Serializable
+data class TravelPublishedOrder(
+    val devicesRequired: Boolean,
+    val type: String,
+    val direction: String? = null,
+)
+
+@Serializable
+data class TravelCorridorTraction(
+    val status: String,
+    val publishedOrder: TravelPublishedOrder? = null,
+    val scope: String? = null,
+    val source: TravelCorridorSource,
+    val reason: String? = null,
+)
+
+@Serializable
+data class TravelClosureEvent(
+    val id: Int,
+    val scope: String,
+    val direction: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TravelCorridorClosure(
+    val status: String,
+    val events: List<TravelClosureEvent> = emptyList(),
+    val source: TravelCorridorSource,
+    val reason: String? = null,
+)
+
+@Serializable
+data class TravelAlertItem(
+    val id: Int,
+    val message: String,
+    val updatedAt: String,
+)
+
+@Serializable
+data class TravelCorridorAlerts(
+    val status: String,
+    val items: List<TravelAlertItem> = emptyList(),
+    val source: TravelCorridorSource,
+    val reason: String? = null,
+)
+
+@Serializable
+data class TravelCorridorInfo(
+    val id: String,
+    val name: String,
+    val provider: String,
+    val roadway: String,
+)
+
+@Serializable
+data class TravelCorridorResponse(
+    val corridor: TravelCorridorInfo,
+    val checkedAt: String,
+    val road: TravelCorridorRoad,
+    val traction: TravelCorridorTraction,
+    val closure: TravelCorridorClosure,
+    val alerts: TravelCorridorAlerts,
+)
