@@ -28,6 +28,9 @@ jobs:
         with:
           bun-version: "canary"
 
+      - name: Validate SemVer bump logic
+        run: bun test packages/contracts/tests/semver.test.ts
+
       - name: Compute and apply next SemVer version
         id: bump
         env:
@@ -81,6 +84,21 @@ jobs:
               --title "🔖 Release ${TAG}" \
               --body "Automated SemVer bump to \`${TAG}\` triggered by \`${GITHUB_SHA}\`.")"
           fi
+
+          HEAD_SHA="$(git rev-parse HEAD)"
+          for i in $(seq 1 36); do
+            TOTAL="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" \
+              --jq '[.check_runs[] | select(.name | startswith("Workers Builds"))] | length' 2>/dev/null || echo 0)"
+            PENDING="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" \
+              --jq '[.check_runs[] | select(.name | startswith("Workers Builds")) | select(.status != "completed")] | length' 2>/dev/null || echo 0)"
+            if [ "$TOTAL" -gt 0 ] && [ "$PENDING" -eq 0 ]; then
+              break
+            fi
+            if [ "$i" -ge 4 ] && [ "$TOTAL" -eq 0 ]; then
+              break
+            fi
+            sleep 5
+          done
 
           if ! gh pr merge "$PR_URL" --auto --merge --delete-branch; then
             PR_NUMBER="${PR_URL##*/}"
