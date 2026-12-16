@@ -94,7 +94,7 @@ jobs:
             if [ "$TOTAL" -gt 0 ] && [ "$PENDING" -eq 0 ]; then
               break
             fi
-            if [ "$i" -ge 4 ] && [ "$TOTAL" -eq 0 ]; then
+            if [ "$i" -ge 10 ] && [ "$TOTAL" -eq 0 ]; then
               break
             fi
             sleep 5
