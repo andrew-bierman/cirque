@@ -75,7 +75,7 @@ jobs:
             exit 0
           fi
 
-          git commit -m "🔖 Release ${TAG}"
+          git commit -m "🔖 Release ${TAG}" -m "[skip ci]"
           git push -f origin "$BRANCH"
 
           PR_URL="$(gh pr list --head "$BRANCH" --state open --json url -q '.[0].url')"
@@ -106,7 +106,8 @@ jobs:
             PR_NUMBER="${PR_URL##*/}"
             gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
               -f merge_method=merge \
-              -f commit_title="🔖 Release ${TAG}"
+              -f commit_title="🔖 Release ${TAG}" \
+              -f commit_message="Automated SemVer bump to ${TAG}."
             git push origin --delete "$BRANCH" || true
           fi
 
