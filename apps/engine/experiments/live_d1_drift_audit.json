@@ -1,0 +1,178 @@
+{
+  "generated_at": "2026-12-16T03:42:46.100911+00:00",
+  "live_summary_last_verified_at": "2026-12-16T03:01:09.568Z",
+  "live_sample_count": 929,
+  "live_cirque_overall": {
+    "modelId": "cirque",
+    "displayName": "Cirque Edge ML v3",
+    "sampleCount": 929,
+    "maeCm": 5.38,
+    "crpsCm": 2.17,
+    "coverage80pct": 0.394,
+    "brier12in": 0.0213
+  },
+  "live_regions": [
+    {
+      "key": "us",
+      "label": "United States",
+      "sampleCount": 391,
+      "maeCm": 6.77,
+      "crpsCm": 2.762,
+      "coverage80pct": 0.289,
+      "brier12in": 0.0338
+    },
+    {
+      "key": "eu",
+      "label": "Europe",
+      "sampleCount": 238,
+      "maeCm": 3.95,
+      "crpsCm": 1.569,
+      "coverage80pct": 0.55,
+      "brier12in": 0.0021
+    },
+    {
+      "key": "jp",
+      "label": "Japan",
+      "sampleCount": 120,
+      "maeCm": 2.59,
+      "crpsCm": 0.88,
+      "coverage80pct": 0.342,
+      "brier12in": 0
+    },
+    {
+      "key": "ca",
+      "label": "Canada",
+      "sampleCount": 118,
+      "maeCm": 9.23,
+      "crpsCm": 3.841,
+      "coverage80pct": 0.212,
+      "brier12in": 0.0514
+    },
+    {
+      "key": "sh",
+      "label": "Southern Hemisphere",
+      "sampleCount": 62,
+      "maeCm": 0.16,
+      "crpsCm": 0.054,
+      "coverage80pct": 0.903,
+      "brier12in": 0
+    }
+  ],
+  "live_edge_models": [
+    {
+      "key": "edge-ml-global-v8-arco-era5",
+      "label": "Cirque-2.1 Global",
+      "sampleCount": 192,
+      "maeCm": 3.32,
+      "crpsCm": 1.322,
+      "coverage80pct": 0.568,
+      "brier12in": 0.0113
+    },
+    {
+      "key": "edge-ml-v3",
+      "label": "Cirque-1.0 CONUS (Prior)",
+      "sampleCount": 144,
+      "maeCm": 7.36,
+      "crpsCm": 2.907,
+      "coverage80pct": 0.396,
+      "brier12in": 0.0277
+    },
+    {
+      "key": "cirque-joint-quantile-v3",
+      "label": "cirque-joint-quantile-v3",
+      "sampleCount": 128,
+      "maeCm": 9.45,
+      "crpsCm": 4.012,
+      "coverage80pct": 0.328,
+      "brier12in": 0.0728
+    },
+    {
+      "key": "edge-ml-global-v6",
+      "label": "Cirque-1.6 Global",
+      "sampleCount": 126,
+      "maeCm": 4.66,
+      "crpsCm": 1.781,
+      "coverage80pct": 0.444,
+      "brier12in": 0.0204
+    },
+    {
+      "key": "edge-ml-v5-mondrian",
+      "label": "Cirque-2.0 CONUS",
+      "sampleCount": 126,
+      "maeCm": 2.89,
+      "crpsCm": 1.142,
+      "coverage80pct": 0.429,
+      "brier12in": 0.0011
+    },
+    {
+      "key": "edge-ml-v4",
+      "label": "edge-ml-v4",
+      "sampleCount": 85,
+      "maeCm": 6.18,
+      "crpsCm": 2.603,
+      "coverage80pct": 0.059,
+      "brier12in": 0.0015
+    },
+    {
+      "key": "edge-ml-v3b",
+      "label": "edge-ml-v3b",
+      "sampleCount": 44,
+      "maeCm": 6.02,
+      "crpsCm": 2.539,
+      "coverage80pct": 0.114,
+      "brier12in": 0.0003
+    },
+    {
+      "key": "edge-ml-global-v5",
+      "label": "Cirque-1.5 Global",
+      "sampleCount": 38,
+      "maeCm": 4.28,
+      "crpsCm": 1.571,
+      "coverage80pct": 0.579,
+      "brier12in": 0.0146
+    },
+    {
+      "key": "edge-ml-global-v7-mondrian",
+      "label": "Cirque-2.0 Global",
+      "sampleCount": 38,
+      "maeCm": 3.69,
+      "crpsCm": 1.372,
+      "coverage80pct": 0.342,
+      "brier12in": 0.0134
+    },
+    {
+      "key": "edge-ml-global-v4",
+      "label": "Cirque-1.4 Global",
+      "sampleCount": 8,
+      "maeCm": 5.58,
+      "crpsCm": 2.1,
+      "coverage80pct": 0.375,
+      "brier12in": 0.0495
+    }
+  ],
+  "ledger_recent_100": {
+    "total_scores": 100,
+    "miss_count": 45,
+    "zero_obs_count": 69,
+    "zero_obs_miss_count": 25,
+    "overprediction_miss_count": 43,
+    "zero_obs_share_of_misses": 0.5556
+  },
+  "offline_holdout_refs": {
+    "cirque_3_0_conus_holdout": {
+      "crps_cm": 2.6967,
+      "mae_cm": 4.2903,
+      "coverage_80pct": 0.8038
+    },
+    "cirque_3_0_global_v5_holdout": {
+      "crps_cm": 3.1465,
+      "mae_cm": 4.7508,
+      "coverage_80pct": 0.8155
+    }
+  },
+  "recommendations": [
+    "Clamp p10 to 0.0 cm on low-precip/trace windows (nwp_p50_swe_mm < 5 mm or q10 < 2.0 cm) so dry/trace live windows (observedSnowCm == 0) do not fail the lower bound (currently 25/45 misses in the latest 100 scored rows).",
+    "Report both all-windows and storm-only (obs >= 0.5 cm or p50 >= 1.0 cm) coverage in /v1/accuracy/live-summary for apples-to-apples comparison against storm-filtered offline holdouts.",
+    "Apply regional online conformal widening for US (28.9% live cov) and CA (21.2% live cov) once >= 200 Cirque-3.0 scored windows accumulate."
+  ]
+}
