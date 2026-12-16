@@ -58,6 +58,12 @@ export const LiveVerificationBreakdownSchema = z.object({
 });
 export type LiveVerificationBreakdown = z.infer<typeof LiveVerificationBreakdownSchema>;
 
+export const CIRQUE_MODEL_ID = "cirque-3.0";
+export const CIRQUE_MODEL_DISPLAY_NAME = "Cirque-3.0";
+export const CIRQUE_CONUS_MODEL_ID = "cirque-3.0-conus";
+export const CIRQUE_GLOBAL_MODEL_ID = "cirque-3.0-global";
+export const CIRQUE_HEALTH_MODEL_VERSION = `${CIRQUE_CONUS_MODEL_ID} / ${CIRQUE_GLOBAL_MODEL_ID}`;
+
 export const LiveVerificationSummarySchema = z.object({
   sampleCount: z.number().int().min(0),
   lastVerifiedAt: z.string().nullable(),

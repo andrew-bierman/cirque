@@ -89,7 +89,7 @@ struct CirqueCoreTests {
         #expect(summary.lastVerifiedAt == "2026-12-10T06:00:00Z")
         #expect(summary.source == .d1)
         #expect(summary.models.count == 2)
-        #expect(summary.models.first?.modelId == "cirque_ml_v3")
+        #expect(summary.models.first?.modelId == "cirque")
         #expect(summary.models.first?.coverage80pct == 0.81)
         #expect(summary.models.last?.coverage80pct == nil)
     }

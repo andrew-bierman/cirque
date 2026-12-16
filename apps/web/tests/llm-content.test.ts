@@ -80,8 +80,11 @@ describe("llm-content negotiation and markdown/json generation", () => {
     expect(jsonRes.headers.get("Content-Type")).toContain("application/json");
 
     const homeDoc = await buildLlmPageDocument("/");
-    expect(homeDoc?.markdown).toContain("733 mountain sensors");
-    expect(homeDoc?.markdown).toContain("8 in 10 storms on target");
+    expect(homeDoc?.markdown).toContain("792 mountain sensors");
+    expect(homeDoc?.markdown).toContain("197,350 storms");
+    expect(homeDoc?.markdown).not.toContain("80% of the time");
+    expect(homeDoc?.markdown).not.toContain("8 in 10 storms on target");
+    expect(homeDoc?.markdown).not.toContain("2× closer");
 
     const mapDoc = await buildLlmPageDocument("/map");
     expect(mapDoc?.markdown).toContain("| Slug | Resort | Region | Country | Summit (m) |");

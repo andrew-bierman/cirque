@@ -10,7 +10,7 @@ import {
   LandingOpenSourceCtaSection,
   LandingStormLeadersSection,
 } from "@/components/landing-sections";
-import { fetchCompare } from "@/lib/api";
+import { fetchCompare, fetchLiveVerificationSummary } from "@/lib/api";
 import { HOLDOUT_METRICS } from "@/lib/site-content";
 import { unitAtom } from "@/lib/store";
 import { useElevationAscent } from "@/lib/use-elevation-ascent";
@@ -22,6 +22,34 @@ import { ArrowRight } from "lucide-react";
 import { useMemo, useRef } from "react";
 
 function LandingVerificationSection() {
+  const liveSummaryQuery = useQuery({
+    queryKey: ["live-verification-summary"],
+    queryFn: ({ signal }) => fetchLiveVerificationSummary({ signal }),
+    staleTime: 1000 * 60 * 10,
+    retry: false,
+  });
+
+  const metrics = useMemo(() => {
+    const live = liveSummaryQuery.data?.data;
+    const cirque = live?.models.find((model) => model.modelId === "cirque");
+    if (!live || live.source !== "d1" || live.sampleCount <= 0 || !cirque || cirque.coverage80pct === null) {
+      return HOLDOUT_METRICS;
+    }
+    const nbm = live.models.find((model) => model.modelId === "noaa_nbm");
+    const coveragePct = (cirque.coverage80pct * 100).toFixed(1);
+    const nbmComparison = nbm ? ` vs ${nbm.maeCm.toFixed(2)} cm NOAA NBM` : "";
+
+    return HOLDOUT_METRICS.map((metric) =>
+      metric.label === "Live verification ledger"
+        ? {
+            label: "Live ledger coverage",
+            value: `${coveragePct}% in range`,
+            detail: `Measured across ${live.sampleCount.toLocaleString("en-US")} live scored windows (${cirque.maeCm.toFixed(2)} cm MAE, ${cirque.crpsCm.toFixed(2)} cm CRPS${nbmComparison}).`,
+          }
+        : metric,
+    );
+  }, [liveSummaryQuery.data]);
+
   return (
     <section
       aria-labelledby="verification-ledger-heading"
@@ -50,7 +78,7 @@ function LandingVerificationSection() {
 
       <div className="cirque-glass overflow-hidden">
         <dl className="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          {HOLDOUT_METRICS.map((metric) => (
+          {metrics.map((metric) => (
             <div
               key={metric.label}
               className="flex flex-col justify-between gap-2 p-5 sm:border-b sm:border-border/60 sm:odd:border-r sm:odd:border-border/60 lg:border-b-0 lg:odd:border-r-0 sm:p-6"

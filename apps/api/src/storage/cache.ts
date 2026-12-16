@@ -3,6 +3,7 @@ import {
   AccuracyScorecardSchema,
   type AlertsResponse,
   AlertsResponseSchema,
+  CIRQUE_MODEL_DISPLAY_NAME,
   type ForecastResponse,
   ForecastResponseSchema,
   getResortBySlug,
@@ -634,7 +635,7 @@ export async function getVerificationLedger(
 }
 
 const MODEL_DISPLAY_NAMES: Record<string, string> = {
-  cirque: "Cirque Edge ML v3",
+  cirque: CIRQUE_MODEL_DISPLAY_NAME,
   ecmwf_ifs: "ECMWF IFS",
   noaa_hrrr: "NOAA HRRR",
   noaa_nbm: "NOAA NBM",

@@ -1191,4 +1191,53 @@ test.describe("Cirque Web E2E", () => {
 
     await context.setOffline(false);
   });
+
+  test("Homepage verification section reflects live ledger coverage and canonical benchmark counts without inflated claims", async ({
+    page,
+  }) => {
+    await page.route("**/v1/accuracy/live-summary", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          sampleCount: 1129,
+          lastVerifiedAt: "2026-12-16T15:01:29.713Z",
+          source: "d1",
+          models: [
+            {
+              modelId: "cirque",
+              displayName: "Cirque-3.0",
+              sampleCount: 1129,
+              maeCm: 4.83,
+              crpsCm: 1.939,
+              coverage80pct: 0.423,
+              brier12in: 0.0182,
+            },
+            {
+              modelId: "noaa_nbm",
+              displayName: "NOAA NBM",
+              sampleCount: 461,
+              maeCm: 6.13,
+              crpsCm: 6.13,
+              coverage80pct: null,
+              brier12in: 0.0434,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto("/");
+    const section = page.locator('section[aria-labelledby="verification-ledger-heading"]');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText("792 mountain sensors");
+    await expect(section).toContainText("197,350 storms");
+    await expect(section).toContainText("42.3% in range");
+    await expect(section).toContainText("1,129 live scored windows");
+
+    const sectionText = await section.innerText();
+    expect(sectionText).not.toContain("80% of the time");
+    expect(sectionText).not.toContain("8 in 10");
+    expect(sectionText).not.toMatch(/2[×x]\s*closer/i);
+  });
 });

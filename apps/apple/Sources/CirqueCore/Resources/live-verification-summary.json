@@ -4,8 +4,8 @@
   "source": "d1",
   "models": [
     {
-      "modelId": "cirque_ml_v3",
-      "displayName": "Cirque ML EdgeV3",
+      "modelId": "cirque",
+      "displayName": "Cirque-3.0",
       "sampleCount": 148,
       "maeCm": 2.94,
       "crpsCm": 2.08,
