@@ -9,7 +9,7 @@ npm --prefix apps/mcp ci --ignore-scripts
 npm --prefix apps/mcp run dev
 ```
 
-Connect a native MCP client to `http://localhost:8787/mcp` using Streamable HTTP. For a deployed copy, use that Worker's actual HTTPS URL plus `/mcp`; this repository does not claim a live MCP endpoint or marketplace registration. Cloudflare account access is needed only by the operator if deploying, not by clients or upstream readers.
+Connect a native MCP client to the hosted Streamable HTTP endpoint `https://mcp.cirque.ski/mcp` (or `http://localhost:8787/mcp` when running locally with `wrangler dev`). Cloudflare account access is needed only by the operator if deploying, not by clients or upstream readers.
 
 The local HTTP tests use the official MCP TypeScript SDK client. Other clients need support for custom, unauthenticated Streamable HTTP servers. Use the stdio setup below for clients that support local MCP processes.
 
