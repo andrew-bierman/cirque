@@ -1,0 +1,92 @@
+{
+  "generated_at": "2026-12-16T21:42:06.690762+00:00",
+  "conus_pivotal_vs_additive": {
+    "additive": {
+      "n": 11654,
+      "crps_cm": 2.6967,
+      "mae_cm": 4.2903,
+      "rmse_cm": 6.5946,
+      "bias_cm": -1.0864,
+      "brier_6in": 0.1153,
+      "brier_12in": 0.0241,
+      "coverage_80pct": 0.8038,
+      "heavy_30cm_coverage": 0.4037,
+      "group_cov_std": 0.0247
+    },
+    "pivotal": {
+      "n": 11654,
+      "crps_cm": 2.7053,
+      "mae_cm": 4.2903,
+      "rmse_cm": 6.5946,
+      "bias_cm": -1.0864,
+      "brier_6in": 0.115,
+      "brier_12in": 0.0239,
+      "coverage_80pct": 0.8334,
+      "heavy_30cm_coverage": 0.4512,
+      "group_cov_std": 0.021
+    }
+  },
+  "global_pivotal_vs_additive": {
+    "additive": {
+      "n": 15074,
+      "crps_cm": 3.1465,
+      "mae_cm": 4.7508,
+      "rmse_cm": 8.0309,
+      "bias_cm": -1.6439,
+      "brier_6in": 0.1173,
+      "brier_12in": 0.0349,
+      "coverage_80pct": 0.8156,
+      "heavy_30cm_coverage": 0.368,
+      "group_cov_std": 0.0906
+    },
+    "pivotal": {
+      "n": 15074,
+      "crps_cm": 3.1596,
+      "mae_cm": 4.7508,
+      "rmse_cm": 8.0309,
+      "bias_cm": -1.6439,
+      "brier_6in": 0.1174,
+      "brier_12in": 0.0347,
+      "coverage_80pct": 0.8258,
+      "heavy_30cm_coverage": 0.4329,
+      "group_cov_std": 0.0964
+    }
+  },
+  "zero_inflated_hurdle": {
+    "n_zero": 0,
+    "n_storm": 11654,
+    "baseline_zero_cov": null,
+    "trace_clamp_zero_cov": null,
+    "hurdle_p065_zero_cov": null,
+    "baseline_overall": {
+      "n": 11654,
+      "crps_cm": 2.6967,
+      "mae_cm": 4.2903,
+      "rmse_cm": 6.5946,
+      "bias_cm": -1.0864,
+      "brier_6in": 0.1153,
+      "brier_12in": 0.0241,
+      "coverage_80pct": 0.8038
+    },
+    "trace_clamp_overall": {
+      "n": 11654,
+      "crps_cm": 2.7403,
+      "mae_cm": 4.2903,
+      "rmse_cm": 6.5946,
+      "bias_cm": -1.0864,
+      "brier_6in": 0.1152,
+      "brier_12in": 0.0241,
+      "coverage_80pct": 0.8297
+    },
+    "hurdle_p065_overall": {
+      "n": 11654,
+      "crps_cm": 2.8837,
+      "mae_cm": 4.2903,
+      "rmse_cm": 6.5946,
+      "bias_cm": -1.0864,
+      "brier_6in": 0.1135,
+      "brier_12in": 0.0238,
+      "coverage_80pct": 0.9044
+    }
+  }
+}
