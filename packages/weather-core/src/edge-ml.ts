@@ -6,6 +6,7 @@ export interface ObjectBucketLike {
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "./physics";
 
 export const CIRQUE_CONUS_MODEL_R2_KEY = "models/cirque-3.0-conus.json";
+export const CIRQUE_CONUS_MH_MODEL_R2_KEY = "models/cirque-3.1-conus-mh.json";
 export const CIRQUE_CONUS_V24_MODEL_R2_KEY = "models/cirque-2.4-conus.json";
 export const CIRQUE_CONUS_V20_MODEL_R2_KEY = "models/cirque-2.0-conus.json";
 export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-3.0-global.json";
@@ -21,11 +22,15 @@ export const EDGE_MODEL_GLOBAL_V5_R2_KEY = "models/edge_model_global_v5.json";
 export const EDGE_MODEL_GLOBAL_V6_R2_KEY = "models/edge_model_global_v6.json";
 export const EDGE_MODEL_GLOBAL_V7_R2_KEY = "models/edge_model_global_v7.json";
 
-/** Selects the regional Cirque Edge model R2 key (`cirque-2.0-conus` for US, `cirque-2.0-global` outside US). */
-export function selectEdgeModelKey(country: string): string {
-  return country.trim().toUpperCase() === "US"
-    ? CIRQUE_CONUS_MODEL_R2_KEY
-    : CIRQUE_GLOBAL_MODEL_R2_KEY;
+/**
+ * Selects the regional Cirque Edge model R2 key (`cirque-3.1-conus-mh` for US >= 48h,
+ * `cirque-3.0-conus` for US < 48h, `cirque-3.0-global` outside US).
+ */
+export function selectEdgeModelKey(country: string, horizonHours = 24): string {
+  if (country.trim().toUpperCase() === "US") {
+    return horizonHours >= 48 ? CIRQUE_CONUS_MH_MODEL_R2_KEY : CIRQUE_CONUS_MODEL_R2_KEY;
+  }
+  return CIRQUE_GLOBAL_MODEL_R2_KEY;
 }
 
 const QUANTILE_Z90 = 1.2816;
@@ -166,29 +171,38 @@ export async function loadCirqueEdgeModel(
 export async function loadEdgeModelForCountry(
   bucket: ObjectBucketLike | undefined,
   country: string,
+  horizonHours = 24,
 ): Promise<CirqueEdgeModelWeights> {
-  const primaryKey = selectEdgeModelKey(country);
+  const primaryKey = selectEdgeModelKey(country, horizonHours);
   const candidateKeys =
-    primaryKey === CIRQUE_CONUS_MODEL_R2_KEY
+    primaryKey === CIRQUE_CONUS_MH_MODEL_R2_KEY
       ? [
+          CIRQUE_CONUS_MH_MODEL_R2_KEY,
           CIRQUE_CONUS_MODEL_R2_KEY,
           EDGE_MODEL_V5_R2_KEY,
           EDGE_MODEL_V4_R2_KEY,
           EDGE_MODEL_V3_R2_KEY,
         ]
-      : [
-          CIRQUE_GLOBAL_MODEL_R2_KEY,
-          CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
-          CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
-          EDGE_MODEL_GLOBAL_V7_R2_KEY,
-          EDGE_MODEL_GLOBAL_V6_R2_KEY,
-          EDGE_MODEL_GLOBAL_V5_R2_KEY,
-          EDGE_MODEL_GLOBAL_V4_R2_KEY,
-          CIRQUE_CONUS_MODEL_R2_KEY,
-          EDGE_MODEL_V5_R2_KEY,
-          EDGE_MODEL_V4_R2_KEY,
-          EDGE_MODEL_V3_R2_KEY,
-        ];
+      : primaryKey === CIRQUE_CONUS_MODEL_R2_KEY
+        ? [
+            CIRQUE_CONUS_MODEL_R2_KEY,
+            EDGE_MODEL_V5_R2_KEY,
+            EDGE_MODEL_V4_R2_KEY,
+            EDGE_MODEL_V3_R2_KEY,
+          ]
+        : [
+            CIRQUE_GLOBAL_MODEL_R2_KEY,
+            CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
+            CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
+            EDGE_MODEL_GLOBAL_V7_R2_KEY,
+            EDGE_MODEL_GLOBAL_V6_R2_KEY,
+            EDGE_MODEL_GLOBAL_V5_R2_KEY,
+            EDGE_MODEL_GLOBAL_V4_R2_KEY,
+            CIRQUE_CONUS_MODEL_R2_KEY,
+            EDGE_MODEL_V5_R2_KEY,
+            EDGE_MODEL_V4_R2_KEY,
+            EDGE_MODEL_V3_R2_KEY,
+          ];
   for (const key of candidateKeys) {
     const weights = await loadEdgeModelByKey(bucket, key);
     if (weights) {
@@ -390,7 +404,11 @@ export function evaluateCirqueEdgeModel(
     ];
     const mlpOut = evaluateQuantileMlp(mlpVec, weights.mlp);
     const snowP50Cm = roundTo(Math.max(0, mlpOut.p50Cm * snowFraction), 2);
-    const snowP10Cm = roundTo(Math.max(0, Math.min(snowP50Cm, mlpOut.p10Cm * snowFraction)), 2);
+    const rawP10Cm =
+      rawPrecipMm < 3.0 || mlpOut.p10Cm < 1.5
+        ? 0
+        : roundTo(Math.max(0, Math.min(snowP50Cm, mlpOut.p10Cm * snowFraction)), 2);
+    const snowP10Cm = rawP10Cm;
     const snowP90Cm = roundTo(Math.max(snowP50Cm, mlpOut.p90Cm * snowFraction), 2);
     return { sweP10Mm, sweP50Mm, sweP90Mm, slrP50, snowP10Cm, snowP50Cm, snowP90Cm };
   }
