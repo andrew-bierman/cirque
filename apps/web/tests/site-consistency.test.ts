@@ -99,4 +99,23 @@ describe("site and model consistency", () => {
     expect(readme).toContain("- [x] Public App Store launch across iOS, iPadOS & macOS");
     expect(readme).toContain("not yet published on Google Play Store");
   });
+
+  test("root doctor script pins react-doctor in devDependencies", () => {
+    const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.devDependencies?.["react-doctor"]).toBeTruthy();
+    expect(pkg.scripts?.doctor).not.toContain("@latest");
+    expect(pkg.scripts?.doctor).not.toContain("bunx");
+  });
+
+  test("semver-bump skips release-branch PR CI without skipping main merge CI", () => {
+    const semverYml = readFileSync(
+      path.join(REPO_ROOT, ".github/workflows/semver-bump.yml"),
+      "utf8",
+    );
+    expect(semverYml).toContain('git commit -m "🔖 Release ${TAG}" -m "[skip ci]"');
+    expect(semverYml).toContain('commit_message="Automated SemVer bump to ${TAG}."');
+  });
 });
