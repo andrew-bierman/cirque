@@ -1,0 +1,27 @@
+{
+  "dataset_id": "global_mountain_era5_v6_10yr",
+  "created_at_utc": "2026-12-16T22:56:01.764034+00:00",
+  "source": "noaa-ghcn-daily+gcp-public-data-arco-era5-zarr",
+  "seasons": [
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "states": [
+    "Europe",
+    "Japan",
+    "Nordics",
+    "North America",
+    "S. Hemisphere"
+  ],
+  "station_count": 292,
+  "row_count": 151976,
+  "r2_key": "datasets/global_mountain_era5_v6_10yr.parquet",
+  "size_bytes": 4464521,
+  "sha256": "383a85d01d55c73cce6120e44a23b48e9b83b40f3a882a6d8270ba0a947d629c",
+  "columns": []
+}
