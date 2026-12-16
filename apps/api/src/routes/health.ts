@@ -1,3 +1,4 @@
+import { CIRQUE_HEALTH_MODEL_VERSION } from "@cirque/contracts";
 import { Elysia } from "elysia";
 import { getRequestRuntime } from "./runtime";
 import { resolveEngineVersion } from "../version";
@@ -13,7 +14,7 @@ export function createHealthRouter() {
       status: "ok" as const,
       service: "cirque-api",
       version: resolveEngineVersion(env),
-      mlModelVersion: env.ML_MODEL_VERSION ?? "cirque-3.0-conus / cirque-3.0-global",
+      mlModelVersion: env.ML_MODEL_VERSION ?? CIRQUE_HEALTH_MODEL_VERSION,
       timestamp: new Date().toISOString(),
       dataSources: [
         "Open-Meteo (ECMWF IFS, NOAA HRRR, NOAA NBM, DWD ICON, NOAA GFS)",
