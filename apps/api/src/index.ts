@@ -10,7 +10,6 @@ import type { Env } from "./types";
 
 export const app = createApp();
 export {
-  EDGE_SW_CACHE_CONTROL,
   computeEtag,
   matchesIfNoneMatch,
   respondWithConditionalJson,

@@ -20,8 +20,8 @@ import { z } from "zod";
 import apiPackageJson from "../package.json";
 import { createApp } from "../src/app";
 import { mapNwsFeatures } from "../src/routes/alerts";
+import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import {
-  EDGE_SW_CACHE_CONTROL,
   computeEtag,
   matchesIfNoneMatch,
   refreshFeaturedResorts,
