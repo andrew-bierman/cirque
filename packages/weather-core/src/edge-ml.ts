@@ -9,7 +9,8 @@ export const CIRQUE_CONUS_MODEL_R2_KEY = "models/cirque-3.0-conus.json";
 export const CIRQUE_CONUS_MH_MODEL_R2_KEY = "models/cirque-3.1-conus-mh.json";
 export const CIRQUE_CONUS_V24_MODEL_R2_KEY = "models/cirque-2.4-conus.json";
 export const CIRQUE_CONUS_V20_MODEL_R2_KEY = "models/cirque-2.0-conus.json";
-export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-3.0-global.json";
+export const CIRQUE_GLOBAL_MODEL_R2_KEY = "models/cirque-3.2-global-residual.json";
+export const CIRQUE_GLOBAL_V30_MODEL_R2_KEY = "models/cirque-3.0-global.json";
 export const CIRQUE_GLOBAL_V23_MODEL_R2_KEY = "models/cirque-2.3-global.json";
 export const CIRQUE_GLOBAL_V22_MODEL_R2_KEY = "models/cirque-2.2-global.json";
 export const CIRQUE_GLOBAL_V21_MODEL_R2_KEY = "models/cirque-2.1-global.json";
@@ -24,7 +25,7 @@ export const EDGE_MODEL_GLOBAL_V7_R2_KEY = "models/edge_model_global_v7.json";
 
 /**
  * Selects the regional Cirque Edge model R2 key (`cirque-3.1-conus-mh` for US >= 48h,
- * `cirque-3.0-conus` for US < 48h, `cirque-3.0-global` outside US).
+ * `cirque-3.0-conus` for US < 48h, `cirque-3.2-global-residual` outside US).
  */
 export function selectEdgeModelKey(country: string, horizonHours = 24): string {
   if (country.trim().toUpperCase() === "US") {
@@ -192,6 +193,7 @@ export async function loadEdgeModelForCountry(
           ]
         : [
             CIRQUE_GLOBAL_MODEL_R2_KEY,
+            CIRQUE_GLOBAL_V30_MODEL_R2_KEY,
             CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
             CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
             EDGE_MODEL_GLOBAL_V7_R2_KEY,

@@ -1,0 +1,170 @@
+{
+  "generated_at": "2026-12-17T23:04:50.622411+00:00",
+  "best_seed": 314,
+  "best_val_pinball": 1.65594,
+  "teacher_oof_crps_cm": 3.1007,
+  "artifact_kb": 270.06,
+  "v6_rows": 151976,
+  "v6_stations": 292,
+  "gate_passed": true,
+  "v4": {
+    "cirque_3_0_global": {
+      "n": 11886,
+      "crps_cm": 3.3147,
+      "mae_cm": 4.9749,
+      "rmse_cm": 8.545,
+      "bias_cm": -1.7507,
+      "brier_6in": 0.1239,
+      "brier_12in": 0.0396,
+      "coverage_80pct": 0.8094
+    },
+    "cirque_3_2_global_residual": {
+      "n": 11886,
+      "crps_cm": 3.2938,
+      "mae_cm": 4.9324,
+      "rmse_cm": 8.4821,
+      "bias_cm": -1.7086,
+      "brier_6in": 0.1232,
+      "brier_12in": 0.0392,
+      "coverage_80pct": 0.8099
+    }
+  },
+  "v5": {
+    "cirque_3_0_global": {
+      "n": 15074,
+      "crps_cm": 3.1465,
+      "mae_cm": 4.7508,
+      "rmse_cm": 8.0309,
+      "bias_cm": -1.6439,
+      "brier_6in": 0.1173,
+      "brier_12in": 0.0349,
+      "coverage_80pct": 0.8156
+    },
+    "cirque_3_2_global_residual": {
+      "n": 15074,
+      "crps_cm": 3.1218,
+      "mae_cm": 4.712,
+      "rmse_cm": 7.9492,
+      "bias_cm": -1.5823,
+      "brier_6in": 0.1165,
+      "brier_12in": 0.0345,
+      "coverage_80pct": 0.813
+    }
+  },
+  "v6": {
+    "cirque_3_0_global": {
+      "n": 15074,
+      "crps_cm": 3.1465,
+      "mae_cm": 4.7508,
+      "rmse_cm": 8.0309,
+      "bias_cm": -1.6439,
+      "brier_6in": 0.1173,
+      "brier_12in": 0.0349,
+      "coverage_80pct": 0.8156
+    },
+    "cirque_3_2_global_residual": {
+      "n": 15074,
+      "crps_cm": 3.1218,
+      "mae_cm": 4.712,
+      "rmse_cm": 7.9492,
+      "bias_cm": -1.5823,
+      "brier_6in": 0.1165,
+      "brier_12in": 0.0345,
+      "coverage_80pct": 0.813
+    }
+  },
+  "v6_by_region": {
+    "Europe": {
+      "n": 1730,
+      "cirque_3_0_global": {
+        "n": 1730,
+        "crps_cm": 3.6122,
+        "mae_cm": 5.3124,
+        "rmse_cm": 9.5473,
+        "bias_cm": -0.3237,
+        "brier_6in": 0.1107,
+        "brier_12in": 0.0401,
+        "coverage_80pct": 0.8046
+      },
+      "cirque_3_2_global_residual": {
+        "n": 1730,
+        "crps_cm": 3.602,
+        "mae_cm": 5.3029,
+        "rmse_cm": 9.678,
+        "bias_cm": -0.6149,
+        "brier_6in": 0.1102,
+        "brier_12in": 0.0396,
+        "coverage_80pct": 0.8179
+      }
+    },
+    "Japan": {
+      "n": 99,
+      "cirque_3_0_global": {
+        "n": 99,
+        "crps_cm": 8.8684,
+        "mae_cm": 11.2182,
+        "rmse_cm": 21.8439,
+        "bias_cm": -8.4033,
+        "brier_6in": 0.2432,
+        "brier_12in": 0.1515,
+        "coverage_80pct": 0.6061
+      },
+      "cirque_3_2_global_residual": {
+        "n": 99,
+        "crps_cm": 9.1833,
+        "mae_cm": 11.5532,
+        "rmse_cm": 22.4995,
+        "bias_cm": -9.8048,
+        "brier_6in": 0.2572,
+        "brier_12in": 0.1521,
+        "coverage_80pct": 0.5556
+      }
+    },
+    "Nordics": {
+      "n": 6298,
+      "cirque_3_0_global": {
+        "n": 6298,
+        "crps_cm": 2.858,
+        "mae_cm": 4.3118,
+        "rmse_cm": 7.0998,
+        "bias_cm": -1.7996,
+        "brier_6in": 0.1081,
+        "brier_12in": 0.0271,
+        "coverage_80pct": 0.8287
+      },
+      "cirque_3_2_global_residual": {
+        "n": 6298,
+        "crps_cm": 2.8475,
+        "mae_cm": 4.3004,
+        "rmse_cm": 7.0608,
+        "bias_cm": -1.6995,
+        "brier_6in": 0.1085,
+        "brier_12in": 0.0271,
+        "coverage_80pct": 0.8147
+      }
+    },
+    "North America": {
+      "n": 6947,
+      "cirque_3_0_global": {
+        "n": 6947,
+        "crps_cm": 3.2106,
+        "mae_cm": 4.9167,
+        "rmse_cm": 8.0466,
+        "bias_cm": -1.7351,
+        "brier_6in": 0.1255,
+        "brier_12in": 0.039,
+        "coverage_80pct": 0.8096
+      },
+      "cirque_3_2_global_residual": {
+        "n": 6947,
+        "crps_cm": 3.1644,
+        "mae_cm": 4.8404,
+        "rmse_cm": 7.8342,
+        "bias_cm": -1.5998,
+        "brier_6in": 0.1234,
+        "brier_12in": 0.0382,
+        "coverage_80pct": 0.8139
+      }
+    }
+  }
+}
