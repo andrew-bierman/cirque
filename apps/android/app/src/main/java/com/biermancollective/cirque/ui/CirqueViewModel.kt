@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.data.CirquePreferences
+import com.biermancollective.cirque.data.ForecastDiskCache
 import com.biermancollective.cirque.model.AccuracyScorecard
 import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ElevationBandKey
@@ -36,6 +37,8 @@ data class MountainsUiState(
     val searchQuery: String = "",
     val isSearching: Boolean = false,
     val searchResults: List<SearchLocationResult> = emptyList(),
+    val isShowingCachedData: Boolean = false,
+    val cachedAtEpochMs: Long? = null,
     val errorMessage: String? = null,
 )
 
@@ -48,6 +51,8 @@ data class ForecastUiState(
     val forecast: ForecastResponse? = null,
     val observations: ObservationsResponse? = null,
     val travelCorridor: TravelCorridorResponse? = null,
+    val isShowingCachedData: Boolean = false,
+    val cachedAtEpochMs: Long? = null,
     val errorMessage: String? = null,
 )
 
@@ -56,12 +61,15 @@ data class AccuracyUiState(
     val isRefreshing: Boolean = false,
     val liveSummary: LiveVerificationSummary? = null,
     val scorecard: AccuracyScorecard? = null,
+    val isShowingCachedData: Boolean = false,
+    val cachedAtEpochMs: Long? = null,
     val errorMessage: String? = null,
 )
 
 class CirqueViewModel(application: Application) : AndroidViewModel(application) {
     private val apiClient = CirqueApiClient()
     private val preferences = CirquePreferences(application.applicationContext)
+    private val diskCache = ForecastDiskCache(application.applicationContext)
 
     val savedResortSlugs: StateFlow<Set<String>> = preferences.savedResortSlugs
         .stateIn(viewModelScope, SharingStarted.Eagerly, CirquePreferences.DEFAULT_SAVED_RESORTS)
@@ -102,21 +110,42 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                 val dashboardDeferred = async { runCatching { apiClient.fetchDashboard() }.getOrNull() }
                 val resorts = resortsDeferred.await()
                 val dashboard = dashboardDeferred.await()
+                diskCache.saveResorts(resorts)
+                if (dashboard != null) {
+                    diskCache.saveDashboard(dashboard)
+                }
                 _mountainsState.update {
                     it.copy(
                         isLoading = false,
                         isRefreshing = false,
                         resorts = resorts,
                         dashboard = dashboard,
+                        isShowingCachedData = false,
+                        cachedAtEpochMs = null,
                         errorMessage = null,
                     )
                 }
             } catch (t: Throwable) {
-                _mountainsState.update {
-                    it.copy(
+                val cachedResorts = diskCache.loadResorts()
+                val cachedDashboard = diskCache.loadDashboard()
+                _mountainsState.update { current ->
+                    val fallbackResorts = cachedResorts?.data ?: current.resorts
+                    val fallbackDashboard = cachedDashboard?.data ?: current.dashboard
+                    val hasCached = fallbackResorts.isNotEmpty() || fallbackDashboard != null
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        errorMessage = t.message ?: "Unable to load mountains",
+                        resorts = fallbackResorts,
+                        dashboard = fallbackDashboard,
+                        isShowingCachedData = hasCached,
+                        cachedAtEpochMs = if (hasCached) {
+                            cachedDashboard?.cachedAtEpochMs
+                                ?: cachedResorts?.cachedAtEpochMs
+                                ?: current.cachedAtEpochMs
+                        } else {
+                            null
+                        },
+                        errorMessage = if (hasCached) null else (t.message ?: "Unable to load mountains"),
                     )
                 }
             }
@@ -206,6 +235,7 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                     val forecast = forecastDeferred.await()
                     val obs = obsDeferred.await()
                     val travel = travelDeferred.await()
+                    diskCache.saveForecast(slug, forecast)
                     _forecastState.update {
                         it.copy(
                             isLoading = false,
@@ -213,6 +243,8 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                             forecast = forecast,
                             observations = obs,
                             travelCorridor = travel,
+                            isShowingCachedData = false,
+                            cachedAtEpochMs = null,
                             errorMessage = null,
                         )
                     }
@@ -225,16 +257,28 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                             forecast = forecast,
                             observations = null,
                             travelCorridor = null,
+                            isShowingCachedData = false,
+                            cachedAtEpochMs = null,
                             errorMessage = null,
                         )
                     }
                 }
             } catch (t: Throwable) {
-                _forecastState.update {
-                    it.copy(
+                val cachedForecast = slug?.let { diskCache.loadForecast(it) }
+                _forecastState.update { current ->
+                    val fallbackForecast = cachedForecast?.data ?: current.forecast
+                    val hasCached = fallbackForecast != null
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        errorMessage = t.message ?: "Unable to load forecast",
+                        forecast = fallbackForecast,
+                        isShowingCachedData = hasCached,
+                        cachedAtEpochMs = if (hasCached) {
+                            cachedForecast?.cachedAtEpochMs ?: current.cachedAtEpochMs
+                        } else {
+                            null
+                        },
+                        errorMessage = if (hasCached) null else (t.message ?: "Unable to load forecast"),
                     )
                 }
             }
@@ -255,6 +299,9 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                 val scorecardDeferred = async { runCatching { apiClient.fetchAccuracy() }.getOrNull() }
                 val live = liveDeferred.await()
                 val scorecard = scorecardDeferred.await()
+                if (live != null) {
+                    diskCache.saveLiveVerificationSummary(live)
+                }
                 if (live == null && scorecard == null) {
                     throw IllegalStateException("Unable to load verification metrics")
                 }
@@ -264,15 +311,27 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                         isRefreshing = false,
                         liveSummary = live,
                         scorecard = scorecard,
+                        isShowingCachedData = false,
+                        cachedAtEpochMs = null,
                         errorMessage = null,
                     )
                 }
             } catch (t: Throwable) {
-                _accuracyState.update {
-                    it.copy(
+                val cachedLive = diskCache.loadLiveVerificationSummary()
+                _accuracyState.update { current ->
+                    val fallbackLive = cachedLive?.data ?: current.liveSummary
+                    val hasCached = fallbackLive != null || current.scorecard != null
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        errorMessage = t.message ?: "Unable to load accuracy data",
+                        liveSummary = fallbackLive,
+                        isShowingCachedData = hasCached,
+                        cachedAtEpochMs = if (hasCached) {
+                            cachedLive?.cachedAtEpochMs ?: current.cachedAtEpochMs
+                        } else {
+                            null
+                        },
+                        errorMessage = if (hasCached) null else (t.message ?: "Unable to load accuracy data"),
                     )
                 }
             }

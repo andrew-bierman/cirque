@@ -153,6 +153,12 @@ fun MountainsScreen(
                         }
                     }
 
+                    if (state.isShowingCachedData) {
+                        item {
+                            OfflineCacheBanner(cachedAtEpochMs = state.cachedAtEpochMs)
+                        }
+                    }
+
                     state.dashboard?.let { dashboard ->
                         item {
                             DashboardSummaryCard(dashboard = dashboard, unitSystem = unitSystem)
