@@ -1,0 +1,399 @@
+{
+  "generated_at": "2026-12-17T16:25:23.630179+00:00",
+  "calibration_season": 2024,
+  "calibration_n": 15961,
+  "swe_bin_edges_mm": [
+    8.0,
+    20.0,
+    40.0,
+    65.0
+  ],
+  "wet_bulb_bin_edges_c": [
+    -4.0,
+    -1.5
+  ],
+  "promotion_gate": {
+    "target_crps_2026_lt_cm": 2.6967,
+    "target_cov_range": [
+      0.78,
+      0.83
+    ],
+    "target_heavy_cov_gte": 0.4,
+    "verdict": "HOLD"
+  },
+  "methods": {
+    "live_1d_cirque30": {
+      "label": "Live `Cirque-3.0-Edge-CONUS` (1D SWE, `cal=2025`)",
+      "2024_25": {
+        "n": 15933,
+        "crps_cm": 2.5978,
+        "mae_cm": 4.1201,
+        "rmse_cm": 6.1057,
+        "bias_cm": -1.0846,
+        "brier_6in": 0.1149,
+        "brier_12in": 0.0214,
+        "coverage_80pct": 0.8077,
+        "n_samples": 15933,
+        "warm_n": 1276,
+        "warm_crps_cm": 3.0277,
+        "warm_mae_cm": 4.7777,
+        "warm_coverage_80pct": 0.8315,
+        "heavy_n": 422,
+        "heavy_30cm_coverage": 0.4408
+      },
+      "2025_26": {
+        "n": 11654,
+        "crps_cm": 2.6967,
+        "mae_cm": 4.2903,
+        "rmse_cm": 6.5946,
+        "bias_cm": -1.0864,
+        "brier_6in": 0.1153,
+        "brier_12in": 0.0241,
+        "coverage_80pct": 0.8038,
+        "n_samples": 11654,
+        "warm_n": 1501,
+        "warm_crps_cm": 2.6624,
+        "warm_mae_cm": 4.1823,
+        "warm_coverage_80pct": 0.8175,
+        "heavy_n": 379,
+        "heavy_30cm_coverage": 0.4037
+      }
+    },
+    "val24_1d_swe": {
+      "label": "1D SWE Mondrian (`val=2023-24`, `heavy alpha=0.12`)",
+      "params": {
+        "featureIndex": 2,
+        "binEdges": [
+          8.0,
+          20.0,
+          40.0,
+          65.0
+        ],
+        "lowerOffsetsCm": [
+          -0.0091,
+          0.0098,
+          0.2435,
+          2.7847,
+          2.1298
+        ],
+        "upperOffsetsCm": [
+          0.4461,
+          0.3792,
+          1.2993,
+          8.443,
+          7.3649
+        ],
+        "binCounts": [
+          6891,
+          5131,
+          2862,
+          806,
+          271
+        ],
+        "alpha": 0.2
+      },
+      "2024_25": {
+        "n": 15933,
+        "crps_cm": 2.6046,
+        "mae_cm": 4.1201,
+        "rmse_cm": 6.1057,
+        "bias_cm": -1.0846,
+        "brier_6in": 0.1147,
+        "brier_12in": 0.0214,
+        "coverage_80pct": 0.8164,
+        "n_samples": 15933,
+        "warm_n": 1276,
+        "warm_crps_cm": 3.0401,
+        "warm_mae_cm": 4.7777,
+        "warm_coverage_80pct": 0.8268,
+        "heavy_n": 422,
+        "heavy_30cm_coverage": 0.4882
+      },
+      "2025_26": {
+        "n": 11654,
+        "crps_cm": 2.7005,
+        "mae_cm": 4.2903,
+        "rmse_cm": 6.5946,
+        "bias_cm": -1.0864,
+        "brier_6in": 0.1152,
+        "brier_12in": 0.024,
+        "coverage_80pct": 0.8131,
+        "n_samples": 11654,
+        "warm_n": 1501,
+        "warm_crps_cm": 2.6775,
+        "warm_mae_cm": 4.1823,
+        "warm_coverage_80pct": 0.8195,
+        "heavy_n": 379,
+        "heavy_30cm_coverage": 0.4459
+      }
+    },
+    "val24_2d_swe_wetbulb": {
+      "label": "2D SWE x Wet-Bulb Mondrian (`val=2023-24`, `heavy alpha=0.12`)",
+      "params": {
+        "sweBinEdges": [
+          8.0,
+          20.0,
+          40.0,
+          65.0
+        ],
+        "wetBulbBinEdgesC": [
+          -4.0,
+          -1.5
+        ],
+        "lowerOffsetsCm": [
+          [
+            -0.0089,
+            -0.0081,
+            -0.018
+          ],
+          [
+            0.0086,
+            0.0227,
+            0.0033
+          ],
+          [
+            0.1746,
+            0.2231,
+            0.6774
+          ],
+          [
+            3.1496,
+            2.7791,
+            2.2299
+          ],
+          [
+            1.5698,
+            3.9624,
+            5.9505
+          ]
+        ],
+        "upperOffsetsCm": [
+          [
+            0.5931,
+            0.3324,
+            -1.1052
+          ],
+          [
+            0.4437,
+            0.3792,
+            -0.1743
+          ],
+          [
+            1.2119,
+            1.8539,
+            2.7488
+          ],
+          [
+            7.2485,
+            10.5335,
+            9.5543
+          ],
+          [
+            9.4437,
+            9.6617,
+            7.3251
+          ]
+        ],
+        "binCounts": [
+          [
+            5816,
+            895,
+            180
+          ],
+          [
+            4044,
+            865,
+            222
+          ],
+          [
+            2087,
+            585,
+            190
+          ],
+          [
+            506,
+            214,
+            86
+          ],
+          [
+            166,
+            69,
+            36
+          ]
+        ],
+        "fallbackCells": [],
+        "minBinSamples": 25,
+        "alphaBase": 0.2,
+        "alphaHeavy": 0.12
+      },
+      "2024_25": {
+        "n": 15933,
+        "crps_cm": 2.6091,
+        "mae_cm": 4.1201,
+        "rmse_cm": 6.1057,
+        "bias_cm": -1.0846,
+        "brier_6in": 0.1146,
+        "brier_12in": 0.0214,
+        "coverage_80pct": 0.8214,
+        "n_samples": 15933,
+        "warm_n": 1276,
+        "warm_crps_cm": 3.0586,
+        "warm_mae_cm": 4.7777,
+        "warm_coverage_80pct": 0.8487,
+        "heavy_n": 422,
+        "heavy_30cm_coverage": 0.5
+      },
+      "2025_26": {
+        "n": 11654,
+        "crps_cm": 2.6997,
+        "mae_cm": 4.2903,
+        "rmse_cm": 6.5946,
+        "bias_cm": -1.0864,
+        "brier_6in": 0.1151,
+        "brier_12in": 0.024,
+        "coverage_80pct": 0.8161,
+        "n_samples": 11654,
+        "warm_n": 1501,
+        "warm_crps_cm": 2.6713,
+        "warm_mae_cm": 4.1823,
+        "warm_coverage_80pct": 0.8261,
+        "heavy_n": 379,
+        "heavy_30cm_coverage": 0.4538
+      }
+    },
+    "val24_2d_swe_wetbulb_uniform": {
+      "label": "2D SWE x Wet-Bulb Mondrian (`val=2023-24`, uniform `alpha=0.20`)",
+      "params": {
+        "sweBinEdges": [
+          8.0,
+          20.0,
+          40.0,
+          65.0
+        ],
+        "wetBulbBinEdgesC": [
+          -4.0,
+          -1.5
+        ],
+        "lowerOffsetsCm": [
+          [
+            -0.0089,
+            -0.0081,
+            -0.018
+          ],
+          [
+            0.0086,
+            0.0227,
+            0.0033
+          ],
+          [
+            0.1746,
+            0.2231,
+            0.6774
+          ],
+          [
+            1.645,
+            0.7961,
+            0.6085
+          ],
+          [
+            -1.652,
+            1.6606,
+            4.3781
+          ]
+        ],
+        "upperOffsetsCm": [
+          [
+            0.5931,
+            0.3324,
+            -1.1052
+          ],
+          [
+            0.4437,
+            0.3792,
+            -0.1743
+          ],
+          [
+            1.2119,
+            1.8539,
+            2.7488
+          ],
+          [
+            2.6236,
+            5.3045,
+            5.1319
+          ],
+          [
+            4.2756,
+            7.3001,
+            7.2111
+          ]
+        ],
+        "binCounts": [
+          [
+            5816,
+            895,
+            180
+          ],
+          [
+            4044,
+            865,
+            222
+          ],
+          [
+            2087,
+            585,
+            190
+          ],
+          [
+            506,
+            214,
+            86
+          ],
+          [
+            166,
+            69,
+            36
+          ]
+        ],
+        "fallbackCells": [],
+        "minBinSamples": 25,
+        "alphaBase": 0.2,
+        "alphaHeavy": 0.2
+      },
+      "2024_25": {
+        "n": 15933,
+        "crps_cm": 2.598,
+        "mae_cm": 4.1201,
+        "rmse_cm": 6.1057,
+        "bias_cm": -1.0846,
+        "brier_6in": 0.1147,
+        "brier_12in": 0.0214,
+        "coverage_80pct": 0.8147,
+        "n_samples": 15933,
+        "warm_n": 1276,
+        "warm_crps_cm": 3.0149,
+        "warm_mae_cm": 4.7777,
+        "warm_coverage_80pct": 0.8331,
+        "heavy_n": 422,
+        "heavy_30cm_coverage": 0.4028
+      },
+      "2025_26": {
+        "n": 11654,
+        "crps_cm": 2.6997,
+        "mae_cm": 4.2903,
+        "rmse_cm": 6.5946,
+        "bias_cm": -1.0864,
+        "brier_6in": 0.115,
+        "brier_12in": 0.0243,
+        "coverage_80pct": 0.807,
+        "n_samples": 11654,
+        "warm_n": 1501,
+        "warm_crps_cm": 2.6663,
+        "warm_mae_cm": 4.1823,
+        "warm_coverage_80pct": 0.8088,
+        "heavy_n": 379,
+        "heavy_30cm_coverage": 0.3615
+      }
+    }
+  }
+}
