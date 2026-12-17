@@ -36,7 +36,7 @@ jobs:
         run: bun run qa:visual:web --out-dir visual-qa-web
 
       - name: Upload Web Visual QA Gallery
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-qa-web
           path: visual-qa-web
@@ -57,7 +57,7 @@ jobs:
         run: bash apps/apple/scripts/capture_review_screens.sh --out-dir visual-qa-apple --platforms iphone,macos
 
       - name: Upload Apple Visual QA Gallery
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: visual-qa-apple
