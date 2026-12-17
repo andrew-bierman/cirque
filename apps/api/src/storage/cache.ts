@@ -650,6 +650,7 @@ const EUROPEAN_REGION_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "
 const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
 const EDGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
+  "cirque-3.2-global-residual": "Cirque-3.2 Global (Residual)",
   "cirque-3.1-conus-mh": "Cirque-3.1 CONUS (48h/72h)",
   "cirque-3.0-conus": "Cirque-3.0 CONUS",
   "cirque-3.0-global": "Cirque-3.0 Global",
