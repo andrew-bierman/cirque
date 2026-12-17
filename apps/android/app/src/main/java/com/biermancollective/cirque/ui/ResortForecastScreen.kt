@@ -162,6 +162,12 @@ fun ResortForecastScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        if (state.isShowingCachedData) {
+                            item {
+                                OfflineCacheBanner(cachedAtEpochMs = state.cachedAtEpochMs)
+                            }
+                        }
+
                         item {
                             ElevationBandSelector(
                                 selectedBand = state.selectedBand,

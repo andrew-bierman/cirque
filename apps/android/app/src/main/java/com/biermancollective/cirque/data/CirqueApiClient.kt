@@ -69,11 +69,12 @@ class CirqueApiClient(
             .getOrElse { json.decodeFromString<SearchItemsEnvelope>(body).items }
     }
 
-    suspend fun fetchDashboard(slugs: List<String>? = null): DashboardResponse {
-        val params = if (!slugs.isNullOrEmpty()) {
-            mapOf("slugs" to slugs.joinToString(","))
-        } else {
-            emptyMap()
+    suspend fun fetchDashboard(slugs: List<String>? = null, limit: Int = 100): DashboardResponse {
+        val params = buildMap {
+            put("limit", limit.toString())
+            if (!slugs.isNullOrEmpty()) {
+                put("slugs", slugs.joinToString(","))
+            }
         }
         return json.decodeFromString(get("dashboard", params))
     }
