@@ -899,7 +899,7 @@ test.describe("Cirque Web E2E", () => {
     ).toBeVisible();
   });
 
-  test("About page (/about) renders Elevation Ascent, storm leaders, quick-jumps to forecast, and zero overflow", async ({
+  test("About page (/about) renders plain-English methodology, open-source summary, navigation to dashboard, and zero overflow", async ({
     page,
   }) => {
     await page.goto("/about");
@@ -907,29 +907,23 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "The best mountain snow data, completely free.",
+        name: "About Cirque",
       }),
     ).toBeVisible();
 
     await expect(
-      page.getByRole("heading", { level: 2, name: "Live 48-hour storm leaders" }),
+      page.getByRole("heading", { level: 2, name: "1. How Forecasts Work" }),
     ).toBeVisible();
-    await expect(page.getByText("48h mid").first()).toBeVisible();
+    await expect(page.getByText("GPL-3.0-or-later Open Source")).toBeVisible();
 
     const noHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
     );
     expect(noHorizontalOverflow).toBe(true);
 
-    await page
-      .getByRole("navigation", { name: "Quick-jump resort forecasts" })
-      .getByRole("link", { name: "Jackson Hole" })
-      .click();
+    await page.getByRole("link", { name: "Browse All Resorts" }).click();
 
-    await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard$/);
   });
 
   test("Privacy page (/privacy) renders Apple privacy details and footer links from /forecast/alta work", async ({
