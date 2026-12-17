@@ -1,0 +1,242 @@
+{
+  "generated_at": "2026-12-17T16:13:16.004793+00:00",
+  "live_summary_ca": {
+    "key": "ca",
+    "label": "Canada",
+    "sampleCount": 198,
+    "maeCm": 7.98,
+    "crpsCm": 3.311,
+    "coverage80pct": 0.242,
+    "brier12in": 0.035
+  },
+  "live_ca_recent_scores": 198,
+  "live_ca_overall": {
+    "n": 198,
+    "mae_cm": 7.977,
+    "crps_cm": 3.311,
+    "coverage_80pct": 0.2424,
+    "bias_cm": 7.866,
+    "zero_obs_count": 88,
+    "zero_obs_misses": 52,
+    "underprediction_misses": 6,
+    "overprediction_misses": 144
+  },
+  "live_ca_by_resort": {
+    "whistler-blackcomb": {
+      "n": 82,
+      "mae_cm": 13.074,
+      "crps_cm": 5.541,
+      "coverage_80pct": 0.1585,
+      "bias_cm": 12.961,
+      "zero_obs_count": 31,
+      "zero_obs_misses": 18,
+      "underprediction_misses": 2,
+      "overprediction_misses": 67
+    },
+    "revelstoke": {
+      "n": 40,
+      "mae_cm": 7.626,
+      "crps_cm": 3.179,
+      "coverage_80pct": 0.275,
+      "bias_cm": 7.626,
+      "zero_obs_count": 18,
+      "zero_obs_misses": 12,
+      "underprediction_misses": 0,
+      "overprediction_misses": 29
+    },
+    "banff-sunshine": {
+      "n": 40,
+      "mae_cm": 1.858,
+      "crps_cm": 0.71,
+      "coverage_80pct": 0.425,
+      "bias_cm": 1.858,
+      "zero_obs_count": 39,
+      "zero_obs_misses": 22,
+      "underprediction_misses": 0,
+      "overprediction_misses": 23
+    },
+    "rogers-pass": {
+      "n": 36,
+      "mae_cm": 3.559,
+      "crps_cm": 1.265,
+      "coverage_80pct": 0.1944,
+      "bias_cm": 3.203,
+      "zero_obs_count": 0,
+      "zero_obs_misses": 0,
+      "underprediction_misses": 4,
+      "overprediction_misses": 25
+    }
+  },
+  "live_ca_by_edge_model": {
+    "cirque-2.2-global": {
+      "n": 5,
+      "mae_cm": 2.214,
+      "crps_cm": 0.904,
+      "coverage_80pct": 0.4,
+      "bias_cm": 2.082,
+      "zero_obs_count": 3,
+      "zero_obs_misses": 2,
+      "underprediction_misses": 0,
+      "overprediction_misses": 3
+    },
+    "cirque-2.3-global": {
+      "n": 28,
+      "mae_cm": 2.624,
+      "crps_cm": 0.981,
+      "coverage_80pct": 0.4643,
+      "bias_cm": 2.19,
+      "zero_obs_count": 16,
+      "zero_obs_misses": 5,
+      "underprediction_misses": 4,
+      "overprediction_misses": 11
+    },
+    "cirque-3.0-global": {
+      "n": 18,
+      "mae_cm": 3.563,
+      "crps_cm": 1.377,
+      "coverage_80pct": 0.4444,
+      "bias_cm": 3.563,
+      "zero_obs_count": 7,
+      "zero_obs_misses": 2,
+      "underprediction_misses": 0,
+      "overprediction_misses": 10
+    },
+    "cirque-joint-quantile-v3": {
+      "n": 16,
+      "mae_cm": 9.776,
+      "crps_cm": 4.156,
+      "coverage_80pct": 0.0,
+      "bias_cm": 9.199,
+      "zero_obs_count": 0,
+      "zero_obs_misses": 0,
+      "underprediction_misses": 2,
+      "overprediction_misses": 14
+    },
+    "edge-ml-global-v4": {
+      "n": 2,
+      "mae_cm": 16.58,
+      "crps_cm": 6.555,
+      "coverage_80pct": 0.0,
+      "bias_cm": 16.58,
+      "zero_obs_count": 0,
+      "zero_obs_misses": 0,
+      "underprediction_misses": 0,
+      "overprediction_misses": 2
+    },
+    "edge-ml-global-v5": {
+      "n": 8,
+      "mae_cm": 6.5,
+      "crps_cm": 2.417,
+      "coverage_80pct": 0.5,
+      "bias_cm": 6.5,
+      "zero_obs_count": 2,
+      "zero_obs_misses": 0,
+      "underprediction_misses": 0,
+      "overprediction_misses": 4
+    },
+    "edge-ml-global-v6": {
+      "n": 26,
+      "mae_cm": 8.556,
+      "crps_cm": 3.541,
+      "coverage_80pct": 0.3077,
+      "bias_cm": 8.556,
+      "zero_obs_count": 7,
+      "zero_obs_misses": 2,
+      "underprediction_misses": 0,
+      "overprediction_misses": 18
+    },
+    "edge-ml-global-v7-mondrian": {
+      "n": 8,
+      "mae_cm": 9.121,
+      "crps_cm": 3.867,
+      "coverage_80pct": 0.25,
+      "bias_cm": 9.121,
+      "zero_obs_count": 2,
+      "zero_obs_misses": 1,
+      "underprediction_misses": 0,
+      "overprediction_misses": 6
+    },
+    "edge-ml-global-v8-arco-era5": {
+      "n": 69,
+      "mae_cm": 12.063,
+      "crps_cm": 5.095,
+      "coverage_80pct": 0.0435,
+      "bias_cm": 12.063,
+      "zero_obs_count": 41,
+      "zero_obs_misses": 38,
+      "underprediction_misses": 0,
+      "overprediction_misses": 66
+    },
+    "edge-ml-v3": {
+      "n": 10,
+      "mae_cm": 3.58,
+      "crps_cm": 1.486,
+      "coverage_80pct": 0.4,
+      "bias_cm": 3.58,
+      "zero_obs_count": 5,
+      "zero_obs_misses": 1,
+      "underprediction_misses": 0,
+      "overprediction_misses": 6
+    },
+    "unknown": {
+      "n": 8,
+      "mae_cm": 3.21,
+      "crps_cm": 1.294,
+      "coverage_80pct": 0.5,
+      "bias_cm": 3.21,
+      "zero_obs_count": 5,
+      "zero_obs_misses": 1,
+      "underprediction_misses": 0,
+      "overprediction_misses": 4
+    }
+  },
+  "offline_ca_holdout_2025": {
+    "available": true,
+    "n": 2379,
+    "stations": 38,
+    "cirque_3_0_global": {
+      "n": 2379,
+      "crps_cm": 2.9722,
+      "mae_cm": 4.4312,
+      "rmse_cm": 8.3008,
+      "bias_cm": -1.4597,
+      "brier_6in": 0.0957,
+      "brier_12in": 0.0267,
+      "coverage_80pct": 0.8159
+    },
+    "cirque_3_0_conus": {
+      "n": 2379,
+      "crps_cm": 3.8745,
+      "mae_cm": 5.5289,
+      "rmse_cm": 10.4398,
+      "bias_cm": -4.2465,
+      "brier_6in": 0.1201,
+      "brier_12in": 0.0377,
+      "coverage_80pct": 0.7175
+    },
+    "heavy_ge_15cm": {
+      "n": 385,
+      "cirque_3_0_global": {
+        "n": 385,
+        "crps_cm": 8.6198,
+        "mae_cm": 12.9389,
+        "rmse_cm": 18.6171,
+        "bias_cm": -12.318,
+        "brier_6in": 0.4407,
+        "brier_12in": 0.1501,
+        "coverage_80pct": 0.639
+      },
+      "cirque_3_0_conus": {
+        "n": 385,
+        "crps_cm": 14.4426,
+        "mae_cm": 19.704,
+        "rmse_cm": 24.6195,
+        "bias_cm": -19.704,
+        "brier_6in": 0.7193,
+        "brier_12in": 0.2331,
+        "coverage_80pct": 0.1766
+      }
+    }
+  },
+  "route_ca_to_conus": false
+}
