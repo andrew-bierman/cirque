@@ -8,7 +8,7 @@ import apiPackageJson from "../package.json";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
-import { EDGE_SW_CACHE_CONTROL } from "../src/index";
+import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import {
   CIRQUE_CONUS_MODEL_R2_KEY,
   type CirqueEdgeModelWeights,

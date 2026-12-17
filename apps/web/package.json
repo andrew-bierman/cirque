@@ -10,7 +10,8 @@
     "cf:build": "bash ../../scripts/cf-build.sh web",
     "typecheck": "bun check",
     "test": "bun test tests",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test --config=playwright.live.config.ts"
   },
   "dependencies": {
     "@cirque/api": "workspace:*",
