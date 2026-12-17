@@ -228,7 +228,7 @@ export async function fetchCompare(
 export async function fetchDashboard(
   options?: FetchClientOptions,
 ): Promise<ApiResult<DashboardResponse>> {
-  return requestJson<DashboardResponse>("/v1/dashboard", {
+  return requestJson<DashboardResponse>("/v1/dashboard?limit=100", {
     ...options,
     fallback: () => getFixtureDashboard(),
   });
