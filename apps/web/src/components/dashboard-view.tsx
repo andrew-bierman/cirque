@@ -8,7 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getCirqueCollections } from "@/lib/collections";
-import { type DashboardSortKey, sortDashboardResorts } from "@/lib/dashboard-utils";
+import {
+  type DashboardSortKey,
+  mergeDashboardResorts,
+  sortDashboardResorts,
+} from "@/lib/dashboard-utils";
 import { loadDefaultToDashboard, saveDefaultToDashboard } from "@/lib/preferences";
 import type { SavedMountain } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
@@ -71,16 +75,15 @@ export function DashboardView({
   );
 
   const effectiveCompareItems = useMemo(() => {
-    if (liveCompareQuery.data && liveCompareQuery.data.length > 0) {
-      return liveCompareQuery.data;
-    }
-    if (compareItems.length > 0) {
-      return compareItems;
-    }
-    if (liveLeadersQuery.data && liveLeadersQuery.data.length > 0) {
-      return liveLeadersQuery.data;
-    }
-    return dashboard?.leaders ?? [];
+    const leaderItems =
+      liveLeadersQuery.data && liveLeadersQuery.data.length > 0
+        ? liveLeadersQuery.data
+        : (dashboard?.leaders ?? []);
+    const compareSource =
+      liveCompareQuery.data && liveCompareQuery.data.length > 0
+        ? liveCompareQuery.data
+        : compareItems;
+    return mergeDashboardResorts(leaderItems, compareSource);
   }, [compareItems, dashboard?.leaders, liveCompareQuery.data, liveLeadersQuery.data]);
 
   const effectiveDefaultToDashboard = isHydrated ? defaultToDashboard : false;

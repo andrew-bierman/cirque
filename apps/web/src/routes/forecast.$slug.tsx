@@ -1,4 +1,5 @@
 import App from "@/app";
+import { EditorialChrome } from "@/components/editorial-chrome";
 import { fetchForecast, getEnvApiBaseUrl } from "@/lib/api";
 import {
   pointLocationFromForecastSearch,
@@ -6,7 +7,11 @@ import {
 } from "@/lib/search-params";
 import { formatSnow, getSnowQualityMeta } from "@/lib/units";
 import { type ForecastResponse, getResortBySlug } from "@cirque/contracts";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, notFound } from "@tanstack/react-router";
+
+export function isKnownForecastRouteSlug(slug: string): boolean {
+  return slug === "point" || Boolean(getResortBySlug(slug));
+}
 
 const OG_IMAGE_URL = "https://cirque.ski/og-image.png";
 
@@ -46,6 +51,9 @@ export const Route = createFileRoute("/forecast/$slug")({
   loader: async ({ params, context }): Promise<ForecastLoaderData> => {
     if (params.slug === "point") {
       return { forecast: null, slug: params.slug };
+    }
+    if (!getResortBySlug(params.slug)) {
+      throw notFound();
     }
     if (typeof window === "undefined" && !getEnvApiBaseUrl()) {
       return { forecast: null, slug: params.slug };
@@ -124,7 +132,43 @@ export const Route = createFileRoute("/forecast/$slug")({
     return buildForecastMeta({ title, description, url });
   },
   component: ForecastSlugRouteComponent,
+  notFoundComponent: ForecastNotFoundComponent,
 });
+
+function ForecastNotFoundComponent() {
+  return (
+    <EditorialChrome>
+      <main className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+        <div className="space-y-4">
+          <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
+            404 — Unknown Resort
+          </p>
+          <h1 className="text-3xl font-semibold tracking-tight text-ink">
+            Resort not found
+          </h1>
+          <p className="text-sm leading-relaxed text-ink-secondary">
+            No tracked resort matches that URL. Browse all tracked mountains on the
+            dashboard or search any peak worldwide.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2 text-sm font-medium">
+            <Link
+              to="/dashboard"
+              className="rounded-lg bg-accent px-4 py-2 text-white hover:opacity-90"
+            >
+              Browse All Resorts
+            </Link>
+            <Link
+              to="/"
+              className="rounded-lg border border-border px-4 py-2 text-ink hover:bg-surface-secondary"
+            >
+              Back to Home
+            </Link>
+          </div>
+        </div>
+      </main>
+    </EditorialChrome>
+  );
+}
 
 function ForecastSlugRouteComponent() {
   const { slug } = Route.useParams();

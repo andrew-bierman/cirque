@@ -43,7 +43,7 @@ function normalizeSeverity(raw: unknown): AlertSeverity {
   return parsed.success ? parsed.data : "unknown";
 }
 
-function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string): WeatherAlert[] {
+export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string): WeatherAlert[] {
   const alerts: WeatherAlert[] = [];
   const defaultExpiry = new Date(Date.parse(fallbackTimestamp) + 6 * 3600 * 1000).toISOString();
 
@@ -69,11 +69,12 @@ function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string): Weat
             ? props.sent
             : fallbackTimestamp;
 
+    // Prefer CAP `ends` (when the hazard ends) over `expires` (when the bulletin text updates).
     const expiresAt =
-      typeof props.expires === "string" && props.expires
-        ? props.expires
-        : typeof props.ends === "string" && props.ends
-          ? props.ends
+      typeof props.ends === "string" && props.ends
+        ? props.ends
+        : typeof props.expires === "string" && props.expires
+          ? props.expires
           : defaultExpiry;
 
     const parsed = WeatherAlertSchema.safeParse({

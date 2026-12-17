@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { BandForecast, CompareResortItem } from "@cirque/contracts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { type BandForecast, type CompareResortItem, RESORTS_CATALOG } from "@cirque/contracts";
 import { isChunkLoadError } from "../src/lib/chunk-reload";
 import {
   corridorIdForResort,
@@ -10,7 +12,8 @@ import {
   filterCompareItems,
   getPowderThresholdLabel,
 } from "../src/lib/compare-utils";
-import { sortDashboardResorts } from "../src/lib/dashboard-utils";
+import { mergeDashboardResorts, sortDashboardResorts } from "../src/lib/dashboard-utils";
+import { isKnownForecastRouteSlug } from "../src/routes/forecast.$slug";
 import { ML_HOLDOUT_LEADERBOARD } from "../src/lib/ml-holdout-data";
 import {
   copyForecastUrl,
@@ -330,5 +333,40 @@ describe("corridorIdForResort", () => {
         },
       }),
     ).toBe(true);
+  });
+});
+
+describe("QA regressions (#306, #308, #309)", () => {
+  test("mergeDashboardResorts preserves all 40 catalog resorts when merged with 8 compare items (#309)", () => {
+    const template = getFixtureCompare()[0];
+    if (!template) throw new Error("Expected fixture compare item");
+
+    const all40Leaders: CompareResortItem[] = RESORTS_CATALOG.map((r) => ({
+      ...template,
+      slug: r.slug,
+      name: r.name,
+      region: r.region,
+      country: r.country,
+    }));
+    const featured8 = all40Leaders.slice(0, 8);
+
+    const merged = mergeDashboardResorts(all40Leaders, featured8);
+    expect(merged).toHaveLength(RESORTS_CATALOG.length);
+    expect(merged.some((item) => item.slug === "zermatt")).toBe(true);
+  });
+
+  test("isKnownForecastRouteSlug accepts point and catalog slugs, rejecting unknown slugs (#308)", () => {
+    expect(isKnownForecastRouteSlug("point")).toBe(true);
+    expect(isKnownForecastRouteSlug("alta")).toBe(true);
+    expect(isKnownForecastRouteSlug("nonexistent-resort")).toBe(false);
+  });
+
+  test("/about route renders AboutPage rather than LandingPage (#306)", () => {
+    const routeSrc = readFileSync(
+      resolve(import.meta.dir, "../src/routes/about.tsx"),
+      "utf8",
+    );
+    expect(routeSrc).toContain("AboutPage");
+    expect(routeSrc).not.toContain("LandingPage");
   });
 });

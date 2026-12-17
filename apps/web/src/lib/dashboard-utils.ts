@@ -19,3 +19,17 @@ export function sortDashboardResorts(
     return b.snow48h.p50Cm - a.snow48h.p50Cm || b.powderScore - a.powderScore;
   });
 }
+
+export function mergeDashboardResorts(
+  leaders: readonly CompareResortItem[],
+  compareItems: readonly CompareResortItem[],
+): CompareResortItem[] {
+  const bySlug = new Map<string, CompareResortItem>();
+  for (const item of leaders) {
+    bySlug.set(item.slug, item);
+  }
+  for (const item of compareItems) {
+    bySlug.set(item.slug, item);
+  }
+  return Array.from(bySlug.values());
+}

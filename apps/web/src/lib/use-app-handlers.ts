@@ -20,6 +20,7 @@ import {
   RESORTS_CATALOG,
   type Resort,
   type SearchLocationResult,
+  getResortBySlug,
 } from "@cirque/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
@@ -137,7 +138,7 @@ export function useAppHandlers({
   const selectedSlug = normalizedRouteSlug ?? effectiveStoredSlug;
 
   useEffect(() => {
-    if (normalizedRouteSlug) {
+    if (normalizedRouteSlug && getResortBySlug(normalizedRouteSlug)) {
       setStoredSlug(normalizedRouteSlug);
     }
   }, [normalizedRouteSlug, setStoredSlug]);

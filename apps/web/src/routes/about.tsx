@@ -1,4 +1,4 @@
-import LandingPage from "@/components/landing-page";
+import AboutPage from "@/components/about-page";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/about")({
@@ -21,5 +21,5 @@ export const Route = createFileRoute("/about")({
       },
     ],
   }),
-  component: LandingPage,
+  component: AboutPage,
 });

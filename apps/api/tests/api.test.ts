@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import apiPackageJson from "../package.json";
 import { createApp } from "../src/app";
+import { mapNwsFeatures } from "../src/routes/alerts";
 import {
   EDGE_SW_CACHE_CONTROL,
   computeEtag,
@@ -748,6 +749,47 @@ describe("@cirque/api routes", () => {
     expect(failRes.status).toBe(200);
     const failAlerts = AlertsResponseSchema.parse(await failRes.json());
     expect(failAlerts.alerts).toEqual([]);
+  });
+
+  it("mapNwsFeatures prefers CAP ends over expires for alert expiration (#307)", () => {
+    const mapped = mapNwsFeatures(
+      [
+        {
+          id: "watch-1",
+          properties: {
+            id: "watch-1",
+            event: "Winter Storm Watch",
+            severity: "Moderate",
+            headline: "Winter Storm Watch",
+            description: "Heavy snow possible.",
+            onset: "2026-12-18T18:00:00Z",
+            expires: "2026-12-17T12:00:00Z",
+            ends: "2026-12-20T06:00:00Z",
+            senderName: "NWS Salt Lake City UT",
+          },
+        },
+        {
+          id: "advisory-fallback",
+          properties: {
+            id: "advisory-fallback",
+            event: "Winter Weather Advisory",
+            severity: "Minor",
+            headline: "Winter Weather Advisory",
+            description: "Light snow.",
+            onset: "2026-12-17T18:00:00Z",
+            expires: "2026-12-18T06:00:00Z",
+            ends: null,
+            senderName: "NWS Salt Lake City UT",
+          },
+        },
+      ],
+      "2026-12-17T00:00:00Z",
+    );
+
+    expect(mapped).toHaveLength(2);
+    expect(mapped[0]?.startsAt).toBe("2026-12-18T18:00:00Z");
+    expect(mapped[0]?.expiresAt).toBe("2026-12-20T06:00:00Z");
+    expect(mapped[1]?.expiresAt).toBe("2026-12-18T06:00:00Z");
   });
 
   it("selectModelsForResort routes regional high-res NWP models across US, CA, EU, JP, and SH", async () => {
