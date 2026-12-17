@@ -1,0 +1,208 @@
+package com.biermancollective.cirque
+
+import com.biermancollective.cirque.data.ForecastDiskCache
+import com.biermancollective.cirque.model.BandForecast
+import com.biermancollective.cirque.model.DashboardResponse
+import com.biermancollective.cirque.model.ElevationBand
+import com.biermancollective.cirque.model.ElevationBandKey
+import com.biermancollective.cirque.model.ForecastBands
+import com.biermancollective.cirque.model.ForecastResponse
+import com.biermancollective.cirque.model.LiveModelVerification
+import com.biermancollective.cirque.model.LiveVerificationSummary
+import com.biermancollective.cirque.model.Provenance
+import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.ResortBands
+import com.biermancollective.cirque.model.SnowQuality
+import com.biermancollective.cirque.model.SnowRange
+import com.biermancollective.cirque.model.StormBriefing
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class ForecastDiskCacheTest {
+    private lateinit var tempDir: File
+    private var nowEpochMs: Long = 1_700_000_000_000L
+
+    @Before
+    fun setUp() {
+        tempDir = Files.createTempDirectory("cirque-forecast-cache-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun missingKeysReturnNull() {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+
+        assertNull(cache.loadForecast("alta"))
+        assertNull(cache.loadDashboard())
+        assertNull(cache.loadResorts())
+        assertNull(cache.loadLiveVerificationSummary())
+    }
+
+    @Test
+    fun savesReadsAndOverwritesForecastPerSlug() {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+        val initial = sampleForecast(slug = "alta", snow24hMidP50 = 18.0)
+
+        cache.saveForecast("alta", initial)
+
+        val loaded = cache.loadForecast("alta")
+        assertNotNull(loaded)
+        assertEquals(nowEpochMs, loaded!!.cachedAtEpochMs)
+        assertEquals("alta", loaded.data.resortSlug)
+        assertEquals(18.0, loaded.data.bands.mid.snow24h.p50Cm, 0.001)
+        assertNull(cache.loadForecast("snowbird"))
+
+        nowEpochMs += 60_000L
+        val updated = sampleForecast(slug = "alta", snow24hMidP50 = 31.5)
+        cache.saveForecast("alta", updated)
+
+        val reloaded = cache.loadForecast("alta")
+        assertNotNull(reloaded)
+        assertEquals(nowEpochMs, reloaded!!.cachedAtEpochMs)
+        assertEquals(31.5, reloaded.data.bands.mid.snow24h.p50Cm, 0.001)
+    }
+
+    @Test
+    fun savesAndReadsDashboardResortsAndLiveSummary() {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+        val dashboard = DashboardResponse(
+            generatedAt = "2026-12-17T12:00:00Z",
+            engineVersion = "3.0.0",
+            mlModelVersion = "cirque-3.0",
+            leaders = emptyList(),
+            totalResortsTracked = 40,
+            activeStormCount = 7,
+            maxSnow7dCm = 62.0,
+            topResortSlug = "alta",
+            summaryHeadline = "Wasatch storm cycle peaks tonight.",
+        )
+        val resorts = listOf(
+            Resort(
+                slug = "alta",
+                name = "Alta",
+                region = "Wasatch",
+                country = "US",
+                timezone = "America/Denver",
+                latitude = 40.588,
+                longitude = -111.638,
+                primaryAspect = "N",
+                featured = true,
+                bands = ResortBands(
+                    base = ElevationBand(ElevationBandKey.BASE, "Base", 2600.0, 8530.0),
+                    mid = ElevationBand(ElevationBandKey.MID, "Mid", 2950.0, 9678.0),
+                    summit = ElevationBand(ElevationBandKey.SUMMIT, "Summit", 3370.0, 11056.0),
+                ),
+            ),
+        )
+        val summary = LiveVerificationSummary(
+            sampleCount = 412,
+            lastVerifiedAt = "2026-12-17T11:30:00Z",
+            source = "D1 SNOTEL",
+            models = listOf(
+                LiveModelVerification(
+                    modelId = "cirque-3.0",
+                    displayName = "Cirque ML",
+                    sampleCount = 412,
+                    maeCm = 3.2,
+                    crpsCm = 2.1,
+                    coverage80pct = 81.4,
+                    brier12in = 0.02,
+                ),
+            ),
+        )
+
+        cache.saveDashboard(dashboard)
+        cache.saveResorts(resorts)
+        cache.saveLiveVerificationSummary(summary)
+
+        val loadedDashboard = cache.loadDashboard()
+        assertNotNull(loadedDashboard)
+        assertEquals(40, loadedDashboard!!.data.totalResortsTracked)
+        assertEquals(nowEpochMs, loadedDashboard.cachedAtEpochMs)
+
+        val loadedResorts = cache.loadResorts()
+        assertNotNull(loadedResorts)
+        assertEquals(1, loadedResorts!!.data.size)
+        assertEquals("alta", loadedResorts.data.first().slug)
+
+        val loadedSummary = cache.loadLiveVerificationSummary()
+        assertNotNull(loadedSummary)
+        assertEquals(412, loadedSummary!!.data.sampleCount)
+        assertEquals("cirque-3.0", loadedSummary.data.models.first().modelId)
+    }
+
+    @Test
+    fun recoversGracefullyFromCorruptedJsonFiles() {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+        cache.saveForecast("alta", sampleForecast(slug = "alta", snow24hMidP50 = 20.0))
+        val forecastFile = File(tempDir, "forecast_alta.json")
+        assertTrue(forecastFile.exists())
+
+        forecastFile.writeText("{not-valid-json", Charsets.UTF_8)
+        File(tempDir, "dashboard.json").writeText("corrupted", Charsets.UTF_8)
+        File(tempDir, "live_verification_summary.json").writeText("[]", Charsets.UTF_8)
+        File(tempDir, "resorts.json").writeText("{\"bad\":", Charsets.UTF_8)
+
+        assertNull(cache.loadForecast("alta"))
+        assertNull(cache.loadDashboard())
+        assertNull(cache.loadLiveVerificationSummary())
+        assertNull(cache.loadResorts())
+    }
+
+    private fun sampleForecast(slug: String, snow24hMidP50: Double): ForecastResponse {
+        fun band(key: ElevationBandKey, elevM: Double, elevFt: Double, p50: Double) = BandForecast(
+            band = key,
+            elevationM = elevM,
+            elevationFt = elevFt,
+            snowOvernightCm = p50 * 0.5,
+            snow24h = SnowRange(p10Cm = p50 * 0.7, p50Cm = p50, p90Cm = p50 * 1.4),
+            snow48h = SnowRange(p10Cm = p50, p50Cm = p50 * 1.5, p90Cm = p50 * 2.0),
+            snow7d = SnowRange(p10Cm = p50 * 1.8, p50Cm = p50 * 2.4, p90Cm = p50 * 3.1),
+            currentTempC = -7.0,
+            currentWindKph = 22.0,
+            avgSlr24h = 14.0,
+            snowQuality = SnowQuality.DRY_POWDER,
+            powderScore = 8.5,
+        )
+
+        return ForecastResponse(
+            resortSlug = slug,
+            resortName = slug.replaceFirstChar { it.uppercase() },
+            region = "Wasatch",
+            timezone = "America/Denver",
+            briefing = StormBriefing(
+                headline = "Cold powder refreshes upper bowls.",
+                powderDayAlert = true,
+                bestWindow = "Morning",
+                snowQualityNote = "14:1 dry powder.",
+                windHoldRisk = "low",
+                modelAgreementPct = 85.0,
+            ),
+            bands = ForecastBands(
+                base = band(ElevationBandKey.BASE, 2600.0, 8530.0, snow24hMidP50 * 0.8),
+                mid = band(ElevationBandKey.MID, 2950.0, 9678.0, snow24hMidP50),
+                summit = band(ElevationBandKey.SUMMIT, 3370.0, 11056.0, snow24hMidP50 * 1.2),
+            ),
+            models = emptyList(),
+            provenance = Provenance(
+                generatedAt = "2026-12-17T12:00:00Z",
+                engineVersion = "3.0.0",
+                mlModelVersion = "cirque-3.0",
+                modelsUsed = listOf("cirque_ensemble"),
+                dataSources = listOf("HRRR", "SNOTEL"),
+                cacheStatus = "live",
+            ),
+        )
+    }
+}
