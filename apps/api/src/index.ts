@@ -8,13 +8,7 @@ import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
-export const app = createApp();
-export {
-  EDGE_SW_CACHE_CONTROL,
-  computeEtag,
-  matchesIfNoneMatch,
-  respondWithConditionalJson,
-} from "./routes/http-cache";
+const app = createApp();
 
 const DEFAULT_REFRESH_BATCH_SIZE = 4;
 

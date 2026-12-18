@@ -24,6 +24,8 @@ import {
   EDGE_SW_CACHE_CONTROL,
   computeEtag,
   matchesIfNoneMatch,
+} from "../src/routes/http-cache";
+import {
   refreshFeaturedResorts,
   refreshInternationalResorts,
   refreshSnotelResorts,
