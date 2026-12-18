@@ -9,8 +9,8 @@ repository-code: "https://github.com/andrew-bierman/cirque"
 repository-artifact: "https://huggingface.co/andrewbierman/cirque-1-edge"
 url: "https://cirque.ski/research"
 license: GPL-3.0-or-later
-version: "1.0.55"
-date-released: "2026-12-17"
+version: "1.0.56"
+date-released: "2026-12-18"
 keywords:
   - mountain-weather
   - snowfall-forecasting
