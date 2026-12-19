@@ -15,10 +15,16 @@ public struct AccuracyView: View {
                 if let scorecard = store.accuracyScorecard {
                     headerCard(scorecard)
                     plainEnglishCard(scorecard)
+                    if let live = store.liveVerificationSummary {
+                        liveVerificationCard(live)
+                    }
                     mlBenchmarksCard()
                     horizonChartCard(scorecard)
                     modelTableCard(scorecard)
                     notesCard(scorecard)
+                } else if let live = store.liveVerificationSummary {
+                    liveVerificationCard(live)
+                    mlBenchmarksCard()
                 } else {
                     ContentUnavailableView(
                         "No Verification Data",
@@ -124,32 +130,124 @@ public struct AccuracyView: View {
         }
     }
 
+    private func liveVerificationCard(_ live: LiveVerificationSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Live D1 Verification", systemImage: "waveform.path.ecg")
+                    .font(.headline)
+                Spacer()
+                Text("\(live.sampleCount.formatted()) samples")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .foregroundStyle(.cyan)
+            }
+
+            if live.source == .empty || live.models.isEmpty {
+                Text("Live verification rows will appear as D1 collects daily SNOTEL matches.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                if let verifiedAt = live.lastVerifiedAt {
+                    Text("Last verified: \(verifiedAt)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(live.models) { model in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(model.displayName)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(model.sampleCount.formatted()) events")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 14) {
+                            metricBadge("MAE", store.formatSnow(model.maeCm))
+                            metricBadge("CRPS", store.formatSnow(model.crpsCm))
+                            metricBadge(
+                                "80% Cov",
+                                model.coverage80pct.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+                            )
+                            metricBadge("Brier 12\"", String(format: "%.3f", model.brier12in))
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                if let edgeModels = live.edgeModels, !edgeModels.isEmpty {
+                    liveBreakdownSection(title: "Edge Models", items: edgeModels)
+                }
+
+                if let regions = live.regions, !regions.isEmpty {
+                    liveBreakdownSection(title: "Regional Breakdown", items: regions)
+                }
+            }
+        }
+        .padding(16)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func liveBreakdownSection(title: String, items: [LiveVerificationBreakdown]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            ForEach(items) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.label)
+                            .font(.caption.weight(.semibold))
+                        Text("\(item.sampleCount.formatted()) events")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 12) {
+                        metricBadge("MAE", store.formatSnow(item.maeCm))
+                        metricBadge("CRPS", store.formatSnow(item.crpsCm))
+                        metricBadge(
+                            "80% Cov",
+                            item.coverage80pct.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+                        )
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
     private func mlBenchmarksCard() -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Holdout ML Benchmarks", systemImage: "cpu")
                 .font(.headline)
 
             benchmarkRow(
-                title: "Cirque-2.0 CONUS",
-                subtitle: "3 km HRRR + Mondrian (2025/2026)",
+                title: "Cirque-3.0 CONUS",
+                subtitle: "3 km HRRR + Mondrian (506-Stn 2025–26)",
                 badge: "US",
                 tint: .cyan,
                 metrics: [
-                    ("24h CRPS", "2.61 / 2.71 cm"),
-                    ("MAE", "4.13 / 4.31 cm"),
-                    ("80% Cov", "80.6%")
+                    ("CRPS", "2.70 cm"),
+                    ("MAE", "4.29 cm"),
+                    ("80% Cov", "80.4%")
                 ]
             )
 
             benchmarkRow(
-                title: "Cirque-2.1 Global",
-                subtitle: "227-Station ARCO-ERA5 (24–72h)",
+                title: "Cirque-3.0 Global",
+                subtitle: "286-Station ARCO-ERA5 (Global 5-Region)",
                 badge: "Global",
                 tint: .indigo,
                 metrics: [
-                    ("CRPS", "3.36 cm"),
-                    ("MAE", "5.05 cm"),
-                    ("80% Cov", "81.7%")
+                    ("CRPS", "3.15 cm"),
+                    ("MAE", "4.75 cm"),
+                    ("80% Cov", "81.6%")
                 ]
             )
 
@@ -157,8 +255,8 @@ public struct AccuracyView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("• CRPS & MAE: Range accuracy and average miss in cm (lower is better).")
                     Text("• 80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
-                    Text("• Unseen 2025–26 & NOAA NBM: Cirque-2.0 scores 2.71 cm CRPS (11,654 storms) and beats operational NOAA NBM 2.5 km (3.22 vs 7.32 cm CRPS, p=7.4e-11) on 15 major storm days.")
-                    Text("• Baselines: Beats Censored-Normal EMOS (2.79 / 3.00 cm) & LQR (2.66 / 2.85 cm) on date-clustered DM tests.")
+                    Text("• Unseen 2025–26 Holdout: Cirque-3.0 CONUS scores 2.70 cm CRPS (4.29 cm MAE) vs 5.76 cm CRPS (7.19 cm MAE) for raw NOAA HRRR 3 km.")
+                    Text("• Global 5-Region: Cirque-3.0 Global calibrates 286 stations across North America, Europe, Japan, and the Southern Hemisphere.")
                     Text("• SNOTEL QC (WTEQ vs SNWD): Snow pillows verify liquid mass separately from ultrasonic depth (median 8.57:1 SLR).")
                     Text("• 700 hPa DGZ: ~10,000 ft storm layer (-12°C to -18°C) that grows light flakes.")
                 }

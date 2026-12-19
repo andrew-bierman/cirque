@@ -2,7 +2,7 @@ import CirqueCore
 import Foundation
 import Testing
 
-@Suite("CirqueCore Contract & Engine Tests")
+@Suite("CirqueCore Contract & Engine Tests", .serialized)
 struct CirqueCoreTests {
     @Test("Decodes bundled resorts.json fixture")
     func decodesResortsFixture() throws {
@@ -441,4 +441,276 @@ struct CirqueCoreTests {
         #expect(spec.elements["elevation-bands-table"]?.type == "Table")
         #expect(spec.state?["resortSlug"] == .string("alta"))
     }
+
+    @Test("HourlyPoint.parsedDate parses Open-Meteo and ISO8601 timestamps")
+    func hourlyPointParsedDate() throws {
+        func makePoint(time: String) -> HourlyPoint {
+            HourlyPoint(
+                time: time,
+                tempC: -6.0,
+                apparentTempC: -10.0,
+                precipMm: 2.0,
+                snowfallCm: 3.0,
+                snowP10Cm: 1.5,
+                snowP90Cm: 4.5,
+                slr: 15.0,
+                windKph: 18.0,
+                windGustKph: 30.0,
+                windDirDeg: 290.0,
+                freezingLevelM: 2100.0,
+                snowLineM: 1900.0,
+                precipProbPct: 80.0,
+                cloudCoverPct: 90.0,
+                visibilityM: 3200.0,
+                snowQuality: .blower
+            )
+        }
+
+        let openMeteoMinute = try #require(makePoint(time: "2026-12-10T14:00").parsedDate)
+        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: openMeteoMinute)
+        #expect(components.year == 2026)
+        #expect(components.month == 12)
+        #expect(components.day == 10)
+        #expect(components.hour == 14)
+        #expect(components.minute == 0)
+
+        let openMeteoSecond = try #require(makePoint(time: "2026-12-10T14:30:15").parsedDate)
+        let secComponents = Calendar.current.dateComponents([.hour, .minute, .second], from: openMeteoSecond)
+        #expect(secComponents.hour == 14)
+        #expect(secComponents.minute == 30)
+        #expect(secComponents.second == 15)
+
+        let isoZulu = try #require(makePoint(time: "2026-12-10T14:00:00Z").parsedDate)
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let utcComponents = utcCalendar.dateComponents([.year, .month, .day, .hour], from: isoZulu)
+        #expect(utcComponents.year == 2026)
+        #expect(utcComponents.month == 12)
+        #expect(utcComponents.day == 10)
+        #expect(utcComponents.hour == 14)
+
+        #expect(makePoint(time: "not-a-timestamp").parsedDate == nil)
+    }
+
+    @Test("Decodes SummerMetrics and LiveVerificationSummary breakdowns")
+    func decodesSummerMetricsAndLiveBreakdowns() throws {
+        let summerJson = """
+        {
+          "trailScore": 8.4,
+          "lightningRisk": "moderate",
+          "convectiveWindow": "14:00–17:00",
+          "trailCondition": "Dry Alpine",
+          "precip24hMm": 1.2,
+          "peakGust24hKph": 34.5
+        }
+        """
+        let summer = try JSONDecoder().decode(SummerMetrics.self, from: Data(summerJson.utf8))
+        #expect(summer.trailScore == 8.4)
+        #expect(summer.lightningRisk == .moderate)
+        #expect(summer.convectiveWindow == "14:00–17:00")
+        #expect(summer.trailCondition == .dryAlpine)
+        #expect(summer.precip24hMm == 1.2)
+        #expect(summer.peakGust24hKph == 34.5)
+
+        let liveJson = """
+        {
+          "sampleCount": 240,
+          "lastVerifiedAt": "2026-12-18T06:00:00Z",
+          "source": "d1",
+          "models": [
+            {
+              "modelId": "cirque-3.0",
+              "displayName": "Cirque-3.0",
+              "sampleCount": 240,
+              "maeCm": 2.85,
+              "crpsCm": 2.02,
+              "coverage80pct": 0.81,
+              "brier12in": 0.038
+            }
+          ],
+          "regions": [
+            {
+              "key": "utah-wasatch",
+              "label": "Utah Wasatch",
+              "sampleCount": 90,
+              "maeCm": 2.40,
+              "crpsCm": 1.75,
+              "coverage80pct": 0.82,
+              "brier12in": 0.030
+            }
+          ],
+          "edgeModels": [
+            {
+              "key": "cirque-3.0-conus",
+              "label": "Cirque-3.0 CONUS",
+              "sampleCount": 180,
+              "maeCm": 2.70,
+              "crpsCm": 1.92,
+              "coverage80pct": 0.80,
+              "brier12in": 0.035
+            }
+          ]
+        }
+        """
+        let summary = try JSONDecoder().decode(LiveVerificationSummary.self, from: Data(liveJson.utf8))
+        #expect(summary.sampleCount == 240)
+        #expect(summary.regions?.count == 1)
+        #expect(summary.regions?.first?.key == "utah-wasatch")
+        #expect(summary.edgeModels?.count == 1)
+        #expect(summary.edgeModels?.first?.key == "cirque-3.0-conus")
+    }
+
+    @Test("CirqueAPIClient decodes responses and surfaces HTTP errors via URLProtocol")
+    func apiClientURLProtocolTests() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let client = CirqueAPIClient(baseURL: URL(string: "https://mock.cirque.test")!, session: session)
+
+        let resortsData = try JSONEncoder().encode(try CirqueFixtures.loadResorts())
+        let liveSummaryData = try JSONEncoder().encode(try CirqueFixtures.loadLiveVerificationSummary())
+
+        MockURLProtocol.setHandler { request in
+            let url = try #require(request.url)
+            let status: Int
+            let body: Data
+            switch url.path {
+            case "/v1/resorts":
+                status = 200
+                body = resortsData
+            case "/v1/accuracy/live-summary":
+                status = 200
+                body = liveSummaryData
+            default:
+                status = 503
+                body = Data("upstream unavailable".utf8)
+            }
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, body)
+        }
+        defer { MockURLProtocol.setHandler(nil) }
+
+        let resorts = try await client.fetchResorts()
+        #expect(resorts.count >= 32)
+
+        let liveSummary = try await client.fetchLiveVerificationSummary()
+        #expect(liveSummary.sampleCount == 148)
+        #expect(liveSummary.source == .d1)
+
+        do {
+            _ = try await client.fetchAccuracy()
+            Issue.record("Expected CirqueAPIError.httpStatus for 503 response")
+        } catch let error as CirqueAPIError {
+            guard case .httpStatus(let code, let snippet) = error else {
+                Issue.record("Unexpected CirqueAPIError case: \(error)")
+                return
+            }
+            #expect(code == 503)
+            #expect(snippet == "upstream unavailable")
+        }
+    }
+
+    @Test("ResortStore isolates SNOTEL observations failure without dropping live forecast")
+    @MainActor
+    func resortStoreIsolatesPartialFailures() async throws {
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let testDir = cachesBase.appendingPathComponent("cirque-partial-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: testDir) }
+
+        let cache = ForecastDiskCache(directoryURL: testDir)
+        let suiteName = "cirque-partial-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let resortsData = try JSONEncoder().encode(try CirqueFixtures.loadResorts())
+        let forecastData = try JSONEncoder().encode(try CirqueFixtures.loadAltaForecast())
+        let scorecardData = try JSONEncoder().encode(try CirqueFixtures.loadAccuracyScorecard())
+        let liveSummaryData = try JSONEncoder().encode(try CirqueFixtures.loadLiveVerificationSummary())
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let client = CirqueAPIClient(baseURL: URL(string: "https://mock.cirque.test")!, session: session)
+
+        MockURLProtocol.setHandler { request in
+            let url = try #require(request.url)
+            let status: Int
+            let body: Data
+            switch url.path {
+            case "/v1/resorts":
+                status = 200
+                body = resortsData
+            case "/v1/compare":
+                status = 200
+                body = Data("[]".utf8)
+            case "/v1/accuracy":
+                status = 200
+                body = scorecardData
+            case "/v1/accuracy/live-summary":
+                status = 200
+                body = liveSummaryData
+            case "/v1/resorts/alta/forecast":
+                status = 200
+                body = forecastData
+            case "/v1/resorts/alta/observations":
+                status = 504
+                body = Data("SNOTEL timeout".utf8)
+            default:
+                status = 404
+                body = Data()
+            }
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, body)
+        }
+        defer { MockURLProtocol.setHandler(nil) }
+
+        let store = ResortStore(apiClient: client, defaults: defaults, diskCache: cache)
+        await store.loadInitialData()
+
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.forecasts["alta"] != nil)
+        #expect(store.forecastCachedAt["alta"] == nil)
+        #expect(store.liveVerificationSummary?.sampleCount == 148)
+    }
+}
+
+private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var requestHandler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    static func setHandler(_ handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?) {
+        lock.lock()
+        defer { lock.unlock() }
+        requestHandler = handler
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let handler = Self.requestHandler
+        Self.lock.unlock()
+
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
