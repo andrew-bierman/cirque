@@ -65,6 +65,7 @@ export function TopBar({
 
             {isOfflinePreview && (
               <span
+                role="img"
                 className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber sm:h-2 sm:w-2"
                 title="Offline preview fixture active"
                 aria-label="Offline preview fixture active"
