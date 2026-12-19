@@ -1,4 +1,4 @@
-import type { Spec, UIElement } from "@json-render/core";
+import type { Spec } from "@json-render/core";
 import { z } from "zod";
 
 export const CirqueComponentTypeSchema = z.enum([
@@ -52,14 +52,59 @@ export const TextPropsSchema = z.object({
   variant: z.enum(["body", "caption", "code"]).default("body"),
 });
 
-export const CirqueUiElementSchema: z.ZodType<UIElement<string, Record<string, unknown>>> =
-  z.object({
-    type: CirqueComponentTypeSchema,
-    props: z.record(z.string(), z.unknown()),
-    children: z.array(z.string()).optional(),
-  });
+const StackElementSchema = z.object({
+  type: z.literal("Stack"),
+  props: StackPropsSchema,
+  children: z.array(z.string()).optional(),
+});
 
-export type CirqueUiElement = UIElement<CirqueComponentType, Record<string, unknown>>;
+const SectionElementSchema = z.object({
+  type: z.literal("Section"),
+  props: SectionPropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+const MetricElementSchema = z.object({
+  type: z.literal("Metric"),
+  props: MetricPropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+const BadgeElementSchema = z.object({
+  type: z.literal("Badge"),
+  props: BadgePropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+const TableElementSchema = z.object({
+  type: z.literal("Table"),
+  props: TablePropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+const KeyValueListElementSchema = z.object({
+  type: z.literal("KeyValueList"),
+  props: KeyValueListPropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+const TextElementSchema = z.object({
+  type: z.literal("Text"),
+  props: TextPropsSchema,
+  children: z.array(z.string()).optional(),
+});
+
+export const CirqueUiElementSchema = z.discriminatedUnion("type", [
+  StackElementSchema,
+  SectionElementSchema,
+  MetricElementSchema,
+  BadgeElementSchema,
+  TableElementSchema,
+  KeyValueListElementSchema,
+  TextElementSchema,
+]);
+
+export type CirqueUiElement = z.infer<typeof CirqueUiElementSchema>;
 
 export interface CirqueUiSpec extends Spec {
   root: string;

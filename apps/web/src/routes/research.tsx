@@ -1,6 +1,7 @@
 import { EditorialChrome } from "@/components/editorial-chrome";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { CIRQUE_BENCHMARK_SUMMARY, CIRQUE_MODEL_DISPLAY_NAME } from "@cirque/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import { BookOpen, ExternalLink, FileCode2, FileText } from "lucide-react";
 import { useState } from "react";
@@ -17,14 +18,12 @@ export const Route = createFileRoute("/research")({
       { title: "Cirque Research — White Paper & Engineering Overview" },
       {
         name: "description",
-        content:
-          "Cirque-1 technical white paper, Diebold-Mariano statistical baselines, feature ablations, and mountain weather engineering architecture.",
+        content: `${CIRQUE_MODEL_DISPLAY_NAME} research white paper, Diebold-Mariano statistical baselines, feature ablations, and mountain weather engineering architecture.`,
       },
       { property: "og:title", content: "Cirque Research — White Paper & Engineering Overview" },
       {
         property: "og:description",
-        content:
-          "Open-source mountain snowfall post-processing research: CirqueBench datasets, Cirque-1 edge models, and statistical verification.",
+        content: `Open-source mountain snowfall post-processing research: CirqueBench datasets (${CIRQUE_BENCHMARK_SUMMARY.totalStations} stations), ${CIRQUE_MODEL_DISPLAY_NAME} holdout evaluations, and statistical verification.`,
       },
     ],
     links: [
@@ -46,8 +45,10 @@ function ResearchPage() {
         <div className="mb-8 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="alpine">Cirque-1 · 2026-12</Badge>
-              <Badge variant="outline">CirqueBench-v3</Badge>
+              <Badge variant="alpine">{CIRQUE_MODEL_DISPLAY_NAME} · Research Holdout</Badge>
+              <Badge variant="outline">
+                CirqueBench · {CIRQUE_BENCHMARK_SUMMARY.totalStations} Stations
+              </Badge>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
               Research &amp; Engineering Readings
@@ -190,7 +191,7 @@ function ResearchPage() {
               img: ({ src, alt }) => {
                 const resolvedSrc = src?.startsWith("figures/") ? `/research/${src}` : src;
                 return (
-                  <figure className="my-6 overflow-hidden rounded-xl border border-border bg-white p-2">
+                  <span className="my-6 block overflow-hidden rounded-xl border border-border bg-white p-2">
                     <img
                       src={resolvedSrc}
                       alt={alt ?? "Cirque research figure"}
@@ -198,11 +199,11 @@ function ResearchPage() {
                       loading="lazy"
                     />
                     {alt && (
-                      <figcaption className="mt-2 px-2 pb-1 text-center text-xs text-slate-600">
+                      <span className="mt-2 block px-2 pb-1 text-center text-xs text-slate-600">
                         {alt}
-                      </figcaption>
+                      </span>
                     )}
-                  </figure>
+                  </span>
                 );
               },
             }}

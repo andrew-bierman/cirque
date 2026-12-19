@@ -391,12 +391,12 @@ test.describe("Cirque Web E2E", () => {
     });
     await expect(searchDialog).toBeVisible();
 
-    const searchInput = searchDialog.getByRole("searchbox", {
+    const searchInput = searchDialog.getByRole("combobox", {
       name: "Search mountains worldwide",
     });
     await searchInput.fill("Jackson");
 
-    const jacksonResult = searchDialog.getByRole("button", {
+    const jacksonResult = searchDialog.getByRole("option", {
       name: /Jackson Hole/i,
     });
     await expect(jacksonResult).toBeVisible();
@@ -1233,5 +1233,122 @@ test.describe("Cirque Web E2E", () => {
     expect(sectionText).not.toContain("80% of the time");
     expect(sectionText).not.toContain("8 in 10");
     expect(sectionText).not.toMatch(/2[×x]\s*closer/i);
+  });
+
+  test("Research route (/research) renders Cirque-3.0 badges, reading tabs, and zero overflow", async ({
+    page,
+  }) => {
+    await page.goto("/research");
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Research & Engineering Readings" }),
+    ).toBeVisible();
+    await expect(page.getByText("Cirque-3.0 · Research Holdout")).toBeVisible();
+    await expect(page.getByText("Cirque-1 · 2026-12")).toHaveCount(0);
+
+    const paperTab = page.getByRole("tab", { name: "Technical Paper" });
+    const overviewTab = page.getByRole("tab", { name: "Engineering Overview" });
+    await expect(paperTab).toHaveAttribute("aria-selected", "true");
+    await expect(async () => {
+      await overviewTab.click();
+      await expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    }).toPass();
+    await expect(page.getByText("How Cirque Forecasts Mountain Snow")).toBeVisible();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+  });
+
+  test("SpotlightSearch stays within mobile viewports and supports keyboard Enter, ArrowDown, and document Escape", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/forecast/alta");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Search mountains worldwide" }).click();
+    const searchDialog = page.getByRole("dialog", { name: "Mountain Spotlight Search" });
+    await expect(searchDialog).toBeVisible();
+
+    const box = await searchDialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+
+    const combobox = searchDialog.getByRole("combobox", {
+      name: "Search mountains worldwide",
+    });
+    await combobox.fill("Jackson");
+
+    const listbox = searchDialog.getByRole("listbox", { name: "Mountain search results" });
+    await expect(listbox).toBeVisible();
+    await expect(combobox).toHaveAttribute("aria-expanded", "true");
+
+    // ArrowDown highlights the first option and updates aria-activedescendant + aria-selected.
+    const firstOption = searchDialog.getByRole("option").first();
+    await expect(firstOption).toBeVisible();
+    await combobox.press("ArrowDown");
+    await expect(firstOption).toHaveAttribute("aria-selected", "true");
+    const firstOptionId = await firstOption.getAttribute("id");
+    expect(firstOptionId).toBeTruthy();
+    await expect(combobox).toHaveAttribute("aria-activedescendant", firstOptionId!);
+
+    // Focus the clear button and press Escape — document-level listener must close dialog.
+    const clearBtn = searchDialog.getByRole("button", { name: "Clear mountain search" });
+    await clearBtn.focus();
+    await page.keyboard.press("Escape");
+    await expect(searchDialog).toBeHidden();
+
+    // Reopen and press Enter with highlightIndex === -1 to select the first match.
+    await page.getByRole("button", { name: "Search mountains worldwide" }).click();
+    await expect(searchDialog).toBeVisible();
+    await combobox.fill("Jackson");
+    await expect(
+      searchDialog.getByRole("option", { name: /Jackson Hole/i }),
+    ).toBeVisible();
+    await combobox.press("Enter");
+
+    await expect(searchDialog).toBeHidden();
+    await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
+    ).toBeVisible();
+  });
+
+  test("Default to Dashboard switch stays synchronized between Dashboard header and Settings popover", async ({
+    page,
+  }) => {
+    await page.goto("/dashboard");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+    ).toBeVisible();
+    await expect(page.getByText(/featured resorts · \d+ tracked · \d+ active/)).toBeVisible();
+
+    const headerSwitch = page.getByRole("switch", { name: "Default to Dashboard" });
+    await expect(headerSwitch).toHaveAttribute("aria-checked", "false");
+    await headerSwitch.click();
+    await expect(headerSwitch).toHaveAttribute("aria-checked", "true");
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    const settingsSwitch = settingsDialog.getByRole("switch", { name: "Start on Dashboard" });
+    await expect(settingsSwitch).toHaveAttribute("aria-checked", "true");
+
+    await settingsSwitch.click();
+    await expect(settingsSwitch).toHaveAttribute("aria-checked", "false");
+    await expect(headerSwitch).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("Unknown /map/:slug renders 404 Resort map not found instead of silently showing Alta", async ({
+    page,
+  }) => {
+    await page.goto("/map/not-a-real-resort");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Resort map not found" }),
+    ).toBeVisible();
   });
 });

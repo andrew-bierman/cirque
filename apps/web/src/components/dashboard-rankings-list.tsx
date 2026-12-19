@@ -132,10 +132,10 @@ export function DashboardQuickJumpStrip({
   );
 }
 
-export function DashboardTelemetrySidebar() {
+export function DashboardTelemetrySidebar({ unit }: { unit: UnitSystem }) {
   return (
     <div className="min-w-0 space-y-5 lg:col-span-5">
-      <MlHoldoutLeaderboard variant="compact" showAccuracyLink />
+      <MlHoldoutLeaderboard variant="compact" showAccuracyLink unit={unit} />
 
       <div className="rounded-2xl border border-border bg-surface/90 shadow-xs">
         <div className="p-6 pb-2">
@@ -148,7 +148,7 @@ export function DashboardTelemetrySidebar() {
           <div className="divide-y divide-border border-t border-border">
             <Link
               to="/map"
-              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:text-sm"
+              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier sm:text-sm"
             >
               <span className="flex items-center gap-2.5 font-medium text-ink">
                 <Compass className="h-4 w-4 text-glacier" aria-hidden="true" />
@@ -158,7 +158,7 @@ export function DashboardTelemetrySidebar() {
             </Link>
             <Link
               to="/compare"
-              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:text-sm"
+              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier sm:text-sm"
             >
               <span className="flex items-center gap-2.5 font-medium text-ink">
                 <TableProperties className="h-4 w-4 text-glacier" aria-hidden="true" />
@@ -168,7 +168,7 @@ export function DashboardTelemetrySidebar() {
             </Link>
             <Link
               to="/accuracy"
-              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:text-sm"
+              className="flex items-center justify-between gap-3 px-6 py-3 text-xs transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier sm:text-sm"
             >
               <span className="flex items-center gap-2.5 font-medium text-ink">
                 <ShieldCheck className="h-4 w-4 text-glacier" aria-hidden="true" />

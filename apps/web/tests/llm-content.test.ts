@@ -70,7 +70,7 @@ describe("llm-content negotiation and markdown/json generation", () => {
   test("builds /research, /, /accuracy, and /map markdown & json from shared registry", async () => {
     const doc = await buildLlmPageDocument("/research");
     expect(doc).not.toBeNull();
-    expect(doc?.markdown).toContain("Cirque-2");
+    expect(doc?.markdown).toContain("Cirque-3.0");
     expect(doc?.markdown).toContain("Diebold");
 
     const mdRes = formatLlmResponse(doc!, "md");
@@ -82,6 +82,10 @@ describe("llm-content negotiation and markdown/json generation", () => {
     const homeDoc = await buildLlmPageDocument("/");
     expect(homeDoc?.markdown).toContain("792 mountain sensors");
     expect(homeDoc?.markdown).toContain("197,350 storms");
+    expect(homeDoc?.markdown).toContain("Cirque-3.0-Edge-CONUS");
+    expect(homeDoc?.markdown).toContain("Cirque-3.0-Edge-Global");
+    expect(homeDoc?.markdown).not.toContain("Cirque-2");
+    expect(homeDoc?.markdown).not.toContain("Cirque-1");
     expect(homeDoc?.markdown).not.toContain("80% of the time");
     expect(homeDoc?.markdown).not.toContain("8 in 10 storms on target");
     expect(homeDoc?.markdown).not.toContain("2× closer");
@@ -91,9 +95,10 @@ describe("llm-content negotiation and markdown/json generation", () => {
 
     const indexTxt = buildLlmsTxtIndex();
     expect(indexTxt).toContain("/research.md");
-    expect(indexTxt).toContain("Cirque-2");
-    expect(buildLlmsFullTxt()).toContain("Cirque-2.0-Edge-CONUS");
-    expect(buildLlmsFullTxt()).toContain("Cirque-2.1-Edge-Global");
+    expect(indexTxt).toContain("Cirque-3.0");
+    expect(indexTxt).not.toContain("Cirque-2");
+    expect(indexTxt).not.toContain("Cirque-1");
+    expect(buildLlmsFullTxt()).toContain("Cirque-3.0");
   });
 
   test("renders readable Markdown tables for /forecast/:slug when live payload is returned", async () => {

@@ -625,7 +625,8 @@ export function useMapController({
     Number(showAspect) +
     Number(showSkiRuns) +
     Number(showSnotel && observations.length > 0) +
-    Number(showRadar && radarAvailable);
+    Number(showRadar && radarAvailable) +
+    Number(showSnowHalos);
   const formattedSnowLine = formatElevation(liveSnowLineM, unit);
 
   return {

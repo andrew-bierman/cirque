@@ -14,6 +14,14 @@ import { RESORTS_CATALOG, type SearchLocationResult, getResortBySlug } from "@ci
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+function isForecastConsumerTab(activeTab: AppTab): boolean {
+  return activeTab === "forecast" || activeTab === "map";
+}
+
+function hasOfflineFallback(flags: ReadonlyArray<boolean | undefined>): boolean {
+  return flags.some(Boolean);
+}
+
 export function useAppQueries({
   activeTab,
   selectedSlug,
@@ -40,10 +48,12 @@ export function useAppQueries({
     );
   }, [resorts, selectedSlug]);
 
+  const needsForecast = isForecastConsumerTab(activeTab);
+
   const curatedForecastQuery = useQuery({
     queryKey: ["forecast", activeResort.slug],
     queryFn: ({ signal }) => fetchForecast(activeResort.slug, { signal }),
-    enabled: !pointLocation,
+    enabled: needsForecast && !pointLocation,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -75,7 +85,7 @@ export function useAppQueries({
   const observationsQuery = useQuery({
     queryKey: ["observations", activeResort.slug],
     queryFn: ({ signal }) => fetchObservations(activeResort.slug, { signal }),
-    enabled: (activeTab === "forecast" || activeTab === "map") && !pointLocation,
+    enabled: needsForecast && !pointLocation,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -94,7 +104,7 @@ export function useAppQueries({
   });
 
   const accuracyQuery = useQuery({
-    queryKey: ["accuracy", activeResort.region],
+    queryKey: ["accuracy"],
     queryFn: ({ signal }) => fetchAccuracy(undefined, { signal }),
     enabled: activeTab === "accuracy",
     staleTime: 1000 * 60 * 30,
@@ -103,15 +113,15 @@ export function useAppQueries({
   const isOnline = useOnlineStatus();
   const rawForecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
 
-  const isOfflinePreview = Boolean(
-    !isOnline ||
-      curatedForecastQuery.data?.fromFallback ||
-      compareQuery.data?.fromFallback ||
-      dashboardQuery.data?.fromFallback ||
-      accuracyQuery.data?.fromFallback ||
-      resortsQuery.data?.fromFallback ||
-      rawForecast?.provenance.cacheStatus === "fallback",
-  );
+  const isOfflinePreview = hasOfflineFallback([
+    !isOnline,
+    curatedForecastQuery.data?.fromFallback,
+    compareQuery.data?.fromFallback,
+    dashboardQuery.data?.fromFallback,
+    accuracyQuery.data?.fromFallback,
+    resortsQuery.data?.fromFallback,
+    rawForecast?.provenance.cacheStatus === "fallback",
+  ]);
 
   const latestDataUpdatedAt = Math.max(
     curatedForecastQuery.dataUpdatedAt,

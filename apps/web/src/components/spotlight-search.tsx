@@ -7,7 +7,7 @@ import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bookmark, Loader2, MapPin, Search, X } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 export interface SpotlightSearchProps {
   onSelectLocation: (loc: SearchLocationResult) => void;
@@ -16,7 +16,41 @@ export interface SpotlightSearchProps {
   unit: UnitSystem;
 }
 
+function getSpotlightStatusMessage({
+  hasSearchQuery,
+  isSearchLoading,
+  isError,
+  error,
+  debouncedQuery,
+  resultCount,
+}: {
+  hasSearchQuery: boolean;
+  isSearchLoading: boolean;
+  isError: boolean;
+  error: unknown;
+  debouncedQuery: string;
+  resultCount: number;
+}): string {
+  if (!hasSearchQuery) return "";
+  if (isSearchLoading) return "Searching global mountains…";
+  if (isError) return error instanceof Error ? error.message : "Search failed";
+  if (resultCount === 0) return `No peaks found for "${debouncedQuery}"`;
+  return `${resultCount} ${resultCount === 1 ? "peak" : "peaks"} found`;
+}
+
+function resolveEnterSelection(
+  results: SearchLocationResult[],
+  highlightIndex: number,
+): SearchLocationResult | undefined {
+  if (results.length === 0) return undefined;
+  return highlightIndex >= 0 && results[highlightIndex]
+    ? results[highlightIndex]
+    : results[0];
+}
+
 function SpotlightResultsBody({
+  listboxId,
+  optionIdPrefix,
   hasSearchQuery,
   savedMountains,
   searchInput,
@@ -32,6 +66,8 @@ function SpotlightResultsBody({
   onSelectSaved,
   onChooseResult,
 }: {
+  listboxId: string;
+  optionIdPrefix: string;
   hasSearchQuery: boolean;
   savedMountains: SavedMountain[];
   searchInput: string;
@@ -115,14 +151,25 @@ function SpotlightResultsBody({
 
   return (
     <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
-      <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label="Mountain search results"
+        className="relative w-full"
+        style={{ height: `${virtualizer.getTotalSize()}px` }}
+      >
         {virtualizer.getVirtualItems().map((virtualRow) => {
           const loc = searchResults[virtualRow.index];
           if (!loc) return null;
           const idx = virtualRow.index;
+          const isHighlighted = idx === highlightIndex;
           return (
             <button
               key={`${loc.slug ?? loc.name}-${loc.latitude}-${loc.longitude}`}
+              id={`${optionIdPrefix}-${idx}`}
+              role="option"
+              aria-selected={isHighlighted}
+              tabIndex={-1}
               ref={virtualizer.measureElement}
               data-index={idx}
               type="button"
@@ -136,7 +183,7 @@ function SpotlightResultsBody({
               }}
               className={cn(
                 "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                idx === highlightIndex
+                isHighlighted
                   ? "bg-glacier-soft text-ink ring-1 ring-inset ring-glacier/30"
                   : "hover:bg-surface-subtle/80 dark:hover:bg-surface-elevated/70",
               )}
@@ -177,6 +224,9 @@ export function SpotlightSearch({
   onSelectSavedMountain,
   unit,
 }: SpotlightSearchProps) {
+  const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
+  const optionIdPrefix = `${baseId}-option`;
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -206,17 +256,34 @@ export function SpotlightSearch({
   }, [isSearchOpen]);
 
   useEffect(() => {
+    if (!isSearchOpen) return;
+
     const handlePointerDown = (event: MouseEvent) => {
       if (
         searchContainerRef.current &&
         !searchContainerRef.current.contains(event.target as Node)
       ) {
         setIsSearchOpen(false);
+        setHighlightIndex(-1);
       }
     };
+
+    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setIsSearchOpen(false);
+        setHighlightIndex(-1);
+        searchTriggerRef.current?.focus();
+      }
+    };
+
     document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, []);
+    document.addEventListener("keydown", handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleDocumentKeyDown);
+    };
+  }, [isSearchOpen]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -242,6 +309,27 @@ export function SpotlightSearch({
 
   const searchResults = searchQuery.data ?? [];
   const hasSearchQuery = searchInput.trim().length >= 2;
+  const isSearchLoading =
+    hasSearchQuery && (searchInput.trim() !== debouncedQuery || searchQuery.isFetching);
+  const hasVisibleResultsList =
+    isSearchOpen &&
+    hasSearchQuery &&
+    !isSearchLoading &&
+    !searchQuery.isError &&
+    searchResults.length > 0;
+  const activeOptionId =
+    hasVisibleResultsList && highlightIndex >= 0 && highlightIndex < searchResults.length
+      ? `${optionIdPrefix}-${highlightIndex}`
+      : undefined;
+
+  const liveStatusMessage = getSpotlightStatusMessage({
+    hasSearchQuery,
+    isSearchLoading,
+    isError: searchQuery.isError,
+    error: searchQuery.error,
+    debouncedQuery,
+    resultCount: searchResults.length,
+  });
 
   const searchVirtualizer = useVirtualizer({
     count: searchResults.length,
@@ -278,20 +366,19 @@ export function SpotlightSearch({
       closeSpotlight(true);
       return;
     }
-    if (!hasSearchQuery || searchResults.length === 0) return;
+    if (!hasVisibleResultsList) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setHighlightIndex((prev) => (prev + 1) % searchResults.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlightIndex((prev) => (prev <= 0 ? searchResults.length - 1 : prev - 1));
-    } else if (
-      event.key === "Enter" &&
-      highlightIndex >= 0 &&
-      searchResults[highlightIndex]
-    ) {
-      event.preventDefault();
-      handleChooseResult(searchResults[highlightIndex]);
+    } else if (event.key === "Enter") {
+      const selected = resolveEnterSelection(searchResults, highlightIndex);
+      if (selected) {
+        event.preventDefault();
+        handleChooseResult(selected);
+      }
     }
   };
 
@@ -320,13 +407,18 @@ export function SpotlightSearch({
         <dialog
           open
           aria-label="Mountain Spotlight Search"
-          className="absolute right-0 left-auto z-50 m-0 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-0 text-ink shadow-2xl backdrop-blur-xl dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"
+          className="fixed inset-x-3 top-16 z-50 mx-auto my-0 w-[min(23rem,calc(100vw-1.5rem))] max-w-none overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-0 text-ink shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"
         >
           <div className="relative flex items-center border-b border-border px-3">
             <Search className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={hasVisibleResultsList}
+              aria-controls={hasVisibleResultsList ? listboxId : undefined}
+              aria-activedescendant={activeOptionId}
               aria-label="Search mountains worldwide"
               placeholder="Search any peak (Zermatt, Alta...)"
               value={searchInput}
@@ -361,7 +453,13 @@ export function SpotlightSearch({
             )}
           </div>
 
+          <div role="status" aria-live="polite" className="sr-only">
+            {liveStatusMessage}
+          </div>
+
           <SpotlightResultsBody
+            listboxId={listboxId}
+            optionIdPrefix={optionIdPrefix}
             hasSearchQuery={hasSearchQuery}
             savedMountains={savedMountains}
             searchInput={searchInput}

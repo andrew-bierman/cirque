@@ -13,14 +13,14 @@ import {
   mergeDashboardResorts,
   sortDashboardResorts,
 } from "@/lib/dashboard-utils";
-import { loadDefaultToDashboard, saveDefaultToDashboard } from "@/lib/preferences";
-import type { SavedMountain } from "@/lib/store";
+import { type SavedMountain, defaultToDashboardAtom } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import type { CompareResortItem, DashboardResponse, Resort } from "@cirque/contracts";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useQueryClient } from "@tanstack/react-query";
+import { useAtom } from "jotai";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -63,7 +63,7 @@ export function DashboardView({
   const [scope, setScope] = useState<DashboardScope>("featured");
   const [sortBy, setSortBy] = useState<DashboardSortKey>("snow48h");
   const isHydrated = useIsHydrated();
-  const [defaultToDashboard, setDefaultToDashboard] = useState(loadDefaultToDashboard);
+  const [defaultToDashboard, setDefaultToDashboard] = useAtom(defaultToDashboardAtom);
 
   const queryClient = useQueryClient();
   const collections = useMemo(() => getCirqueCollections(queryClient), [queryClient]);
@@ -89,9 +89,7 @@ export function DashboardView({
   const effectiveDefaultToDashboard = isHydrated ? defaultToDashboard : false;
 
   const handleToggleDefaultToDashboard = () => {
-    const next = !effectiveDefaultToDashboard;
-    setDefaultToDashboard(next);
-    saveDefaultToDashboard(next);
+    setDefaultToDashboard(!effectiveDefaultToDashboard);
   };
 
   const featuredSlugs = useMemo(() => {
@@ -287,7 +285,7 @@ export function DashboardView({
           )}
         </div>
 
-        <DashboardTelemetrySidebar />
+        <DashboardTelemetrySidebar unit={unit} />
       </div>
     </div>
   );

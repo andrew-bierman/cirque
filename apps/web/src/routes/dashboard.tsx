@@ -1,7 +1,11 @@
 import App from "@/app";
 import { fetchDashboard, getEnvApiBaseUrl } from "@/lib/api";
 import { validateResortContextSearch } from "@/lib/search-params";
-import type { DashboardResponse } from "@cirque/contracts";
+import {
+  CIRQUE_BENCHMARK_SUMMARY,
+  CIRQUE_MODEL_DISPLAY_NAME,
+  type DashboardResponse,
+} from "@cirque/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 
 export interface DashboardLoaderData {
@@ -46,8 +50,7 @@ export const Route = createFileRoute("/dashboard")({
       { property: "og:title", content: "Dashboard — Cirque" },
       {
         property: "og:description",
-        content:
-          "Live featured resort snowfall rankings and 197-station 3km HRRR Cirque ML holdout leaderboard.",
+        content: `Live featured resort snowfall rankings and ${CIRQUE_BENCHMARK_SUMMARY.totalStations}-station ${CIRQUE_MODEL_DISPLAY_NAME} research holdout leaderboard.`,
       },
     ],
   }),

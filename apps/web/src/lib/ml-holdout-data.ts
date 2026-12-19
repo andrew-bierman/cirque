@@ -1,4 +1,5 @@
 import type { BadgeVariant } from "@/components/ui/badge";
+import { CIRQUE_BENCHMARKS } from "@cirque/contracts";
 
 export interface MlHoldoutEntry {
   id: string;
@@ -10,40 +11,40 @@ export interface MlHoldoutEntry {
   crpsCm: number;
   coverage80Pct?: number;
   brier12In?: number;
-  bestMetric: "mae" | "crps" | "coverage" | null;
+  bestMetric: "mae" | "crps" | "both" | "coverage" | null;
 }
 
 export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
   {
     id: "pytorch-quantile-mlp",
-    modelName: "Cirque-3.0-Edge-CONUS (Mondrian, 506-Stn 2025–26)",
-    tag: "Best CRPS",
+    modelName: `${CIRQUE_BENCHMARKS.conus2026Unseen.model} (Mondrian, ${CIRQUE_BENCHMARKS.conus2026Unseen.stations}-Stn 2025–26)`,
+    tag: "Best MAE & CRPS",
     tagVariant: "glacier",
-    maeCm: 4.29,
-    crpsCm: 2.70,
-    coverage80Pct: 80.4,
+    maeCm: CIRQUE_BENCHMARKS.conus2026Unseen.maeCm,
+    crpsCm: CIRQUE_BENCHMARKS.conus2026Unseen.crpsCm,
+    coverage80Pct: Number((CIRQUE_BENCHMARKS.conus2026Unseen.coverage80pct * 100).toFixed(1)),
     brier12In: 0.0214,
-    bestMetric: "crps",
+    bestMetric: "both",
   },
   {
     id: "catboost-multiquantile",
     modelName: "Cirque CatBoost MultiQuantile (18-feat)",
-    tag: "Best MAE",
-    tagVariant: "alpine",
+    tag: "Tree Ensemble",
+    tagVariant: "secondary",
     maeCm: 4.43,
     crpsCm: 3.33,
     coverage80Pct: 97.3,
     brier12In: 0.0256,
-    bestMetric: "mae",
+    bestMetric: null,
   },
   {
     id: "global-quantile-mlp",
-    modelName: "Cirque-3.0-Edge-Global (ARCO-ERA5, 286-Stn)",
+    modelName: `${CIRQUE_BENCHMARKS.globalV4.model} (ARCO-ERA5, ${CIRQUE_BENCHMARKS.globalV4.stations}-Stn)`,
     tag: "Global 5-Region",
     tagVariant: "glacier",
-    maeCm: 4.75,
-    crpsCm: 3.15,
-    coverage80Pct: 81.6,
+    maeCm: CIRQUE_BENCHMARKS.globalV4.maeCm,
+    crpsCm: CIRQUE_BENCHMARKS.globalV4.crpsCm,
+    coverage80Pct: Number((CIRQUE_BENCHMARKS.globalV4.coverage80pct * 100).toFixed(1)),
     brier12In: 0.0328,
     bestMetric: "coverage",
   },

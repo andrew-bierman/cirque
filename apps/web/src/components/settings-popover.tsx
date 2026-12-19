@@ -1,9 +1,5 @@
-import {
-  loadDefaultToDashboard,
-  saveDefaultToDashboard,
-} from "@/lib/preferences";
 import { useDualSeasonEnabled } from "@/lib/season-mode";
-import { seasonAtom, unitAtom } from "@/lib/store";
+import { defaultToDashboardAtom, seasonAtom, unitAtom } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
@@ -103,7 +99,7 @@ export function SettingsPopover({
   const { theme: hookTheme, toggleTheme: hookToggleTheme } = useThemeMode();
   const isHydrated = useIsHydrated();
   const [isOpen, setIsOpen] = useState(false);
-  const [defaultToDashboard, setDefaultToDashboard] = useState(loadDefaultToDashboard);
+  const [defaultToDashboard, setDefaultToDashboard] = useAtom(defaultToDashboardAtom);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -164,10 +160,10 @@ export function SettingsPopover({
     }
   };
 
+  const effectiveDefaultToDashboard = isHydrated ? defaultToDashboard : false;
+
   const handleToggleDefaultToDashboard = () => {
-    const next = !defaultToDashboard;
-    setDefaultToDashboard(next);
-    saveDefaultToDashboard(next);
+    setDefaultToDashboard(!effectiveDefaultToDashboard);
   };
 
   const segmentedBtnBase =
@@ -300,12 +296,12 @@ export function SettingsPopover({
               <button
                 type="button"
                 role="switch"
-                aria-checked={defaultToDashboard}
+                aria-checked={effectiveDefaultToDashboard}
                 aria-label="Start on Dashboard"
                 onClick={handleToggleDefaultToDashboard}
                 className={cn(
                   "relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                  defaultToDashboard
+                  effectiveDefaultToDashboard
                     ? "border-glacier/60 bg-glacier"
                     : "border-border-strong/75 bg-surface-subtle",
                 )}
@@ -314,7 +310,7 @@ export function SettingsPopover({
                   aria-hidden="true"
                   className={cn(
                     "inline-block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform duration-150",
-                    defaultToDashboard ? "translate-x-4" : "translate-x-0",
+                    effectiveDefaultToDashboard ? "translate-x-4" : "translate-x-0",
                   )}
                 />
               </button>

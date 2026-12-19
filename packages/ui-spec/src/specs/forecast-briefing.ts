@@ -35,7 +35,7 @@ export function buildForecastBriefingSpec(
       type: "Text",
       props: {
         variant: "body",
-        text: `Live forecast payload temporarily unavailable; use \`/forecast/${resort.slug}.json\` to query directly.`,
+        text: `Live forecast payload temporarily unavailable; query \`https://api.cirque.ski/v1/resorts/${encodeURIComponent(resort.slug)}/forecast\` directly.`,
       },
     };
     elements["root"] = {

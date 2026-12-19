@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type BandForecast, type CompareResortItem, RESORTS_CATALOG } from "@cirque/contracts";
+import { createStore } from "jotai";
 import { isChunkLoadError } from "../src/lib/chunk-reload";
 import {
   corridorIdForResort,
@@ -13,7 +14,7 @@ import {
   getPowderThresholdLabel,
 } from "../src/lib/compare-utils";
 import { mergeDashboardResorts, sortDashboardResorts } from "../src/lib/dashboard-utils";
-import { isKnownForecastRouteSlug } from "../src/lib/forecast-route";
+import { isKnownForecastRouteSlug, isKnownMapRouteSlug } from "../src/lib/forecast-route";
 import { ML_HOLDOUT_LEADERBOARD } from "../src/lib/ml-holdout-data";
 import {
   copyForecastUrl,
@@ -25,6 +26,10 @@ import {
   loadDefaultToDashboard,
   saveDefaultToDashboard,
 } from "../src/lib/preferences";
+import {
+  createDefaultToDashboardStorage,
+  defaultToDashboardAtom,
+} from "../src/lib/store";
 
 function cloneBand(band: BandForecast): BandForecast {
   return structuredClone(band);
@@ -220,16 +225,26 @@ describe("Dashboard preferences and rankings", () => {
     const byId = new Map(ML_HOLDOUT_LEADERBOARD.map((m) => [m.id, m]));
     expect(byId.get("pytorch-quantile-mlp")).toMatchObject({
       modelName: "Cirque-3.0-Edge-CONUS (Mondrian, 506-Stn 2025–26)",
+      tag: "Best MAE & CRPS",
+      bestMetric: "both",
       maeCm: 4.29,
       crpsCm: 2.70,
       coverage80Pct: 80.4,
       brier12In: 0.0214,
     });
     expect(byId.get("catboost-multiquantile")).toMatchObject({
+      tag: "Tree Ensemble",
+      bestMetric: null,
       maeCm: 4.43,
       crpsCm: 3.33,
       brier12In: 0.0256,
     });
+    const lowestMae = Math.min(...ML_HOLDOUT_LEADERBOARD.map((m) => m.maeCm));
+    for (const entry of ML_HOLDOUT_LEADERBOARD) {
+      if (entry.tag.includes("Best MAE")) {
+        expect(entry.maeCm).toBe(lowestMae);
+      }
+    }
     expect(byId.get("global-quantile-mlp")).toMatchObject({
       modelName: "Cirque-3.0-Edge-Global (ARCO-ERA5, 286-Stn)",
       maeCm: 4.75,
@@ -359,6 +374,40 @@ describe("QA regressions (#306, #308, #309)", () => {
     expect(isKnownForecastRouteSlug("point")).toBe(true);
     expect(isKnownForecastRouteSlug("alta")).toBe(true);
     expect(isKnownForecastRouteSlug("nonexistent-resort")).toBe(false);
+  });
+
+  test("isKnownMapRouteSlug accepts only known catalog resort slugs (#354)", () => {
+    expect(isKnownMapRouteSlug("alta")).toBe(true);
+    expect(isKnownMapRouteSlug("jackson-hole")).toBe(true);
+    expect(isKnownMapRouteSlug("point")).toBe(false);
+    expect(isKnownMapRouteSlug("nonexistent-resort")).toBe(false);
+  });
+
+  test("defaultToDashboardAtom and storage adapter sync across consumers (#354)", () => {
+    const map = new Map<string, string>();
+    const storageAdapter = createDefaultToDashboardStorage(() => ({
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    }));
+
+    expect(storageAdapter.getItem(DEFAULT_DASHBOARD_STORAGE_KEY, false)).toBe(false);
+    storageAdapter.setItem(DEFAULT_DASHBOARD_STORAGE_KEY, true);
+    expect(map.get(DEFAULT_DASHBOARD_STORAGE_KEY)).toBe("true");
+    expect(storageAdapter.getItem(DEFAULT_DASHBOARD_STORAGE_KEY, false)).toBe(true);
+    storageAdapter.setItem(DEFAULT_DASHBOARD_STORAGE_KEY, false);
+    expect(map.has(DEFAULT_DASHBOARD_STORAGE_KEY)).toBe(false);
+
+    const store = createStore();
+    expect(store.get(defaultToDashboardAtom)).toBe(false);
+    store.set(defaultToDashboardAtom, true);
+    expect(store.get(defaultToDashboardAtom)).toBe(true);
+    store.set(defaultToDashboardAtom, false);
+    expect(store.get(defaultToDashboardAtom)).toBe(false);
   });
 
   test("/about route renders AboutPage rather than LandingPage (#306)", () => {
