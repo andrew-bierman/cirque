@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { type LegacyColumnDef, legacyCreateColumnHelper } from "@tanstack/react-table/legacy";
+import { Link } from "@tanstack/react-router";
 import { Bookmark } from "lucide-react";
 
 const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
@@ -66,12 +67,18 @@ export function buildCompareColumns({
                 aria-hidden="true"
               />
             </button>
-            <div>
-              <p className="font-semibold text-ink">{item.name}</p>
+            <Link
+              to="/forecast/$slug"
+              params={{ slug: item.slug }}
+              className="group min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
+            >
+              <p className="font-semibold text-ink transition-colors group-hover:text-glacier group-hover:underline">
+                {item.name}
+              </p>
               <p className="text-xs text-ink-secondary tabular-nums">
                 {item.region} • Mid {formatElevation(item.midElevationM, unit)}
               </p>
-            </div>
+            </Link>
           </div>
         );
       },

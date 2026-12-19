@@ -76,14 +76,14 @@ type AppMainContentProps = {
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 };
 
-function AppDashboardTab({ isHydrated, queries, effectiveUnit, effectiveSavedMountains, onToggleSaveMountain }: AppMainContentProps) {
+function AppDashboardTab({ queries, effectiveUnit, effectiveSavedMountains, onToggleSaveMountain }: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
   return (
     <DashboardView
       resorts={resorts}
-      dashboard={isHydrated ? dashboardQuery.data?.data : undefined}
-      compareItems={isHydrated ? (compareQuery.data?.data ?? []) : []}
-      isLoading={!isHydrated || (dashboardQuery.isPending && compareQuery.isPending)}
+      dashboard={dashboardQuery.data?.data}
+      compareItems={compareQuery.data?.data ?? []}
+      isLoading={dashboardQuery.isPending && compareQuery.isPending}
       isError={dashboardQuery.isError && compareQuery.isError}
       errorMessage={
         dashboardQuery.error instanceof Error
@@ -106,7 +106,6 @@ function AppDashboardTab({ isHydrated, queries, effectiveUnit, effectiveSavedMou
 
 function AppForecastTab(props: AppMainContentProps) {
   const {
-    isHydrated,
     queries,
     displayResort,
     forecast,
@@ -133,9 +132,9 @@ function AppForecastTab(props: AppMainContentProps) {
   } = queries;
   const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  const forecastIsPending =
-    !isHydrated ||
-    (pointLocation ? pointForecastQuery.isPending : curatedForecastQuery.isPending);
+  const forecastIsPending = pointLocation
+    ? pointForecastQuery.isPending
+    : curatedForecastQuery.isPending;
 
   return (
     <ForecastView
@@ -213,7 +212,6 @@ function AppMapTab({
 }
 
 function AppCompareTab({
-  isHydrated,
   queries,
   effectiveUnit,
   effectiveSavedMountains,
@@ -232,8 +230,8 @@ function AppCompareTab({
   }
   return (
     <CompareView
-      items={isHydrated ? (compareQuery.data?.data ?? []) : []}
-      isLoading={!isHydrated || compareQuery.isPending}
+      items={compareQuery.data?.data ?? []}
+      isLoading={compareQuery.isPending}
       unit={effectiveUnit}
       selectedSlug={activeResort.slug}
       onSelectResort={onSelectResort}

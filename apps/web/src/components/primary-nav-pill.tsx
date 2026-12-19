@@ -12,16 +12,14 @@ const PRIMARY_NAV_ITEMS: ReadonlyArray<{ value: AppTab; label: string }> = [
 export interface PrimaryNavPillProps {
   activeTab?: AppTab;
   forecastSlug?: string;
-  useTabSemantics?: boolean;
   ariaLabel?: string;
   className?: string;
 }
 
-/** Shared 5-item primary navigation pill (Forecast, Dashboard, Map, Compare, Accuracy). */
+/** Shared primary navigation pill (Dashboard, Forecast, Map, Compare). */
 export function PrimaryNavPill({
   activeTab,
   forecastSlug = "alta",
-  useTabSemantics = false,
   ariaLabel = "Primary navigation",
   className,
 }: PrimaryNavPillProps) {
@@ -39,9 +37,9 @@ export function PrimaryNavPill({
         : "text-ink-muted hover:text-ink hover:bg-surface/50 dark:text-ink-muted dark:hover:bg-surface-elevated/60 dark:hover:text-ink",
     );
 
-    const roleProps = useTabSemantics
-      ? { role: "tab" as const, "aria-selected": active }
-      : { "aria-current": active ? ("page" as const) : undefined };
+    const roleProps = {
+      "aria-current": active ? ("page" as const) : undefined,
+    };
 
     if (item.value === "forecast") {
       return (
@@ -68,14 +66,6 @@ export function PrimaryNavPill({
       </Link>
     );
   });
-
-  if (useTabSemantics) {
-    return (
-      <div role="tablist" aria-label={ariaLabel} className={pillClasses}>
-        {items}
-      </div>
-    );
-  }
 
   return (
     <nav aria-label={ariaLabel} className={pillClasses}>

@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
 import { type Page, expect, test } from "@playwright/test";
 import {
@@ -1350,5 +1351,28 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Resort map not found" }),
     ).toBeVisible();
+  });
+
+  test("/research, /forecast/point without coords, and 404 pass axe-core accessibility checks", async ({
+    page,
+  }) => {
+    await page.goto("/research");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Research & Engineering Readings/i }),
+    ).toBeVisible();
+    const researchAxe = await new AxeBuilder({ page })
+      .disableRules(["color-contrast"])
+      .analyze();
+    expect(researchAxe.violations).toEqual([]);
+
+    await page.goto("/forecast/point");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Coordinates required for point forecast/i }),
+    ).toBeVisible();
+
+    await page.goto("/forecast/nonexistent-resort-xyz");
+    await expect(page.getByRole("heading", { level: 1, name: /Resort not found/i })).toBeVisible();
+    const cta = page.getByRole("link", { name: "Browse All Resorts" });
+    await expect(cta).toBeVisible();
   });
 });

@@ -120,7 +120,8 @@ function ModelSpreadChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <ResponsiveContainer width="100%" height="100%">
+    <div role="img" aria-label="NWP model snowfall comparison chart" className="h-full w-full">
+      <ResponsiveContainer width="100%" height="100%">
       <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
         <CartesianGrid
           stroke="var(--cirque-border)"
@@ -162,6 +163,7 @@ function ModelSpreadChartCanvas({
         />
       </BarChart>
     </ResponsiveContainer>
+    </div>
   );
 }
 

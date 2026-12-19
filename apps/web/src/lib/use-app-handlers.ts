@@ -221,19 +221,17 @@ export function useAppHandlers({
   );
 
   const isCurrentSaved = isMountainSaved(effectiveSavedMountains, activeSavedTarget);
-  const forecast = isHydrated ? rawForecast : undefined;
+  const forecast = rawForecast;
 
   const displayResort = useMemo(
     () => resolveDisplayResort(pointLocation, activeResort, forecast),
     [activeResort, forecast, pointLocation],
   );
 
-  const effectiveOfflinePreview = isHydrated && isOfflinePreview;
-  const effectiveOfflineStatusLabel = isHydrated ? offlineStatusLabel : null;
+  const effectiveOfflinePreview = isOfflinePreview;
+  const effectiveOfflineStatusLabel = offlineStatusLabel;
   const activeBandForecast = forecast?.bands[selectedBand];
-  const skyClass = isHydrated
-    ? getAtmosphericSkyClass(activeTab, forecast, activeBandForecast)
-    : "alpine-sky-clear";
+  const skyClass = getAtmosphericSkyClass(activeTab, forecast, activeBandForecast);
 
   return {
     isHydrated,

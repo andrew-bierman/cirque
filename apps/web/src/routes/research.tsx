@@ -41,7 +41,7 @@ function ResearchPage() {
 
   return (
     <EditorialChrome>
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
+      <main id="main-content" className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
         <div className="mb-8 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -161,7 +161,7 @@ function ResearchPage() {
                 </ol>
               ),
               table: ({ children }) => (
-                <div className="my-4 overflow-x-auto rounded-xl border border-border">
+                <div tabIndex={0} role="region" aria-label="Research data table" className="my-4 overflow-x-auto rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
                   <table className="w-full border-collapse text-left text-xs sm:text-sm">
                     {children}
                   </table>
@@ -184,14 +184,14 @@ function ResearchPage() {
                 </code>
               ),
               pre: ({ children }) => (
-                <pre className="my-4 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-ink">
+                <pre tabIndex={0} className="my-4 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
                   {children}
                 </pre>
               ),
               img: ({ src, alt }) => {
                 const resolvedSrc = src?.startsWith("figures/") ? `/research/${src}` : src;
                 return (
-                  <span className="my-6 block overflow-hidden rounded-xl border border-border bg-white p-2">
+                  <figure className="my-6 overflow-hidden rounded-xl border border-border bg-white p-2">
                     <img
                       src={resolvedSrc}
                       alt={alt ?? "Cirque research figure"}
@@ -199,11 +199,11 @@ function ResearchPage() {
                       loading="lazy"
                     />
                     {alt && (
-                      <span className="mt-2 block px-2 pb-1 text-center text-xs text-slate-600">
+                      <figcaption className="mt-2 px-2 pb-1 text-center text-xs text-slate-600">
                         {alt}
-                      </span>
+                      </figcaption>
                     )}
-                  </span>
+                  </figure>
                 );
               },
             }}

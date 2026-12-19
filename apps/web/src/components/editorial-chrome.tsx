@@ -13,6 +13,12 @@ export function EditorialChrome({ children }: EditorialChromeProps) {
   return (
     <div className="min-h-screen bg-canvas text-ink alpine-sky-clear">
       <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:bg-surface/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-surface-elevated focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-ink focus:shadow-lg focus:ring-2 focus:ring-glacier"
+        >
+          Skip to main content
+        </a>
         <div className="mx-auto max-w-6xl px-3 sm:px-6">
           <div className="flex h-14 items-center justify-between gap-2 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 lg:gap-4">
             <div className="flex shrink-0 items-center sm:justify-self-start">
@@ -22,10 +28,11 @@ export function EditorialChrome({ children }: EditorialChromeProps) {
               >
                 <img
                   src="/cirque-icon.png"
-                  alt="Cirque"
+                  alt=""
+                  aria-hidden="true"
                   className="h-7 w-7 rounded-lg shadow-2xs ring-1 ring-black/15 sm:h-8 sm:w-8 dark:ring-white/20"
                 />
-                <span className="hidden text-base font-semibold tracking-tight text-ink sm:inline">
+                <span className="sr-only text-base font-semibold tracking-tight text-ink sm:not-sr-only">
                   Cirque
                 </span>
               </Link>
