@@ -102,31 +102,67 @@ export async function refreshInternationalResorts(
   return refreshResortBatch(internationalResorts, env, options);
 }
 
+export const FORECAST_REFRESH_CRON = "0 */3 * * *";
+export const TRAVEL_REFRESH_CRON = "*/5 * * * *";
+
+export interface ScheduledDeps {
+  refreshFeaturedResorts: typeof refreshFeaturedResorts;
+  refreshSnotelResorts: typeof refreshSnotelResorts;
+  refreshInternationalResorts: typeof refreshInternationalResorts;
+  scoreClosedLedgerEntries: typeof scoreClosedLedgerEntries;
+  refreshCaltransChainSnapshot: typeof refreshCaltransChainSnapshot;
+  refreshUdotTravelSnapshots: typeof refreshUdotTravelSnapshots;
+}
+
+const defaultScheduledDeps: ScheduledDeps = {
+  refreshFeaturedResorts,
+  refreshSnotelResorts,
+  refreshInternationalResorts,
+  scoreClosedLedgerEntries,
+  refreshCaltransChainSnapshot,
+  refreshUdotTravelSnapshots,
+};
+
+async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<void> {
+  const { refreshed } = await deps.refreshFeaturedResorts(env);
+  const seen = new Set(refreshed);
+  const snotel = await deps.refreshSnotelResorts(env, { excludeSlugs: seen });
+  for (const slug of snotel.refreshed) seen.add(slug);
+  await deps.refreshInternationalResorts(env, { excludeSlugs: seen });
+  try {
+    await deps.scoreClosedLedgerEntries(env, { maxBatch: 50 });
+  } catch {
+    // Best-effort scoring: never fail scheduled forecast refreshes
+  }
+}
+
+async function refreshTravelSnapshots(env: Env, deps: ScheduledDeps): Promise<void> {
+  // Best-effort travel snapshot refresh; isolate Caltrans and UDOT failures.
+  await Promise.allSettled([
+    deps.refreshCaltransChainSnapshot(env),
+    deps.refreshUdotTravelSnapshots(env),
+  ]);
+}
+
+export async function runScheduled(
+  controller: Pick<ScheduledController, "cron">,
+  env: Env,
+  deps: ScheduledDeps = defaultScheduledDeps,
+): Promise<void> {
+  if (controller.cron === TRAVEL_REFRESH_CRON) {
+    await refreshTravelSnapshots(env, deps);
+    return;
+  }
+  await refreshForecastsAndScore(env, deps);
+}
+
 export default {
   fetch: app.fetch,
   async scheduled(
-    _controller: ScheduledController,
+    controller: ScheduledController,
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    ctx.waitUntil(
-      (async () => {
-        const { refreshed } = await refreshFeaturedResorts(env);
-        const seen = new Set(refreshed);
-        const snotel = await refreshSnotelResorts(env, { excludeSlugs: seen });
-        for (const slug of snotel.refreshed) seen.add(slug);
-        await refreshInternationalResorts(env, { excludeSlugs: seen });
-        try {
-          await scoreClosedLedgerEntries(env, { maxBatch: 50 });
-        } catch {
-          // Best-effort scoring: never fail scheduled forecast refreshes
-        }
-        try {
-          await Promise.all([refreshCaltransChainSnapshot(env), refreshUdotTravelSnapshots(env)]);
-        } catch {
-          // Best-effort travel snapshot refresh
-        }
-      })(),
-    );
+    ctx.waitUntil(runScheduled(controller, env));
   },
 };
