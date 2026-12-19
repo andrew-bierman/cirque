@@ -5,7 +5,7 @@ import {
   TRAVEL_REFRESH_CRON,
   runScheduled,
   type ScheduledDeps,
-} from "../src/index";
+} from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { CALTRANS_CHAIN_FEED, createCaltransProvider } from "../src/services/travel-caltrans";
 import { corridors, createUdotProvider, type TravelResult } from "../src/services/travel-status";

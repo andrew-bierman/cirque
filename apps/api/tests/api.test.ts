@@ -32,7 +32,7 @@ import {
   refreshFeaturedResorts,
   refreshInternationalResorts,
   refreshSnotelResorts,
-} from "../src/index";
+} from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { computeHourlyHighlights, selectModelsForResort } from "../src/pipeline/forecast";
 import {
@@ -2566,5 +2566,12 @@ describe("@cirque/api routes", () => {
     );
     expect(fallbackPoint.status).toBe(200);
     expect(fallbackPoint.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("Worker entrypoint exports only the default handler (no non-handler named exports that crash workerd)", async () => {
+    const mod = await import("../src/index");
+    expect(Object.keys(mod)).toEqual(["default"]);
+    expect(typeof mod.default.fetch).toBe("function");
+    expect(typeof mod.default.scheduled).toBe("function");
   });
 });
