@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from cirque_engine.physics.elevation import (
     downscale_band_meteorology,
     downscale_temperature_c,
@@ -122,3 +126,12 @@ def test_kuchera_slr_and_snow_quality_classification() -> None:
     assert compute_powder_score(24.0, 15.0, 18.0, "blower") >= 8.5
     assert compute_wind_hold_risk(70.0, 95.0) == "high"
     assert compute_wind_hold_risk(20.0, 32.0) == "low"
+
+
+def test_physics_rejects_non_finite_inputs() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        kuchera_slr(math.nan, 85.0, 15.0)
+    with pytest.raises(ValueError, match="finite"):
+        freezing_and_snow_line_m(math.nan, 85.0, 2500.0)
+    with pytest.raises(ValueError, match="finite"):
+        wet_bulb_temp_c(math.inf, 85.0)

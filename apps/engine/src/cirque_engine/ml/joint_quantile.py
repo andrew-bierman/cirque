@@ -201,6 +201,8 @@ def fit_conformal_quantile_offset(
         raise ValueError("Cannot fit conformal quantile offset on empty validation arrays")
     if len(lo) != n or len(hi) != n:
         raise ValueError("y_true, p10_pred, and p90_pred lengths must match")
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+        raise ValueError("y_true, p10_pred, and p90_pred must contain only finite values")
 
     lo_norm = np.minimum(lo, hi)
     hi_norm = np.maximum(lo, hi)

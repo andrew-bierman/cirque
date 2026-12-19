@@ -292,6 +292,30 @@ def test_split_conformal_calibration_achieves_target_coverage_and_monotonicity()
         fit_conformal_quantile_offset([], [], [])
     with pytest.raises(ValueError, match="target_coverage"):
         fit_conformal_quantile_offset([1.0], [0.5], [1.5], target_coverage=1.0)
+    with pytest.raises(ValueError, match="finite"):
+        fit_conformal_quantile_offset([1.0, float("nan")], [0.5, 0.5], [1.5, 1.5])
+
+
+def test_eval_flat_tree_guards() -> None:
+    import numpy as np
+
+    from cirque_engine.ml.slr_model import _eval_flat_tree
+
+    x = np.array([1.0, 2.0], dtype=np.float64)
+    with pytest.raises(ValueError, match="empty"):
+        _eval_flat_tree([], x)
+    with pytest.raises(ValueError, match="out of bounds"):
+        _eval_flat_tree([{"f": 0, "t": 0.5, "l": 99, "r": 1, "v": 0.0}], x)
+    with pytest.raises(ValueError, match="Cycle"):
+        _eval_flat_tree([{"f": 0, "t": 0.5, "l": 0, "r": 0, "v": 0.0}], x)
+    with pytest.raises(ValueError, match="finite"):
+        _eval_flat_tree(
+            [
+                {"f": 0, "t": 0.5, "l": 1, "r": 1, "v": 0.0},
+                {"f": -1, "t": 0.0, "l": -1, "r": -1, "v": 1.0},
+            ],
+            np.array([float("nan"), 2.0]),
+        )
 
 
 def test_wind_scour_factor_windward_vs_sheltered_lee() -> None:

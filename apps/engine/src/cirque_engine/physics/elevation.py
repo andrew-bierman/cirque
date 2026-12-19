@@ -24,6 +24,8 @@ class DownscaledBandState:
 
 def wet_bulb_temp_c(temp_c: float, rh_pct: float) -> float:
     """Compute wet-bulb temperature (°C) using Stull (2011) empirical formulation."""
+    if not (math.isfinite(temp_c) and math.isfinite(rh_pct)):
+        raise ValueError("temp_c and rh_pct must be finite")
     rh = max(5.0, min(100.0, rh_pct))
     return (
         temp_c * math.atan(0.151977 * math.sqrt(rh + 8.313659))
@@ -66,6 +68,12 @@ def freezing_and_snow_line_m(
     nwp_freezing_level_m: float | None = None,
 ) -> tuple[float, float]:
     """Estimate 0 °C freezing level and wet-bulb snow line elevation (meters MSL)."""
+    if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(ref_elevation_m)):
+        raise ValueError("temp_c, rh_pct, and ref_elevation_m must be finite")
+    if lapse_rate_c_per_km is not None and not math.isfinite(lapse_rate_c_per_km):
+        raise ValueError("lapse_rate_c_per_km must be finite when provided")
+    if nwp_freezing_level_m is not None and not math.isfinite(nwp_freezing_level_m):
+        raise ValueError("nwp_freezing_level_m must be finite when provided")
     lapse = (
         effective_lapse_rate_c_per_km(rh_pct=rh_pct)
         if lapse_rate_c_per_km is None
