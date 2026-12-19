@@ -188,78 +188,71 @@ public struct CirqueRootView: View {
     #if !os(macOS)
     private var compactTabView: some View {
         TabView(selection: $activeTab) {
-            NavigationStack {
-                DashboardView(store: store) { slug in
-                    Task {
-                        await store.selectResort(slug)
-                        activeTab = .forecast
+            Tab(CirqueSection.dashboard.title, systemImage: CirqueSection.dashboard.systemImage, value: CirqueSection.dashboard) {
+                NavigationStack {
+                    DashboardView(store: store) { slug in
+                        Task {
+                            await store.selectResort(slug)
+                            activeTab = .forecast
+                        }
                     }
-                }
-                .toolbar { sharedToolbarContent }
-            }
-            .tabItem {
-                Label(CirqueSection.dashboard.title, systemImage: CirqueSection.dashboard.systemImage)
-            }
-            .tag(CirqueSection.dashboard)
-
-            NavigationStack {
-                ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
                     .toolbar { sharedToolbarContent }
-                    .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
-                    .searchSuggestions {
-                        if store.isSearching {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("Searching mountains...")
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else {
-                            ForEach(store.searchResults) { result in
-                                Button {
-                                    Task {
-                                        await store.selectSearchResult(result)
-                                        store.searchQuery = ""
+                }
+            }
+
+            Tab(CirqueSection.forecast.title, systemImage: CirqueSection.forecast.systemImage, value: CirqueSection.forecast) {
+                NavigationStack {
+                    ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
+                        .toolbar { sharedToolbarContent }
+                        .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
+                        .searchSuggestions {
+                            if store.isSearching {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Searching mountains...")
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                ForEach(store.searchResults) { result in
+                                    Button {
+                                        Task {
+                                            await store.selectSearchResult(result)
+                                            store.searchQuery = ""
+                                        }
+                                    } label: {
+                                        searchResultRow(result)
                                     }
-                                } label: {
-                                    searchResultRow(result)
                                 }
                             }
                         }
-                    }
-            }
-            .tabItem {
-                Label(CirqueSection.forecast.title, systemImage: CirqueSection.forecast.systemImage)
-            }
-            .tag(CirqueSection.forecast)
-
-            NavigationStack {
-                ResortMapView(store: store) { slug in
-                    Task {
-                        await store.selectResort(slug)
-                        activeTab = .forecast
-                    }
                 }
-                .toolbar { sharedToolbarContent }
             }
-            .tabItem {
-                Label(CirqueSection.map.title, systemImage: CirqueSection.map.systemImage)
-            }
-            .tag(CirqueSection.map)
 
-            NavigationStack {
-                CompareView(store: store) { slug in
-                    Task {
-                        await store.selectResort(slug)
-                        activeTab = .forecast
+            Tab(CirqueSection.map.title, systemImage: CirqueSection.map.systemImage, value: CirqueSection.map) {
+                NavigationStack {
+                    ResortMapView(store: store) { slug in
+                        Task {
+                            await store.selectResort(slug)
+                            activeTab = .forecast
+                        }
                     }
+                    .toolbar { sharedToolbarContent }
                 }
-                .toolbar { sharedToolbarContent }
             }
-            .tabItem {
-                Label(CirqueSection.compare.title, systemImage: CirqueSection.compare.systemImage)
+
+            Tab(CirqueSection.compare.title, systemImage: CirqueSection.compare.systemImage, value: CirqueSection.compare) {
+                NavigationStack {
+                    CompareView(store: store) { slug in
+                        Task {
+                            await store.selectResort(slug)
+                            activeTab = .forecast
+                        }
+                    }
+                    .toolbar { sharedToolbarContent }
+                }
             }
-            .tag(CirqueSection.compare)
         }
+        .tabViewStyle(.sidebarAdaptable)
         .cirqueLiquidTabBar()
     }
     #endif

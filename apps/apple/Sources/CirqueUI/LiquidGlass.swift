@@ -59,7 +59,17 @@ public extension View {
     @ViewBuilder
     func cirqueLiquidTabBar() -> some View {
         #if os(iOS)
-        #if compiler(>=6.2)
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            self
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .defaultTabBarPlacement(.sidebar)
+        } else if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #elseif compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.tabBarMinimizeBehavior(.onScrollDown)
         } else {
