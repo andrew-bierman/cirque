@@ -472,7 +472,7 @@ def train_pipeline(
     y_true_arr = np.array(test_snow_true, dtype=np.float64)
     y_pred_arr = np.array(test_snow_preds, dtype=np.float64)
 
-    out_path = Path(weights_out) if weights_out is not None else None
+    out_path: Path | None = Path(weights_out) if weights_out is not None else None
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         artifact: dict[str, Any] = {
@@ -516,4 +516,5 @@ def train_and_export(
     real_csv: Path | str | None = None,
 ) -> TrainResult:
     """Train SLR and bias-blend models chronologically and export model_weights.json."""
-    return train_pipeline(data_csv=data_csv, weights_out=weights_out, real_csv=real_csv)
+    target_out = weights_out if weights_out is not None else default_weights_path()
+    return train_pipeline(data_csv=data_csv, weights_out=target_out, real_csv=real_csv)

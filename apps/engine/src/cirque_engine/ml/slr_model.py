@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -71,35 +71,141 @@ def _export_lgbm_node(node: dict[str, Any], out: list[dict[str, Any]]) -> int:
     return idx
 
 
+def _require_finite_scalar(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return parsed
+
+
+def _require_int(value: Any, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    return value
+
+
+def _validate_flat_tree(
+    nodes: Any,
+    n_features: int,
+    tree_label: str = "tree",
+) -> list[dict[str, Any]]:
+    """Validate serialized flat tree structure, indices, thresholds, values, and acyclicity."""
+    if not isinstance(nodes, Sequence) or isinstance(nodes, (str, bytes)) or len(nodes) == 0:
+        raise ValueError(f"{tree_label} must be a non-empty list of node dicts")
+
+    n_nodes = len(nodes)
+    normalized: list[dict[str, Any]] = []
+    required_keys = ("f", "t", "l", "r", "v")
+    for idx, node in enumerate(nodes):
+        if not isinstance(node, Mapping):
+            raise ValueError(f"{tree_label}[{idx}] must be a mapping")
+        for key in required_keys:
+            if key not in node:
+                raise ValueError(f"{tree_label}[{idx}] missing required key {key!r}")
+        feat = _require_int(node["f"], f"{tree_label}[{idx}]['f']")
+        thresh = _require_finite_scalar(node["t"], f"{tree_label}[{idx}]['t']")
+        left = _require_int(node["l"], f"{tree_label}[{idx}]['l']")
+        right = _require_int(node["r"], f"{tree_label}[{idx}]['r']")
+        val = _require_finite_scalar(node["v"], f"{tree_label}[{idx}]['v']")
+        if feat != -1:
+            if feat < 0 or feat >= n_features:
+                raise ValueError(
+                    f"{tree_label}[{idx}] feature index {feat} out of bounds [0, {n_features})"
+                )
+            if left < 0 or left >= n_nodes:
+                raise ValueError(
+                    f"{tree_label}[{idx}] left child {left} out of bounds [0, {n_nodes})"
+                )
+            if right < 0 or right >= n_nodes:
+                raise ValueError(
+                    f"{tree_label}[{idx}] right child {right} out of bounds [0, {n_nodes})"
+                )
+        normalized.append({"f": feat, "t": thresh, "l": left, "r": right, "v": val})
+
+    # Detect cycles reachable from root (node 0) using iterative 3-color DFS.
+    state = [0] * n_nodes  # 0=unvisited, 1=visiting, 2=visited
+    stack: list[tuple[int, bool]] = [(0, False)]
+    while stack:
+        curr, expanded = stack.pop()
+        if expanded:
+            state[curr] = 2
+            continue
+        if state[curr] == 2:
+            continue
+        if state[curr] == 1:
+            raise ValueError(f"{tree_label}: cycle detected at node {curr}")
+        state[curr] = 1
+        stack.append((curr, True))
+        node = normalized[curr]
+        if node["f"] != -1:
+            for child in (node["l"], node["r"]):
+                if state[child] == 1:
+                    raise ValueError(f"{tree_label}: cycle detected at node {child}")
+                if state[child] == 0:
+                    stack.append((child, False))
+
+    return normalized
+
+
+def _validate_forest(
+    trees: Any,
+    n_features: int,
+    forest_label: str = "forest",
+) -> list[list[dict[str, Any]]]:
+    if not isinstance(trees, Sequence) or isinstance(trees, (str, bytes)):
+        raise ValueError(f"{forest_label} must be a list of trees")
+    return [
+        _validate_flat_tree(tree, n_features=n_features, tree_label=f"{forest_label}[{i}]")
+        for i, tree in enumerate(trees)
+    ]
+
+
 def _eval_flat_tree(nodes: list[dict[str, Any]], x: np.ndarray) -> float:
     """Evaluate a serialized flat tree on a 1D feature vector."""
     if not nodes:
         raise ValueError("Cannot evaluate empty flat tree")
-    idx = 0
-    visited: set[int] = set()
-    n_nodes = len(nodes)
-    n_features = len(x)
-    while True:
-        if idx < 0 or idx >= n_nodes:
-            raise ValueError(f"Tree node index {idx} out of bounds [0, {n_nodes})")
-        if idx in visited:
-            raise ValueError(f"Cycle detected in flat tree at node {idx}")
-        visited.add(idx)
+    if x.ndim != 1:
+        raise ValueError(f"Expected 1D feature vector, got shape {x.shape}")
 
+    n_nodes = len(nodes)
+    n_features = x.shape[0]
+    idx = 0
+    for _ in range(n_nodes):
+        if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0 or idx >= n_nodes:
+            raise ValueError(f"Tree node index {idx!r} out of bounds [0, {n_nodes})")
         node = nodes[idx]
-        feat = int(node["f"])
+        if not isinstance(node, Mapping):
+            raise ValueError(f"Tree node {idx} must be a mapping")
+        feat = node.get("f")
+        if not isinstance(feat, int) or isinstance(feat, bool):
+            raise ValueError(f"Invalid feature index {feat!r} at tree node {idx}")
         if feat == -1:
-            val = float(node["v"])
-            if not math.isfinite(val):
-                raise ValueError(f"Non-finite leaf value {val} at node {idx}")
+            val = _require_finite_scalar(node.get("v"), f"node[{idx}]['v']")
             return val
         if feat < 0 or feat >= n_features:
-            raise ValueError(f"Tree feature index {feat} out of bounds [0, {n_features})")
-        feat_val = float(x[feat])
-        thresh = float(node["t"])
-        if not (math.isfinite(feat_val) and math.isfinite(thresh)):
-            raise ValueError("Tree feature value and threshold must be finite")
-        idx = int(node["l"]) if feat_val <= thresh else int(node["r"])
+            raise ValueError(
+                f"Feature index {feat} out of bounds for feature vector of length {n_features}"
+            )
+        x_val = float(x[feat])
+        if not math.isfinite(x_val):
+            raise ValueError(f"Feature value at index {feat} must be finite, got {x_val!r}")
+        thresh = _require_finite_scalar(node.get("t"), f"node[{idx}]['t']")
+        next_idx = node.get("l") if x_val <= thresh else node.get("r")
+        if (
+            not isinstance(next_idx, int)
+            or isinstance(next_idx, bool)
+            or next_idx < 0
+            or next_idx >= n_nodes
+        ):
+            raise ValueError(f"Tree child index {next_idx!r} out of bounds [0, {n_nodes})")
+        idx = next_idx
+
+    raise ValueError(f"Cycle or non-terminating traversal in flat tree of {n_nodes} nodes")
 
 
 def _eval_forest(trees: list[list[dict[str, Any]]], x: np.ndarray, reduce: str) -> float:
@@ -141,6 +247,10 @@ class SlrEnsembleModel:
         """Fit Random Forest and L1-regularized LightGBM regressors and serialize trees."""
         if X.shape[0] < 10:
             raise ValueError("Need at least 10 training samples to fit SlrEnsembleModel")
+        if not (np.all(np.isfinite(X)) and np.all(np.isfinite(y))):
+            raise ValueError(
+                "SlrEnsembleModel training arrays X and y must contain only finite values"
+            )
 
         rf = RandomForestRegressor(
             n_estimators=n_estimators_rf,
@@ -318,13 +428,44 @@ class SlrEnsembleModel:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SlrEnsembleModel:
+        if not isinstance(data, Mapping):
+            raise ValueError("SlrEnsembleModel payload must be a mapping")
+        raw_features = data.get("features")
+        if raw_features is not None:
+            if (
+                not isinstance(raw_features, Sequence)
+                or isinstance(raw_features, (str, bytes))
+                or not all(isinstance(f, str) for f in raw_features)
+            ):
+                raise ValueError("SlrEnsembleModel 'features' must be a list of strings")
+            if len(raw_features) != len(FEATURE_NAMES):
+                raise ValueError(
+                    f"SlrEnsembleModel expected {len(FEATURE_NAMES)} features, "
+                    f"got {len(raw_features)}"
+                )
+
+        rf_weight = _require_finite_scalar(data.get("rfWeight", 0.45), "rfWeight")
+        lgbm_weight = _require_finite_scalar(data.get("lgbmWeight", 0.55), "lgbmWeight")
+        physics_blend_weight = _require_finite_scalar(
+            data.get("physicsBlendWeight", 0.15), "physicsBlendWeight"
+        )
+        rf_trees = _validate_forest(
+            data.get("rfTrees", []),
+            n_features=len(FEATURE_NAMES),
+            forest_label="rfTrees",
+        )
+        lgbm_trees = _validate_forest(
+            data.get("lgbmTrees", []),
+            n_features=len(FEATURE_NAMES),
+            forest_label="lgbmTrees",
+        )
         return cls(
             version=str(data.get("version", "slr-rf-lgbm-v1")),
-            rf_weight=float(data.get("rfWeight", 0.45)),
-            lgbm_weight=float(data.get("lgbmWeight", 0.55)),
-            physics_blend_weight=float(data.get("physicsBlendWeight", 0.15)),
-            rf_trees=list(data.get("rfTrees", [])),
-            lgbm_trees=list(data.get("lgbmTrees", [])),
+            rf_weight=rf_weight,
+            lgbm_weight=lgbm_weight,
+            physics_blend_weight=physics_blend_weight,
+            rf_trees=rf_trees,
+            lgbm_trees=lgbm_trees,
         )
 
     @classmethod

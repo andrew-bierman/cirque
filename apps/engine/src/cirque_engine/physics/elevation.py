@@ -22,14 +22,20 @@ class DownscaledBandState:
     snow_line_m: float
 
 
+def _require_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return float(value)
+
+
 def wet_bulb_temp_c(temp_c: float, rh_pct: float) -> float:
     """Compute wet-bulb temperature (°C) using Stull (2011) empirical formulation."""
-    if not (math.isfinite(temp_c) and math.isfinite(rh_pct)):
-        raise ValueError("temp_c and rh_pct must be finite")
-    rh = max(5.0, min(100.0, rh_pct))
+    temp_val = _require_finite(temp_c, "temp_c")
+    rh_val = _require_finite(rh_pct, "rh_pct")
+    rh = max(5.0, min(100.0, rh_val))
     return (
-        temp_c * math.atan(0.151977 * math.sqrt(rh + 8.313659))
-        + math.atan(temp_c + rh)
+        temp_val * math.atan(0.151977 * math.sqrt(rh + 8.313659))
+        + math.atan(temp_val + rh)
         - math.atan(rh - 1.676331)
         + 0.00391838 * (rh**1.5) * math.atan(0.023101 * rh)
         - 4.686035
@@ -38,9 +44,11 @@ def wet_bulb_temp_c(temp_c: float, rh_pct: float) -> float:
 
 def effective_lapse_rate_c_per_km(rh_pct: float, precip_mm: float = 0.0) -> float:
     """Blend moist (~5.7 °C/km) and dry/environmental (~8.6 °C/km) lapse rates."""
-    rh = max(0.0, min(100.0, rh_pct))
+    rh_val = _require_finite(rh_pct, "rh_pct")
+    precip_val = _require_finite(precip_mm, "precip_mm")
+    rh = max(0.0, min(100.0, rh_val))
     moist_weight = max(0.0, min(1.0, (rh - 50.0) / 45.0))
-    if precip_mm > 0.1:
+    if precip_val > 0.1:
         moist_weight = max(moist_weight, 0.8)
     dry_env_lapse = 8.4
     moist_lapse = 5.7
@@ -55,9 +63,12 @@ def downscale_temperature_c(
     precip_mm: float = 0.0,
 ) -> float:
     """Downscale air temperature from a reference NWP elevation to a mountain band."""
+    t_ref = _require_finite(ref_temp_c, "ref_temp_c")
+    e_ref = _require_finite(ref_elevation_m, "ref_elevation_m")
+    e_tgt = _require_finite(target_elevation_m, "target_elevation_m")
     lapse = effective_lapse_rate_c_per_km(rh_pct=rh_pct, precip_mm=precip_mm)
-    dz_km = (target_elevation_m - ref_elevation_m) / 1000.0
-    return ref_temp_c - lapse * dz_km
+    dz_km = (e_tgt - e_ref) / 1000.0
+    return t_ref - lapse * dz_km
 
 
 def freezing_and_snow_line_m(
@@ -68,28 +79,28 @@ def freezing_and_snow_line_m(
     nwp_freezing_level_m: float | None = None,
 ) -> tuple[float, float]:
     """Estimate 0 °C freezing level and wet-bulb snow line elevation (meters MSL)."""
-    if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(ref_elevation_m)):
-        raise ValueError("temp_c, rh_pct, and ref_elevation_m must be finite")
-    if lapse_rate_c_per_km is not None and not math.isfinite(lapse_rate_c_per_km):
-        raise ValueError("lapse_rate_c_per_km must be finite when provided")
-    if nwp_freezing_level_m is not None and not math.isfinite(nwp_freezing_level_m):
-        raise ValueError("nwp_freezing_level_m must be finite when provided")
-    lapse = (
-        effective_lapse_rate_c_per_km(rh_pct=rh_pct)
-        if lapse_rate_c_per_km is None
-        else lapse_rate_c_per_km
-    )
+    t_val = _require_finite(temp_c, "temp_c")
+    rh_val = _require_finite(rh_pct, "rh_pct")
+    elev_val = _require_finite(ref_elevation_m, "ref_elevation_m")
+    if lapse_rate_c_per_km is not None:
+        lapse = _require_finite(lapse_rate_c_per_km, "lapse_rate_c_per_km")
+    else:
+        lapse = effective_lapse_rate_c_per_km(rh_pct=rh_val)
     lapse = max(4.0, lapse)
 
-    computed_freezing = ref_elevation_m + (temp_c / lapse) * 1000.0
-    if nwp_freezing_level_m is not None and nwp_freezing_level_m > 0:
-        freezing_level_m = 0.65 * nwp_freezing_level_m + 0.35 * computed_freezing
+    computed_freezing = elev_val + (t_val / lapse) * 1000.0
+    if nwp_freezing_level_m is not None:
+        nwp_frz = _require_finite(nwp_freezing_level_m, "nwp_freezing_level_m")
+        if nwp_frz >= 0.0:
+            freezing_level_m = 0.65 * nwp_frz + 0.35 * computed_freezing
+        else:
+            freezing_level_m = computed_freezing
     else:
         freezing_level_m = computed_freezing
 
-    tw_c = wet_bulb_temp_c(temp_c, rh_pct)
+    tw_c = wet_bulb_temp_c(t_val, rh_val)
     # Evaporative cooling lowers the rain-snow transition ~100-400m below 0°C isotherm.
-    temp_depression = max(0.0, temp_c - tw_c)
+    temp_depression = max(0.0, t_val - tw_c)
     snow_line_offset_m = 120.0 + (temp_depression / lapse) * 1000.0
     snow_line_m = freezing_level_m - min(650.0, snow_line_offset_m)
 
@@ -105,16 +116,23 @@ def orographic_precip_factor(
     slope_deg: float | None = None,
 ) -> float:
     """Compute orographic precipitation multiplier from elevation delta and upslope flow."""
-    dz_km = (target_elevation_m - ref_elevation_m) / 1000.0
+    e_ref = _require_finite(ref_elevation_m, "ref_elevation_m")
+    e_tgt = _require_finite(target_elevation_m, "target_elevation_m")
+    wind = _require_finite(wind_kph, "wind_kph")
+    wdir = _require_finite(wind_dir_deg, "wind_dir_deg")
+    aspect = _require_finite(aspect_deg, "aspect_deg") if aspect_deg is not None else None
+    slope = 20.0 if slope_deg is None else max(0.0, _require_finite(slope_deg, "slope_deg"))
+
+    dz_km = (e_tgt - e_ref) / 1000.0
     # Base orographic gradient: ~35% increase per 1000m in winter storm regimes.
     elev_term = 1.0 + 0.35 * dz_km
 
     # Windward alignment: wind_dir_deg is direction wind blows FROM; aspect_deg is slope facing.
-    if aspect_deg is not None and wind_kph > 5.0:
-        angle_rad = math.radians(wind_dir_deg - aspect_deg)
+    if aspect is not None and wind > 5.0:
+        angle_rad = math.radians(wdir - aspect)
         upslope_align = math.cos(angle_rad)  # +1 on windward aspect, -1 on leeward
-        slope_norm = min(1.0, (20.0 if slope_deg is None else slope_deg) / 35.0)
-        wind_norm = min(1.0, wind_kph / 55.0)
+        slope_norm = min(1.0, slope / 35.0)
+        wind_norm = min(1.0, wind / 55.0)
         orographic_boost = 0.14 * upslope_align * slope_norm * wind_norm
     else:
         orographic_boost = 0.0
@@ -132,13 +150,19 @@ def scale_ridge_wind(
     band_key: ElevationBandKey = "mid",
 ) -> tuple[float, float]:
     """Scale surface wind and gusts for elevation exposure and ridge acceleration."""
-    dz_km = max(-1.0, (target_elevation_m - ref_elevation_m) / 1000.0)
+    wind = _require_finite(wind_kph, "wind_kph")
+    gust = _require_finite(gust_kph, "gust_kph")
+    e_ref = _require_finite(ref_elevation_m, "ref_elevation_m")
+    e_tgt = _require_finite(target_elevation_m, "target_elevation_m")
+    slope = 20.0 if slope_deg is None else max(0.0, _require_finite(slope_deg, "slope_deg"))
+
+    dz_km = max(-1.0, (e_tgt - e_ref) / 1000.0)
     band_exposure = {"base": 0.94, "mid": 1.04, "summit": 1.24}[band_key]
-    slope_boost = 1.0 + 0.08 * min(1.0, (20.0 if slope_deg is None else slope_deg) / 35.0)
+    slope_boost = 1.0 + 0.08 * min(1.0, slope / 35.0)
     elev_factor = max(0.72, (1.0 + 0.28 * dz_km) * band_exposure * (0.95 + 0.05 * slope_boost))
 
-    scaled_wind = max(0.0, wind_kph * elev_factor)
-    gust_ratio = (gust_kph / wind_kph) if wind_kph > 1.0 else 1.45
+    scaled_wind = max(0.0, wind * elev_factor)
+    gust_ratio = (gust / wind) if wind > 1.0 else 1.45
     gust_ratio = max(1.15, min(2.2, gust_ratio))
     summit_gust_bump = 1.1 if band_key == "summit" else 1.0
     scaled_gust = max(scaled_wind, scaled_wind * gust_ratio * summit_gust_bump)
@@ -147,11 +171,13 @@ def scale_ridge_wind(
 
 def apparent_temperature_c(temp_c: float, wind_kph: float) -> float:
     """Compute wind chill / apparent temperature (°C) using North American wind chill index."""
-    if temp_c <= 10.0 and wind_kph > 4.8:
-        v_pow = wind_kph**0.16
-        wc = 13.12 + 0.6215 * temp_c - 11.37 * v_pow + 0.3965 * temp_c * v_pow
+    t_val = _require_finite(temp_c, "temp_c")
+    wind = _require_finite(wind_kph, "wind_kph")
+    if t_val <= 10.0 and wind > 4.8:
+        v_pow = wind**0.16
+        wc = 13.12 + 0.6215 * t_val - 11.37 * v_pow + 0.3965 * t_val * v_pow
         return round(wc, 1)
-    return round(temp_c, 1)
+    return round(t_val, 1)
 
 
 def downscale_band_meteorology(

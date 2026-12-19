@@ -20,7 +20,12 @@ from cirque_engine.eval.metrics import (
     mae,
     rmse,
 )
-from cirque_engine.ml.slr_model import _eval_forest, _export_lgbm_node
+from cirque_engine.ml.slr_model import (
+    _eval_forest,
+    _export_lgbm_node,
+    _require_finite_scalar,
+    _validate_forest,
+)
 from cirque_engine.physics.snow_quality import kuchera_slr
 
 THRESHOLD_6IN_CM = 15.24
@@ -188,8 +193,12 @@ def fit_conformal_quantile_offset(
     validation rows and returns the finite-sample conformal quantile so adjusted
     intervals ``[p10 - q_hat, p90 + q_hat]`` achieve calibrated ``target_coverage``.
     """
-    if not (0.0 < target_coverage < 1.0):
-        raise ValueError(f"target_coverage must be in (0, 1), got {target_coverage}")
+    if (
+        isinstance(target_coverage, bool)
+        or not math.isfinite(target_coverage)
+        or not (0.0 < target_coverage < 1.0)
+    ):
+        raise ValueError(f"target_coverage must be finite and in (0, 1), got {target_coverage}")
 
     y = np.asarray(y_true, dtype=np.float64)
     lo = np.asarray(p10_pred, dtype=np.float64)
@@ -220,10 +229,11 @@ def apply_conformal_quantile_calibration(
     q_hat: float,
 ) -> tuple[float, float, float]:
     """Apply conformal offset q_hat to (p10, p50, p90), clipped >= 0 and monotonic."""
-    base_p10, base_p50, base_p90 = sorted(
-        (max(0.0, float(p10)), max(0.0, float(p50)), max(0.0, float(p90)))
-    )
-    offset = float(q_hat)
+    v10 = _require_finite_scalar(p10, "p10")
+    v50 = _require_finite_scalar(p50, "p50")
+    v90 = _require_finite_scalar(p90, "p90")
+    offset = _require_finite_scalar(q_hat, "q_hat")
+    base_p10, base_p50, base_p90 = sorted((max(0.0, v10), max(0.0, v50), max(0.0, v90)))
     cal_p10 = min(base_p50, max(0.0, base_p10 - offset))
     cal_p90 = max(base_p50, max(0.0, base_p90 + offset))
     return cal_p10, base_p50, cal_p90
@@ -244,23 +254,39 @@ def _wind_fragmentation_index(features: JointQuantileFeatures) -> float:
 
 def extract_swe_feature_vector(features: JointQuantileFeatures) -> np.ndarray:
     """Convert JointQuantileFeatures into a 1D float64 vector matching SWE_FEATURE_NAMES."""
-    aspect_rad = math.radians(features.aspect_deg % 360.0)
+    nwp_p10 = _require_finite_scalar(features.nwp_p10_swe_mm, "nwp_p10_swe_mm")
+    nwp_p50 = _require_finite_scalar(features.nwp_p50_swe_mm, "nwp_p50_swe_mm")
+    nwp_p90 = _require_finite_scalar(features.nwp_p90_swe_mm, "nwp_p90_swe_mm")
+    nwp_spread = _require_finite_scalar(features.nwp_model_spread_mm, "nwp_model_spread_mm")
+    temp_c = _require_finite_scalar(features.temp_c, "temp_c")
+    temp_700mb_c = _require_finite_scalar(features.temp_700mb_c, "temp_700mb_c")
+    dgz_fraction = _require_finite_scalar(features.dgz_fraction, "dgz_fraction")
+    ridge_wind_kph = _require_finite_scalar(features.ridge_wind_kph, "ridge_wind_kph")
+    windward_alignment = _require_finite_scalar(features.windward_alignment, "windward_alignment")
+    elevation_anomaly_m = _require_finite_scalar(
+        features.elevation_anomaly_m, "elevation_anomaly_m"
+    )
+    slope_deg = _require_finite_scalar(features.slope_deg, "slope_deg")
+    aspect_deg = _require_finite_scalar(features.aspect_deg, "aspect_deg")
+    lake_effect_signal = _require_finite_scalar(features.lake_effect_signal, "lake_effect_signal")
+
+    aspect_rad = math.radians(aspect_deg % 360.0)
     return np.array(
         [
-            float(max(0.0, features.nwp_p10_swe_mm)),
-            float(max(0.0, features.nwp_p50_swe_mm)),
-            float(max(0.0, features.nwp_p90_swe_mm)),
-            float(max(0.0, features.nwp_model_spread_mm)),
-            float(features.temp_c),
-            float(features.temp_700mb_c),
-            float(max(0.0, min(1.0, features.dgz_fraction))),
-            float(max(0.0, features.ridge_wind_kph)),
-            float(max(-1.0, min(1.0, features.windward_alignment))),
-            float(features.elevation_anomaly_m),
-            float(max(0.0, min(90.0, features.slope_deg))),
+            max(0.0, nwp_p10),
+            max(0.0, nwp_p50),
+            max(0.0, nwp_p90),
+            max(0.0, nwp_spread),
+            temp_c,
+            temp_700mb_c,
+            max(0.0, min(1.0, dgz_fraction)),
+            max(0.0, ridge_wind_kph),
+            max(-1.0, min(1.0, windward_alignment)),
+            elevation_anomaly_m,
+            max(0.0, min(90.0, slope_deg)),
             math.sin(aspect_rad),
             math.cos(aspect_rad),
-            float(max(0.0, min(1.0, features.lake_effect_signal))),
+            max(0.0, min(1.0, lake_effect_signal)),
         ],
         dtype=np.float64,
     )
@@ -423,12 +449,21 @@ class EdgeModelV3:
         if len(features) < 20:
             raise ValueError("Need at least 20 samples to fit EdgeModelV3")
 
-        y_swe = np.maximum(0.0, np.asarray(observed_swe_mm, dtype=np.float64))
-        y_slr = np.clip(np.asarray(observed_slr, dtype=np.float64), 0.0, 26.0)
-        if len(y_swe) != len(features) or len(y_slr) != len(features):
+        raw_swe = np.asarray(observed_swe_mm, dtype=np.float64)
+        raw_slr = np.asarray(observed_slr, dtype=np.float64)
+        if raw_swe.ndim != 1 or raw_slr.ndim != 1:
+            raise ValueError("observed_swe_mm and observed_slr must be 1D sequences")
+        if len(raw_swe) != len(features) or len(raw_slr) != len(features):
             raise ValueError("Feature and target lengths must match")
+        if not (np.all(np.isfinite(raw_swe)) and np.all(np.isfinite(raw_slr))):
+            raise ValueError("observed_swe_mm and observed_slr must contain only finite values")
+
+        y_swe = np.maximum(0.0, raw_swe)
+        y_slr = np.clip(raw_slr, 0.0, 26.0)
 
         X_swe = np.vstack([extract_swe_feature_vector(f) for f in features])
+        if not np.all(np.isfinite(X_swe)):
+            raise ValueError("features must contain only finite values")
         phys_swe_triplets = [_physics_swe_quantiles(f) for f in features]
         phys_swe_p50 = np.array([t[1] for t in phys_swe_triplets], dtype=np.float64)
         swe_residuals = y_swe - phys_swe_p50
@@ -581,27 +616,99 @@ class EdgeModelV3:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EdgeModelV3:
-        cal = data.get("calibration") or {}
+        if not isinstance(data, Mapping):
+            raise ValueError("EdgeModelV3 payload must be a mapping")
+        raw_cal = data.get("calibration")
+        if raw_cal is not None and not isinstance(raw_cal, Mapping):
+            raise ValueError("EdgeModelV3 'calibration' must be a mapping")
+        cal: Mapping[str, Any] = raw_cal or {}
+
+        raw_swe_feats = data.get("sweFeatures", SWE_FEATURE_NAMES)
+        if (
+            not isinstance(raw_swe_feats, Sequence)
+            or isinstance(raw_swe_feats, (str, bytes))
+            or not all(isinstance(f, str) for f in raw_swe_feats)
+            or len(raw_swe_feats) != len(SWE_FEATURE_NAMES)
+        ):
+            raise ValueError(
+                f"EdgeModelV3 'sweFeatures' must contain {len(SWE_FEATURE_NAMES)} feature names"
+            )
+        swe_features = tuple(raw_swe_feats)
+
+        raw_slr_feats = data.get("slrFeatures", SLR_FEATURE_NAMES)
+        if (
+            not isinstance(raw_slr_feats, Sequence)
+            or isinstance(raw_slr_feats, (str, bytes))
+            or not all(isinstance(f, str) for f in raw_slr_feats)
+            or len(raw_slr_feats) != len(SLR_FEATURE_NAMES)
+        ):
+            raise ValueError(
+                f"EdgeModelV3 'slrFeatures' must contain {len(SLR_FEATURE_NAMES)} feature names"
+            )
+        slr_features = tuple(raw_slr_feats)
+
+        raw_swe_trees = data.get("sweTrees")
+        if raw_swe_trees is not None and not isinstance(raw_swe_trees, Mapping):
+            raise ValueError("EdgeModelV3 'sweTrees' must be a mapping")
+        swe_trees: dict[str, list[list[dict[str, Any]]]] = {}
+        for q_key, trees in (raw_swe_trees or {}).items():
+            swe_trees[str(q_key)] = _validate_forest(
+                trees,
+                n_features=len(swe_features),
+                forest_label=f"sweTrees[{q_key!r}]",
+            )
+
+        raw_slr_trees = data.get("slrTrees")
+        if raw_slr_trees is not None and not isinstance(raw_slr_trees, Mapping):
+            raise ValueError("EdgeModelV3 'slrTrees' must be a mapping")
+        slr_trees: dict[str, list[list[dict[str, Any]]]] = {}
+        for q_key, trees in (raw_slr_trees or {}).items():
+            slr_trees[str(q_key)] = _validate_forest(
+                trees,
+                n_features=len(slr_features),
+                forest_label=f"slrTrees[{q_key!r}]",
+            )
+
         return cls(
             version=str(data.get("version", "cirque-joint-quantile-v3")),
             r2_key=str(data.get("r2Key", DEFAULT_EDGE_R2_KEY)),
-            swe_features=tuple(data.get("sweFeatures", SWE_FEATURE_NAMES)),
-            slr_features=tuple(data.get("slrFeatures", SLR_FEATURE_NAMES)),
-            swe_trees=dict(data.get("sweTrees") or {}),
-            slr_trees=dict(data.get("slrTrees") or {}),
-            swe_blend_weight=float(cal.get("sweBlendWeight", 0.65)),
-            slr_blend_weight=float(cal.get("slrBlendWeight", 0.70)),
-            swe_calibration_scale=float(cal.get("sweCalibrationScale", 1.0)),
-            slr_spread_joint_scale=float(cal.get("slrSpreadJointScale", 0.78)),
-            snow_calibration_scale=float(cal.get("snowCalibrationScale", 1.0)),
-            snow_calibration_offset_cm=float(cal.get("snowCalibrationOffsetCm", 0.0)),
-            swe_bias_slope=float(data.get("sweBiasSlope", 1.04)),
-            swe_spread_scale=float(data.get("sweSpreadScale", 1.15)),
-            slr_base=float(data.get("slrBase", 9.2)),
-            slr_dgz_boost=float(data.get("slrDgzBoost", 5.8)),
-            slr_wind_penalty=float(data.get("slrWindPenalty", 0.09)),
-            slr_lake_effect_boost=float(data.get("slrLakeEffectBoost", 2.4)),
-            windward_orographic_gain=float(data.get("windwardOrographicGain", 0.18)),
+            swe_features=swe_features,
+            slr_features=slr_features,
+            swe_trees=swe_trees,
+            slr_trees=slr_trees,
+            swe_blend_weight=_require_finite_scalar(
+                cal.get("sweBlendWeight", 0.65), "calibration.sweBlendWeight"
+            ),
+            slr_blend_weight=_require_finite_scalar(
+                cal.get("slrBlendWeight", 0.70), "calibration.slrBlendWeight"
+            ),
+            swe_calibration_scale=_require_finite_scalar(
+                cal.get("sweCalibrationScale", 1.0), "calibration.sweCalibrationScale"
+            ),
+            slr_spread_joint_scale=_require_finite_scalar(
+                cal.get("slrSpreadJointScale", 0.78), "calibration.slrSpreadJointScale"
+            ),
+            snow_calibration_scale=_require_finite_scalar(
+                cal.get("snowCalibrationScale", 1.0), "calibration.snowCalibrationScale"
+            ),
+            snow_calibration_offset_cm=_require_finite_scalar(
+                cal.get("snowCalibrationOffsetCm", 0.0), "calibration.snowCalibrationOffsetCm"
+            ),
+            swe_bias_slope=_require_finite_scalar(data.get("sweBiasSlope", 1.04), "sweBiasSlope"),
+            swe_spread_scale=_require_finite_scalar(
+                data.get("sweSpreadScale", 1.15), "sweSpreadScale"
+            ),
+            slr_base=_require_finite_scalar(data.get("slrBase", 9.2), "slrBase"),
+            slr_dgz_boost=_require_finite_scalar(data.get("slrDgzBoost", 5.8), "slrDgzBoost"),
+            slr_wind_penalty=_require_finite_scalar(
+                data.get("slrWindPenalty", 0.09), "slrWindPenalty"
+            ),
+            slr_lake_effect_boost=_require_finite_scalar(
+                data.get("slrLakeEffectBoost", 2.4), "slrLakeEffectBoost"
+            ),
+            windward_orographic_gain=_require_finite_scalar(
+                data.get("windwardOrographicGain", 0.18), "windwardOrographicGain"
+            ),
             mlp=dict(data["mlp"]) if isinstance(data.get("mlp"), Mapping) else None,
             metadata=dict(data.get("metadata") or {}),
         )
@@ -623,7 +730,10 @@ def export_edge_model_v3(
     out.parent.mkdir(parents=True, exist_ok=True)
     target = model if model is not None else EdgeModelV3()
     payload = json.dumps(
-        target.to_dict(), separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        target.to_dict(),
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
     )
     size_bytes = len(payload.encode("utf-8"))
     if size_bytes > max_bytes:

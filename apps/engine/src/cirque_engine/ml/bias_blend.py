@@ -171,20 +171,27 @@ def fit_bias_blend_config(
     inv_var: dict[str, float] = {}
     corrected_by_model: dict[str, np.ndarray] = {}
 
-    obs_clean = np.maximum(0.0, np.asarray(observed_precip_mm, dtype=np.float64))
-    joint_mask = np.isfinite(obs_clean)
-    for mid in model_ids:
-        joint_mask &= np.isfinite(model_precips[mid])
+    obs_raw = np.asarray(observed_precip_mm, dtype=np.float64)
+    obs_clean = np.where(np.isfinite(obs_raw), np.maximum(0.0, obs_raw), np.nan)
+    if model_ids:
+        finite_matrix = np.column_stack(
+            [np.isfinite(np.asarray(model_precips[mid], dtype=np.float64)) for mid in model_ids]
+        )
+        row_has_model = np.any(finite_matrix, axis=1)
+    else:
+        row_has_model = np.zeros(len(obs_clean), dtype=bool)
+    valid_mask = np.isfinite(obs_clean) & row_has_model
 
     for mid in model_ids:
         pred = np.asarray(model_precips[mid], dtype=np.float64)
-        mask = np.isfinite(pred) & np.isfinite(obs_clean)
+        pred_finite = np.isfinite(pred)
+        mask = pred_finite & np.isfinite(obs_clean)
         x = np.maximum(0.0, pred[mask])
         y = obs_clean[mask]
         if len(y) < 10:
             params[mid] = ModelBiasParams(mid, 1.0, 0.0, 0.15, 2.5)
             inv_var[mid] = 1.0 / (2.5**2)
-            corrected_by_model[mid] = np.maximum(0.0, pred)
+            corrected_by_model[mid] = np.where(pred_finite, np.maximum(0.0, pred), np.nan)
             continue
 
         # Shrunk multiplicative bias correction preserves scale invariance across hourly & 24h runs
@@ -205,18 +212,31 @@ def fit_bias_blend_config(
             base_weight=0.0,
             rmse_mm=rmse,
         )
+        pred_pos = np.where(pred_finite, np.maximum(0.0, pred), np.nan)
         corrected_by_model[mid] = np.where(
-            np.maximum(0.0, pred) <= 0.02,
-            0.0,
-            np.maximum(0.0, scale * np.maximum(0.0, pred) + offset),
+            ~pred_finite,
+            np.nan,
+            np.where(pred_pos <= 0.02, 0.0, np.maximum(0.0, scale * pred_pos + offset)),
         )
 
     total_inv_var = sum(inv_var.values()) or 1.0
     prior_vec = np.array([inv_var[mid] / total_inv_var for mid in model_ids], dtype=np.float64)
 
-    valid_idx = np.where(joint_mask)[0]
+    valid_idx = np.where(valid_mask)[0]
+    corr_matrix: np.ndarray | None = None
+    raw_corr_matrix: np.ndarray | None = None
+    row_finite: np.ndarray | None = None
+    row_means: np.ndarray | None = None
     if len(valid_idx) >= 10 and model_ids:
-        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+        raw_corr_matrix = np.column_stack(
+            [corrected_by_model[mid][valid_idx] for mid in model_ids]
+        )
+        row_finite = np.isfinite(raw_corr_matrix)
+        row_counts = np.sum(row_finite, axis=1, keepdims=True)
+        row_means = np.sum(np.where(row_finite, raw_corr_matrix, 0.0), axis=1, keepdims=True) / (
+            np.maximum(1, row_counts)
+        )
+        corr_matrix = np.where(row_finite, raw_corr_matrix, row_means)
         y_valid = obs_clean[valid_idx]
         global_weights = _solve_constrained_stacking(
             corr_matrix, y_valid, prior_vec, l2_reg=l2_reg
@@ -236,14 +256,14 @@ def fit_bias_blend_config(
         )
 
     horizon_weights: dict[str, dict[str, float]] = {}
-    if horizons is not None and len(valid_idx) >= 25 and model_ids:
+    if horizons is not None and corr_matrix is not None and len(valid_idx) >= 25 and model_ids:
         h_arr = np.asarray(horizons, dtype=np.float64)[valid_idx]
-        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+        h_finite = np.isfinite(h_arr)
         y_valid = obs_clean[valid_idx]
         bucket_masks = {
-            "short": h_arr <= 24.0,
-            "mid": (h_arr > 24.0) & (h_arr <= 48.0),
-            "extended": h_arr > 48.0,
+            "short": h_finite & (h_arr <= 24.0),
+            "mid": h_finite & (h_arr > 24.0) & (h_arr <= 48.0),
+            "extended": h_finite & (h_arr > 48.0),
         }
         for bucket, b_mask in bucket_masks.items():
             if int(np.sum(b_mask)) >= 25:
@@ -265,10 +285,18 @@ def fit_bias_blend_config(
                 }
 
     spread_scale = 1.05
-    if len(valid_idx) >= 10 and model_ids:
-        corr_matrix = np.column_stack([corrected_by_model[mid][valid_idx] for mid in model_ids])
+    if (
+        corr_matrix is not None
+        and raw_corr_matrix is not None
+        and row_finite is not None
+        and row_means is not None
+        and len(valid_idx) >= 10
+        and model_ids
+    ):
         ensemble_mean = corr_matrix @ global_weights
-        ensemble_std = np.maximum(0.3, np.std(corr_matrix, axis=1))
+        sq_diff = np.where(row_finite, (raw_corr_matrix - row_means) ** 2, 0.0)
+        per_row_var = np.sum(sq_diff, axis=1) / np.maximum(1, np.sum(row_finite, axis=1))
+        ensemble_std = np.maximum(0.3, np.sqrt(per_row_var))
         residuals = np.abs(obs_clean[valid_idx] - ensemble_mean)
         empirical_q80 = float(np.quantile(residuals / ensemble_std, 0.80))
         spread_scale = float(np.clip(empirical_q80 / 1.2816, 0.75, 2.5))

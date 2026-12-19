@@ -388,8 +388,8 @@ def test_snotel_timestamp_deltas_and_negative_glitch_clamp() -> None:
     ]
     obs = client.parse_observations(stations, payload)
     assert len(obs) == 1
-    # 24h delta clamps -99.9" glitch to 0", so 20" - 0" = 50.8 cm (not 304.5 cm)
-    assert obs[0].snow_24h_cm == 50.8
+    # -99.9" ultrasonic glitch at 24h is filtered out (< -5.0), leaving no reading within 24h window
+    assert obs[0].snow_24h_cm == 0.0
     # 72h delta compares against 2026-12-16 00:00 (10"), so 20" - 10" = 25.4 cm
     assert obs[0].snow_72h_cm == 25.4
 

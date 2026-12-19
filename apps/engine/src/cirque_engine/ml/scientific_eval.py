@@ -79,7 +79,12 @@ def extract_14_feature_matrix(rows: Sequence[Mapping[str, Any]] | Any) -> np.nda
             )
             for r in rows
         ]
-    return np.vstack([extract_swe_feature_vector(f) for f in feats])
+    if not feats:
+        return np.empty((0, 14), dtype=np.float64)
+    mat = np.vstack([extract_swe_feature_vector(f) for f in feats])
+    if not np.all(np.isfinite(mat)):
+        raise ValueError("extract_14_feature_matrix encountered non-finite values")
+    return mat
 
 
 def _softplus_np(x: np.ndarray) -> np.ndarray:
@@ -117,12 +122,29 @@ def fit_mondrian_conformal(
     min_bin_samples: int = 25,
 ) -> dict[str, Any]:
     """Fit asymmetric Mondrian conformal lower/upper offsets per conditioning regime."""
+    if isinstance(alpha, bool) or not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be finite and in (0, 1), got {alpha!r}")
+    if min_bin_samples < 1:
+        raise ValueError(f"min_bin_samples must be >= 1, got {min_bin_samples}")
+
     q = np.asarray(q_preds, dtype=np.float64)
     y = np.asarray(obs, dtype=np.float64)
     cond = np.asarray(conditioning_values, dtype=np.float64)
-    edges = sorted(float(e) for e in bin_edges)
+    if q.ndim != 2 or q.shape[1] != 3:
+        raise ValueError(f"q_preds must have shape (N, 3), got {q.shape}")
+    if y.ndim != 1 or cond.ndim != 1:
+        raise ValueError("obs and conditioning_values must be 1D arrays")
+    if len(q) == 0:
+        raise ValueError("Cannot fit Mondrian conformal offsets on empty arrays")
     if len(q) != len(y) or len(q) != len(cond):
         raise ValueError("q_preds, obs, and conditioning_values must have equal length")
+
+    raw_edges = [float(e) for e in bin_edges]
+    if not all(math.isfinite(e) for e in raw_edges):
+        raise ValueError("bin_edges must contain only finite values")
+    edges = sorted(raw_edges)
+    if not (np.all(np.isfinite(q)) and np.all(np.isfinite(y)) and np.all(np.isfinite(cond))):
+        raise ValueError("q_preds, obs, and conditioning_values must contain only finite values")
 
     s_lo = q[:, 0] - y
     s_hi = y - q[:, 2]
@@ -171,9 +193,29 @@ def apply_mondrian_conformal(
     """Apply regime-specific asymmetric Mondrian conformal offsets while preserving monotonicity."""
     q = np.asarray(q_preds, dtype=np.float64)
     cond = np.asarray(conditioning_values, dtype=np.float64)
+    if q.ndim != 2 or q.shape[1] != 3:
+        raise ValueError(f"q_preds must have shape (N, 3), got {q.shape}")
+    if cond.ndim != 1:
+        raise ValueError("conditioning_values must be a 1D array")
+    if len(q) != len(cond):
+        raise ValueError("q_preds and conditioning_values must have equal length")
+
     edges = [float(e) for e in mondrian["binEdges"]]
+    if not all(math.isfinite(e) for e in edges) or edges != sorted(edges):
+        raise ValueError("mondrian binEdges must be finite and sorted")
     lo_offs = np.asarray(mondrian["lowerOffsetsCm"], dtype=np.float64)
     hi_offs = np.asarray(mondrian["upperOffsetsCm"], dtype=np.float64)
+    if lo_offs.ndim != 1 or hi_offs.ndim != 1:
+        raise ValueError("mondrian lowerOffsetsCm and upperOffsetsCm must be 1D arrays")
+    if len(lo_offs) == 0 or len(lo_offs) != len(hi_offs) or len(lo_offs) != len(edges) + 1:
+        raise ValueError("mondrian offset lengths must equal len(binEdges) + 1")
+    if not (np.all(np.isfinite(lo_offs)) and np.all(np.isfinite(hi_offs))):
+        raise ValueError("mondrian offsets must contain only finite values")
+    if not (np.all(np.isfinite(q)) and np.all(np.isfinite(cond))):
+        raise ValueError("q_preds and conditioning_values must contain only finite values")
+
+    if len(q) == 0:
+        return np.empty((0, 3), dtype=np.float64)
 
     bin_idx = np.clip(np.digitize(cond, edges, right=False), 0, len(lo_offs) - 1)
     p50 = np.maximum(0.0, q[:, 1])
@@ -259,7 +301,17 @@ def compute_skill_summary(
 ) -> dict[str, float]:
     """Compute standard Cirque probabilistic skill metrics from (N, 3) quantile predictions."""
     t = np.asarray(y_true, dtype=np.float64)
-    q = np.sort(np.maximum(0.0, np.asarray(q_preds, dtype=np.float64)), axis=1)
+    q_raw = np.asarray(q_preds, dtype=np.float64)
+    if t.ndim != 1 or q_raw.ndim != 2 or q_raw.shape[1] != 3:
+        raise ValueError("y_true must be 1D and q_preds must have shape (N, 3)")
+    if len(t) == 0:
+        raise ValueError("Cannot compute skill summary on empty arrays")
+    if len(t) != len(q_raw):
+        raise ValueError("y_true and q_preds must have equal length")
+    if not (np.all(np.isfinite(t)) and np.all(np.isfinite(q_raw))):
+        raise ValueError("y_true and q_preds must contain only finite values")
+
+    q = np.sort(np.maximum(0.0, q_raw), axis=1)
     p10, p50, p90 = q[:, 0], q[:, 1], q[:, 2]
     p6, p12 = per_sample_exceedance_probs(p10, p50, p90)
     cov = float(np.mean((t >= p10 - 1e-9) & (t <= p90 + 1e-9)))
@@ -289,10 +341,14 @@ def diebold_mariano_clustered(
     la = np.asarray(loss_a, dtype=np.float64)
     lb = np.asarray(loss_b, dtype=np.float64)
     dt = np.asarray(dates)
+    if la.ndim != 1 or lb.ndim != 1 or dt.ndim != 1:
+        raise ValueError("loss_a, loss_b, and dates must be 1D arrays")
     if len(la) != len(lb) or len(la) != len(dt):
         raise ValueError("loss_a, loss_b, and dates must have equal length")
     if len(la) == 0:
         raise ValueError("Cannot compute Diebold-Mariano test on empty arrays")
+    if not (np.all(np.isfinite(la)) and np.all(np.isfinite(lb))):
+        raise ValueError("loss_a and loss_b must contain only finite values")
 
     diff = la - lb
     unique_dates, inverse = np.unique(dt, return_inverse=True)
@@ -348,8 +404,21 @@ def block_bootstrap_ci(
     seed: int = 42,
 ) -> dict[str, dict[str, float]]:
     """Date-clustered block bootstrap 95% confidence intervals for CRPS, MAE, Coverage, Brier."""
+    if n_boot < 1:
+        raise ValueError(f"n_boot must be >= 1, got {n_boot}")
     t = np.asarray(y_true, dtype=np.float64)
-    q = np.sort(np.maximum(0.0, np.asarray(q_preds, dtype=np.float64)), axis=1)
+    q_raw = np.asarray(q_preds, dtype=np.float64)
+    dt = np.asarray(dates)
+    if t.ndim != 1 or q_raw.ndim != 2 or q_raw.shape[1] != 3 or dt.ndim != 1:
+        raise ValueError("y_true and dates must be 1D and q_preds must have shape (N, 3)")
+    if len(t) == 0:
+        raise ValueError("Cannot compute block bootstrap CI on empty arrays")
+    if len(t) != len(q_raw) or len(t) != len(dt):
+        raise ValueError("y_true, q_preds, and dates must have equal length")
+    if not (np.all(np.isfinite(t)) and np.all(np.isfinite(q_raw))):
+        raise ValueError("y_true and q_preds must contain only finite values")
+
+    q = np.sort(np.maximum(0.0, q_raw), axis=1)
     p10, p50, p90 = q[:, 0], q[:, 1], q[:, 2]
     p6, p12 = per_sample_exceedance_probs(p10, p50, p90)
 
@@ -359,7 +428,6 @@ def block_bootstrap_ci(
     b6_vec = (p6 - (t >= THRESHOLD_6IN_CM).astype(np.float64)) ** 2
     b12_vec = (p12 - (t >= THRESHOLD_12IN_CM).astype(np.float64)) ** 2
 
-    dt = np.asarray(dates)
     unique_dates, inverse = np.unique(dt, return_inverse=True)
     n_days = len(unique_dates)
     counts = np.bincount(inverse).astype(np.float64)
@@ -539,41 +607,38 @@ def evaluate_swe_and_qc(
 ) -> dict[str, Any]:
     """Separate SWE (WTEQ) verification from ultrasonic snow-depth (SNWD) and SLR QC."""
     raw_arrays = (
-        ("obs_swe_mm", np.asarray(obs_swe_mm, dtype=np.float64)),
-        ("nwp_p10_swe_mm", np.asarray(nwp_p10_swe_mm, dtype=np.float64)),
-        ("nwp_p50_swe_mm", np.asarray(nwp_p50_swe_mm, dtype=np.float64)),
-        ("nwp_p90_swe_mm", np.asarray(nwp_p90_swe_mm, dtype=np.float64)),
-        ("obs_snow_cm", np.asarray(obs_snow_cm, dtype=np.float64)),
-        ("obs_slr", np.asarray(obs_slr, dtype=np.float64)),
-        ("pred_snow_p50_cm", np.asarray(pred_snow_p50_cm, dtype=np.float64)),
+        np.asarray(obs_swe_mm, dtype=np.float64),
+        np.asarray(nwp_p10_swe_mm, dtype=np.float64),
+        np.asarray(nwp_p50_swe_mm, dtype=np.float64),
+        np.asarray(nwp_p90_swe_mm, dtype=np.float64),
+        np.asarray(obs_snow_cm, dtype=np.float64),
+        np.asarray(obs_slr, dtype=np.float64),
+        np.asarray(pred_snow_p50_cm, dtype=np.float64),
     )
-    expected_shape = raw_arrays[0][1].shape
-    if raw_arrays[0][1].ndim != 1 or raw_arrays[0][1].size == 0:
-        raise ValueError("evaluate_swe_and_qc inputs must be non-empty 1D arrays")
-    for name, arr in raw_arrays:
-        if arr.shape != expected_shape:
-            raise ValueError(f"{name} shape {arr.shape} does not match {expected_shape}")
-        if not np.all(np.isfinite(arr)):
-            raise ValueError(f"{name} must contain only finite values")
+    if any(arr.ndim != 1 for arr in raw_arrays):
+        raise ValueError("All inputs to evaluate_swe_and_qc must be 1D arrays")
+    n = len(raw_arrays[0])
+    if n == 0:
+        raise ValueError("evaluate_swe_and_qc inputs must be non-empty")
+    if any(len(arr) != n for arr in raw_arrays):
+        raise ValueError("All inputs to evaluate_swe_and_qc must have equal length")
+    if not all(np.all(np.isfinite(arr)) for arr in raw_arrays):
+        raise ValueError("All inputs to evaluate_swe_and_qc must contain only finite values")
 
-    swe_obs = np.maximum(0.0, raw_arrays[0][1])
-    swe_p10 = np.maximum(0.0, raw_arrays[1][1])
-    swe_p50 = np.maximum(0.0, raw_arrays[2][1])
-    swe_p90 = np.maximum(0.0, raw_arrays[3][1])
-    snow_obs = np.maximum(0.0, raw_arrays[4][1])
-    slr = raw_arrays[5][1]
-    snow_pred = np.maximum(0.0, raw_arrays[6][1])
+    swe_obs = np.maximum(0.0, raw_arrays[0])
+    swe_p10 = np.maximum(0.0, raw_arrays[1])
+    swe_p50 = np.maximum(0.0, raw_arrays[2])
+    swe_p90 = np.maximum(0.0, raw_arrays[3])
+    snow_obs = np.maximum(0.0, raw_arrays[4])
+    slr = raw_arrays[5]
+    snow_pred = np.maximum(0.0, raw_arrays[6])
 
     swe_cov = float(np.mean((swe_obs >= swe_p10 - 1e-9) & (swe_obs <= swe_p90 + 1e-9)))
     slr_quantiles = np.percentile(slr, [10, 25, 50, 75, 90])
 
     # Decompose raw HRRR snow error into SWE vs SLR effects on holdout storms.
-    safe_swe_p50 = np.where(swe_p50 > 0.5, swe_p50, 1.0)
-    implied_slr_pred = np.where(
-        swe_p50 > 0.5,
-        (snow_pred * 10.0) / safe_swe_p50,
-        slr_quantiles[2],
-    )
+    implied_slr_pred = np.full_like(swe_p50, fill_value=float(slr_quantiles[2]), dtype=np.float64)
+    np.divide(snow_pred * 10.0, swe_p50, out=implied_slr_pred, where=swe_p50 > 0.5)
     return {
         "qc_bounds": SNOTEL_QC_BOUNDS,
         "swe_verification": {
