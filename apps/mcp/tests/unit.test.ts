@@ -188,3 +188,57 @@ test("worker fails closed with 503 and logs warning when MCP_RATE_LIMITER throws
     console.warn = originalWarn;
   }
 });
+
+const okLimiter = { limit: async () => ({ success: true }) };
+
+test("worker allows same-origin custom domain without stamping wildcard CORS", async () => {
+  const req = new Request("https://mcp.cirque.ski/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "Application/JSON; charset=utf-8",
+      accept: "application/json, text/event-stream",
+      origin: "https://mcp.cirque.ski",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "unit-test", version: "0.1.0" },
+      },
+    }),
+  });
+  const res = await worker.fetch(req, { MCP_RATE_LIMITER: okLimiter });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("access-control-allow-origin")).toBeNull();
+});
+
+test("worker enforces path, method, origin, and media type guards", async () => {
+  const env = { MCP_RATE_LIMITER: okLimiter };
+  expect((await worker.fetch(new Request("https://mcp.cirque.ski/other"), env)).status).toBe(404);
+  const getRes = await worker.fetch(new Request("https://mcp.cirque.ski/mcp"), env);
+  expect(getRes.status).toBe(405);
+  expect(getRes.headers.get("allow")).toBe("POST");
+
+  const crossOrigin = await worker.fetch(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://evil.example" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    }),
+    env,
+  );
+  expect(crossOrigin.status).toBe(403);
+
+  const badType = await worker.fetch(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "{}",
+    }),
+    env,
+  );
+  expect(badType.status).toBe(415);
+});
