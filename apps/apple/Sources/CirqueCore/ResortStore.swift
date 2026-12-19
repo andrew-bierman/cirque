@@ -144,6 +144,7 @@ public final class ResortStore {
 
     public var forecasts: [String: ForecastResponse] = [:]
     public var observations: [String: ObservationsResponse] = [:]
+    public var travelCorridors: [String: TravelCorridorResponse] = [:]
     public var compareItems: [CompareResortItem] = []
     public var dashboard: DashboardResponse?
     public var accuracyScorecard: AccuracyScorecard?
@@ -221,6 +222,16 @@ public final class ResortStore {
             return nil
         }
         return observations[selectedResortSlug]
+    }
+
+    public var currentTravelCorridor: TravelCorridorResponse? {
+        guard activePointLocation == nil,
+              let corridorId = TravelVisibility.corridorId(forResort: selectedResortSlug),
+              let corridor = travelCorridors[corridorId],
+              TravelVisibility.hasVerifiedTravelData(corridor) else {
+            return nil
+        }
+        return corridor
     }
 
     public var currentForecastCachedAt: Date? {
@@ -306,15 +317,17 @@ public final class ResortStore {
             async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
             async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
             async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
+            async let fetchedTravel = fetchTravelCorridorSafely(forResort: selectedResortSlug)
             async let fetchedDashboard = fetchDashboardSafely()
 
-            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts, liveDashboard) = try await (
+            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts, liveTravel, liveDashboard) = try await (
                 fetchedResorts,
                 fetchedCompare,
                 fetchedAccuracy,
                 fetchedForecast,
                 fetchedObservations,
                 fetchedAlerts,
+                fetchedTravel,
                 fetchedDashboard
             )
             self.resorts = liveResorts
@@ -324,6 +337,9 @@ public final class ResortStore {
             self.forecastCachedAt[selectedResortSlug] = nil
             self.observations[selectedResortSlug] = liveObservations
             self.alerts = liveAlerts
+            if let (corridorId, travel) = liveTravel {
+                self.travelCorridors[corridorId] = travel
+            }
             self.usingOfflineFallback = false
 
             try? await diskCache.saveForecast(liveForecast, for: selectedResortSlug)
@@ -385,17 +401,26 @@ public final class ResortStore {
             async let forecastTask = apiClient.fetchForecast(slug: slug)
             async let obsTask = apiClient.fetchObservations(slug: slug)
             async let alertsTask = fetchAlertsSafely(slug: slug)
-            let (liveForecast, liveObs, liveAlerts) = try await (forecastTask, obsTask, alertsTask)
+            async let travelTask = fetchTravelCorridorSafely(forResort: slug)
+            let (liveForecast, liveObs, liveAlerts, liveTravel) = try await (forecastTask, obsTask, alertsTask, travelTask)
             forecasts[slug] = liveForecast
             forecastCachedAt[slug] = nil
             observations[slug] = liveObs
             alerts = liveAlerts
+            if let (corridorId, travel) = liveTravel {
+                travelCorridors[corridorId] = travel
+            } else if let corridorId = TravelVisibility.corridorId(forResort: slug) {
+                travelCorridors[corridorId] = nil
+            }
             usingOfflineFallback = false
             try? await diskCache.saveForecast(liveForecast, for: slug)
         } catch {
             usingOfflineFallback = true
             lastError = error.localizedDescription
             alerts = []
+            if let corridorId = TravelVisibility.corridorId(forResort: slug) {
+                travelCorridors[corridorId] = nil
+            }
             if let cached = await diskCache.loadForecast(for: slug) {
                 forecasts[slug] = cached.forecast
                 forecastCachedAt[slug] = cached.cachedAt
@@ -496,6 +521,16 @@ public final class ResortStore {
         } catch {
             return []
         }
+    }
+
+    private func fetchTravelCorridorSafely(forResort slug: String) async -> (String, TravelCorridorResponse)? {
+        guard let corridorId = TravelVisibility.corridorId(forResort: slug) else {
+            return nil
+        }
+        guard let response = try? await apiClient.fetchTravelCorridor(id: corridorId) else {
+            return nil
+        }
+        return (corridorId, response)
     }
 
     private func fetchDashboardSafely() async -> DashboardResponse? {
