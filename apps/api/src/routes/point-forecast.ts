@@ -6,6 +6,19 @@ import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const METERS_TO_FEET = 3.28084;
 const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
+const MAX_POINT_NAME_LENGTH = 100;
+const MAX_TIMEZONE_LENGTH = 100;
+
+function isValidTimezone(tz: string): boolean {
+  if (tz === "auto") return true;
+  if (tz.length === 0 || tz.length > MAX_TIMEZONE_LENGTH) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseBoundedNumber(
   raw: string | number | undefined,
@@ -53,8 +66,20 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         elevationM = parsedElevation;
       }
 
-      const name = query.name?.trim() || "Custom Peak";
+      const rawName = query.name?.trim();
+      if (rawName !== undefined && rawName.length > MAX_POINT_NAME_LENGTH) {
+        return status(400, {
+          error: `Invalid 'name' parameter (max ${MAX_POINT_NAME_LENGTH} characters)`,
+        });
+      }
+      const name = rawName || "Custom Peak";
+
       const timezone = query.timezone?.trim() || "auto";
+      if (!isValidTimezone(timezone)) {
+        return status(400, {
+          error: "Invalid 'timezone' parameter (expected IANA timezone or 'auto')",
+        });
+      }
 
       const baseElevM = Math.max(0, Math.round(elevationM - 400));
       const midElevM = Math.round(elevationM);
@@ -114,8 +139,8 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         lat: t.Optional(t.Union([t.String(), t.Number()])),
         lon: t.Optional(t.Union([t.String(), t.Number()])),
         elevationM: t.Optional(t.Union([t.String(), t.Number()])),
-        name: t.Optional(t.String()),
-        timezone: t.Optional(t.String()),
+        name: t.Optional(t.String({ maxLength: 128 })),
+        timezone: t.Optional(t.String({ maxLength: 128 })),
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
     },

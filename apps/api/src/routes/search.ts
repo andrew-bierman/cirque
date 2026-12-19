@@ -3,12 +3,13 @@ import {
   type SearchLocationResult,
   SearchLocationResultSchema,
 } from "@cirque/contracts";
-import { Elysia, t } from "elysia";
+import { Elysia, status, t } from "elysia";
 import type { RuntimeDeps } from "../types";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
 const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
+const MAX_SEARCH_QUERY_LENGTH = 100;
 
 interface OpenMeteoGeocodingResult {
   name?: unknown;
@@ -64,6 +65,11 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       const q = (query.q ?? "").trim();
       if (!q) {
         return [] as SearchLocationResult[];
+      }
+      if (q.length > MAX_SEARCH_QUERY_LENGTH) {
+        return status(400, {
+          error: `Invalid 'q' parameter (max ${MAX_SEARCH_QUERY_LENGTH} characters)`,
+        });
       }
 
       const queryLower = q.toLowerCase();
@@ -137,7 +143,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
     },
     {
       query: t.Object({
-        q: t.Optional(t.String()),
+        q: t.Optional(t.String({ maxLength: 128 })),
       }),
     },
   );

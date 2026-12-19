@@ -1,6 +1,13 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
-import { ForecastResponseSchema, LiveVerificationSummarySchema } from "@cirque/contracts";
+import {
+  AlertsResponseSchema,
+  DashboardResponseSchema,
+  ForecastResponseSchema,
+  LiveVerificationSummarySchema,
+  ObservationsResponseSchema,
+  RESORTS_CATALOG,
+} from "@cirque/contracts";
 import { type D1Migration, SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -21,7 +28,9 @@ import {
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
   getCachedForecast,
+  putCachedAlerts,
   putCachedForecast,
+  putCachedObservations,
 } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
@@ -370,5 +379,164 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(donnerBody.traction.status).toBe("unknown");
     expect(donnerBody.traction.checkpoints?.[0]?.fresh).toBe(true);
     expect(donnerBody.traction.checkpoints?.[0]?.code).toBe("R-0");
+  });
+
+  it("serves /v1/resorts/:slug/forecast, observations, alerts, and 404s in workerd", async () => {
+    const forecast = ForecastResponseSchema.parse(forecastAltaFixture);
+    await putCachedForecast(workerEnv, "alta", forecast);
+
+    const forecastRes = await SELF.fetch("https://cirque-api.local/v1/resorts/alta/forecast");
+    expect(forecastRes.status).toBe(200);
+    expect(ForecastResponseSchema.parse(await forecastRes.json()).resortSlug).toBe("alta");
+
+    const missingForecastRes = await SELF.fetch(
+      "https://cirque-api.local/v1/resorts/nonexistent-peak/forecast",
+    );
+    expect(missingForecastRes.status).toBe(404);
+
+    const seededObs = ObservationsResponseSchema.parse({
+      resortSlug: "alta",
+      resortName: "Alta",
+      stations: [],
+      updatedAt: new Date().toISOString(),
+    });
+    await putCachedObservations(workerEnv, "alta", seededObs);
+
+    const obsRes = await SELF.fetch("https://cirque-api.local/v1/resorts/alta/observations");
+    expect(obsRes.status).toBe(200);
+    expect(ObservationsResponseSchema.parse(await obsRes.json()).resortSlug).toBe("alta");
+
+    const missingObsRes = await SELF.fetch(
+      "https://cirque-api.local/v1/resorts/nonexistent-peak/observations",
+    );
+    expect(missingObsRes.status).toBe(404);
+
+    const seededAlerts = AlertsResponseSchema.parse({
+      resortSlug: "alta",
+      resortName: "Alta",
+      alerts: [],
+      updatedAt: new Date().toISOString(),
+    });
+    await putCachedAlerts(workerEnv, "alta", seededAlerts);
+
+    const alertsRes = await SELF.fetch("https://cirque-api.local/v1/resorts/alta/alerts");
+    expect(alertsRes.status).toBe(200);
+    expect(AlertsResponseSchema.parse(await alertsRes.json()).resortSlug).toBe("alta");
+
+    // Non-US resort returns empty alerts without external NWS fetch
+    const intlAlertsRes = await SELF.fetch(
+      "https://cirque-api.local/v1/resorts/whistler-blackcomb/alerts",
+    );
+    expect(intlAlertsRes.status).toBe(200);
+    expect(AlertsResponseSchema.parse(await intlAlertsRes.json()).alerts).toEqual([]);
+
+    const missingAlertsRes = await SELF.fetch(
+      "https://cirque-api.local/v1/resorts/nonexistent-peak/alerts",
+    );
+    expect(missingAlertsRes.status).toBe(404);
+  });
+
+  it("serves /v1/dashboard and /v1/compare and enforces 15-slug cap and 400 validation in workerd", async () => {
+    const baseForecast = ForecastResponseSchema.parse(forecastAltaFixture);
+    const sampleSlugs = RESORTS_CATALOG.slice(0, 17).map((r) => r.slug);
+    expect(sampleSlugs.length).toBeGreaterThan(15);
+
+    await Promise.all(
+      sampleSlugs.map((slug) =>
+        putCachedForecast(workerEnv, slug, {
+          ...baseForecast,
+          resortSlug: slug,
+        }),
+      ),
+    );
+
+    const dashRes = await SELF.fetch("https://cirque-api.local/v1/dashboard?slugs=alta&limit=5");
+    expect(dashRes.status).toBe(200);
+    const dashBody = DashboardResponseSchema.parse(await dashRes.json());
+    expect(dashBody.totalResortsTracked).toBe(1);
+    expect(dashBody.leaders.length).toBe(1);
+
+    const cappedDashRes = await SELF.fetch(
+      `https://cirque-api.local/v1/dashboard?slugs=${sampleSlugs.join(",")}`,
+    );
+    expect(cappedDashRes.status).toBe(200);
+    expect(cappedDashRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const cappedDashBody = DashboardResponseSchema.parse(await cappedDashRes.json());
+    expect(cappedDashBody.totalResortsTracked).toBe(15);
+
+    const missingDashRes = await SELF.fetch(
+      "https://cirque-api.local/v1/dashboard?slugs=nonexistent-peak",
+    );
+    expect(missingDashRes.status).toBe(404);
+
+    // Oversized slugs triggers Elysia VALIDATION -> 400 JSON (not 500)
+    const oversizedSlugsRes = await SELF.fetch(
+      `https://cirque-api.local/v1/dashboard?slugs=${"a,".repeat(600)}`,
+    );
+    expect(oversizedSlugsRes.status).toBe(400);
+    const oversizedSlugsBody = (await oversizedSlugsRes.json()) as { error: string };
+    expect(oversizedSlugsBody.error).toBeTruthy();
+
+    const missingCompareRes = await SELF.fetch(
+      "https://cirque-api.local/v1/compare?slugs=nonexistent-peak",
+    );
+    expect(missingCompareRes.status).toBe(404);
+  });
+
+  it("enforces query bounds and 400 validation errors on /v1/forecast/point and /v1/resorts/search in workerd", async () => {
+    const baseForecast = ForecastResponseSchema.parse(forecastAltaFixture);
+    const pointSlug = "point-40.58--111.64";
+    await putCachedForecast(workerEnv, pointSlug, {
+      ...baseForecast,
+      resortSlug: pointSlug,
+      resortName: "Test Point",
+      timezone: "America/Denver",
+    });
+
+    const pointOk = await SELF.fetch(
+      "https://cirque-api.local/v1/forecast/point?lat=40.58&lon=-111.64&elevationM=2600&name=Test%20Point&timezone=America/Denver",
+    );
+    expect(pointOk.status).toBe(200);
+    expect(ForecastResponseSchema.parse(await pointOk.json()).resortSlug).toBe(pointSlug);
+
+    const missingLat = await SELF.fetch("https://cirque-api.local/v1/forecast/point?lon=-111.64");
+    expect(missingLat.status).toBe(400);
+
+    const badElevation = await SELF.fetch(
+      "https://cirque-api.local/v1/forecast/point?lat=40.58&lon=-111.64&elevationM=12000",
+    );
+    expect(badElevation.status).toBe(400);
+
+    const longName = await SELF.fetch(
+      `https://cirque-api.local/v1/forecast/point?lat=40.58&lon=-111.64&name=${"x".repeat(101)}`,
+    );
+    expect(longName.status).toBe(400);
+
+    const badTimezone = await SELF.fetch(
+      "https://cirque-api.local/v1/forecast/point?lat=40.58&lon=-111.64&timezone=Mars/Olympus",
+    );
+    expect(badTimezone.status).toBe(400);
+
+    const emptySearch = await SELF.fetch("https://cirque-api.local/v1/resorts/search?q=");
+    expect(emptySearch.status).toBe(200);
+    expect(await emptySearch.json()).toEqual([]);
+
+    const shortSearch = await SELF.fetch("https://cirque-api.local/v1/resorts/search?q=a");
+    expect(shortSearch.status).toBe(200);
+    expect(Array.isArray(await shortSearch.json())).toBe(true);
+
+    // 101 chars triggers handler bound check -> 400
+    const longSearch = await SELF.fetch(
+      `https://cirque-api.local/v1/resorts/search?q=${"a".repeat(101)}`,
+    );
+    expect(longSearch.status).toBe(400);
+
+    // >128 chars triggers Elysia TypeBox VALIDATION -> 400 (not 500)
+    const schemaOversizedSearch = await SELF.fetch(
+      `https://cirque-api.local/v1/resorts/search?q=${"a".repeat(150)}`,
+    );
+    expect(schemaOversizedSearch.status).toBe(400);
+    const schemaErrBody = (await schemaOversizedSearch.json()) as { error: string };
+    expect(schemaErrBody.error).toBeTruthy();
   });
 });

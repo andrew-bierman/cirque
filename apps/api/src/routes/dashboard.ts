@@ -8,7 +8,7 @@ import {
 import { Elysia, status, t } from "elysia";
 import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
 import type { RuntimeDeps } from "../types";
-import { fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
+import { MAX_COMPARE_SLUGS, fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 import { resolveEngineVersion } from "../version";
@@ -57,7 +57,10 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
             slugs: resolved.requested,
           });
         }
-        resorts = resolved.matched;
+        if (resolved.matched.length > MAX_COMPARE_SLUGS) {
+          set.headers["X-Cirque-Slug-Cap"] = String(MAX_COMPARE_SLUGS);
+        }
+        resorts = resolved.matched.slice(0, MAX_COMPARE_SLUGS);
       } else {
         resorts = RESORTS_CATALOG;
       }
@@ -115,7 +118,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
     },
     {
       query: t.Object({
-        slugs: t.Optional(t.String()),
+        slugs: t.Optional(t.String({ maxLength: 1000 })),
         limit: t.Optional(t.Union([t.String(), t.Number()])),
         refresh: t.Optional(
           t.Union([t.String(), t.Boolean()], {
