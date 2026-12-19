@@ -126,15 +126,11 @@ function AppForecastTab(props: AppMainContentProps) {
     effectiveUnit,
     isCurrentSaved,
     activeSavedTarget,
-    activePointId,
-    effectiveSavedMountains,
     onSelectBand,
     onSelectResort,
-    onSelectSavedMountain,
     onToggleSaveMountain,
   } = props;
   const {
-    resorts,
     activeResort,
     curatedForecastQuery,
     pointForecastQuery,
@@ -170,12 +166,6 @@ function AppForecastTab(props: AppMainContentProps) {
       alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
       observations={pointLocation ? undefined : observationsQuery.data?.data}
       observationsLoading={!pointLocation && observationsQuery.isPending}
-      resorts={resorts}
-      selectedSlug={activeResort.slug}
-      onSelectResort={onSelectResort}
-      savedMountains={effectiveSavedMountains}
-      onSelectSavedMountain={onSelectSavedMountain}
-      activePointId={activePointId}
     />
   );
 }

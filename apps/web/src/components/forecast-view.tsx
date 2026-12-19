@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type ForecastHorizon, deriveHourlyDays } from "@/lib/hourly";
-import type { SavedMountain } from "@/lib/store";
 import type { UnitSystem } from "@/lib/units";
 import type {
   BandForecast,
@@ -44,12 +43,6 @@ export interface ForecastViewProps {
   alerts: WeatherAlert[];
   observations?: ObservationsResponse;
   observationsLoading: boolean;
-  resorts?: Resort[];
-  selectedSlug?: string;
-  onSelectResort?: (slug: string) => void;
-  savedMountains?: SavedMountain[];
-  onSelectSavedMountain?: (mountain: SavedMountain) => void;
-  activePointId?: string;
 }
 
 export function ForecastSkeleton() {
@@ -95,12 +88,6 @@ export function ForecastView({
   alerts,
   observations,
   observationsLoading,
-  resorts,
-  selectedSlug,
-  onSelectResort,
-  savedMountains,
-  onSelectSavedMountain,
-  activePointId,
 }: ForecastViewProps) {
   const [horizon, setHorizon] = useState<ForecastHorizon>("24h");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
