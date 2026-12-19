@@ -118,7 +118,7 @@ public struct ResortDetailView: View {
                     if store.isLoading {
                         ProgressView()
                     } else {
-                        Image(systemName: "arrow.clockwise")
+                        Label("Refresh Forecast", systemImage: "arrow.clockwise")
                     }
                 }
                 .keyboardShortcut("r", modifiers: .command)
