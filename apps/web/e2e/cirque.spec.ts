@@ -1981,6 +1981,7 @@ test.describe("Cirque Web E2E", () => {
     for (const routePath of routes) {
       await page.goto(routePath);
       await expect(page.locator("#main-content")).toHaveAttribute("tabindex", "-1");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       const results = await new AxeBuilder({ page }).analyze();
       expect(results.violations, `Axe violations on ${routePath}`).toEqual([]);
     }
