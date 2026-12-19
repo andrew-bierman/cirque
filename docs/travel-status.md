@@ -17,9 +17,16 @@ Follow on-site signs and instructions.
 
 | Data | Public source | What Cirque can verify |
 | --- | --- | --- |
-| Road weather | [UDOT Traffic conditions](https://www.udottraffic.utah.gov/roadconditions) | Link-through. The documented API requires a key; the page's data-table backend has no documented reuse/stability contract. No keyed or internal endpoint is called. |
-| Traction | [UDOT Traffic restrictions](https://www.udottraffic.utah.gov/roadrestrictions) | UDOT embeds a freely readable published bulletin, but rows lack update times. A local-only compatibility canary can parse the row without credentials; even then `status` stays `unknown`. |
-| Closures and road alerts | [UDOT Cottonwood Canyons](https://cottonwoodcanyons.udot.utah.gov/road-information/) | Link-through to source notices. Nothing is inferred from absent/stale text, and the keyed UDOT Events/Alerts API is not called. |
+| Corridor travel times (`road`) | [UDOT Roads to Recreation Public View](https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Roads_To_Recreation_Data_Public_View/FeatureServer/0) (embedded on [UDOT Cottonwood Canyons](https://cottonwoodcanyons.udot.utah.gov/road-information/)) | Keyless, `access: public`, UDOT GIS informational use. Returns directional (`Up` / `Down`) live travel times, free-flow baselines, and `LATEST_LOCAL_DATETIME` epoch-ms timestamps for SR-210 and SR-190. Cached in R2 (`travel/udot/cottonwood-travel-times.json`) with a 30-minute freshness gate. |
+| Closures & traffic events (`closure`, `alerts`, `traction`) | [UDOT Traffic Events View](https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Traffic_Events_View/FeatureServer/0) & [NWS UTZ111 Alerts](https://api.weather.gov/alerts/active?zone=UTZ111) | Keyless public ArcGIS view (`LastUpdated` UTC) + NOAA/NWS public-domain zone alerts (`UTZ111` Wasatch Mountains South of I-80). Reports active full/directional closures, active traction-law events, and weather alerts. Never infers `open` or `not_required` from empty results. |
+| Traction bulletin (canary) | [UDOT Traffic restrictions](https://www.udottraffic.utah.gov/roadrestrictions) | UDOT embeds a freely readable published CSV bulletin, but rows lack update times. A local-only compatibility canary (`UDOT_BULLETIN_CANARY=true`) can parse the row without credentials; even then `status` stays `unknown`. |
+
+### Utah source & verification receipts (2026-12-19)
+
+- `Roads_To_Recreation_Data_Public_View/FeatureServer/0` (ArcGIS item `78b9a12515bf4f1a9f086f04e96ab4d5`, `access: public`, `owner: UDOT_Admin`): verified live read on `2026-12-19T15:27Z` returning 11 Cottonwood Canyon directional routes (SR-210 Up/Down, SR-190 Up/Down) with `LATEST_LOCAL_DATETIME: 1797693300000` (`2026-12-19T15:15:00Z`). Recorded fixture: `apps/api/tests/fixtures/travel/udot-rtr-cottonwood.json`.
+- `Traffic_Events_View/FeatureServer/0`: verified live read on `2026-12-19T15:30Z` returning `HTTP 200` with timestamped `LastUpdated` fields. Recorded fixture: `apps/api/tests/fixtures/travel/udot-traffic-events.json`.
+- `api.weather.gov/alerts/active?zone=UTZ111` (verified via `/points/40.5885,-111.6448` and `/points/40.6197,-111.5919`): verified live read on `2026-12-19T15:30Z` returning `HTTP 200`. Recorded fixture: `apps/api/tests/fixtures/travel/nws-utz111-alerts.json`.
+- `udottraffic.utah.gov/robots.txt`: disallows `/list/GetData/` and `/map/map*/`; Cirque does not call disallowed endpoints.
 
 To test the bulletin in a **local** Worker only, set `ENVIRONMENT=development`
 and `UDOT_BULLETIN_CANARY=true`. The canary fetches one public CSV snapshot

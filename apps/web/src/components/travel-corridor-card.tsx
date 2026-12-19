@@ -84,7 +84,13 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
 
   const traction = tractionBadge(data.traction);
   const closure = closureBadge(data.closure);
-  const updatedLabel = formatCheckedTimestamp(data.road.source.updatedAt ?? data.checkedAt);
+  const updatedLabel = formatCheckedTimestamp(
+    data.road.source.updatedAt ??
+      data.closure.source.updatedAt ??
+      data.alerts.source.updatedAt ??
+      data.traction.source.updatedAt ??
+      data.checkedAt,
+  );
 
   return (
     <Card>
@@ -120,7 +126,7 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
 
         {data.road.status === "reported" && data.road.observations.length > 0 && (
           <ul className="space-y-1 text-ink-secondary">
-            {data.road.observations.slice(0, 3).map((obs) => (
+            {data.road.observations.slice(0, 6).map((obs) => (
               <li key={`${obs.segment}-${obs.condition}`}>
                 <span className="font-medium text-ink">{obs.segment}:</span> {obs.condition}
                 {obs.restriction ? ` (${obs.restriction})` : ""}
