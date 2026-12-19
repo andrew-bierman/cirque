@@ -1,5 +1,5 @@
 import type { FetcherLike } from "../pipeline/fetch-types";
-import { getRequestScopeKey } from "../routes/runtime";
+import { createScopedTtlCache } from "../routes/runtime";
 import type { Env } from "../types";
 import type { Corridor, TravelProvider, TravelResult } from "./travel-status";
 
@@ -619,19 +619,14 @@ export function createUdotProvider(
   fetcher: FetcherLike,
   clock = Date.now,
 ): TravelProvider {
-  let cachedBulletin: { expires: number; value: string | null } | undefined;
-  let r2Refresh:
-    | {
-        expires: number;
-        value: { rtr: unknown; events: unknown; nws: unknown };
-      }
-    | undefined;
-  const inFlightBulletin = new WeakMap<object, Promise<string | null>>();
-  const inFlightR2Refresh = new WeakMap<
-    object,
-    Promise<{ rtr: unknown; events: unknown; nws: unknown }>
-  >();
-  const nonRequestScope = {};
+  const readCachedBulletin = createScopedTtlCache<string | null>(BULLETIN_CACHE_MS);
+  const readCachedR2Refresh = createScopedTtlCache<{
+    rtr: unknown;
+    events: unknown;
+    nws: unknown;
+  }>(BULLETIN_CACHE_MS, {
+    isEmpty: (value) => value.rtr === null && value.events === null && value.nws === null,
+  });
 
   async function loadBulletin(): Promise<string | null> {
     try {
@@ -648,28 +643,10 @@ export function createUdotProvider(
   return {
     async read(corridor, env) {
       const now = clock();
-      const scopeKey = getRequestScopeKey() ?? env.FORECAST_BUCKET ?? nonRequestScope;
       const canary =
         env.ENVIRONMENT === "development" &&
         env.UDOT_BULLETIN_CANARY === "true";
-      let csv: string | null = null;
-      if (canary) {
-        if (!cachedBulletin || cachedBulletin.expires <= now) {
-          let pending = inFlightBulletin.get(scopeKey);
-          if (!pending) {
-            pending = loadBulletin().finally(() => {
-              inFlightBulletin.delete(scopeKey);
-            });
-            inFlightBulletin.set(scopeKey, pending);
-          }
-          const value = await pending;
-          cachedBulletin = {
-            expires: clock() + BULLETIN_CACHE_MS,
-            value,
-          };
-        }
-        csv = cachedBulletin.value;
-      }
+      const csv = canary ? await readCachedBulletin(now, loadBulletin) : null;
       const canaryOrder = csv === null ? null : getOrder(csv, corridor);
 
       let rtrPayload: unknown = null;
@@ -693,21 +670,9 @@ export function createUdotProvider(
           (!initialRtr.hasFreshRows || !eventsFresh || !nwsFresh) &&
           typeof env.FORECAST_BUCKET.put === "function"
         ) {
-          if (!r2Refresh || r2Refresh.expires <= now) {
-            let pending = inFlightR2Refresh.get(scopeKey);
-            if (!pending) {
-              pending = refreshUdotTravelSnapshots(env, fetcher).finally(() => {
-                inFlightR2Refresh.delete(scopeKey);
-              });
-              inFlightR2Refresh.set(scopeKey, pending);
-            }
-            const value = await pending;
-            r2Refresh = {
-              expires: clock() + BULLETIN_CACHE_MS,
-              value,
-            };
-          }
-          const refreshed = r2Refresh.value;
+          const refreshed = await readCachedR2Refresh(now, () =>
+            refreshUdotTravelSnapshots(env, fetcher),
+          );
           if (refreshed.rtr !== null) rtrPayload = refreshed.rtr;
           if (refreshed.events !== null) eventsPayload = refreshed.events;
           if (refreshed.nws !== null) nwsPayload = refreshed.nws;

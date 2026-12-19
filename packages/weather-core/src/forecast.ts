@@ -327,7 +327,7 @@ function parseOpenMeteoTimestampMs(timeStr: string, utcOffsetSeconds: number): n
   return wallClockUtcMs - offsetSeconds * 1000;
 }
 
-function findAnchorHourIndex(times: string[], now: Date, utcOffsetSeconds = 0): number {
+export function findAnchorHourIndex(times: string[], now: Date, utcOffsetSeconds = 0): number {
   const nowMs = now.getTime();
   const idx = times.findIndex((t) => {
     const parsed = parseOpenMeteoTimestampMs(t, utcOffsetSeconds);
@@ -449,19 +449,26 @@ function evaluateMlWindow(params: {
     precipMm += pt.precipMm;
   }
 
-  const modelPrecips = models.flatMap((m) => {
+  const windowHours = Math.max(1, endIdx - startIdx);
+  const minCoverageHours = Math.ceil(windowHours * 0.85);
+  const precipEntries: Array<{ value: number; weight: number; validHours: number }> = [];
+  for (const m of models) {
     let sum = 0;
-    let hasValidPrecip = false;
+    let validHours = 0;
     const limit = Math.min(endIdx, m.precipMm.length);
     for (let h = startIdx; h < limit; h++) {
       const raw = m.precipMm[h];
       if (raw === null || raw === undefined || !Number.isFinite(raw)) continue;
-      hasValidPrecip = true;
+      validHours += 1;
       const p = Math.max(0, raw);
       sum += computeOrographicPrecipMm(p, gridElevM, band.elevationM);
     }
-    return hasValidPrecip ? [{ value: sum, weight: m.spec.baseWeight }] : [];
-  });
+    if (validHours > 0) {
+      precipEntries.push({ value: sum, weight: m.spec.baseWeight, validHours });
+    }
+  }
+  const fullCoveragePrecips = precipEntries.filter((e) => e.validHours >= minCoverageHours);
+  const modelPrecips = fullCoveragePrecips.length > 0 ? fullCoveragePrecips : precipEntries;
   const precipSpreadMm = weightedMeanAndStd(modelPrecips).std;
 
   const usePrecipWeight = precipMm > 0;
@@ -725,11 +732,25 @@ function buildBandForecast(params: {
   const hourlyRhPct: number[] = [];
   const perModelTotals = new Map<
     string,
-    { snow24hCm: number; snow48hCm: number; snow7dCm: number; hours7d: number }
+    {
+      snow24hCm: number;
+      snow48hCm: number;
+      snow7dCm: number;
+      hours24: number;
+      hours48: number;
+      hours7d: number;
+    }
   >();
 
   for (const m of models) {
-    perModelTotals.set(m.spec.modelId, { snow24hCm: 0, snow48hCm: 0, snow7dCm: 0, hours7d: 0 });
+    perModelTotals.set(m.spec.modelId, {
+      snow24hCm: 0,
+      snow48hCm: 0,
+      snow7dCm: 0,
+      hours24: 0,
+      hours48: 0,
+      hours7d: 0,
+    });
   }
 
   let hasScour24h = false;
@@ -751,8 +772,14 @@ function buildBandForecast(params: {
 
       const totals = perModelTotals.get(model.spec.modelId);
       if (totals) {
-        if (i < 24) totals.snow24hCm += out.snowfallCm;
-        if (i < 48) totals.snow48hCm += out.snowfallCm;
+        if (i < 24) {
+          totals.snow24hCm += out.snowfallCm;
+          totals.hours24 += 1;
+        }
+        if (i < 48) {
+          totals.snow48hCm += out.snowfallCm;
+          totals.hours48 += 1;
+        }
         if (i < 168) {
           totals.snow7dCm += out.snowfallCm;
           totals.hours7d += 1;
@@ -852,35 +879,26 @@ function buildBandForecast(params: {
   const slice7d = hourly.slice(0, 168);
 
   const getModelSpreadItems = (horizonHours: number, windowLength: number) => {
-    const entries = models
-      .map((m) => ({
-        totals: perModelTotals.get(m.spec.modelId),
-        weight: m.spec.baseWeight,
-      }))
-      .filter(
-        (
-          entry,
-        ): entry is {
-          totals: { snow24hCm: number; snow48hCm: number; snow7dCm: number; hours7d: number };
-          weight: number;
-        } => Boolean(entry.totals),
-      );
-    const filterExtended =
-      horizonHours > 48 &&
-      windowLength > 48 &&
-      entries.some((entry) => entry.totals.hours7d > 48);
-    const activeEntries = filterExtended
-      ? entries.filter((entry) => entry.totals.hours7d > 48)
-      : entries;
-    return activeEntries.map((entry) => ({
-      value:
+    const minCoverageHours = Math.ceil(Math.max(1, windowLength) * 0.85);
+    const entries = models.flatMap((m) => {
+      const totals = perModelTotals.get(m.spec.modelId);
+      if (!totals) return [];
+      const value =
         horizonHours <= 24
-          ? entry.totals.snow24hCm
+          ? totals.snow24hCm
           : horizonHours <= 48
-            ? entry.totals.snow48hCm
-            : entry.totals.snow7dCm,
-      weight: entry.weight,
-    }));
+            ? totals.snow48hCm
+            : totals.snow7dCm;
+      const validHours =
+        horizonHours <= 24
+          ? totals.hours24
+          : horizonHours <= 48
+            ? totals.hours48
+            : totals.hours7d;
+      return validHours > 0 ? [{ value, weight: m.spec.baseWeight, validHours }] : [];
+    });
+    const fullCoverage = entries.filter((entry) => entry.validHours >= minCoverageHours);
+    return fullCoverage.length > 0 ? fullCoverage : entries;
   };
 
   const computeHorizonRange = (hours: HourlyPoint[], horizonHours: number) => {
@@ -1361,7 +1379,11 @@ function assembleForecastResponse(params: {
 export async function generateResortForecast(
   resort: Resort,
   env: ForecastEnvConfig,
-  options?: { fetchFn?: FetcherLike; now?: Date; edgeModels?: RegionalEdgeModels },
+  options?: {
+    fetchFn?: FetcherLike;
+    now?: Date;
+    edgeModels?: RegionalEdgeModels | Promise<RegionalEdgeModels | undefined>;
+  },
 ): Promise<ForecastResponse> {
   const now = options?.now ?? new Date();
   const fetchFn: FetcherLike = options?.fetchFn ?? fetch;
@@ -1401,7 +1423,7 @@ export async function generateResortForecast(
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
       }),
-      options?.edgeModels
+      options?.edgeModels !== undefined
         ? Promise.resolve(options.edgeModels)
         : env.FORECAST_BUCKET
           ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country)
