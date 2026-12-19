@@ -54,12 +54,12 @@ describe("@cirque/weather-core pipeline", () => {
 
   it("fetches and parses SNOTEL observations via injected FetcherLike", async () => {
     const alta = getResortBySlug("alta")!;
-    const snotelStation = alta.stations.find((s) => s.network === "SNOTEL")!;
+    const snotelStations = alta.stations.filter((s) => s.network === "SNOTEL");
     const mockFetch: FetcherLike = async () =>
       new Response(
-        JSON.stringify([
-          {
-            stationTriplet: snotelStation.stationId,
+        JSON.stringify(
+          snotelStations.map((s) => ({
+            stationTriplet: s.stationId,
             data: [
               {
                 stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
@@ -80,8 +80,8 @@ describe("@cirque/weather-core pipeline", () => {
                 values: [{ date: "2026-12-13", value: 14 }],
               },
             ],
-          },
-        ]),
+          })),
+        ),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
 
@@ -90,9 +90,62 @@ describe("@cirque/weather-core pipeline", () => {
       now: new Date("2026-12-14T00:00:00Z"),
     });
     expect(result.live).toBe(true);
-    expect(result.observations.stations.length).toBeGreaterThanOrEqual(1);
+    expect(result.observations.stations.length).toBe(snotelStations.length);
     expect(result.observations.stations[0]?.snowDepthCm).toBeCloseTo(46 * 2.54, 1);
+    expect(result.observations.stations[0]?.snow24hCm).toBeCloseTo(6 * 2.54, 1);
     expect(result.observations.stations[0]?.tempC).toBeCloseTo(-10, 1);
+  });
+
+  it("computes SNOTEL 24h/72h deltas by timestamp across hourly gaps and marks partial outages non-live (#356)", async () => {
+    const alta = getResortBySlug("alta")!;
+    const snotelStations = alta.stations.filter((s) => s.network === "SNOTEL");
+    expect(snotelStations.length).toBeGreaterThanOrEqual(2);
+
+    const primary = snotelStations[0]!;
+    const endMs = Date.parse("2026-12-14T00:00:00Z");
+    // Build sparse hourly series over 72h with intentional hourly gaps (10 missing hours),
+    // including a missing exact -24h reading (nearest is -23h).
+    const snwdValues: Array<{ date: string; value: number }> = [];
+    for (let h = -72; h <= 0; h++) {
+      // Drop -24h and several other hours to break index-offset assumptions
+      if (h === -24 || (h > -60 && h < -50)) continue;
+      const ts = new Date(endMs + h * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+      const value = h < -25 ? 30 : h < 0 ? 35 : 41;
+      snwdValues.push({ date: ts, value });
+    }
+
+    const partialFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify([
+          {
+            stationTriplet: primary.stationId,
+            data: [
+              { stationElement: { elementCode: "SNWD", storedUnitCode: "in" }, values: snwdValues },
+              {
+                stationElement: { elementCode: "WTEQ", storedUnitCode: "in" },
+                values: [{ date: "2026-12-14 00:00", value: 12 }],
+              },
+              {
+                stationElement: { elementCode: "TOBS", storedUnitCode: "degf" },
+                values: [{ date: "2026-12-14 00:00", value: 14 }],
+              },
+            ],
+          },
+          // Second station omitted -> triggers synthetic fallback for station 2
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const result = await fetchResortObservations(alta, {
+      fetchFn: partialFetch,
+      now: new Date(endMs),
+    });
+    expect(result.live).toBe(false);
+    expect(result.observations.stations.length).toBe(snotelStations.length);
+    // 41 - 35 = 6 in = 15.2 cm (nearest to -24h is -23h @ 35 in)
+    expect(result.observations.stations[0]?.snow24hCm).toBeCloseTo(6 * 2.54, 1);
+    // 41 - 30 = 11 in = 27.9 cm (-72h @ 30 in)
+    expect(result.observations.stations[0]?.snow72hCm).toBeCloseTo(11 * 2.54, 1);
   });
 
   it("blends ensemble wind direction circularly across 350° and 10° in generateResortForecast (#349)", async () => {

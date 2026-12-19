@@ -158,13 +158,14 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       })
       .onConflictDoNothing();
 
+    const startMs = Date.parse("2026-12-07T00:00:00.000Z");
     const snwdValues = Array.from({ length: 75 }, (_, i) => ({
-      date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
-      value: i < 50 ? 44.0 : i < 74 ? 47.0 : 51.0,
+      date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+      value: i < 48 ? 44.0 : i < 72 ? 47.0 : 51.0,
     }));
     const wteqValues = Array.from({ length: 75 }, (_, i) => ({
-      date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
-      value: i < 50 ? 11.0 : 12.2,
+      date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+      value: i < 48 ? 11.0 : 12.2,
     }));
 
     const mockSnotelFetch = async () =>
@@ -201,12 +202,12 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     const score = body.scores.find((s) => s.ledgerId === closedLedgerId);
     expect(score).toBeDefined();
     expect(score?.resortSlug).toBe("snowbird");
-    expect(score?.observedSnowCm).toBe(10.1);
-    expect(score?.observedSweMm).toBe(309.9);
-    expect(score?.cirqueErrorCm).toBe(1.9);
-    expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.1));
+    expect(score?.observedSnowCm).toBe(10.16);
+    expect(score?.observedSweMm).toBe(309.88);
+    expect(score?.cirqueErrorCm).toBe(1.84);
+    expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.16));
     expect(score?.withinP10P90).toBe(true);
-    expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.9, noaa_hrrr: -1.1 });
+    expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.84, noaa_hrrr: -1.16 });
   });
 
   it("serves ETag + Cache-Control and returns 304 on If-None-Match in workerd", async () => {
