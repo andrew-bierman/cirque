@@ -620,7 +620,9 @@ def export_edge_model_v3(
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     target = model if model is not None else EdgeModelV3()
-    payload = json.dumps(target.to_dict(), separators=(",", ":"), ensure_ascii=True)
+    payload = json.dumps(
+        target.to_dict(), separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
     size_bytes = len(payload.encode("utf-8"))
     if size_bytes > max_bytes:
         raise ValueError(

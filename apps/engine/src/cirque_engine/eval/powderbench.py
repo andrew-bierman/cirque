@@ -205,6 +205,6 @@ def export_powderbench_jsonl(
                 "avg_slr": day.avg_slr,
                 "ml_model_version": fc.provenance.ml_model_version,
             }
-            lines.append(json.dumps(row))
+            lines.append(json.dumps(row, allow_nan=False))
     output_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return len(lines)

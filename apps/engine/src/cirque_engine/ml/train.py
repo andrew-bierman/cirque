@@ -51,7 +51,7 @@ class ChronologicalSplit:
 
 @dataclass(frozen=True, slots=True)
 class TrainResult:
-    weights_path: Path
+    weights_path: Path | None
     slr_model: SlrEnsembleModel
     bias_config: BiasBlendConfig
     split: ChronologicalSplit
@@ -468,26 +468,27 @@ def train_pipeline(
     y_true_arr = np.array(test_snow_true, dtype=np.float64)
     y_pred_arr = np.array(test_snow_preds, dtype=np.float64)
 
-    out_path = Path(weights_out) if weights_out is not None else default_weights_path()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact: dict[str, Any] = {
-        "schemaVersion": 1,
-        "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "trainingRange": {
-            "trainStart": split.train[0].timestamp.isoformat(),
-            "trainEnd": split.train[-1].timestamp.isoformat(),
-            "valStart": split.val[0].timestamp.isoformat(),
-            "valEnd": split.val[-1].timestamp.isoformat(),
-            "testStart": split.test[0].timestamp.isoformat(),
-            "testEnd": split.test[-1].timestamp.isoformat(),
-            "trainCount": len(split.train),
-            "valCount": len(split.val),
-            "testCount": len(split.test),
-        },
-        "slrModel": slr_model.to_dict(),
-        "biasBlend": bias_config.to_dict(),
-    }
-    out_path.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
+    out_path = Path(weights_out) if weights_out is not None else None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact: dict[str, Any] = {
+            "schemaVersion": 1,
+            "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "trainingRange": {
+                "trainStart": split.train[0].timestamp.isoformat(),
+                "trainEnd": split.train[-1].timestamp.isoformat(),
+                "valStart": split.val[0].timestamp.isoformat(),
+                "valEnd": split.val[-1].timestamp.isoformat(),
+                "testStart": split.test[0].timestamp.isoformat(),
+                "testEnd": split.test[-1].timestamp.isoformat(),
+                "trainCount": len(split.train),
+                "valCount": len(split.val),
+                "testCount": len(split.test),
+            },
+            "slrModel": slr_model.to_dict(),
+            "biasBlend": bias_config.to_dict(),
+        }
+        out_path.write_text(json.dumps(artifact, indent=2, allow_nan=False), encoding="utf-8")
 
     # Sanity reference check on helper import
     _ = apply_precip_bias_correction("ecmwf_ifs", 10.0, bias_config)

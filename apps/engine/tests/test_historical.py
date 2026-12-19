@@ -431,17 +431,27 @@ def test_cli_fetch_history_train_and_evaluate_real(
     )
     assert validated.powder_bench_compatible is True
 
-    # Verify --csv flag works on train & evaluate too
+    # Verify --csv flag works on train & evaluate without overwriting default weights
+    from cirque_engine.ml.train import default_weights_path
+
+    default_before = default_weights_path().read_bytes()
     eval_csv_res = runner.invoke(
         app,
         ["evaluate", "--csv", str(real_csv), "--output", str(tmp_path / "scorecard2.json")],
     )
     assert eval_csv_res.exit_code == 0, eval_csv_res.output
     assert (tmp_path / "scorecard2.json").exists()
+    assert default_weights_path().read_bytes() == default_before
+
+    # Verify train_pipeline without weights_out does not write default weights
+    no_write_res = train_pipeline(real_csv=real_csv)
+    assert no_write_res.weights_path is None
+    assert default_weights_path().read_bytes() == default_before
 
     # Verify train_pipeline fallback when real_csv does not exist
     missing_csv_res = train_pipeline(
         real_csv=tmp_path / "does_not_exist.csv",
         weights_out=tmp_path / "fallback_weights.json",
     )
+    assert missing_csv_res.weights_path is not None
     assert missing_csv_res.weights_path.exists()
