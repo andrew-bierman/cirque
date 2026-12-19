@@ -67,6 +67,58 @@ export function ForecastSkeleton() {
   );
 }
 
+function ForecastErrorCard({
+  resortName,
+  errorMessage,
+  pointLocation,
+  activeResortSlug,
+  activeResortName,
+  onReturnToResort,
+  onRetry,
+}: {
+  resortName: string;
+  errorMessage?: string;
+  pointLocation: SearchLocationResult | null;
+  activeResortSlug: string;
+  activeResortName: string;
+  onReturnToResort: (slug: string) => void;
+  onRetry: () => void;
+}) {
+  return (
+    <Card className="border-rose/30">
+      <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-ink">
+              Unable to load forecast for {resortName}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {errorMessage ?? "Unexpected API error"}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {pointLocation && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onReturnToResort(activeResortSlug)}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to {activeResortName}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Apple Weather-inspired progressive disclosure forecast view for /forecast/$slug. */
 export function ForecastView({
   resort,
@@ -78,7 +130,6 @@ export function ForecastView({
   onSelectBand,
   onReturnToResort,
   onRetry,
-  isPending,
   isError,
   errorMessage,
   pointLocation,
@@ -113,44 +164,20 @@ export function ForecastView({
   };
   if (isError && (!forecast || !activeBandForecast)) {
     return (
-      <Card className="border-rose/30">
-        <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-semibold text-ink">
-                Unable to load forecast for {resort.name}
-              </p>
-              <p className="text-xs text-ink-muted">
-                {errorMessage ?? "Unexpected API error"}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {pointLocation && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => onReturnToResort(activeResortSlug)}
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Back to {activeResortName}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Retry
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <ForecastErrorCard
+        resortName={resort.name}
+        errorMessage={errorMessage}
+        pointLocation={pointLocation}
+        activeResortSlug={activeResortSlug}
+        activeResortName={activeResortName}
+        onReturnToResort={onReturnToResort}
+        onRetry={onRetry}
+      />
     );
   }
 
-  if (!forecast || !activeBandForecast || isPending) {
-    if (!forecast || !activeBandForecast) {
-      return <ForecastSkeleton />;
-    }
+  if (!forecast || !activeBandForecast) {
+    return <ForecastSkeleton />;
   }
 
   return (
