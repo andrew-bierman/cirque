@@ -16,17 +16,17 @@ Cirque combines four NWP feeds (`HRRR`, `NBM`, `ECMWF IFS`, `GFS`) with terrain 
 
 ## Positioning
 
-Open-source (`GPL-3.0-or-later` code and model weights, `CC-BY-SA-4.0` datasets), zero-paid-API mountain forecasting running sub-5ms Quantile MLP inference in Cloudflare Workers with chronological holdout scoring (`2.76 cm` CONUS CRPS, `3.49 cm` 24h Global CRPS).
+Open-source (`GPL-3.0-or-later` code and model weights, `CC-BY-SA-4.0` datasets), zero-paid-API mountain forecasting running sub-5ms Quantile MLP inference in Cloudflare Workers with chronological holdout scoring (`2.70 cm` CONUS CRPS, `3.12 cm` Global CRPS).
 
 ## Operating Context
 
-Used on phones with weak trailhead cell service (cached offline reads via `TanStack Query` + `Jotai`), on tablets/laptops for multi-day storm planning, and in dark or bright ambient light across Web (`cirque.ski`), iOS/iPadOS, and macOS.
+Used on phones with weak trailhead cell service (cached offline reads via `TanStack Query` + `Jotai` on Web, and local caches on native clients), on tablets/laptops for multi-day storm planning, and in dark or bright ambient light across Web (`cirque.ski`), iOS/iPadOS, macOS, Android, and MCP clients.
 
 ## Capabilities and Constraints
 
-- **Core Surfaces**: Global Storm Dashboard, Resort & Backcountry Forecast (Base / Mid / Summit bands, 24h–7d hourly explorer, 7d–14d daily outlook, SNOTEL & upper-air telemetry), 3D Snow-Line Map, Multi-Resort Compare, and Model Accuracy Ledger.
-- **Data Sources**: Free public feeds only (`Open-Meteo`, `USDA NRCS SNOTEL AWDB`, `NOAA NWS api.weather.gov`, `NOAA GHCN-Daily`).
-- **Platform Parity**: Web (`apps/web`), API (`apps/api`), Shared Zod Contracts (`packages/contracts`), Python ML Engine (`apps/engine`), and Native SwiftUI (`apps/apple`).
+- **Core Surfaces**: Global Storm Dashboard, Resort & Backcountry Forecast (Base / Mid / Summit bands, 24h–7d hourly explorer, 7d–14d daily outlook, SNOTEL & upper-air telemetry, and ski-access travel corridor road/traction/closure status via `/v1/travel/corridors/:id`), 3D Snow-Line Map, Multi-Resort Compare, and Model Accuracy Ledger.
+- **Data Sources**: Free public feeds only (`Open-Meteo`, `USDA NRCS SNOTEL AWDB`, `NOAA NWS api.weather.gov`, `NOAA GHCN-Daily`, and public DOT travel feeds from `UDOT`, `Caltrans`, and `CDOT`).
+- **Platform Parity**: Web (`apps/web`), API (`apps/api`), Shared Zod Contracts (`packages/contracts`), Shared UI Spec (`packages/ui-spec`), Weather Core (`packages/weather-core`), Python ML Engine (`apps/engine`), Native SwiftUI (`apps/apple`), Native Android (`apps/android`), and MCP Server (`apps/mcp`).
 
 ## Brand Commitments
 
@@ -36,7 +36,7 @@ Used on phones with weak trailhead cell service (cached offline reads via `TanSt
 
 ## Evidence on Hand
 
-- Chronological `2024–25` holdout runs (`apps/engine/experiments/leaderboard.md`, `apps/engine/experiments/runs/`): CONUS 3 km HRRR `edge_model_v3.json` (`2.76 cm` CRPS / `4.38 cm` MAE) and Global Multi-Horizon `edge_model_global_v5.json` (`3.49 cm` 24h CRPS / `4.08 cm` 24–72h CRPS).
+- Chronological holdout runs (`apps/engine/experiments/leaderboard.md`, `apps/engine/experiments/runs/`): `Cirque-3.0-Edge-CONUS` (`models/cirque-3.0-conus.json`, `2.70 cm` CRPS / `4.29 cm` MAE / `80.4%` 80% coverage on unseen `2025–26` holdout) and `Cirque-3.2-Edge-Global-Residual` (`models/cirque-3.2-global-residual.json`, `3.12 cm` CRPS / `4.71 cm` MAE / `81.3%` 80% coverage on `15,074`-storm holdout, promoted in PR #334).
 - Live D1 verification ledger (`GET /v1/accuracy/live-summary`).
 
 ## Product Principles

@@ -6,12 +6,9 @@ import {
   validateForecastSearch,
 } from "@/lib/search-params";
 import { formatSnow, getSnowQualityMeta } from "@/lib/units";
+import { isKnownForecastRouteSlug } from "@/lib/forecast-route";
 import { type ForecastResponse, getResortBySlug } from "@cirque/contracts";
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
-
-export function isKnownForecastRouteSlug(slug: string): boolean {
-  return slug === "point" || Boolean(getResortBySlug(slug));
-}
 
 const OG_IMAGE_URL = "https://cirque.ski/og-image.png";
 
@@ -49,11 +46,11 @@ function buildForecastMeta({
 export const Route = createFileRoute("/forecast/$slug")({
   validateSearch: validateForecastSearch,
   loader: async ({ params, context }): Promise<ForecastLoaderData> => {
+    if (!isKnownForecastRouteSlug(params.slug)) {
+      throw notFound();
+    }
     if (params.slug === "point") {
       return { forecast: null, slug: params.slug };
-    }
-    if (!getResortBySlug(params.slug)) {
-      throw notFound();
     }
     if (typeof window === "undefined" && !getEnvApiBaseUrl()) {
       return { forecast: null, slug: params.slug };
