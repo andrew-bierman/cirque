@@ -150,13 +150,20 @@ def _build_band_forecast(
     bias_cfg: BiasBlendConfig,
     agreement_pct: float,
 ) -> BandForecast:
-    min_len = min(len(r.hourly) for r in runs)
+    all_times = sorted({pt.time for r in runs for pt in r.hourly})
+    run_pts_by_time = [{pt.time: pt for pt in r.hourly} for r in runs]
     hourly_points: list[HourlyPoint] = []
     by_day: dict[str, list[HourlyPoint]] = defaultdict(list)
 
-    for idx in range(min_len):
-        ref_pts = {r.model_id: r.hourly[idx] for r in runs}
-        ref_elev = sum(r.elevation_m for r in runs) / len(runs)
+    for idx, time_str in enumerate(all_times):
+        active_pairs = [
+            (r, pt_map[time_str])
+            for r, pt_map in zip(runs, run_pts_by_time, strict=True)
+            if time_str in pt_map
+        ]
+        if not active_pairs:
+            continue
+        ref_elev = sum(r.elevation_m for r, _ in active_pairs) / len(active_pairs)
 
         # Downscale each model's precip & temp to this elevation band
         band_precips: dict[str, float] = {}
@@ -174,8 +181,7 @@ def _build_band_forecast(
         vis_vals: list[float] = []
         app_temps: list[float] = []
 
-        for r in runs:
-            pt = ref_pts[r.model_id]
+        for r, pt in active_pairs:
             ds = downscale_band_meteorology(
                 band=band,
                 ref_elevation_m=r.elevation_m,
@@ -213,7 +219,12 @@ def _build_band_forecast(
         mean_rh = sum(band_rhs) / len(band_rhs)
         mean_wind = sum(band_winds) / len(band_winds)
         mean_gust = sum(band_gusts) / len(band_gusts)
-        mean_wdir = sum(band_wdirs) / len(band_wdirs)
+        sin_sum = sum(math.sin(math.radians(d)) for d in band_wdirs)
+        cos_sum = sum(math.cos(math.radians(d)) for d in band_wdirs)
+        if abs(sin_sum) < 1e-9 and abs(cos_sum) < 1e-9:
+            mean_wdir = band_wdirs[0] % 360.0
+        else:
+            mean_wdir = math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
         mean_frz = sum(band_frz) / len(band_frz)
         mean_snow_line = sum(band_snow_lines) / len(band_snow_lines)
         mean_lapse = sum(band_lapses) / len(band_lapses)
@@ -226,8 +237,8 @@ def _build_band_forecast(
             precip_mm=p50_mm,
             lapse_rate=mean_lapse,
             elevation_m=band.elevation_m,
-            aspect_deg=band.aspect_deg or 0.0,
-            slope_deg=band.slope_deg or 20.0,
+            aspect_deg=0.0 if band.aspect_deg is None else band.aspect_deg,
+            slope_deg=20.0 if band.slope_deg is None else band.slope_deg,
             temp_500hpa_proxy=mean_t500,
         )
         slr = slr_model.predict_sample(feat)
@@ -242,7 +253,6 @@ def _build_band_forecast(
             snow_line_m=mean_snow_line,
         )
 
-        time_str = runs[0].hourly[idx].time
         hp = HourlyPoint(
             time=time_str,
             temp_c=round(mean_temp, 1),

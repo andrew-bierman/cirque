@@ -189,3 +189,129 @@ def test_snotel_empty_and_malformed_payloads() -> None:
     assert obs[0].snow_depth_cm == 0.0
     assert obs[0].swe_mm == 0.0
     assert obs[0].temp_c == -10.0
+
+
+def test_open_meteo_preserves_zero_values_and_skips_null_post_horizon() -> None:
+    spec = MODEL_CATALOG["hrrr_conus"]
+    payload: dict[str, Any] = {
+        "elevation": 0.0,
+        "hourly": {
+            "time": ["2026-12-19T00:00", "2026-12-19T01:00"],
+            "temperature_2m": [0.0, None],
+            "relative_humidity_2m": [0.0, None],
+            "apparent_temperature": [0.0, None],
+            "precipitation": [0.0, None],
+            "snowfall": [0.0, None],
+            "precipitation_probability": [0.0, None],
+            "cloud_cover": [0.0, None],
+            "visibility": [0.0, None],
+            "wind_speed_10m": [0.0, None],
+            "wind_gusts_10m": [0.0, None],
+            "wind_direction_10m": [0.0, None],
+            "freezing_level_height": [None, None],
+            "temperature_500hPa": [None, None],
+        },
+    }
+    parsed = _parse_hourly_payload(
+        spec,
+        payload,
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
+    assert parsed.elevation_m == 0.0
+    assert len(parsed.hourly) == 1
+    pt = parsed.hourly[0]
+    assert pt.temp_c == 0.0
+    assert pt.rh_pct == 0.0
+    assert pt.cloud_cover_pct == 0.0
+    assert pt.visibility_m == 0.0
+    assert pt.wind_dir_deg == 0.0
+
+
+def test_build_band_forecast_preserves_full_horizon_and_circular_wind() -> None:
+    from cirque_engine.forecast import _build_band_forecast
+    from cirque_engine.ingest.open_meteo import OpenMeteoHourlyPoint, OpenMeteoModelRun
+    from cirque_engine.schemas import ElevationBand
+
+    band = ElevationBand(
+        key="mid",
+        label="Mid",
+        elevation_m=2500.0,
+        elevation_ft=8202,
+        aspect_deg=0.0,
+        slope_deg=0.0,
+    )
+    hrrr = OpenMeteoModelRun(
+        model_id="noaa_hrrr",
+        open_meteo_id="hrrr_conus",
+        display_name="NOAA HRRR",
+        provider="NOAA",
+        resolution_km=3.0,
+        elevation_m=2500.0,
+        initialized_at="2026-12-19T00:00:00Z",
+        hourly=[
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T00:00",
+                temp_c=-5.0,
+                rh_pct=80.0,
+                apparent_temp_c=-8.0,
+                precip_mm=1.0,
+                raw_snowfall_cm=1.0,
+                precip_prob_pct=50.0,
+                cloud_cover_pct=80.0,
+                visibility_m=5000.0,
+                wind_kph=15.0,
+                wind_gust_kph=25.0,
+                wind_dir_deg=350.0,
+                freezing_level_m=2000.0,
+                temp_500hpa_c=-25.0,
+            )
+        ],
+    )
+    ecmwf = OpenMeteoModelRun(
+        model_id="ecmwf_ifs",
+        open_meteo_id="ecmwf_ifs025",
+        display_name="ECMWF IFS",
+        provider="ECMWF",
+        resolution_km=9.0,
+        elevation_m=2500.0,
+        initialized_at="2026-12-19T00:00:00Z",
+        hourly=[
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T00:00",
+                temp_c=-5.0,
+                rh_pct=80.0,
+                apparent_temp_c=-8.0,
+                precip_mm=1.0,
+                raw_snowfall_cm=1.0,
+                precip_prob_pct=50.0,
+                cloud_cover_pct=80.0,
+                visibility_m=5000.0,
+                wind_kph=15.0,
+                wind_gust_kph=25.0,
+                wind_dir_deg=10.0,
+                freezing_level_m=2000.0,
+                temp_500hpa_c=-25.0,
+            ),
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T01:00",
+                temp_c=-6.0,
+                rh_pct=82.0,
+                apparent_temp_c=-9.0,
+                precip_mm=0.5,
+                raw_snowfall_cm=0.5,
+                precip_prob_pct=40.0,
+                cloud_cover_pct=70.0,
+                visibility_m=8000.0,
+                wind_kph=12.0,
+                wind_gust_kph=20.0,
+                wind_dir_deg=270.0,
+                freezing_level_m=1900.0,
+                temp_500hpa_c=-26.0,
+            ),
+        ],
+    )
+    fc = _build_band_forecast(band, [hrrr, ecmwf], SlrEnsembleModel(), BiasBlendConfig(), 90.0)
+    assert len(fc.hourly) == 2
+    assert fc.hourly[0].wind_dir_deg == 0.0
+    assert fc.hourly[1].wind_dir_deg == 270.0
