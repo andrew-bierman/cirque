@@ -16,6 +16,7 @@ import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-a
 import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
+import { buildPointForecastCacheKey } from "../src/routes/point-forecast";
 import {
   CIRQUE_CONUS_MODEL_R2_KEY,
   type CirqueEdgeModelWeights,
@@ -486,7 +487,14 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
   it("enforces query bounds and 400 validation errors on /v1/forecast/point and /v1/resorts/search in workerd", async () => {
     const baseForecast = ForecastResponseSchema.parse(forecastAltaFixture);
     const pointSlug = "point-40.58--111.64";
-    await putCachedForecast(workerEnv, pointSlug, {
+    const pointCacheKey = buildPointForecastCacheKey({
+      lat: 40.58,
+      lon: -111.64,
+      elevationM: 2600,
+      timezone: "America/Denver",
+      name: "Test Point",
+    });
+    await putCachedForecast(workerEnv, pointCacheKey, {
       ...baseForecast,
       resortSlug: pointSlug,
       resortName: "Test Point",

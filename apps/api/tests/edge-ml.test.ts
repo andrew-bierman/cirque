@@ -98,4 +98,28 @@ describe("EdgeML v3 Quantile MLP inference", () => {
     expect(trace.snowP10Cm).toBe(0);
     expect(trace.snowP50Cm).toBeGreaterThanOrEqual(0);
   });
+
+  test("evaluateQuantileMlp clamps p10 <= p50 instead of pushing p50 upward on negative Mondrian lowerOffsetsCm", () => {
+    const baseline = evaluateQuantileMlp(
+      [4, 5, 6, 1, -6, -12, 0.8, 15, 0.4, 200, 24, 0.1, 0.9, 0.2],
+      { ...TINY_MLP, conformalOffsetCm: 0 },
+    );
+    const negativeLowerMlp: QuantileMlpWeights = {
+      ...TINY_MLP,
+      conformalOffsetCm: 0,
+      mondrianConformal: {
+        featureIndex: 2,
+        binEdges: [10],
+        lowerOffsetsCm: [-5.0, -5.0],
+        upperOffsetsCm: [1.0, 1.0],
+      },
+    };
+    const adjusted = evaluateQuantileMlp(
+      [4, 5, 6, 1, -6, -12, 0.8, 15, 0.4, 200, 24, 0.1, 0.9, 0.2],
+      negativeLowerMlp,
+    );
+    expect(adjusted.p50Cm).toBe(baseline.p50Cm);
+    expect(adjusted.p10Cm).toBeLessThanOrEqual(adjusted.p50Cm);
+    expect(adjusted.p50Cm).toBeLessThanOrEqual(adjusted.p90Cm);
+  });
 });

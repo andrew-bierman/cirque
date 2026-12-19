@@ -1,16 +1,18 @@
 import {
   type CompareResortItem,
+  type ForecastResponse,
   RESORTS_CATALOG,
   type Resort,
   getResortBySlug,
 } from "@cirque/contracts";
+import type { RegionalEdgeModels } from "@cirque/weather-core";
 import { Elysia, status, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { Env, RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
-import { getRequestRuntime } from "./runtime";
+import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const MAX_COMPARE_SLUGS = 15;
 export const MAX_CONCURRENT_RESORT_FETCHES = 6;
@@ -71,17 +73,32 @@ export function resolveResortsFromSlugs(
 export async function fetchCompareForecasts(
   resorts: Resort[],
   env: Env,
-  options?: { refresh?: boolean; fetchFn?: FetcherLike; concurrency?: number },
-): Promise<Array<{ item: CompareResortItem; generatedAt: string }>> {
+  options?: {
+    refresh?: boolean;
+    fetchFn?: FetcherLike;
+    concurrency?: number;
+    waitUntil?: (p: Promise<unknown>) => void;
+  },
+): Promise<
+  Array<{
+    item: CompareResortItem;
+    generatedAt: string;
+    cacheStatus: ForecastResponse["provenance"]["cacheStatus"];
+  }>
+> {
   const concurrency = options?.concurrency ?? MAX_CONCURRENT_RESORT_FETCHES;
+  const edgeModelsByCountry = new Map<string, Promise<RegionalEdgeModels>>();
   return mapWithConcurrency(resorts, concurrency, async (resort) => {
     const forecast = await getOrFetchForecast(resort, env, {
       refresh: options?.refresh,
       fetchFn: options?.fetchFn,
+      waitUntil: options?.waitUntil,
+      edgeModelsByCountry,
     });
     return {
       item: forecastToCompareItem(forecast, resort),
       generatedAt: forecast.provenance.generatedAt,
+      cacheStatus: forecast.provenance.cacheStatus,
     };
   });
 }
@@ -119,12 +136,20 @@ export function createCompareRouter(deps?: RuntimeDeps) {
       }
 
       // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const payload = await fetchCompareItems(resorts, env, {
+      const entries = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
+        waitUntil: getWaitUntil(),
       });
+      const payload = entries.map((e) => e.item);
+      const hasFallback = entries.some((e) => e.cacheStatus === "fallback");
 
-      return respondWithConditionalJson({ request, set, payload });
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload,
+        ...(hasFallback ? { cacheControl: "no-store" } : {}),
+      });
     },
     {
       query: t.Object({

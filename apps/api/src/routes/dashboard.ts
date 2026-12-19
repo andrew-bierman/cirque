@@ -10,7 +10,7 @@ import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
 import type { RuntimeDeps } from "../types";
 import { MAX_COMPARE_SLUGS, fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
-import { getRequestRuntime } from "./runtime";
+import { getRequestRuntime, getWaitUntil } from "./runtime";
 import { resolveEngineVersion } from "../version";
 
 const DEFAULT_DASHBOARD_LIMIT = 20;
@@ -69,7 +69,9 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       const entries = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
+        waitUntil: getWaitUntil(),
       });
+      const hasFallback = entries.some((e) => e.cacheStatus === "fallback");
       const items = entries.map((e) => e.item);
       const generatedAt = entries.reduce<string>(
         (latest, entry) => (entry.generatedAt > latest ? entry.generatedAt : latest),
@@ -113,7 +115,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
         request,
         set,
         payload,
-        cacheControl: DASHBOARD_CACHE_CONTROL,
+        cacheControl: hasFallback ? "no-store" : DASHBOARD_CACHE_CONTROL,
       });
     },
     {

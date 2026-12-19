@@ -30,6 +30,13 @@ export function getRequestRuntime(): RequestRuntimeContext {
 }
 
 /**
+ * Returns the active request's runtime context object if running inside a request, or undefined.
+ */
+export function getRequestScopeKey(): RequestRuntimeContext | undefined {
+  return requestContextStorage.getStore();
+}
+
+/**
  * Returns a waitUntil callback when running inside a Worker ExecutionContext.
  */
 export function getWaitUntil(): ((promise: Promise<unknown>) => void) | undefined {
