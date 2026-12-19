@@ -63,6 +63,47 @@ class ASCClient:
             raise RuntimeError(f"ASC {method} {url} -> HTTP {err.code}: {detail}") from err
 
 
+def _numeric_parts(value: str | None) -> tuple[int, ...]:
+    """Parse a dotted version like "1.0.15" into (1, 0, 15); non-numeric parts become 0."""
+    if not value:
+        return ()
+    parts: list[int] = []
+    for piece in str(value).split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def sort_latest_builds(builds_resp: dict[str, Any], limit: int = 5) -> list[dict[str, Any]]:
+    """Return the newest builds ranked by numeric marketing version, build number, and upload date.
+
+    ASC sorts `version` (the build number) lexicographically, so `sort=-version`
+    ranks "9" above "10". Fetch by upload date and rank numerically here instead.
+    """
+    builds = builds_resp.get("data", [])
+    if not builds:
+        return []
+    pre_release_versions = {
+        item["id"]: item.get("attributes", {}).get("version")
+        for item in builds_resp.get("included", [])
+        if item.get("type") == "preReleaseVersions"
+    }
+
+    def marketing_version(build: dict[str, Any]) -> str | None:
+        rel = (build.get("relationships", {}).get("preReleaseVersion", {}) or {}).get("data") or {}
+        return pre_release_versions.get(rel.get("id"))
+
+    def sort_key(build: dict[str, Any]) -> tuple[tuple[int, ...], tuple[int, ...], str]:
+        attrs = build.get("attributes", {})
+        return (
+            _numeric_parts(marketing_version(build)),
+            _numeric_parts(attrs.get("version")),
+            attrs.get("uploadedDate") or "",
+        )
+
+    return sorted(builds, key=sort_key, reverse=True)[:limit]
+
+
 def main() -> int:
     key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"]
     issuer_id = os.environ["APP_STORE_CONNECT_ISSUER_ID"]
@@ -79,10 +120,11 @@ def main() -> int:
 
     # 1. Inspect latest builds (iOS + macOS) and clear export compliance if unset
     for platform in ("IOS", "MAC_OS"):
-        builds = client.request(
+        builds_resp = client.request(
             "GET",
-            f"/builds?filter[app]={app_id}&filter[preReleaseVersion.platform]={platform}&sort=-version&limit=5",
-        ).get("data", [])
+            f"/builds?filter[app]={app_id}&filter[preReleaseVersion.platform]={platform}&include=preReleaseVersion&sort=-uploadedDate&limit=25",
+        )
+        builds = sort_latest_builds(builds_resp, limit=5)
         print(f"--- {platform} builds ({len(builds)}) ---")
         for b in builds:
             attrs = b.get("attributes", {})

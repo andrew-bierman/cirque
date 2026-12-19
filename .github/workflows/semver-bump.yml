@@ -3,6 +3,7 @@ name: SemVer Auto Bump & Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,12 +16,24 @@ concurrency:
 jobs:
   create-release-pr:
     name: Create & Merge Release PR
-    if: ${{ !startsWith(github.event.head_commit.message, '🔖 Release v') && github.actor != 'github-actions[bot]' }}
+    if: >-
+      ${{
+        github.event_name == 'push' &&
+        !startsWith(github.event.head_commit.message, '🔖 Release v') &&
+        !(startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, '/chore/release-v')) &&
+        github.actor != 'github-actions[bot]'
+      }}
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.bump.outputs.NEW_VERSION }}
+      tag: ${{ steps.bump.outputs.TAG }}
+      merged: ${{ steps.release-pr.outputs.MERGED }}
+      merge_sha: ${{ steps.release-pr.outputs.MERGE_SHA }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Set up Bun
@@ -38,6 +51,7 @@ jobs:
         run: bun scripts/bump-version.ts --subject "$HEAD_COMMIT_MESSAGE"
 
       - name: Push release branch and enable auto-merge PR
+        id: release-pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_VERSION: ${{ steps.bump.outputs.NEW_VERSION }}
@@ -64,13 +78,14 @@ jobs:
             integrations/claude-desktop-extension/manifest.json \
             integrations/vscode-extension/package.json \
             integrations/gemini-cli/gemini-extension.json \
-            apps/api/wrangler.toml \
+            integrations/openai/openapi-gpt-action.json \
             apps/engine/pyproject.toml \
             apps/apple/project.yml \
             CITATION.cff \
             apps/android/app/build.gradle.kts
 
           if git diff --cached --quiet; then
+            echo "MERGED=false" >> "$GITHUB_OUTPUT"
             echo "No manifest version changes to commit."
             exit 0
           fi
@@ -102,18 +117,58 @@ jobs:
             sleep 5
           done
 
+          MERGE_SHA=""
           if ! gh pr merge "$PR_URL" --auto --merge --delete-branch; then
             PR_NUMBER="${PR_URL##*/}"
-            gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
+            MERGE_SHA="$(gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
               -f merge_method=merge \
               -f commit_title="🔖 Release ${TAG}" \
-              -f commit_message="Automated SemVer bump to ${TAG}."
+              -f commit_message="Automated SemVer bump to ${TAG}." \
+              --jq '.sha // ""')"
             git push origin --delete "$BRANCH" || true
+          fi
+
+          MERGED=false
+          PR_STATE=""
+          for _ in $(seq 1 36); do
+            PR_JSON="$(gh pr view "$PR_URL" --json state,mergeCommit 2>/dev/null || echo '{}')"
+            PR_STATE="$(printf '%s' "$PR_JSON" | jq -r '.state // ""')"
+            if [ "$PR_STATE" = "MERGED" ]; then
+              MERGED=true
+              VIEW_SHA="$(printf '%s' "$PR_JSON" | jq -r '.mergeCommit.oid // ""')"
+              if [ -n "$VIEW_SHA" ]; then
+                MERGE_SHA="$VIEW_SHA"
+              fi
+              if [ -n "$MERGE_SHA" ]; then
+                break
+              fi
+            elif [ "$PR_STATE" = "CLOSED" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          echo "MERGED=${MERGED}" >> "$GITHUB_OUTPUT"
+          echo "MERGE_SHA=${MERGE_SHA}" >> "$GITHUB_OUTPUT"
+          if [ "$MERGED" != "true" ]; then
+            echo "::error::Release PR ${PR_URL} did not merge within wait window (state: ${PR_STATE:-unknown})"
+            exit 1
           fi
 
   publish-release:
     name: Tag & Publish GitHub Release
-    if: ${{ startsWith(github.event.head_commit.message, '🔖 Release v') }}
+    needs: create-release-pr
+    if: >-
+      ${{
+        always() && !cancelled() && (
+          (needs.create-release-pr.result == 'success' && needs.create-release-pr.outputs.merged == 'true' && needs.create-release-pr.outputs.tag != '') ||
+          github.event_name == 'workflow_dispatch' ||
+          (needs.create-release-pr.result == 'skipped' && github.event_name == 'push' && (
+            startsWith(github.event.head_commit.message, '🔖 Release v') ||
+            (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, '/chore/release-v'))
+          ))
+        )
+      }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -124,15 +179,47 @@ jobs:
       - name: Tag main and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release-pr.outputs.version }}
+          TAG: ${{ needs.create-release-pr.outputs.tag }}
+          MERGE_SHA: ${{ needs.create-release-pr.outputs.merge_sha }}
         run: |
-          VERSION="$(jq -r '.version' package.json)"
-          TAG="v${VERSION}"
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-            git tag -a "$TAG" -m "🔖 Release ${TAG}"
+          git fetch origin main --tags
+          TARGET_SHA=""
+          if [ -n "$MERGE_SHA" ]; then
+            git fetch origin "$MERGE_SHA" 2>/dev/null || true
+            if git cat-file -e "${MERGE_SHA}^{commit}" 2>/dev/null; then
+              TARGET_SHA="$MERGE_SHA"
+            fi
+          fi
+          if [ -z "$TARGET_SHA" ]; then
+            TARGET_SHA="$(git rev-parse origin/main)"
+          fi
+
+          TARGET_VERSION="$(git show "${TARGET_SHA}:package.json" | jq -r '.version // ""')"
+          if [ -z "$TARGET_VERSION" ]; then
+            echo "::error::Unable to read package.json version at ${TARGET_SHA}"
+            exit 1
+          fi
+
+          if [ -z "$VERSION" ]; then
+            VERSION="$TARGET_VERSION"
+          elif [ "$TARGET_VERSION" != "$VERSION" ]; then
+            echo "::error::Version mismatch at ${TARGET_SHA}: package.json has '${TARGET_VERSION}' but expected '${VERSION}'"
+            exit 1
+          fi
+
+          if [ -z "$TAG" ]; then
+            TAG="v${VERSION}"
+          elif [ "$TAG" != "v${VERSION}" ]; then
+            echo "::error::Tag mismatch: expected 'v${VERSION}' but got '${TAG}'"
+            exit 1
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            git tag -a "$TAG" "$TARGET_SHA" -m "🔖 Release ${TAG}"
             git push origin "$TAG"
           fi
 
