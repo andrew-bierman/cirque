@@ -1,0 +1,57 @@
+{
+  "corridor": {
+    "id": "donner-pass-i80",
+    "name": "I-80 Donner Summit (Kingvale–Donner Lake)",
+    "provider": "caltrans",
+    "roadway": "I-80"
+  },
+  "checkedAt": "2026-12-19T15:30:00.000Z",
+  "road": {
+    "status": "unknown",
+    "observations": [],
+    "source": {
+      "url": "https://quickmap.dot.ca.gov/",
+      "updatedAt": null
+    },
+    "reason": "not_covered_by_chain_control_feed"
+  },
+  "traction": {
+    "status": "required",
+    "scope": "sampled_checkpoints_only",
+    "checkpoints": [
+      {
+        "id": "3-PLA-80-69.22-E-190",
+        "name": "Kingvale",
+        "direction": "East",
+        "milepost": 170.57,
+        "code": "R-2",
+        "updatedAt": "2026-12-19T15:28:00.000Z",
+        "statusChangedAt": "2026-12-19T14:10:00.000Z",
+        "fresh": true
+      }
+    ],
+    "publishedOrder": null,
+    "source": {
+      "url": "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json",
+      "updatedAt": "2026-12-19T15:28:00.000Z"
+    }
+  },
+  "closure": {
+    "status": "unknown",
+    "events": [],
+    "source": {
+      "url": "https://quickmap.dot.ca.gov/",
+      "updatedAt": null
+    },
+    "reason": "not_covered_by_chain_control_feed"
+  },
+  "alerts": {
+    "status": "unknown",
+    "items": [],
+    "source": {
+      "url": "https://quickmap.dot.ca.gov/",
+      "updatedAt": null
+    },
+    "reason": "not_covered_by_chain_control_feed"
+  }
+}

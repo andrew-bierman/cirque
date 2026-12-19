@@ -1,10 +1,13 @@
 # Canyon travel status
 
 Cirque expects public, keyless sources: no paid data, accounts, or provider
-keys. The API exposes source-qualified travel responses for these Utah corridors:
+keys. `GET /v1/travel/corridors` lists all supported corridors, and the API
+exposes source-qualified travel responses for Utah, California, and Colorado:
 
 - `GET /v1/travel/corridors/little-cottonwood-canyon` (Utah SR-210)
 - `GET /v1/travel/corridors/big-cottonwood-canyon` (Utah SR-190)
+- `GET /v1/travel/corridors/donner-pass-i80` (California I-80 Donner Summit)
+- `GET /v1/travel/corridors/i-70-vail-pass` (Colorado I-70 Vail Pass & Eisenhower-Johnson Tunnel)
 
 An unsupported ID returns 404. A known corridor can return 200 with independent
 unknown statuses and official links for road weather, traction, closures and
@@ -73,12 +76,12 @@ Ambiguous DST wall times, future timestamps, and records older than five minutes
 cannot establish a requirement. This canary does not parse road weather, travel
 alerts or closures from the point feed.
 
-In the default path the API **only reads** `travel/caltrans/d3-chain-controls.json`
-from the existing R2 binding. It never sends client-triggered requests to
-Caltrans in production. No refresh or snapshot upload is installed by this
-change: qualify a single controlled publisher that respects the one-minute source
-cadence and leaves failures unknown before enabling live production data. For a
-keyless local smoke use `ENVIRONMENT=development` and
+In the default path the API reads `travel/caltrans/d3-chain-controls.json` from
+the existing `FORECAST_BUCKET` R2 binding. When no fresh checkpoint is cached in
+R2, `createCaltransProvider` triggers a coalesced R2-backed refresh
+(`refreshCaltransChainSnapshot`, throttled to once per 60 seconds per instance)
+alongside the scheduled `TRAVEL_REFRESH_CRON` refresh, leaving failures unknown.
+For a keyless local smoke bypassing R2, use `ENVIRONMENT=development` and
 `CALTRANS_CHAIN_CANARY=true`; this coalesces public feed reads per instance. A
 local route smoke on December 11, 2026 at 21:23 UTC returned four scoped R-0
 point records updated at 21:21:02 UTC and correctly reported corridor traction
@@ -88,3 +91,12 @@ The offline API suite exercises the Donner route with serialized snapshots
 through a test double for the R2 binding. It covers missing, malformed,
 oversized and stale snapshots, opposing checkpoint directions, and zero
 upstream calls with production settings.
+
+## Colorado: I-70 Vail Pass & Eisenhower-Johnson Tunnel
+
+`GET /v1/travel/corridors/i-70-vail-pass` is registered with the `cdot`
+provider (`createCdotProvider`). Because no qualified keyless public machine
+feed is currently installed for Colorado DOT (`COtrip`), all four sections
+(`road`, `traction`, `closure`, `alerts`) return `status: "unknown"` with
+`reason: "no_qualified_keyless_feed"` and official `cotrip.org` links
+(`/list/conditions`, `/list/chain-laws`, `/list/closures`, `/list/alerts`).

@@ -396,29 +396,41 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     },
   );
 
+  function slugsInputSchema(maxItems: number) {
+    return z.union([
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(1000)
+        .refine(
+          (value) => {
+            const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
+            return (
+              parts.length > 0 &&
+              parts.length <= maxItems &&
+              parts.every((part) => identifier.safeParse(part).success)
+            );
+          },
+          { message: `slugs must be a comma-separated list of 1-${maxItems} valid resort identifiers` },
+        ),
+      z.array(identifier).min(1).max(maxItems),
+    ]);
+  }
+
+  function formatSlugsQuery(slugs: string | string[]): string {
+    return Array.isArray(slugs)
+      ? slugs.join(",")
+      : slugs.split(",").map((s) => s.trim()).filter(Boolean).join(",");
+  }
+
   server.registerTool(
     "get_snow_dashboard",
     {
       title: "Get Snowfall Dashboard",
       description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders.",
       inputSchema: z.object({
-        slugs: z
-          .union([
-            z
-              .string()
-              .trim()
-              .min(1)
-              .max(1000)
-              .refine(
-                (value) => {
-                  const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
-                  return parts.length > 0 && parts.every((part) => identifier.safeParse(part).success);
-                },
-                { message: "slugs must be a comma-separated list of valid resort identifiers" },
-              ),
-            z.array(identifier).min(1).max(40),
-          ])
-          .optional(),
+        slugs: slugsInputSchema(40).optional(),
         limit: z.number().int().min(1).max(100).optional(),
       }),
       annotations: readOnly,
@@ -434,9 +446,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     async ({ slugs, limit }) => {
       const query: Record<string, string> = {};
       if (slugs !== undefined) {
-        query.slugs = Array.isArray(slugs)
-          ? slugs.join(",")
-          : slugs.split(",").map((s) => s.trim()).filter(Boolean).join(",");
+        query.slugs = formatSlugsQuery(slugs);
       }
       if (limit !== undefined) {
         query.limit = String(limit);
@@ -446,6 +456,128 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         return result({ source: res.source, reason: "invalid_response" });
       }
       return result(res);
+    },
+  );
+
+  server.registerTool(
+    "get_point_forecast",
+    {
+      title: "Get Point Forecast",
+      description: "Read Cirque's elevation-calibrated forecast for any latitude/longitude worldwide, separated from station observations or road weather.",
+      inputSchema: z.object({
+        lat: z.number().min(-90).max(90),
+        lon: z.number().min(-180).max(180),
+        elevationM: z.number().min(-500).max(9000).optional(),
+        name: z.string().trim().min(1).max(100).optional(),
+        timezone: z.string().trim().min(1).max(100).optional(),
+      }),
+      annotations: readOnly,
+    },
+    async ({ lat, lon, elevationM, name, timezone }) => {
+      const query: Record<string, string> = { lat: String(lat), lon: String(lon) };
+      if (elevationM !== undefined) query.elevationM = String(elevationM);
+      if (name !== undefined) query.name = name;
+      if (timezone !== undefined) query.timezone = timezone;
+      const res = await get("/v1/forecast/point", query);
+      if (!res.data) return result(res);
+      const { resortSlug, resortName, region, timezone: tz, briefing, provenance, bands } = res.data;
+      if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      const uiBands = summarizeBands(bands);
+      return result(
+        { source: res.source, data: { resortSlug, resortName, region, timezone: tz, briefing, provenance } },
+        uiBands ? { bands: uiBands } : undefined,
+      );
+    },
+  );
+
+  server.registerTool(
+    "get_resort_alerts",
+    {
+      title: "Get Resort Weather Alerts",
+      description: "Read active NOAA/NWS weather alerts for a tracked US resort slug.",
+      inputSchema: z.object({ resort: identifier }),
+      annotations: readOnly,
+    },
+    async ({ resort }) => {
+      const res = await get(`/v1/resorts/${resort}/alerts`);
+      if (res.data && (typeof res.data.resortSlug !== "string" || !Array.isArray(res.data.alerts) || typeof res.data.updatedAt !== "string")) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
+    },
+  );
+
+  server.registerTool(
+    "compare_resorts",
+    {
+      title: "Compare Resorts",
+      description: "Compare snowfall, snow quality, wind hold risk, and confidence side by side for up to 15 tracked resort slugs.",
+      inputSchema: z.object({
+        slugs: slugsInputSchema(15).optional(),
+      }),
+      annotations: readOnly,
+    },
+    async ({ slugs }) => {
+      const query: Record<string, string> = {};
+      if (slugs !== undefined) {
+        query.slugs = formatSlugsQuery(slugs);
+      }
+      const res = await get("/v1/compare", query, true);
+      if (res.data && !Array.isArray(res.data.results)) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
+    },
+  );
+
+  server.registerTool(
+    "list_travel_corridors",
+    {
+      title: "List Travel Corridors",
+      description: "List all curated canyon and mountain pass travel corridors monitored by Cirque.",
+      inputSchema: z.object({}),
+      annotations: readOnly,
+    },
+    async () => {
+      const res = await get("/v1/travel/corridors");
+      if (res.data && !Array.isArray(res.data.corridors)) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
+    },
+  );
+
+  server.registerTool(
+    "get_accuracy_summary",
+    {
+      title: "Get Accuracy & Verification Summary",
+      description: "Read Cirque's offline benchmark scorecard, live D1 verification summary, and production holdout metrics.",
+      inputSchema: z.object({}),
+      annotations: readOnly,
+    },
+    async () => {
+      const [scorecardRes, liveRes] = await Promise.all([
+        get("/v1/accuracy"),
+        get("/v1/accuracy/live-summary"),
+      ]);
+      if (!scorecardRes.data && !liveRes.data) {
+        return result({
+          source: liveRes.source,
+          reason: liveRes.reason ?? scorecardRes.reason ?? "upstream_unavailable",
+        });
+      }
+      return result({
+        source: { scorecard: scorecardRes.source, liveSummary: liveRes.source },
+        data: {
+          models: `${CIRQUE_MODELS.conus.id} / ${CIRQUE_MODELS.global.id}`,
+          holdoutConus: CIRQUE_MODELS.conus,
+          holdoutGlobal: CIRQUE_MODELS.global,
+          scorecard: scorecardRes.data ?? null,
+          liveSummary: liveRes.data ?? null,
+        },
+      });
     },
   );
 

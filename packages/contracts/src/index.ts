@@ -6,4 +6,5 @@ export * from "./benchmarks";
 export * from "./alerts";
 export * from "./search";
 export * from "./resorts-catalog";
+export * from "./travel";
 export * from "./user-state";
