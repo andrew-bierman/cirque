@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import net from "node:net";
 import { after, before, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { unstable_dev } from "wrangler";
@@ -140,6 +141,111 @@ test("real Worker: browser origin, unsupported verbs and large or batched reques
   assert.equal((await fetch(endpoint)).status, 405);
   assert.equal((await post(JSON.stringify({ padding: "a".repeat(17_000) }))).status, 413);
   assert.equal((await post(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]))).status, 400);
+});
+
+function sendRawHttpRequest(port, rawRequest) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+      socket.end(rawRequest);
+    });
+    const chunks = [];
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      const text = Buffer.concat(chunks).toString("utf8");
+      const [head, ...rest] = text.split("\r\n\r\n");
+      const statusLine = head.split("\r\n")[0] ?? "";
+      const status = Number(statusLine.split(" ")[1]);
+      socket.destroy();
+      resolve({ status, body: rest.join("\r\n\r\n") });
+    };
+    socket.on("data", (chunk) => {
+      chunks.push(chunk);
+      const text = Buffer.concat(chunks).toString("utf8");
+      const sep = text.indexOf("\r\n\r\n");
+      if (sep !== -1) {
+        const head = text.slice(0, sep);
+        const match = /content-length:\s*(\d+)/i.exec(head);
+        const bodyLen = Buffer.byteLength(text.slice(sep + 4), "utf8");
+        if (!match || bodyLen >= Number(match[1])) finish();
+      }
+    });
+    socket.on("error", (err) => { if (!settled) reject(err); });
+    socket.on("end", finish);
+  });
+}
+
+test("real Worker: enforces MAX_BODY_BYTES streaming boundary, spoofed Content-Length, and invalid UTF-8", async () => {
+  const MAX_BODY_BYTES = 16 * 1024;
+  const basePayload = JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
+
+  // Exact 16 KiB streamed in chunks without Content-Length succeeds (202).
+  const exactBytes = Buffer.from(basePayload + " ".repeat(MAX_BODY_BYTES - Buffer.byteLength(basePayload)), "utf8");
+  assert.equal(exactBytes.length, MAX_BODY_BYTES);
+  const exactStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(exactBytes.subarray(0, 8192));
+      controller.enqueue(exactBytes.subarray(8192));
+      controller.close();
+    },
+  });
+  const exactRes = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: exactStream,
+    duplex: "half",
+  });
+  assert.equal(exactRes.status, 202);
+
+  // 16 KiB + 1 byte streamed in chunks without Content-Length is rejected (413).
+  const overBytes = Buffer.from(basePayload + " ".repeat(MAX_BODY_BYTES + 1 - Buffer.byteLength(basePayload)), "utf8");
+  assert.equal(overBytes.length, MAX_BODY_BYTES + 1);
+  const overStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(overBytes.subarray(0, 8192));
+      controller.enqueue(overBytes.subarray(8192));
+      controller.close();
+    },
+  });
+  const overRes = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: overStream,
+    duplex: "half",
+  });
+  assert.equal(overRes.status, 413);
+
+  // Spoofed Content-Length smaller than actual JSON payload truncates on wire and fails JSON parse (400).
+  const spoofedSmallRaw = [
+    "POST /mcp HTTP/1.1",
+    `Host: 127.0.0.1:${worker.port}`,
+    "Content-Type: application/json",
+    "Accept: application/json, text/event-stream",
+    "Content-Length: 10",
+    "Connection: close",
+    "",
+    basePayload,
+  ].join("\r\n");
+  const spoofedSmallRes = await sendRawHttpRequest(worker.port, Buffer.from(spoofedSmallRaw, "utf8"));
+  assert.equal(spoofedSmallRes.status, 400);
+
+  // Exact boundary Content-Length: MAX_BODY_BYTES + 1 is rejected (413).
+  const overLengthRes = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: overBytes,
+  });
+  assert.equal(overLengthRes.status, 413);
+
+  // Invalid UTF-8 byte sequence in Worker HTTP body is rejected (400).
+  const badUtf8Res = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]),
+  });
+  assert.equal(badUtf8Res.status, 400);
+  assert.deepEqual(await badUtf8Res.json(), { error: "Invalid JSON-RPC body" });
 });
 
 test("real Worker: repeated HTTP requests eventually return a rate limit", async () => {

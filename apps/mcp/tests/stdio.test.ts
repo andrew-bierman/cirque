@@ -247,6 +247,7 @@ const fixtures: Record<string, unknown> = {
   },
   "/v1/dashboard?slugs=broken": { unexpected: true },
 };
+const routeOverrides = new Map<string, (req: Request) => Response | Promise<Response>>();
 let api: ReturnType<typeof Bun.serve>;
 let client: Client;
 
@@ -258,6 +259,8 @@ beforeAll(async () => {
       const { pathname, search } = new URL(request.url);
       const path = pathname + search;
       requests.push(path);
+      const override = routeOverrides.get(path) ?? routeOverrides.get(pathname);
+      if (override) return override(request);
       if (path === "/v1/travel/corridors/service-unavailable") return new Response(null, { status: 503 });
       if (path === "/v1/resorts/malformed-json/forecast") {
         return new Response("{not valid json", { status: 200, headers: { "content-type": "application/json" } });
@@ -774,3 +777,98 @@ test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, 
   expect(accData.scorecard.benchmarkName).toBe("CirqueBench-CONUS-v3");
   expect(accData.liveSummary).toEqual({ verified: 12 });
 });
+
+test("parity tools handle upstream 5xx and invalid JSON across all five endpoints", async () => {
+  const parityCases: Array<{
+    name: string;
+    arguments: Record<string, unknown>;
+    routes: string[];
+  }> = [
+    {
+      name: "get_point_forecast",
+      arguments: { lat: 40.5885, lon: -111.637, elevationM: 2945, name: "Twin Peaks" },
+      routes: ["/v1/forecast/point"],
+    },
+    {
+      name: "get_resort_alerts",
+      arguments: { resort: "alta" },
+      routes: ["/v1/resorts/alta/alerts"],
+    },
+    {
+      name: "compare_resorts",
+      arguments: { slugs: ["alta", "snowbird"] },
+      routes: ["/v1/compare"],
+    },
+    {
+      name: "list_travel_corridors",
+      arguments: {},
+      routes: ["/v1/travel/corridors"],
+    },
+    {
+      name: "get_accuracy_summary",
+      arguments: {},
+      routes: ["/v1/accuracy", "/v1/accuracy/live-summary"],
+    },
+  ];
+
+  try {
+    for (const item of parityCases) {
+      routeOverrides.clear();
+      for (const route of item.routes) {
+        routeOverrides.set(route, () => new Response("upstream error", { status: 503 }));
+      }
+      const res5xx = await client.callTool({ name: item.name, arguments: item.arguments });
+      expect(res5xx.isError).toBe(true);
+      expect(res5xx.structuredContent).toMatchObject({
+        status: "unknown",
+        reason: "upstream_unavailable",
+      });
+
+      routeOverrides.clear();
+      for (const route of item.routes) {
+        routeOverrides.set(
+          route,
+          () => new Response("{not valid json", { status: 200, headers: { "content-type": "application/json" } }),
+        );
+      }
+      const resBadJson = await client.callTool({ name: item.name, arguments: item.arguments });
+      expect(resBadJson.isError).toBe(true);
+      expect(resBadJson.structuredContent).toMatchObject({
+        status: "unknown",
+        reason: "invalid_response",
+      });
+    }
+
+    // Partial failure in get_accuracy_summary degrades liveSummary to null while keeping scorecard.
+    routeOverrides.clear();
+    routeOverrides.set("/v1/accuracy/live-summary", () => new Response(null, { status: 502 }));
+    const partialAcc = await client.callTool({ name: "get_accuracy_summary", arguments: {} });
+    expect(partialAcc.isError).toBeFalsy();
+    expect((partialAcc.structuredContent as { data: { liveSummary: unknown; scorecard: unknown } }).data.liveSummary).toBeNull();
+    expect((partialAcc.structuredContent as { data: { scorecard: { benchmarkName?: string } } }).data.scorecard.benchmarkName).toBe(
+      "CirqueBench-CONUS-v3",
+    );
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
+test("parity tool get_point_forecast times out cleanly with upstream_unavailable", async () => {
+  try {
+    routeOverrides.set(
+      "/v1/forecast/point",
+      () => new Promise((resolve) => setTimeout(() => resolve(Response.json({})), 8_000)),
+    );
+    const res = await client.callTool({
+      name: "get_point_forecast",
+      arguments: { lat: 40.5885, lon: -111.637 },
+    });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({
+      status: "unknown",
+      reason: "upstream_unavailable",
+    });
+  } finally {
+    routeOverrides.clear();
+  }
+}, 15_000);
