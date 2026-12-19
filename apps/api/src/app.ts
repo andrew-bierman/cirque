@@ -133,6 +133,11 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         if (code === "NOT_FOUND") {
           return status(404, { error: "Not found", path });
         }
+        if (code === "VALIDATION" || code === "PARSE") {
+          const message =
+            code === "PARSE" ? "Malformed request payload" : "Invalid request parameters";
+          return status(400, { error: message, path });
+        }
         console.error("Unhandled API error:", error);
         return status(500, { error: "Internal server error" });
       })

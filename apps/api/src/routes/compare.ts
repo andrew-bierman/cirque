@@ -12,7 +12,7 @@ import type { Env, RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
-const MAX_COMPARE_SLUGS = 15;
+export const MAX_COMPARE_SLUGS = 15;
 export const MAX_CONCURRENT_RESORT_FETCHES = 6;
 
 async function mapWithConcurrency<T, R>(
