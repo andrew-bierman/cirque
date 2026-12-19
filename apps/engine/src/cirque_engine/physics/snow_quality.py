@@ -8,6 +8,12 @@ from cirque_engine.physics.elevation import wet_bulb_temp_c
 from cirque_engine.schemas import SnowQuality, WindHoldRisk
 
 
+def _require_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return float(value)
+
+
 def kuchera_slr(
     temp_c: float,
     rh_pct: float = 85.0,
@@ -20,11 +26,16 @@ def kuchera_slr(
     and high relative humidity, dropping near 0 above +1.8 °C wet-bulb and compacting
     under high winds (>35 kph).
     """
-    if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(wind_kph)):
-        raise ValueError("temp_c, rh_pct, and wind_kph must be finite")
-    if temp_500hpa_proxy_c is not None and not math.isfinite(temp_500hpa_proxy_c):
-        raise ValueError("temp_500hpa_proxy_c must be finite when provided")
-    tw_c = wet_bulb_temp_c(temp_c, rh_pct)
+    t_val = _require_finite(temp_c, "temp_c")
+    rh_val = _require_finite(rh_pct, "rh_pct")
+    wind_val = _require_finite(wind_kph, "wind_kph")
+    t500_val = (
+        _require_finite(temp_500hpa_proxy_c, "temp_500hpa_proxy_c")
+        if temp_500hpa_proxy_c is not None
+        else None
+    )
+
+    tw_c = wet_bulb_temp_c(t_val, rh_val)
     if tw_c >= 1.8:
         return 0.0
 
@@ -44,18 +55,18 @@ def kuchera_slr(
         base_slr = max(11.5, 18.0 - (-tw_c - 18.0) * 0.35)
 
     # Mid-level cold air aloft (500 hPa proxy) favors dendritic lift if <= -24 °C
-    if temp_500hpa_proxy_c is not None and temp_500hpa_proxy_c < -22.0 and tw_c <= -1.0:
-        aloft_boost = min(1.5, (-22.0 - temp_500hpa_proxy_c) * 0.12)
+    if t500_val is not None and t500_val < -22.0 and tw_c <= -1.0:
+        aloft_boost = min(1.5, (-22.0 - t500_val) * 0.12)
         base_slr += aloft_boost
 
     # Humidity boost for sustained supersaturated crystal growth vs dry sublimation
-    rh_factor = 0.90 + 0.14 * max(0.0, min(1.0, (rh_pct - 55.0) / 45.0))
+    rh_factor = 0.90 + 0.14 * max(0.0, min(1.0, (rh_val - 55.0) / 45.0))
 
     # Wind compaction / crystal fracturing above 25 kph
-    if wind_kph <= 20.0:
+    if wind_val <= 20.0:
         wind_factor = 1.0
-    elif wind_kph <= 55.0:
-        wind_factor = 1.0 - 0.28 * ((wind_kph - 20.0) / 35.0)
+    elif wind_val <= 55.0:
+        wind_factor = 1.0 - 0.28 * ((wind_val - 20.0) / 35.0)
     else:
         wind_factor = 0.72
 

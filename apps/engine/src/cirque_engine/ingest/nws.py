@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -32,8 +33,19 @@ def _parse_wind_kph(wind_speed_str: str) -> float:
     nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", wind_speed_str)]
     if not nums:
         return 0.0
-    mph = sum(nums) / len(nums)
-    return round(mph * 1.60934, 1)
+    val = sum(nums) / len(nums)
+    if not math.isfinite(val):
+        return 0.0
+    lower = wind_speed_str.lower()
+    if re.search(r"(?<![a-z])(?:km/h|kmh|kph)(?![a-z])", lower):
+        kph = val
+    elif re.search(r"(?<![a-z])(?:kts?|knots?)(?![a-z])", lower):
+        kph = val * 1.852
+    elif re.search(r"(?<![a-z])m/s(?![a-z])", lower):
+        kph = val * 3.6
+    else:
+        kph = val * 1.60934
+    return round(max(0.0, kph), 1)
 
 
 class NwsClient:
@@ -97,18 +109,38 @@ class NwsClient:
         points: list[NwsHourlyPoint] = []
         for p in periods:
             raw_temp_val = p.get("temperature")
-            raw_temp = 32.0 if raw_temp_val is None else float(raw_temp_val)
             unit = str(p.get("temperatureUnit") or "F").upper()
-            temp_c = _f_to_c(raw_temp) if unit == "F" else raw_temp
+            if raw_temp_val is None or isinstance(raw_temp_val, bool):
+                temp_c = 0.0
+            else:
+                try:
+                    raw_temp = float(raw_temp_val)
+                except (TypeError, ValueError):
+                    temp_c = 0.0
+                else:
+                    if not math.isfinite(raw_temp):
+                        temp_c = 0.0
+                    else:
+                        temp_c = _f_to_c(raw_temp) if unit == "F" else raw_temp
+
             prob_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
-            prob_pct = float(prob_val) if prob_val is not None else 0.0
+            if prob_val is None or isinstance(prob_val, bool):
+                prob_pct = 0.0
+            else:
+                try:
+                    parsed_prob = float(prob_val)
+                except (TypeError, ValueError):
+                    prob_pct = 0.0
+                else:
+                    prob_pct = parsed_prob if math.isfinite(parsed_prob) else 0.0
+
             points.append(
                 NwsHourlyPoint(
-                    time=str(p.get("startTime", "")),
+                    time=str(p.get("startTime") or ""),
                     temp_c=round(temp_c, 2),
-                    wind_kph=_parse_wind_kph(str(p.get("windSpeed", "0 mph"))),
+                    wind_kph=_parse_wind_kph(str(p.get("windSpeed") or "0 mph")),
                     precip_prob_pct=max(0.0, min(100.0, prob_pct)),
-                    short_forecast=str(p.get("shortForecast", "")),
+                    short_forecast=str(p.get("shortForecast") or ""),
                 )
             )
         return points

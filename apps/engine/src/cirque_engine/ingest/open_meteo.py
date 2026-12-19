@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -201,18 +202,25 @@ def models_for_location(latitude: float, longitude: float, country: str = "") ->
     return select_models_for_resort(latitude, longitude, country=country)
 
 
-def _val_at(series: dict[str, Any], key: str, idx: int, default: float | None) -> float | None:
+def _finite_float_or_none(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _val_at_optional(series: dict[str, Any], key: str, idx: int) -> float | None:
     arr = series.get(key)
     if not isinstance(arr, list) or idx >= len(arr):
-        return default
-    v = arr[idx]
-    if v is None:
-        return default
-    return float(v)
+        return None
+    return _finite_float_or_none(arr[idx])
 
 
-def _float_at(series: dict[str, Any], key: str, idx: int, default: float) -> float:
-    val = _val_at(series, key, idx, None)
+def _val_at_required(series: dict[str, Any], key: str, idx: int, default: float) -> float:
+    val = _val_at_optional(series, key, idx)
     return default if val is None else val
 
 
@@ -222,38 +230,45 @@ def _parse_hourly_payload(
     fallback_elevation_m: float,
     initialized_at: str,
 ) -> OpenMeteoModelRun:
-    hourly_block = payload.get("hourly", {})
+    if not isinstance(payload, dict):
+        raise ValueError(f"Open-Meteo payload must be a JSON object, got {type(payload).__name__}")
+    raw_hourly = payload.get("hourly")
+    hourly_block: dict[str, Any] = raw_hourly if isinstance(raw_hourly, dict) else {}
     times: list[str] = hourly_block.get("time", []) or []
-    raw_elev = payload.get("elevation")
-    elev = float(fallback_elevation_m if raw_elev is None else raw_elev)
+    raw_elev = _finite_float_or_none(payload.get("elevation"))
+    elev = fallback_elevation_m if raw_elev is None else raw_elev
 
     points: list[OpenMeteoHourlyPoint] = []
     for idx, ts in enumerate(times):
         if not ts:
             continue
-        if all(_val_at(hourly_block, var, idx, None) is None for var in HOURLY_VARIABLES):
+        raw_temp = _val_at_optional(hourly_block, "temperature_2m", idx)
+        raw_precip = _val_at_optional(hourly_block, "precipitation", idx)
+        if raw_temp is None and raw_precip is None:
             continue
-        temp_c = _float_at(hourly_block, "temperature_2m", idx, 0.0)
-        rh_pct = _float_at(hourly_block, "relative_humidity_2m", idx, 75.0)
-        app_temp = _val_at(hourly_block, "apparent_temperature", idx, None)
-        precip = max(0.0, _float_at(hourly_block, "precipitation", idx, 0.0))
-        snowfall = max(0.0, _float_at(hourly_block, "snowfall", idx, 0.0))
-        raw_prob = _float_at(hourly_block, "precipitation_probability", idx, 0.0)
+
+        temp_c = 0.0 if raw_temp is None else raw_temp
+        raw_rh = _val_at_required(hourly_block, "relative_humidity_2m", idx, 75.0)
+        rh_pct = max(0.0, min(100.0, raw_rh))
+        app_temp = _val_at_required(hourly_block, "apparent_temperature", idx, temp_c)
+        precip = max(0.0, 0.0 if raw_precip is None else raw_precip)
+        snowfall = max(0.0, _val_at_required(hourly_block, "snowfall", idx, 0.0))
+        raw_prob = _val_at_required(hourly_block, "precipitation_probability", idx, 0.0)
         prob = max(0.0, min(100.0, raw_prob))
-        cloud = max(0.0, min(100.0, _float_at(hourly_block, "cloud_cover", idx, 50.0)))
-        vis = max(0.0, _float_at(hourly_block, "visibility", idx, 10000.0))
-        wind = max(0.0, _float_at(hourly_block, "wind_speed_10m", idx, 0.0))
-        gust = max(wind, _float_at(hourly_block, "wind_gusts_10m", idx, wind))
-        wdir = _float_at(hourly_block, "wind_direction_10m", idx, 270.0) % 360.0
-        frz = _val_at(hourly_block, "freezing_level_height", idx, None)
-        t500 = _val_at(hourly_block, "temperature_500hPa", idx, None)
+        cloud = max(0.0, min(100.0, _val_at_required(hourly_block, "cloud_cover", idx, 50.0)))
+        vis = max(0.0, _val_at_required(hourly_block, "visibility", idx, 10000.0))
+        wind = max(0.0, _val_at_required(hourly_block, "wind_speed_10m", idx, 0.0))
+        gust = max(wind, _val_at_required(hourly_block, "wind_gusts_10m", idx, wind))
+        wdir = _val_at_required(hourly_block, "wind_direction_10m", idx, 270.0) % 360.0
+        frz = _val_at_optional(hourly_block, "freezing_level_height", idx)
+        t500 = _val_at_optional(hourly_block, "temperature_500hPa", idx)
 
         points.append(
             OpenMeteoHourlyPoint(
                 time=ts,
                 temp_c=temp_c,
                 rh_pct=rh_pct,
-                apparent_temp_c=temp_c if app_temp is None else app_temp,
+                apparent_temp_c=app_temp,
                 precip_mm=precip,
                 raw_snowfall_cm=snowfall,
                 precip_prob_pct=prob,
@@ -364,7 +379,7 @@ class OpenMeteoClient:
                         )
                         if run.hourly:
                             runs.append(run)
-                    except httpx.HTTPError:
+                    except (httpx.HTTPError, ValueError, TypeError):
                         continue
             finally:
                 self._external_client = orig_client

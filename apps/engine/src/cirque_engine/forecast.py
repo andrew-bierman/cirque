@@ -143,6 +143,26 @@ def _summarize_day(snow_cm: float, quality: SnowQuality, wind_max_kph: float) ->
     return "Quiet mountain weather with seasonal alpine temperatures."
 
 
+def _parse_iso_sort_key(ts: str) -> tuple[int, float, str]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return (0, dt.timestamp(), ts)
+    except ValueError:
+        return (1, 0.0, ts)
+
+
+def _circular_mean_deg(angles_deg: list[float]) -> float:
+    if not angles_deg:
+        return 0.0
+    sin_sum = sum(math.sin(math.radians(a)) for a in angles_deg)
+    cos_sum = sum(math.cos(math.radians(a)) for a in angles_deg)
+    if abs(sin_sum) < 1e-12 and abs(cos_sum) < 1e-12:
+        return angles_deg[0] % 360.0
+    return math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
+
+
 def _build_band_forecast(
     band: ElevationBand,
     runs: list[OpenMeteoModelRun],
@@ -150,20 +170,25 @@ def _build_band_forecast(
     bias_cfg: BiasBlendConfig,
     agreement_pct: float,
 ) -> BandForecast:
-    all_times = sorted({pt.time for r in runs for pt in r.hourly})
-    run_pts_by_time = [{pt.time: pt for pt in r.hourly} for r in runs]
+    non_empty_runs = [r for r in runs if r.hourly]
+    if not non_empty_runs:
+        raise ValueError("Cannot build band forecast: no hourly model points available")
+
+    run_points: list[tuple[OpenMeteoModelRun, dict[str, OpenMeteoHourlyPoint]]] = [
+        (r, {pt.time: pt for pt in r.hourly}) for r in non_empty_runs
+    ]
+    all_times = sorted(
+        {ts for _, pt_map in run_points for ts in pt_map},
+        key=_parse_iso_sort_key,
+    )
+    if not all_times:
+        raise ValueError("Cannot build band forecast: no hourly model points available")
+
     hourly_points: list[HourlyPoint] = []
     by_day: dict[str, list[HourlyPoint]] = defaultdict(list)
 
     for idx, time_str in enumerate(all_times):
-        active_pairs = [
-            (r, pt_map[time_str])
-            for r, pt_map in zip(runs, run_pts_by_time, strict=True)
-            if time_str in pt_map
-        ]
-        if not active_pairs:
-            continue
-        ref_elev = sum(r.elevation_m for r, _ in active_pairs) / len(active_pairs)
+        active_pairs = [(r, pt_map[time_str]) for r, pt_map in run_points if time_str in pt_map]
 
         # Downscale each model's precip & temp to this elevation band
         band_precips: dict[str, float] = {}
@@ -209,7 +234,6 @@ def _build_band_forecast(
             if pt.temp_500hpa_c is not None:
                 t500_vals.append(pt.temp_500hpa_c)
 
-        _ = ref_elev
         p10_mm, p50_mm, p90_mm, _ = blend_model_precip(
             band_precips,
             bias_cfg,
@@ -219,12 +243,7 @@ def _build_band_forecast(
         mean_rh = sum(band_rhs) / len(band_rhs)
         mean_wind = sum(band_winds) / len(band_winds)
         mean_gust = sum(band_gusts) / len(band_gusts)
-        sin_sum = sum(math.sin(math.radians(d)) for d in band_wdirs)
-        cos_sum = sum(math.cos(math.radians(d)) for d in band_wdirs)
-        if abs(sin_sum) < 1e-9 and abs(cos_sum) < 1e-9:
-            mean_wdir = band_wdirs[0] % 360.0
-        else:
-            mean_wdir = math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
+        mean_wdir = _circular_mean_deg(band_wdirs)
         mean_frz = sum(band_frz) / len(band_frz)
         mean_snow_line = sum(band_snow_lines) / len(band_snow_lines)
         mean_lapse = sum(band_lapses) / len(band_lapses)
@@ -264,7 +283,7 @@ def _build_band_forecast(
             slr=round(slr, 1),
             wind_kph=round(mean_wind, 1),
             wind_gust_kph=round(mean_gust, 1),
-            wind_dir_deg=round(mean_wdir % 360.0, 0),
+            wind_dir_deg=round(mean_wdir, 0) % 360.0,
             freezing_level_m=round(mean_frz, 0),
             snow_line_m=round(mean_snow_line, 0),
             precip_prob_pct=round(sum(probs) / len(probs), 0),

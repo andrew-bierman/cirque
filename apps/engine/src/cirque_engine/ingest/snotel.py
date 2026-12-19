@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,40 +25,22 @@ def _f_to_c(val: float) -> float:
     return (val - 32.0) * 5.0 / 9.0
 
 
-def _parse_snotel_ts(ts: str) -> datetime | None:
+def _parse_snotel_timestamp(raw: str) -> datetime | None:
+    text = raw.strip()
+    if not text:
+        return None
     try:
-        dt = datetime.fromisoformat(ts.strip().replace(" ", "T"))
-        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
-
-
-def _value_near_offset(
-    series: list[tuple[str, float]],
-    hours_back: int,
-) -> float | None:
-    if len(series) < 2:
-        return None
-    dated: list[tuple[datetime, float]] = []
-    for ts, val in series:
-        dt = _parse_snotel_ts(ts)
-        if dt is not None:
-            dated.append((dt, val))
-    if len(dated) >= 2:
-        dated.sort(key=lambda pair: pair[0])
-        target_dt = dated[-1][0] - timedelta(hours=hours_back)
-        closest_dt, closest_val = min(
-            dated[:-1],
-            key=lambda pair: abs((pair[0] - target_dt).total_seconds()),
-        )
-        _ = closest_dt
-        return closest_val
-    fallback_idx = max(0, len(series) - (hours_back + 1))
-    return series[fallback_idx][1]
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _extract_element_series(
-    station_payload: dict[str, Any], element_code: str
+    station_payload: dict[str, Any],
+    element_code: str,
+    *,
+    min_valid: float | None = None,
 ) -> list[tuple[str, float]]:
     for data_entry in station_payload.get("data", []):
         elem = data_entry.get("stationElement", {})
@@ -66,10 +49,61 @@ def _extract_element_series(
             for row in data_entry.get("values", []):
                 v = row.get("value")
                 d = row.get("date")
-                if v is not None and d is not None:
-                    pairs.append((str(d), float(v)))
+                if v is None or d is None or isinstance(v, bool):
+                    continue
+                try:
+                    parsed = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(parsed):
+                    continue
+                if min_valid is not None and parsed < min_valid:
+                    continue
+                pairs.append((str(d), parsed))
             return pairs
     return []
+
+
+def _snow_delta_cm(
+    snwd: list[tuple[str, float]],
+    hours: int,
+    *,
+    tolerance_hours: float = 6.0,
+) -> float:
+    """Compute snowfall depth delta over ``hours`` using timestamps closest to latest - hours."""
+    if len(snwd) < 2:
+        return 0.0
+
+    latest_ts_str, latest_in = snwd[-1]
+    latest_cm = max(0.0, _inches_to_cm(latest_in))
+    latest_dt = _parse_snotel_timestamp(latest_ts_str)
+
+    if latest_dt is not None:
+        parsed_prior: list[tuple[datetime, float]] = []
+        for ts_str, val_in in snwd[:-1]:
+            dt = _parse_snotel_timestamp(ts_str)
+            if dt is not None and dt < latest_dt:
+                parsed_prior.append((dt, val_in))
+        if not parsed_prior:
+            return 0.0
+        target_dt = latest_dt - timedelta(hours=hours)
+        tol_s = tolerance_hours * 3600.0
+        best_dt_diff: float | None = None
+        best_val_in: float | None = None
+        for dt, val_in in parsed_prior:
+            diff_s = abs((dt - target_dt).total_seconds())
+            if diff_s <= tol_s and (best_dt_diff is None or diff_s < best_dt_diff):
+                best_dt_diff = diff_s
+                best_val_in = val_in
+        if best_val_in is None:
+            return 0.0
+        baseline_cm = max(0.0, _inches_to_cm(best_val_in))
+        return max(0.0, latest_cm - baseline_cm)
+
+    # Sensible index fallback when timestamps are unparseable
+    idx = max(0, len(snwd) - (hours + 1))
+    baseline_cm = max(0.0, _inches_to_cm(snwd[idx][1]))
+    return max(0.0, latest_cm - baseline_cm)
 
 
 class SnotelClient:
@@ -128,8 +162,8 @@ class SnotelClient:
             if not item:
                 continue
 
-            snwd = _extract_element_series(item, "SNWD")
-            wteq = _extract_element_series(item, "WTEQ")
+            snwd = _extract_element_series(item, "SNWD", min_valid=-5.0)
+            wteq = _extract_element_series(item, "WTEQ", min_valid=-5.0)
             tobs = _extract_element_series(item, "TOBS")
 
             if not snwd and not wteq and not tobs:
@@ -144,15 +178,8 @@ class SnotelClient:
             swe_mm = max(0.0, _inches_to_mm(wteq[-1][1])) if wteq else 0.0
             temp_c = _f_to_c(tobs[-1][1]) if tobs else 0.0
 
-            snow_24h_cm = 0.0
-            snow_72h_cm = 0.0
-            if len(snwd) >= 2:
-                val_24 = _value_near_offset(snwd, 24)
-                val_72 = _value_near_offset(snwd, 72)
-                if val_24 is not None:
-                    snow_24h_cm = max(0.0, depth_cm - max(0.0, _inches_to_cm(val_24)))
-                if val_72 is not None:
-                    snow_72h_cm = max(0.0, depth_cm - max(0.0, _inches_to_cm(val_72)))
+            snow_24h_cm = _snow_delta_cm(snwd, hours=24)
+            snow_72h_cm = _snow_delta_cm(snwd, hours=72)
 
             density_pct: float | None = None
             if depth_cm > 5.0 and swe_mm > 0.0:

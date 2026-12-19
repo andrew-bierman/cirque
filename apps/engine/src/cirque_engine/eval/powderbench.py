@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +60,39 @@ def _prob_exceed_15cm(p50: float, p10: float | None, p90: float | None) -> float
     return float(1.0 - norm.cdf((15.0 - p50) / sigma))
 
 
+def _validate_record(rec: PowderBenchRecord, idx: int) -> None:
+    if rec.horizon_hours <= 0:
+        raise ValueError(f"Record {idx} horizon_hours must be > 0, got {rec.horizon_hours}")
+    if not (math.isfinite(rec.observed_snow_cm) and math.isfinite(rec.observed_slr)):
+        raise ValueError(f"Record {idx} contains non-finite observation values")
+    for mid, val in rec.model_snow_cm.items():
+        if not math.isfinite(val):
+            raise ValueError(f"Record {idx} model_snow_cm[{mid!r}] must be finite")
+    for mid, val in rec.model_slr.items():
+        if not math.isfinite(val):
+            raise ValueError(f"Record {idx} model_slr[{mid!r}] must be finite")
+    for name, mapping in (("model_p10_cm", rec.model_p10_cm), ("model_p90_cm", rec.model_p90_cm)):
+        if mapping is not None:
+            for mid, val in mapping.items():
+                if not math.isfinite(val):
+                    raise ValueError(f"Record {idx} {name}[{mid!r}] must be finite")
+
+
+def _raw_nwp_mean(rec: PowderBenchRecord, baseline_model_id: str) -> float:
+    vals = [
+        rec.model_snow_cm[m]
+        for m in ("ecmwf_ifs", "noaa_hrrr", "noaa_gfs")
+        if m in rec.model_snow_cm
+    ]
+    if vals:
+        return sum(vals) / len(vals)
+    if baseline_model_id in rec.model_snow_cm:
+        return rec.model_snow_cm[baseline_model_id]
+    raise ValueError(
+        f"Record missing raw NWP models and baseline model {baseline_model_id!r}"
+    )
+
+
 def build_powderbench_scorecard(
     records: list[PowderBenchRecord],
     benchmark_name: str = "Cirque Wasatch / PowderBench Verification",
@@ -71,24 +105,18 @@ def build_powderbench_scorecard(
     if not records:
         raise ValueError("Cannot build AccuracyScorecard from empty records")
 
+    for idx, rec in enumerate(records):
+        _validate_record(rec, idx)
+
     obs_snow = np.array([r.observed_snow_cm for r in records], dtype=np.float64)
     obs_slr = np.array([r.observed_slr for r in records], dtype=np.float64)
 
     # Compute raw NWP ensemble reference RMSE/MAE for skill score baseline
-    raw_nwp_ids = [
-        m for m in ("ecmwf_ifs", "noaa_hrrr", "noaa_gfs") if m in records[0].model_snow_cm
-    ]
-    if raw_nwp_ids:
-        raw_mean_pred = np.mean(
-            [[r.model_snow_cm[m] for m in raw_nwp_ids] for r in records],
-            axis=1,
-        )
-        raw_ref_rmse = rmse(obs_snow, raw_mean_pred)
-    else:
-        base_preds = np.array(
-            [r.model_snow_cm[baseline_model_id] for r in records], dtype=np.float64
-        )
-        raw_ref_rmse = rmse(obs_snow, base_preds)
+    raw_mean_pred = np.array(
+        [_raw_nwp_mean(r, baseline_model_id) for r in records],
+        dtype=np.float64,
+    )
+    raw_ref_rmse = rmse(obs_snow, raw_mean_pred)
 
     model_metrics: list[ModelMetric] = []
     for mid, (display_name, category) in MODEL_METADATA.items():
@@ -129,18 +157,28 @@ def build_powderbench_scorecard(
 
     horizon_rows: list[HorizonAccuracy] = []
     for h in sorted({r.horizon_hours for r in records}):
-        subset = [r for r in records if r.horizon_hours == h]
+        subset = [r for r in records if r.horizon_hours == h and "cirque_ml_v1" in r.model_snow_cm]
         if not subset:
             continue
         y_h = np.array([r.observed_snow_cm for r in subset], dtype=np.float64)
         cirque_h = np.array([r.model_snow_cm["cirque_ml_v1"] for r in subset], dtype=np.float64)
-        raw_keys = raw_nwp_ids or [baseline_model_id]
-        raw_h = np.mean(
-            [[r.model_snow_cm[m] for m in raw_keys] for r in subset],
-            axis=1,
+        raw_h = np.array(
+            [_raw_nwp_mean(r, baseline_model_id) for r in subset],
+            dtype=np.float64,
         )
-        nws_key = "noaa_nbm" if "noaa_nbm" in subset[0].model_snow_cm else "ecmwf_ifs"
-        nws_h = np.array([r.model_snow_cm[nws_key] for r in subset], dtype=np.float64)
+        nws_h = np.array(
+            [
+                r.model_snow_cm["noaa_nbm"]
+                if "noaa_nbm" in r.model_snow_cm
+                else (
+                    r.model_snow_cm["ecmwf_ifs"]
+                    if "ecmwf_ifs" in r.model_snow_cm
+                    else _raw_nwp_mean(r, baseline_model_id)
+                )
+                for r in subset
+            ],
+            dtype=np.float64,
+        )
 
         c_mae = mae(y_h, cirque_h)
         r_mae = mae(y_h, raw_h)

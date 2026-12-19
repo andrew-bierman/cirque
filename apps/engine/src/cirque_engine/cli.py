@@ -103,6 +103,7 @@ def fetch_history(
                 "endSeason": end_season,
             },
             indent=2,
+            allow_nan=False,
         )
     )
 
@@ -129,7 +130,7 @@ def train(
     res = train_pipeline(
         data_csv=resolved_csv,
         real_csv=resolved_csv if real else None,
-        weights_out=weights_out or default_weights_path(),
+        weights_out=weights_out if weights_out is not None else default_weights_path(),
     )
     typer.echo(
         json.dumps(
@@ -213,7 +214,7 @@ def publish(
         return forecasts
 
     forecasts = asyncio.run(_run())
-    scorecard = run_chronological_backtest()
+    scorecard = run_chronological_backtest(weights_out=None)
     (out_dir / "accuracy-scorecard.json").write_text(
         scorecard.model_dump_json(by_alias=True, indent=2),
         encoding="utf-8",
