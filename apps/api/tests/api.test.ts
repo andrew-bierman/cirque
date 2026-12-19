@@ -2709,4 +2709,49 @@ describe("D1/R2 storage failure isolation and observability", () => {
       console.warn = originalWarn;
     }
   });
+
+  it("isolates /v1/forecast/point cache by elevation/timezone/name, clamps negative elevation, and caps memory cache", async () => {
+    clearInMemoryCaches();
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const valleyRes = await app.request(
+      "/v1/forecast/point?lat=40.5881&lon=-111.6371&elevationM=1800&name=Valley%20Base&timezone=America/Denver",
+    );
+    expect(valleyRes.status).toBe(200);
+    const valley = ForecastResponseSchema.parse(await valleyRes.json());
+    expect(valley.resortName).toBe("Valley Base");
+    expect(valley.timezone).toBe("America/Denver");
+    expect(valley.bands.mid.elevationM).toBe(1800);
+
+    const summitRes = await app.request(
+      "/v1/forecast/point?lat=40.5881&lon=-111.6371&elevationM=3400&name=Summit%20Peak&timezone=UTC",
+    );
+    expect(summitRes.status).toBe(200);
+    const summit = ForecastResponseSchema.parse(await summitRes.json());
+    expect(summit.resortName).toBe("Summit Peak");
+    expect(summit.timezone).toBe("UTC");
+    expect(summit.bands.mid.elevationM).toBe(3400);
+    expect(summit.provenance.cacheStatus).toBe("live");
+
+    // Negative elevationM clamps mid >= 0 so base <= mid <= summit
+    const negRes = await app.request(
+      "/v1/forecast/point?lat=36.24&lon=-116.82&elevationM=-100&name=Badwater",
+    );
+    expect(negRes.status).toBe(200);
+    const neg = ForecastResponseSchema.parse(await negRes.json());
+    expect(neg.bands.base.elevationM).toBeLessThanOrEqual(neg.bands.mid.elevationM);
+    expect(neg.bands.mid.elevationM).toBeLessThanOrEqual(neg.bands.summit.elevationM);
+
+    // Memory forecast cache is capped and evicts oldest entries without throwing
+    const baseForecast = ForecastResponseSchema.parse(valley);
+    for (let i = 0; i < 270; i++) {
+      await putCachedForecast({}, `synthetic-cap-${i}`, {
+        ...baseForecast,
+        resortSlug: `synthetic-cap-${i}`,
+      });
+    }
+    expect(await getCachedForecast({}, "synthetic-cap-0")).toBeNull();
+    expect(await getCachedForecast({}, "synthetic-cap-269")).not.toBeNull();
+  });
 });
