@@ -192,7 +192,7 @@ export function CompareView({
             <CardTitle>Ranked Resorts</CardTitle>
             <CardDescription>
               {regionFilter === "saved"
-                ? "Saved locally on this device. Click any row to open its forecast."
+                ? "Saved locally on this device. Select any mountain to open its forecast."
                 : "Click any column header to sort, or select a mountain to open its forecast"}
             </CardDescription>
           </div>
@@ -277,7 +277,6 @@ export function CompareView({
             powderThreshold={powderThreshold}
             savedCount={savedCuratedSlugs.size}
             selectedSlug={selectedSlug}
-            onSelectResort={onSelectResort}
           />
         </CardContent>
       </Card>

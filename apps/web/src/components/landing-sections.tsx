@@ -2,12 +2,17 @@ import { CIRQUE_GITHUB_URL } from "@/components/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatSnow, type UnitSystem } from "@/lib/units";
 import {
-  ELEVATION_CHAPTERS,
+  BASE_ELEVATION_FT,
+  BASE_ELEVATION_M,
+  MID_ELEVATION_FT,
+  MID_ELEVATION_M,
+  SUMMIT_ELEVATION_FT,
+  SUMMIT_ELEVATION_M,
   type ElevationStageChapter,
   type ElevationStageKey,
 } from "@/lib/use-elevation-ascent";
+import { formatElevation, formatSnow, type UnitSystem } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
@@ -133,6 +138,7 @@ function TelemetryChapterContent({
 
 function AscentMountainSvg({
   activeStageKey,
+  unit,
   summitParallaxY,
   midParallaxY,
   baseParallaxY,
@@ -141,6 +147,7 @@ function AscentMountainSvg({
   railScale,
 }: {
   activeStageKey: ElevationStageKey;
+  unit: UnitSystem;
   summitParallaxY: number;
   midParallaxY: number;
   baseParallaxY: number;
@@ -148,6 +155,10 @@ function AscentMountainSvg({
   beaconY: number;
   railScale: number;
 }) {
+  const summitLabel = formatElevation(SUMMIT_ELEVATION_M, unit, SUMMIT_ELEVATION_FT);
+  const midLabel = formatElevation(MID_ELEVATION_M, unit, MID_ELEVATION_FT);
+  const baseLabel = formatElevation(BASE_ELEVATION_M, unit, BASE_ELEVATION_FT);
+
   return (
     <div className="relative overflow-hidden rounded-2xl border border-border/70 bg-surface-subtle/60 md:col-span-7">
       <svg
@@ -178,11 +189,11 @@ function AscentMountainSvg({
 
         <g className="text-ink-muted" fontSize="11" fontWeight="500">
           <line x1="20" y1="104" x2="700" y2="104" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
-          <text x="24" y="96" fill="currentColor">Summit 11,068 ft</text>
+          <text x="24" y="96" fill="currentColor">Summit {summitLabel}</text>
           <line x1="20" y1="212" x2="700" y2="212" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
-          <text x="24" y="204" fill="currentColor">Mid 9,662 ft</text>
+          <text x="24" y="204" fill="currentColor">Mid {midLabel}</text>
           <line x1="20" y1="304" x2="700" y2="304" stroke="var(--cirque-border-strong)" strokeDasharray="4 6" />
-          <text x="24" y="296" fill="currentColor">Base 8,530 ft</text>
+          <text x="24" y="296" fill="currentColor">Base {baseLabel}</text>
         </g>
 
         <g style={{ transform: `translate3d(0, ${summitParallaxY.toFixed(2)}px, 0)` }}>
@@ -264,8 +275,11 @@ function AscentMountainSvg({
 
 export interface LandingAscentStageProps {
   stageSectionRef: RefObject<HTMLElement | null>;
+  chapters: ReadonlyArray<ElevationStageChapter>;
   activeStageKey: ElevationStageKey;
-  currentElevationFt: number;
+  currentElevationLabel: string;
+  elevationRangeLabel: string;
+  unit: UnitSystem;
   onSelectStage: (stage: ElevationStageChapter) => void;
   summitParallaxY: number;
   midParallaxY: number;
@@ -277,8 +291,11 @@ export interface LandingAscentStageProps {
 
 export function LandingAscentStage({
   stageSectionRef,
+  chapters,
   activeStageKey,
-  currentElevationFt,
+  currentElevationLabel,
+  elevationRangeLabel,
+  unit,
   onSelectStage,
   summitParallaxY,
   midParallaxY,
@@ -304,9 +321,9 @@ export function LandingAscentStage({
               <span>Elevation Ascent</span>
             </h2>
             <span data-testid="ascent-altitude-readout" className="text-sm font-semibold text-glacier tabular-nums">
-              {currentElevationFt.toLocaleString("en-US")} ft
+              {currentElevationLabel}
             </span>
-            <span className="text-xs text-ink-muted tabular-nums">8,530 ft → 11,068 ft</span>
+            <span className="text-xs text-ink-muted tabular-nums">{elevationRangeLabel}</span>
           </div>
 
           <div
@@ -314,7 +331,7 @@ export function LandingAscentStage({
             aria-label="Elevation ascent stages"
             className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-border-strong/80 bg-surface-subtle/80 p-1"
           >
-            {ELEVATION_CHAPTERS.map((stage) => {
+            {chapters.map((stage) => {
               const isActive = stage.key === activeStageKey;
               return (
                 <button
@@ -339,6 +356,7 @@ export function LandingAscentStage({
           <div className="grid gap-5 md:grid-cols-12 md:items-center md:gap-6">
             <AscentMountainSvg
               activeStageKey={activeStageKey}
+              unit={unit}
               summitParallaxY={summitParallaxY}
               midParallaxY={midParallaxY}
               baseParallaxY={baseParallaxY}
@@ -348,7 +366,7 @@ export function LandingAscentStage({
             />
 
             <div className="cirque-glass hidden p-6 md:col-span-5 md:grid">
-              {ELEVATION_CHAPTERS.map((chapter) => {
+              {chapters.map((chapter) => {
                 const isActive = chapter.key === activeStageKey;
                 return (
                   <div
@@ -366,7 +384,7 @@ export function LandingAscentStage({
             </div>
 
             <div className="flex flex-col gap-4 md:hidden">
-              {ELEVATION_CHAPTERS.map((chapter) => (
+              {chapters.map((chapter) => (
                 <div key={chapter.key} className="cirque-liquid-card p-5">
                   <TelemetryChapterContent chapter={chapter} isInteractive />
                 </div>

@@ -3,6 +3,7 @@ import { ElevationProfileChart } from "@/components/elevation-profile-chart";
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
+import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
   STORM_SLAB_WIND_THRESHOLD_KPH,
@@ -19,6 +20,7 @@ import {
   formatWind,
   getSnowQualityMeta,
 } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import type {
   BandForecast,
   ElevationBandKey,
@@ -128,6 +130,7 @@ export function WindTelemetryPanel({
   peakGust48hKph: number;
 }) {
   const slabAdvisory = getStormSlabAdvisory(band);
+  const hasSevereAlert = alerts.some((alert) => isSevereAlertSeverity(alert.severity));
 
   return (
     <div className="space-y-8">
@@ -184,7 +187,10 @@ export function WindTelemetryPanel({
 
         <div className="space-y-3">
           <h3 className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
-            <ShieldAlert className="h-4 w-4 text-amber" aria-hidden="true" />
+            <ShieldAlert
+              className={cn("h-4 w-4", hasSevereAlert ? "text-rose" : "text-amber")}
+              aria-hidden="true"
+            />
             Weather &amp; Avalanche Advisories
           </h3>
 
@@ -195,27 +201,39 @@ export function WindTelemetryPanel({
             </div>
           ) : (
             <div className="space-y-3">
-              {alerts.map((alert) => (
-                <div
-                  key={alert.id}
-                  className="space-y-1.5 rounded-2xl border border-amber/30 bg-amber/10 p-4 text-xs"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <AlertTriangle className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-                    <span className="font-semibold text-ink">{alert.event}</span>
-                    <Badge variant="amber" className="capitalize">
-                      {alert.severity}
-                    </Badge>
-                    <span className="text-ink-muted">{alert.source}</span>
+              {alerts.map((alert) => {
+                const severe = isSevereAlertSeverity(alert.severity);
+                return (
+                  <div
+                    key={alert.id}
+                    className={cn(
+                      "space-y-1.5 rounded-2xl border p-4 text-xs",
+                      severe ? "border-rose/30 bg-rose/10" : "border-amber/30 bg-amber/10",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <AlertTriangle
+                        className={cn("h-3.5 w-3.5", severe ? "text-rose" : "text-amber")}
+                        aria-hidden="true"
+                      />
+                      <span className="font-semibold text-ink">{alert.event}</span>
+                      <Badge
+                        variant={getAlertSeverityTone(alert.severity)}
+                        className="bg-surface/85 capitalize"
+                      >
+                        {alert.severity}
+                      </Badge>
+                      <span className="text-ink-muted">{alert.source}</span>
+                    </div>
+                    <p className="font-medium text-ink-secondary">{alert.headline}</p>
+                    {alert.description && (
+                      <p className="text-ink-muted leading-relaxed whitespace-pre-line">
+                        {alert.description}
+                      </p>
+                    )}
                   </div>
-                  <p className="font-medium text-ink-secondary">{alert.headline}</p>
-                  {alert.description && (
-                    <p className="text-ink-muted leading-relaxed whitespace-pre-line">
-                      {alert.description}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

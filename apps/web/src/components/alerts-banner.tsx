@@ -1,16 +1,13 @@
 import { Badge } from "@/components/ui/badge";
+import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
 import { cn } from "@/lib/utils";
-import type { AlertSeverity, WeatherAlert } from "@cirque/contracts";
+import type { WeatherAlert } from "@cirque/contracts";
 import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 
 export interface AlertsBannerProps {
   alerts: WeatherAlert[];
   timezone?: string;
-}
-
-function isSevereTone(severity: AlertSeverity): boolean {
-  return severity === "extreme" || severity === "severe";
 }
 
 function formatAlertExpiry(expiresAt: string, timezone?: string): string | null {
@@ -43,7 +40,7 @@ export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
   return (
     <section aria-label="Active weather alerts" className="space-y-2.5">
       {alerts.map((alert) => {
-        const severe = isSevereTone(alert.severity);
+        const severe = isSevereAlertSeverity(alert.severity);
         const isExpanded = Boolean(expandedIds[alert.id]);
         const expiresLabel = formatAlertExpiry(alert.expiresAt, timezone);
 
@@ -71,7 +68,10 @@ export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
                     <span className="text-sm font-semibold tracking-tight text-ink">
                       {alert.event}
                     </span>
-                    <Badge variant={severe ? "rose" : "amber"} className="capitalize">
+                    <Badge
+                      variant={getAlertSeverityTone(alert.severity)}
+                      className="bg-surface/85 capitalize"
+                    >
                       {alert.severity}
                     </Badge>
                     <span className="text-xs text-ink-muted">{alert.source}</span>

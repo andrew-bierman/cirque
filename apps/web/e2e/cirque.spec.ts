@@ -927,7 +927,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(page).toHaveURL(/\/dashboard$/);
   });
 
-  test("Privacy page (/privacy) renders Apple privacy details and footer links from /forecast/alta work", async ({
+  test("Privacy page (/privacy) renders multi-surface privacy details and footer links from /forecast/alta work", async ({
     page,
   }) => {
     await page.goto("/forecast/alta");
@@ -943,9 +943,12 @@ test.describe("Cirque Web E2E", () => {
     ).toBeVisible();
     await expect(page.getByText("Data Not Collected")).toBeVisible();
     await expect(page.getByText("NSPrivacyTracking = false")).toBeVisible();
-    await expect(
-      page.getByText("https://api.cirque.ski"),
-    ).toBeVisible();
+    await expect(page.getByText("https://api.cirque.ski")).toBeVisible();
+    await expect(page.getByText("IDFA/AAID")).toBeVisible();
+    await expect(page.getByText("DataStore")).toBeVisible();
+    await expect(page.getByText(/Stateless—no user preferences/i)).toBeVisible();
+    await expect(page.getByText("https://mcp.cirque.ski/mcp").first()).toBeVisible();
+    await expect(page.locator("#main-content")).toHaveAttribute("tabindex", "-1");
 
     const noHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -957,6 +960,55 @@ test.describe("Cirque Web E2E", () => {
       .getByRole("link", { name: "About" })
       .click();
     await expect(page).toHaveURL(/\/about$/);
+  });
+
+  test("Homepage Elevation Ascent respects Metric/Imperial toggle and reloads cleanly with zero hydration errors", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await page.goto("/");
+    const ascentStage = page.getByRole("region", { name: "Elevation Ascent" });
+    const altitudeReadout = page.getByTestId("ascent-altitude-readout");
+
+    await expect(altitudeReadout).toHaveText("8,530 ft");
+    await expect(ascentStage).toContainText("8,530 ft → 11,068 ft");
+    await expect(ascentStage).toContainText("Wet-bulb 33.2 °F");
+    await expect(ascentStage).toContainText("7,940 ft");
+
+    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(async () => {
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(settingsDialog).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
+    await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
+    await page.keyboard.press("Escape");
+    await expect(settingsDialog).toBeHidden();
+
+    await expect(altitudeReadout).toHaveText("2,600 m");
+    await expect(ascentStage).toContainText("2,600 m → 3,374 m");
+    await expect(ascentStage).toContainText("Wet-bulb 0.7 °C");
+    await expect(ascentStage).toContainText("2,420 m");
+
+    const stageGroup = ascentStage.getByRole("group", {
+      name: "Elevation ascent stages",
+    });
+    await stageGroup.getByRole("button", { name: /Summit/i }).click();
+    await expect(altitudeReadout).toContainText(/3,37\d m/);
+
+    // Reload with Metric persisted in localStorage and verify zero hydration warnings/errors.
+    await page.reload();
+    await expect(page.getByTestId("ascent-altitude-readout")).toHaveText(/\d,\d{3} m/);
+    await expect(ascentStage).toContainText("2,600 m → 3,374 m");
+    await expect(ascentStage).toContainText("Wet-bulb 0.7 °C");
+
+    const hydrationErrors = consoleErrors.filter((text) => /hydrat/i.test(text));
+    expect(hydrationErrors).toEqual([]);
   });
 
   test("SSR renders semantic routes with dynamic <title> and zero errors", async ({
@@ -1374,5 +1426,15 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByRole("heading", { level: 1, name: /Resort not found/i })).toBeVisible();
     const cta = page.getByRole("link", { name: "Browse All Resorts" });
     await expect(cta).toBeVisible();
+
+    await page.goto("/this-route-does-not-exist");
+    await expect(page).toHaveURL(/\/this-route-does-not-exist$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Browse All Resorts" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to Home" })).toBeVisible();
+    const notFoundAxe = await new AxeBuilder({ page })
+      .disableRules(["color-contrast"])
+      .analyze();
+    expect(notFoundAxe.violations).toEqual([]);
   });
 });

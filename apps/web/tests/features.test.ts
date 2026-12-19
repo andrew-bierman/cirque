@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type BandForecast, type CompareResortItem, RESORTS_CATALOG } from "@cirque/contracts";
 import { createStore } from "jotai";
+import { getAlertSeverityTone, isSevereAlertSeverity } from "../src/lib/alert-severity";
 import { isChunkLoadError } from "../src/lib/chunk-reload";
+import {
+  formatAscentElevation,
+  formatAscentElevationRange,
+  getElevationChapters,
+} from "../src/lib/use-elevation-ascent";
 import {
   corridorIdForResort,
   hasVerifiedTravelData,
@@ -417,5 +423,55 @@ describe("QA regressions (#306, #308, #309)", () => {
     );
     expect(routeSrc).toContain("AboutPage");
     expect(routeSrc).not.toContain("LandingPage");
+  });
+});
+
+describe("Issue #396 web accessibility, units, alerts, and 404", () => {
+  test("alert severity helper maps extreme/severe to rose and moderate/minor/unknown to amber", () => {
+    expect(isSevereAlertSeverity("extreme")).toBe(true);
+    expect(isSevereAlertSeverity("severe")).toBe(true);
+    expect(isSevereAlertSeverity("moderate")).toBe(false);
+    expect(isSevereAlertSeverity("minor")).toBe(false);
+    expect(isSevereAlertSeverity("unknown")).toBe(false);
+
+    expect(getAlertSeverityTone("extreme")).toBe("rose");
+    expect(getAlertSeverityTone("severe")).toBe("rose");
+    expect(getAlertSeverityTone("moderate")).toBe("amber");
+    expect(getAlertSeverityTone("minor")).toBe("amber");
+    expect(getAlertSeverityTone("unknown")).toBe("amber");
+  });
+
+  test("elevation ascent chapters and readouts respect Imperial and Metric units", () => {
+    const imperialChapters = getElevationChapters("imperial");
+    expect(imperialChapters.map((c) => c.elevationLabel)).toEqual([
+      "8,530 ft",
+      "9,662 ft",
+      "11,068 ft",
+    ]);
+    expect(imperialChapters[0]?.specs).toEqual([
+      { label: "Phase boundary", value: "Wet-bulb 33.2 °F" },
+      { label: "Freezing level", value: "7,940 ft" },
+      { label: "Base crystal density", value: "11:1 SLR" },
+    ]);
+    expect(formatAscentElevation(0, "imperial")).toBe("8,530 ft");
+    expect(formatAscentElevation(0.446, "imperial")).toBe("9,662 ft");
+    expect(formatAscentElevation(1, "imperial")).toBe("11,068 ft");
+    expect(formatAscentElevationRange("imperial")).toBe("8,530 ft → 11,068 ft");
+
+    const metricChapters = getElevationChapters("metric");
+    expect(metricChapters.map((c) => c.elevationLabel)).toEqual([
+      "2,600 m",
+      "2,945 m",
+      "3,374 m",
+    ]);
+    expect(metricChapters[0]?.specs).toEqual([
+      { label: "Phase boundary", value: "Wet-bulb 0.7 °C" },
+      { label: "Freezing level", value: "2,420 m" },
+      { label: "Base crystal density", value: "11:1 SLR" },
+    ]);
+    expect(formatAscentElevation(0, "metric")).toBe("2,600 m");
+    expect(formatAscentElevation(0.446, "metric")).toBe("2,945 m");
+    expect(formatAscentElevation(1, "metric")).toBe("3,374 m");
+    expect(formatAscentElevationRange("metric")).toBe("2,600 m → 3,374 m");
   });
 });
