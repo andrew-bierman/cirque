@@ -4,7 +4,7 @@
 
 Cirque is a free mountain snow forecast. It shows 15 days of hourly and daily snowfall for base, mid-mountain and summit, and puts it on a 3D winter terrain map. No account, no paywall.
 
-**[cirque.ski](https://cirque.ski)** · App Store ([need: App Store URL]) · [API](https://api.cirque.ski/v1/health)
+**[cirque.ski](https://cirque.ski)** · App Store (https://apps.apple.com/us/app/cirque-ski-snow-forecast/id6845799056) · [API](https://api.cirque.ski/v1/health)
 
 ![Cirque forecast for a resort, by elevation band](assets/cirque-web-preview.png)
 
