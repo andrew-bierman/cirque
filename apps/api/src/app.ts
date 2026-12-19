@@ -20,39 +20,64 @@ import { API_PACKAGE_VERSION } from "./version";
 const RATE_WINDOW_MS = 60_000;
 const DYNAMIC_LIMIT = 60;
 const GENERAL_LIMIT = 180;
+const MAX_RATE_BUCKETS = 4096;
 
-interface RateEntry {
+export interface RateEntry {
   count: number;
   resetAt: number;
 }
 
-const rateBuckets = new Map<string, RateEntry>();
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
 
-function checkRateLimit(
+export function checkRateLimit(
+  rateBuckets: Map<string, RateEntry>,
   key: string,
   limit: number,
   now: number,
-): { allowed: boolean; remaining: number } {
-  if (rateBuckets.size > 4096) {
+  maxBuckets: number = MAX_RATE_BUCKETS,
+): RateLimitResult {
+  const existing = rateBuckets.get(key);
+  if (existing && existing.resetAt > now) {
+    existing.count += 1;
+    if (existing.count > limit) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      return { allowed: false, remaining: 0, retryAfterSeconds };
+    }
+    return { allowed: true, remaining: limit - existing.count, retryAfterSeconds: 0 };
+  }
+
+  if (existing) {
+    rateBuckets.delete(key);
+  }
+
+  const cap = Number.isFinite(maxBuckets) ? Math.max(1, Math.floor(maxBuckets)) : MAX_RATE_BUCKETS;
+  if (rateBuckets.size >= cap) {
+    // Buckets share a fixed window and are inserted in time order, so expired entries sit at the front.
     for (const [k, entry] of rateBuckets) {
-      if (entry.resetAt <= now) rateBuckets.delete(k);
+      if (entry.resetAt <= now) {
+        rateBuckets.delete(k);
+      } else {
+        break;
+      }
+    }
+    while (rateBuckets.size >= cap) {
+      const oldestKey = rateBuckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      rateBuckets.delete(oldestKey);
     }
   }
 
-  const existing = rateBuckets.get(key);
-  if (!existing || existing.resetAt <= now) {
-    rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return { allowed: true, remaining: limit - 1 };
-  }
-
-  existing.count += 1;
-  if (existing.count > limit) {
-    return { allowed: false, remaining: 0 };
-  }
-  return { allowed: true, remaining: limit - existing.count };
+  rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+  return { allowed: true, remaining: limit - 1, retryAfterSeconds: 0 };
 }
 
 export function createElysiaApp(deps?: RuntimeDeps) {
+  const rateBuckets = new Map<string, RateEntry>();
+
   return (
     new Elysia({ aot: false })
       .use(
@@ -85,23 +110,23 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         if (!path.startsWith("/v1/")) return;
 
         const clientIp =
-          request.headers.get("cf-connecting-ip") ??
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-        if (!clientIp) {
-          return;
-        }
+          request.headers.get("cf-connecting-ip")?.trim() ||
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          "anonymous";
 
         const isDynamic =
           path.startsWith("/v1/forecast/point") || path.startsWith("/v1/resorts/search");
         const limit = isDynamic ? DYNAMIC_LIMIT : GENERAL_LIMIT;
         const bucketKey = `${clientIp}:${isDynamic ? "dyn" : "gen"}`;
-        const result = checkRateLimit(bucketKey, limit, Date.now());
+        const result = checkRateLimit(rateBuckets, bucketKey, limit, Date.now());
 
         set.headers["X-RateLimit-Limit"] = String(limit);
         set.headers["X-RateLimit-Remaining"] = String(result.remaining);
         if (!result.allowed) {
-          set.headers["Retry-After"] = "60";
-          return status(429, { error: "Rate limit exceeded. Try again in 60 seconds." });
+          set.headers["Retry-After"] = String(result.retryAfterSeconds);
+          return status(429, {
+            error: `Rate limit exceeded. Try again in ${result.retryAfterSeconds} seconds.`,
+          });
         }
       })
       .onError(({ code, error, path }) => {
@@ -127,6 +152,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           "/v1/compare",
           "/v1/dashboard",
           "/v1/accuracy",
+          "/v1/accuracy/live-summary",
           "/v1/accuracy/ledger",
         ],
       }))

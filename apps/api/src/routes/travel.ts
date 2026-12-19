@@ -1,4 +1,4 @@
-import { Elysia, status } from "elysia";
+import { Elysia, status, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { createCaltransProvider } from "../services/travel-caltrans";
@@ -18,14 +18,41 @@ export function createTravelRouter(deps?: RuntimeDeps) {
     caltrans: createCaltransProvider(fetcher),
     cdot: createCdotProvider(),
   };
-  return new Elysia()
-    .get("/v1/travel/corridors", () => ({ corridors }))
-    .get("/v1/travel/corridors/:id", ({ params, set }) => {
-    const corridor = corridors.find(({ id }) => id === params.id);
-    if (!corridor) return status(404, { error: "No travel provider configured for this corridor" });
-    set.headers["Cache-Control"] = "no-store";
-    const provider = providers[corridor.provider];
-    if (!provider) return status(503, { error: "Travel provider unavailable" });
-    return provider.read(corridor, getRequestRuntime().env);
-  });
+  return new Elysia({ prefix: "/v1/travel", aot: false })
+    .get(
+      "/corridors",
+      () => ({ corridors }),
+      {
+        detail: {
+          summary: "List supported mountain travel corridors",
+          description:
+            "Returns all curated canyon and mountain pass travel corridors monitored by Cirque.",
+          tags: ["Travel"],
+        },
+      },
+    )
+    .get(
+      "/corridors/:id",
+      ({ params, set }) => {
+        const corridor = corridors.find(({ id }) => id === params.id);
+        if (!corridor) return status(404, { error: "No travel provider configured for this corridor" });
+        set.headers["Cache-Control"] = "no-store";
+        const provider = providers[corridor.provider];
+        if (!provider) return status(503, { error: "Travel provider unavailable" });
+        return provider.read(corridor, getRequestRuntime().env);
+      },
+      {
+        params: t.Object({
+          id: t.String({
+            description: "Corridor identifier (e.g. little-cottonwood-canyon)",
+          }),
+        }),
+        detail: {
+          summary: "Read live travel status for a mountain corridor",
+          description:
+            "Returns road conditions, traction orders, active closures, and weather alerts for a supported corridor.",
+          tags: ["Travel"],
+        },
+      },
+    );
 }

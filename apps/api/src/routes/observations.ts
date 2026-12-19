@@ -1,13 +1,15 @@
 import { getResortBySlug } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
-import { getOrFetchObservations } from "../pipeline/service";
+import { getOrFetchObservationsWithStatus } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
 import { getRequestRuntime } from "./runtime";
+
+export const OBSERVATIONS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
 
 export function createObservationsRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/observations",
-    async ({ params, query }) => {
+    async ({ params, query, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
         return status(404, { error: "Resort not found", slug: params.slug });
@@ -16,10 +18,12 @@ export function createObservationsRouter(deps?: RuntimeDeps) {
       const { env } = getRequestRuntime();
       const refresh = query.refresh === "true" || query.refresh === true;
 
-      return getOrFetchObservations(resort, env, {
+      const { observations, live } = await getOrFetchObservationsWithStatus(resort, env, {
         refresh,
         fetchFn: deps?.fetchFn,
       });
+      set.headers["Cache-Control"] = live ? OBSERVATIONS_CACHE_CONTROL : "no-store";
+      return observations;
     },
     {
       params: t.Object({

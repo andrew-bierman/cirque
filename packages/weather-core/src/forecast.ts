@@ -267,6 +267,28 @@ function weightedMeanAndStd(items: Array<{ value: number; weight: number }>): {
   return { mean, std: Math.sqrt(Math.max(0, variance)) };
 }
 
+export function weightedCircularMeanDeg(items: Array<{ value: number; weight: number }>): number {
+  if (items.length === 0) return 0;
+  let sinSum = 0;
+  let cosSum = 0;
+  let weightSum = 0;
+  for (const item of items) {
+    if (!Number.isFinite(item.value) || !Number.isFinite(item.weight) || item.weight <= 0) {
+      continue;
+    }
+    const rad = (item.value * Math.PI) / 180;
+    sinSum += Math.sin(rad) * item.weight;
+    cosSum += Math.cos(rad) * item.weight;
+    weightSum += item.weight;
+  }
+  if (weightSum <= 0) return 0;
+  const meanSin = sinSum / weightSum;
+  const meanCos = cosSum / weightSum;
+  if (Math.hypot(meanSin, meanCos) < 1e-12) return 0;
+  const deg = (Math.atan2(meanSin, meanCos) * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
+}
+
 function parseIsoHour(timeStr: string): number {
   const match = /T(\d{2}):/.exec(timeStr);
   return match ? Number(match[1]) : 12;
@@ -631,7 +653,7 @@ function buildBandForecast(params: {
     const gustStats = weightedMeanAndStd(
       outputs.map((o) => ({ value: o.out.windGustKph, weight: o.weight })),
     );
-    const windDirStats = weightedMeanAndStd(
+    const windDirMeanDeg = weightedCircularMeanDeg(
       outputs.map((o) => ({ value: o.out.windDirDeg, weight: o.weight })),
     );
     const freezingStats = weightedMeanAndStd(
@@ -684,7 +706,7 @@ function buildBandForecast(params: {
       slr,
       windKph,
       windGustKph: roundTo(Math.max(windKph, gustStats.mean), 1),
-      windDirDeg: Math.round(clamp(windDirStats.mean, 0, 360)),
+      windDirDeg: Math.round(windDirMeanDeg) % 360,
       freezingLevelM: Math.round(freezingStats.mean),
       snowLineM: Math.round(Math.max(0, snowLineStats.mean)),
       precipProbPct: Math.round(clamp(probStats.mean, 0, 100)),

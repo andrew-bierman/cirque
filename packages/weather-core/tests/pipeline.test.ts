@@ -3,6 +3,7 @@ import { ForecastResponseSchema, getResortBySlug } from "@cirque/contracts";
 import {
   buildFallbackForecast,
   fetchResortObservations,
+  generateResortForecast,
   selectModelsForResort,
   type FetcherLike,
 } from "../src/index";
@@ -92,5 +93,42 @@ describe("@cirque/weather-core pipeline", () => {
     expect(result.observations.stations.length).toBeGreaterThanOrEqual(1);
     expect(result.observations.stations[0]?.snowDepthCm).toBeCloseTo(46 * 2.54, 1);
     expect(result.observations.stations[0]?.tempC).toBeCloseTo(-10, 1);
+  });
+
+  it("blends ensemble wind direction circularly across 350° and 10° in generateResortForecast (#349)", async () => {
+    const alta = getResortBySlug("alta")!;
+    const now = new Date("2026-12-14T00:00:00Z");
+    const times = Array.from({ length: 24 }, (_, h) =>
+      new Date(now.getTime() + h * 3600 * 1000).toISOString().slice(0, 16),
+    );
+    const fill = (v: number) => Array.from({ length: 24 }, () => v);
+
+    const mockFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify({
+          elevation: alta.bands.mid.elevationM,
+          hourly: {
+            time: times,
+            temperature_2m_ecmwf_ifs025: fill(-6),
+            relative_humidity_2m_ecmwf_ifs025: fill(80),
+            precipitation_ecmwf_ifs025: fill(0.5),
+            wind_speed_10m_ecmwf_ifs025: fill(20),
+            wind_gusts_10m_ecmwf_ifs025: fill(30),
+            wind_direction_10m_ecmwf_ifs025: fill(350),
+            temperature_2m_gfs_seamless: fill(-6),
+            relative_humidity_2m_gfs_seamless: fill(80),
+            precipitation_gfs_seamless: fill(0.5),
+            wind_speed_10m_gfs_seamless: fill(20),
+            wind_gusts_10m_gfs_seamless: fill(30),
+            wind_direction_10m_gfs_seamless: fill(10),
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const forecast = await generateResortForecast(alta, {}, { fetchFn: mockFetch, now });
+    const dir = forecast.bands.mid.hourly[0]!.windDirDeg;
+    // Circular mean of 350° and 10° is northerly (near 0°/355°..5°), NOT southerly (~180°)
+    expect(dir <= 15 || dir >= 345).toBe(true);
   });
 });
