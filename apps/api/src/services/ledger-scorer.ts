@@ -4,7 +4,11 @@ import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { roundTo } from "../pipeline/physics";
-import { fetchResortObservations } from "../pipeline/snotel";
+import {
+  computeWindowDepthDeltaCm,
+  fetchSnotelHourlySeries,
+  findNearestSeriesValue,
+} from "../pipeline/snotel";
 import { parseNumericRecord } from "../storage/cache";
 import type { Env } from "../types";
 
@@ -238,43 +242,56 @@ export async function scoreClosedLedgerEntries(
     const hasSnotel = resort.stations.some((s) => s.network === "SNOTEL");
 
     if (hasSnotel) {
-      let observationsResult: Awaited<ReturnType<typeof fetchResortObservations>>;
-      try {
-        observationsResult = await fetchResortObservations(resort, {
-          fetchFn,
-          now,
-        });
-      } catch {
-        skipped += rows.length;
-        continue;
-      }
+      const earliestStartMs = rows.reduce((minMs, r) => {
+        const ms = Date.parse(r.targetWindowStart);
+        return Number.isFinite(ms) && ms < minMs ? ms : minMs;
+      }, now.getTime());
+      const latestEndMs = rows.reduce((maxMs, r) => {
+        const ms = Date.parse(r.targetWindowEnd);
+        return Number.isFinite(ms) && ms > maxMs ? ms : maxMs;
+      }, earliestStartMs);
 
-      const primary = observationsResult.observations.stations[0];
-      if (!observationsResult.live || !primary) {
+      const beginDate = new Date(earliestStartMs - 24 * 3600_000);
+      const endDate = new Date(Math.min(now.getTime(), latestEndMs + 24 * 3600_000));
+
+      const stationSeriesList = await fetchSnotelHourlySeries(resort, {
+        beginDate,
+        endDate,
+        fetchFn,
+      });
+
+      if (!stationSeriesList || stationSeriesList.length === 0) {
         skipped += rows.length;
         continue;
       }
 
       for (const row of rows) {
-        const rawObservedSnow =
-          row.horizonHours <= 24
-            ? primary.snow24hCm
-            : primary.snow72hCm != null
-              ? primary.snow72hCm * (row.horizonHours / 72)
-              : primary.snow24hCm;
+        const windowStartMs = Date.parse(row.targetWindowStart);
+        const windowEndMs = Date.parse(row.targetWindowEnd);
 
-        if (rawObservedSnow == null || !Number.isFinite(rawObservedSnow)) {
+        let observedSnowCm: number | null = null;
+        let observedSweMm: number | null = null;
+
+        for (const stationSeries of stationSeriesList) {
+          const delta = computeWindowDepthDeltaCm(
+            stationSeries.snwdCm,
+            windowStartMs,
+            windowEndMs,
+          );
+          if (delta !== null) {
+            observedSnowCm = delta;
+            const swePt = findNearestSeriesValue(stationSeries.wteqMm, windowEndMs);
+            observedSweMm = swePt ? roundTo(Math.max(0, swePt.value), 2) : null;
+            break;
+          }
+        }
+
+        if (observedSnowCm === null) {
           skipped += 1;
           continue;
         }
 
-        await persistVerificationScore(
-          db,
-          row,
-          roundTo(rawObservedSnow, 2),
-          roundTo(primary.sweMm ?? 0, 2),
-          nowIso,
-        );
+        await persistVerificationScore(db, row, observedSnowCm, observedSweMm, nowIso);
         scored += 1;
       }
       continue;

@@ -145,13 +145,14 @@ function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: numbe
 }
 
 function buildMockSnotelPayload() {
+  const startMs = Date.parse("2026-12-07T00:00:00.000Z");
   const snwdValues = Array.from({ length: 75 }, (_, i) => ({
-    date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
-    value: i < 50 ? 40.0 : i < 74 ? 43.0 : 47.0,
+    date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+    value: i < 48 ? 40.0 : i < 72 ? 43.0 : 47.0,
   }));
   const wteqValues = Array.from({ length: 75 }, (_, i) => ({
-    date: `2026-12-07 ${String(i % 24).padStart(2, "0")}:00`,
-    value: i < 50 ? 10.0 : 11.2,
+    date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+    value: i < 48 ? 10.0 : 11.2,
   }));
   const tobsValues = [{ date: "2026-12-10 04:00", value: 18.0 }];
 
@@ -1454,26 +1455,26 @@ describe("@cirque/api routes", () => {
 
     const score48h = rows.find((r) => r.ledger_id === "alta:2026-12-08T00:00:00.000Z:48h:mid");
     expect(score48h).toBeDefined();
-    expect(score48h?.observed_snow_cm).toBe(11.87);
-    expect(score48h?.observed_swe_mm).toBe(284.5);
-    expect(score48h?.cirque_error_cm).toBe(8.13);
-    expect(score48h?.crps_cm).toBe(computePinballCrpsCm(15, 20, 26, 11.87));
-    expect(score48h?.within_p10_p90).toBe(0);
+    expect(score48h?.observed_snow_cm).toBe(17.78);
+    expect(score48h?.observed_swe_mm).toBe(284.48);
+    expect(score48h?.cirque_error_cm).toBe(2.22);
+    expect(score48h?.crps_cm).toBe(computePinballCrpsCm(15, 20, 26, 17.78));
+    expect(score48h?.within_p10_p90).toBe(1);
     expect(JSON.parse(score48h?.raw_model_errors_json ?? "{}")).toEqual({
-      ecmwf_ifs: 10.13,
-      noaa_hrrr: 6.13,
+      ecmwf_ifs: 4.22,
+      noaa_hrrr: 0.22,
     });
 
     const score24h = rows.find((r) => r.ledger_id === "alta:2026-12-09T00:00:00.000Z:24h:mid");
     expect(score24h).toBeDefined();
-    expect(score24h?.observed_snow_cm).toBe(10.2);
-    expect(score24h?.observed_swe_mm).toBe(284.5);
-    expect(score24h?.cirque_error_cm).toBe(1.8);
-    expect(score24h?.crps_cm).toBe(computePinballCrpsCm(8, 12, 16, 10.2));
+    expect(score24h?.observed_snow_cm).toBe(10.16);
+    expect(score24h?.observed_swe_mm).toBe(284.48);
+    expect(score24h?.cirque_error_cm).toBe(1.84);
+    expect(score24h?.crps_cm).toBe(computePinballCrpsCm(8, 12, 16, 10.16));
     expect(score24h?.within_p10_p90).toBe(1);
     expect(JSON.parse(score24h?.raw_model_errors_json ?? "{}")).toEqual({
-      ecmwf_ifs: 3.8,
-      noaa_hrrr: -1.2,
+      ecmwf_ifs: 3.84,
+      noaa_hrrr: -1.16,
     });
 
     // Future window was not scored
@@ -1502,6 +1503,135 @@ describe("@cirque/api routes", () => {
     const failMock = createMockFetcher({ failSnotel: true });
     const failRun = await scoreClosedLedgerEntries(env, { now, fetchImpl: failMock.fetchFn });
     expect(failRun).toEqual({ scored: 0, skipped: 2 });
+  });
+
+  it("scoreClosedLedgerEntries aligns late-scored SNOTEL rows, handles hourly gaps, and skips unavailable windows (#356)", async () => {
+    const { db: mockDb, sqlite } = createMockD1Database();
+    const insertLedger = sqlite.query(
+      `INSERT INTO forecast_ledger (
+        id, resort_slug, issued_at, target_window_start, target_window_end,
+        horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+        model_totals_json, edge_model_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    // 1. Late-scored Alta 24h window (5 days before `now`):
+    //    Primary station 1308:UT:SNTL is empty (partial outage); secondary 766:UT:SNTL has
+    //    20.0 in at 2026-12-05T01:00Z (1h gap at start) and 25.0 in at 2026-12-06T00:00Z => 12.7 cm,
+    //    even though current depth at `now` (2026-12-11) is flat (0 cm 24h delta).
+    insertLedger.run(
+      "alta:2026-12-05T00:00:00.000Z:24h:mid",
+      "alta",
+      "2026-12-05T00:00:00.000Z",
+      "2026-12-05T00:00:00.000Z",
+      "2026-12-06T00:00:00.000Z",
+      24,
+      "mid",
+      10,
+      13,
+      18,
+      JSON.stringify({ ecmwf_ifs: 15 }),
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
+    );
+
+    // 2. Snowbird window with missing telemetry (only `now` data exists, none in 2026-12-02..03)
+    insertLedger.run(
+      "snowbird:2026-12-02T00:00:00.000Z:24h:mid",
+      "snowbird",
+      "2026-12-02T00:00:00.000Z",
+      "2026-12-02T00:00:00.000Z",
+      "2026-12-03T00:00:00.000Z",
+      24,
+      "mid",
+      5,
+      8,
+      12,
+      JSON.stringify({ ecmwf_ifs: 9 }),
+      DEFAULT_CIRQUE_EDGE_MODEL.version,
+    );
+
+    const requestedUrls: string[] = [];
+    const customFetch: FetcherLike = async (input) => {
+      const urlStr =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(urlStr);
+      const u = new URL(urlStr);
+      const triplets = u.searchParams.get("stationTriplets") ?? "";
+
+      if (triplets.includes("1308:UT:SNTL")) {
+        return new Response(
+          JSON.stringify([
+            { stationTriplet: "1308:UT:SNTL", data: [] },
+            {
+              stationTriplet: "766:UT:SNTL",
+              data: [
+                {
+                  stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
+                  values: [
+                    // 2026-12-05 00:00 intentionally omitted to test 1h boundary gap tolerance
+                    { date: "2026-12-05 01:00", value: 20.0 },
+                    { date: "2026-12-06 00:00", value: 25.0 },
+                    { date: "2026-12-10 00:00", value: 25.0 },
+                    { date: "2026-12-11 00:00", value: 25.0 },
+                  ],
+                },
+                {
+                  stationElement: { elementCode: "WTEQ", storedUnitCode: "in" },
+                  values: [{ date: "2026-12-06 00:00", value: 8.0 }],
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      // Snowbird: only recent `now` data, missing the 2026-12-02..03 window
+      return new Response(
+        JSON.stringify([
+          {
+            stationTriplet: "766:UT:SNTL",
+            data: [
+              {
+                stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
+                values: [
+                  { date: "2026-12-10 00:00", value: 25.0 },
+                  { date: "2026-12-11 00:00", value: 30.0 },
+                ],
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const now = new Date("2026-12-11T12:00:00.000Z");
+    const result = await scoreClosedLedgerEntries({ DB: mockDb }, { now, fetchImpl: customFetch });
+    expect(result).toEqual({ scored: 1, skipped: 1 });
+
+    // Verify beginDate covered the historical window (2026-12-04 for 2026-12-05 start)
+    const altaUrl = new URL(
+      requestedUrls.find((u) => decodeURIComponent(u).includes("1308:UT:SNTL"))!,
+    );
+    expect(altaUrl.searchParams.get("beginDate")).toBe("2026-12-04");
+
+    const altaScore = sqlite
+      .query("SELECT * FROM verification_scores WHERE ledger_id = ?")
+      .get("alta:2026-12-05T00:00:00.000Z:24h:mid") as {
+      observed_snow_cm: number;
+      observed_swe_mm: number | null;
+      cirque_error_cm: number;
+    } | null;
+    expect(altaScore).toBeDefined();
+    expect(altaScore?.observed_snow_cm).toBe(12.7);
+    expect(altaScore?.observed_swe_mm).toBe(203.2);
+    expect(altaScore?.cirque_error_cm).toBe(0.3);
+
+    const snowbirdScore = sqlite
+      .query("SELECT * FROM verification_scores WHERE ledger_id = ?")
+      .get("snowbird:2026-12-02T00:00:00.000Z:24h:mid");
+    expect(snowbirdScore).toBeNull();
   });
 
   it("emits deterministic ETags, Cache-Control, HEAD, and 304 Not Modified on /v1/resorts, /v1/compare, and /v1/accuracy", async () => {

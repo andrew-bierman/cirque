@@ -30,8 +30,33 @@ interface AwdbStationPayload {
   data?: AwdbElementSeries[];
 }
 
+export interface SnotelTimestampedValue {
+  timestampMs: number;
+  value: number;
+}
+
+export interface SnotelStationHourlySeries {
+  station: StationRef;
+  snwdCm: SnotelTimestampedValue[];
+  wteqMm: SnotelTimestampedValue[];
+  tobsC: SnotelTimestampedValue[];
+}
+
+const DEFAULT_BOUNDARY_TOLERANCE_MS = 3 * 3600_000;
+const OBSERVATION_LOOKBACK_TOLERANCE_MS = 6 * 3600_000;
+
 function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+function parseAwdbTimestampMs(rawDate: string | undefined): number {
+  if (!rawDate) return Number.NaN;
+  const normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
+  const withZone =
+    normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)
+      ? normalized
+      : `${normalized}Z`;
+  return Date.parse(withZone);
 }
 
 function convertSnowDepthToCm(value: number, unitCode?: string): number {
@@ -60,24 +85,62 @@ function extractValidSeries(
   series: AwdbElementSeries | undefined,
   converter: (val: number, unit?: string) => number,
   minValidValue = -80,
-): Array<{ date: string; value: number }> {
+): SnotelTimestampedValue[] {
   if (!series?.values?.length) return [];
   const unit = series.stationElement?.storedUnitCode ?? series.stationElement?.originalUnitCode;
-  const out: Array<{ date: string; value: number }> = [];
+  const out: SnotelTimestampedValue[] = [];
   for (const pt of series.values) {
     if (pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
+    const timestampMs = parseAwdbTimestampMs(pt.date);
+    if (!Number.isFinite(timestampMs)) continue;
     const converted = converter(pt.value, unit);
     if (converted < minValidValue) continue;
-    out.push({ date: pt.date, value: converted });
+    out.push({ timestampMs, value: converted });
   }
+  out.sort((a, b) => a.timestampMs - b.timestampMs);
   return out;
 }
 
-function toIsoTimestamp(rawDate: string | undefined, fallbackIso: string): string {
-  if (!rawDate) return fallbackIso;
-  const normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
-  const parsed = new Date(normalized.endsWith("Z") ? normalized : `${normalized}Z`);
-  return Number.isNaN(parsed.getTime()) ? fallbackIso : parsed.toISOString();
+/**
+ * Finds the point in a timestamp-sorted series closest to `targetMs` within `maxOffsetMs`.
+ */
+export function findNearestSeriesValue(
+  series: SnotelTimestampedValue[],
+  targetMs: number,
+  maxOffsetMs = DEFAULT_BOUNDARY_TOLERANCE_MS,
+): SnotelTimestampedValue | null {
+  if (series.length === 0 || !Number.isFinite(targetMs)) return null;
+  let best: SnotelTimestampedValue | null = null;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  for (const pt of series) {
+    const diff = Math.abs(pt.timestampMs - targetMs);
+    if (diff <= maxOffsetMs && diff < bestDiff) {
+      best = pt;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+/**
+ * Computes net snow depth change (cm) over `[windowStartMs, windowEndMs]` using timestamp lookup.
+ * Returns `null` when either boundary lacks telemetry within `maxOffsetMs`.
+ */
+export function computeWindowDepthDeltaCm(
+  snwdCm: SnotelTimestampedValue[],
+  windowStartMs: number,
+  windowEndMs: number,
+  maxOffsetMs = DEFAULT_BOUNDARY_TOLERANCE_MS,
+): number | null {
+  if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs) || windowEndMs <= windowStartMs) {
+    return null;
+  }
+  const startPt = findNearestSeriesValue(snwdCm, windowStartMs, maxOffsetMs);
+  const endPt = findNearestSeriesValue(snwdCm, windowEndMs, maxOffsetMs);
+  if (!startPt || !endPt || endPt.timestampMs <= startPt.timestampMs) {
+    return null;
+  }
+  return roundTo(Math.max(0, endPt.value - startPt.value), 2);
 }
 
 function buildFallbackStationObservation(station: StationRef, nowIso: string): SnotelObservation {
@@ -121,10 +184,22 @@ function parseStationPayload(
   const latestDepth = snwd.length > 0 ? snwd[snwd.length - 1] : undefined;
   const snowDepthCm = latestDepth ? roundTo(Math.max(0, latestDepth.value), 1) : 0;
 
-  const idx24h = Math.max(0, snwd.length - 25);
-  const idx72h = Math.max(0, snwd.length - 73);
-  const depth24hAgo = snwd[idx24h]?.value ?? snowDepthCm;
-  const depth72hAgo = snwd[idx72h]?.value ?? snowDepthCm;
+  const depth24hPt = latestDepth
+    ? findNearestSeriesValue(
+        snwd,
+        latestDepth.timestampMs - 24 * 3600_000,
+        OBSERVATION_LOOKBACK_TOLERANCE_MS,
+      )
+    : null;
+  const depth72hPt = latestDepth
+    ? findNearestSeriesValue(
+        snwd,
+        latestDepth.timestampMs - 72 * 3600_000,
+        OBSERVATION_LOOKBACK_TOLERANCE_MS,
+      )
+    : null;
+  const depth24hAgo = depth24hPt?.value ?? snowDepthCm;
+  const depth72hAgo = depth72hPt?.value ?? snowDepthCm;
 
   const snow24hCm = roundTo(Math.max(0, snowDepthCm - depth24hAgo), 1);
   const snow72hCm = roundTo(Math.max(snow24hCm, snowDepthCm - depth72hAgo), 1);
@@ -140,10 +215,8 @@ function parseStationPayload(
       ? roundTo(clamp((sweMm / (snowDepthCm * 10)) * 100, 0, 100), 1)
       : undefined;
 
-  const observedAt = toIsoTimestamp(
-    latestDepth?.date ?? latestSwe?.date ?? latestTemp?.date,
-    nowIso,
-  );
+  const latestTs = latestDepth?.timestampMs ?? latestSwe?.timestampMs ?? latestTemp?.timestampMs;
+  const observedAt = latestTs !== undefined ? new Date(latestTs).toISOString() : nowIso;
 
   return {
     stationId: station.stationId,
@@ -158,6 +231,77 @@ function parseStationPayload(
     tempC,
     ...(densityPct !== undefined ? { densityPct } : {}),
   };
+}
+
+async function fetchAwdbPayload(
+  snotelStations: StationRef[],
+  beginDate: Date,
+  endDate: Date,
+  fetchFn: FetcherLike,
+): Promise<AwdbStationPayload[]> {
+  const triplets = snotelStations.map((s) => s.stationId).join(",");
+
+  const url = new URL(AWDB_DATA_URL);
+  url.searchParams.set("stationTriplets", triplets);
+  url.searchParams.set("elements", "SNWD,WTEQ,TOBS");
+  url.searchParams.set("duration", "HOURLY");
+  url.searchParams.set("beginDate", formatDateYmd(beginDate));
+  url.searchParams.set("endDate", formatDateYmd(endDate));
+
+  const response = await fetchFn(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(SNOTEL_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    throw new Error(`AWDB HTTP ${response.status}`);
+  }
+
+  const raw = (await response.json()) as AwdbStationPayload[];
+  if (!Array.isArray(raw)) {
+    throw new Error("Invalid AWDB payload shape");
+  }
+
+  return raw;
+}
+
+/**
+ * Fetches timestamp-indexed SNOTEL hourly series for all SNOTEL stations of a resort
+ * over `[beginDate, endDate]`. Returns `null` if the upstream request fails.
+ */
+export async function fetchSnotelHourlySeries(
+  resort: Resort,
+  options: { beginDate: Date; endDate: Date; fetchFn?: FetcherLike },
+): Promise<SnotelStationHourlySeries[] | null> {
+  const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
+  if (snotelStations.length === 0) {
+    return [];
+  }
+
+  const fetchFn: FetcherLike = options.fetchFn ?? fetch;
+  try {
+    const raw = await fetchAwdbPayload(snotelStations, options.beginDate, options.endDate, fetchFn);
+    const out: SnotelStationHourlySeries[] = [];
+    for (const station of snotelStations) {
+      const payload = raw.find(
+        (item) => item.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
+      );
+      if (!payload?.data?.length) continue;
+
+      const findSeries = (code: string): AwdbElementSeries | undefined =>
+        payload.data?.find((d) => d.stationElement?.elementCode?.toUpperCase() === code);
+
+      out.push({
+        station,
+        snwdCm: extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0),
+        wteqMm: extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0),
+        tobsC: extractValidSeries(findSeries("TOBS"), convertTempToC, -60),
+      });
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchResortObservations(
@@ -181,34 +325,13 @@ export async function fetchResortObservations(
   }
 
   const fetchFn: FetcherLike = options?.fetchFn ?? fetch;
-  const endDate = formatDateYmd(now);
-  const beginDate = formatDateYmd(new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000));
-  const triplets = snotelStations.map((s) => s.stationId).join(",");
-
-  const url = new URL(AWDB_DATA_URL);
-  url.searchParams.set("stationTriplets", triplets);
-  url.searchParams.set("elements", "SNWD,WTEQ,TOBS");
-  url.searchParams.set("duration", "HOURLY");
-  url.searchParams.set("beginDate", beginDate);
-  url.searchParams.set("endDate", endDate);
+  const beginDate = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
 
   try {
-    const response = await fetchFn(url.toString(), {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(SNOTEL_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      throw new Error(`AWDB HTTP ${response.status}`);
-    }
-
-    const raw = (await response.json()) as AwdbStationPayload[];
-    if (!Array.isArray(raw)) {
-      throw new Error("Invalid AWDB payload shape");
-    }
+    const raw = await fetchAwdbPayload(snotelStations, beginDate, now, fetchFn);
 
     const stations: SnotelObservation[] = [];
-    let anyLive = false;
+    let allLive = true;
 
     for (const station of snotelStations) {
       const payload = raw.find(
@@ -217,9 +340,9 @@ export async function fetchResortObservations(
       const parsed = parseStationPayload(station, payload, nowIso);
       if (parsed) {
         stations.push(parsed);
-        anyLive = true;
       } else {
         stations.push(buildFallbackStationObservation(station, nowIso));
+        allLive = false;
       }
     }
 
@@ -230,7 +353,7 @@ export async function fetchResortObservations(
         stations,
         updatedAt: nowIso,
       }),
-      live: anyLive,
+      live: allLive,
     };
   } catch {
     return {
