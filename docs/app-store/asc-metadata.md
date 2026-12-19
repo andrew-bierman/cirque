@@ -21,7 +21,7 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 - **Age Rating**: `4+` (No objectionable content)
 - **Export Compliance**: `ITSAppUsesNonExemptEncryption = NO` (Standard HTTPS/TLS only)
 
-## Version Information (v1.0.0)
+## Version Information (Current Release — tracks `MARKETING_VERSION` in `apps/apple/project.yml`)
 
 - **Promotional Text** (`<= 170` chars, 166 chars):
   ```text
@@ -74,10 +74,10 @@ PRIVATE & OPEN SOURCE
 Thank you for reviewing Cirque.
 
 - Physical device testing & video note: Cirque is built and tested natively on physical iPhone, iPad, and Mac hardware with no simulator-only behavior. If App Review needs a screen recording captured on a physical device showing forecast loading, elevation-band switching, map browsing, or local alerts, please reply in Resolution Center and we will upload one.
-- Purpose & audience: Cirque is a mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, freezing levels, wind hold risk, resort comparisons, and historical forecast verification.
-- No login required: No account, sign-in, or demo credentials are needed. Open the app to access Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
-- External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, NAM, GFS, NBM), USDA NRCS SNOTEL, MesoWest/Synoptic, SLF, GHCN, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data is included in the app bundle so all screens and widgets render when offline.
-- Regional NWP coverage differences: Available weather models and station verification vary by region because meteorological agencies cover different geographies (for example, NOAA HRRR and NAM cover North America, USDA SNOTEL covers western US mountain sites, and global models such as ECMWF IFS and GFS cover Europe, Japan, and the Southern Hemisphere).
+- Purpose & audience: Cirque is a free, open-source mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, 7-day hourly snow and wind telemetry, freezing levels, wind hold risk, resort comparisons, and historical forecast verification.
+- No login required: No account, sign-in, or demo credentials are needed. Launch the app to access Dashboard, Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
+- External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, GFS, NBM), USDA NRCS SNOTEL, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data and local caching keep screens and widgets readable offline.
+- Regional NWP coverage differences: Core app features work consistently worldwide across North America, Europe, Japan, and the Southern Hemisphere. High-resolution USDA SNOTEL ground-station overlays and NWS alerts appear specifically for US mountain stations where those public networks operate.
 - Content rights & safety scope: Cirque contains no third-party copyrighted media, licensed broadcast streams, or regulated material. All forecast data comes from public meteorological feeds and open weather APIs, and all app code, graphics, and bundled data belong to Bierman Collective LLC. Cirque provides weather information only and is not an official avalanche bulletin.
 - Monetization (zero IAP): Cirque is completely free with zero in-app purchases, zero subscriptions, zero ads, and no paid or locked features.
 - Optional location access: NSLocationWhenInUseUsageDescription is optional and used strictly on-device on the Map view to highlight nearby ski areas. No location data is sent to any server.
