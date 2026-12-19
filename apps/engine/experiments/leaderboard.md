@@ -1,9 +1,12 @@
 # Cirque ML Experiment Leaderboard
 
-Chronological holdout benchmarks (`2024-25` winter, zero future leakage).
+Chronological holdout benchmarks (`2024-25` winter and unseen `2025-26` CONUS backfill, zero future leakage; offline holdout evaluation, not live production accuracy).
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261217-230450-cirque32-global-residual` | 2026-12-17 | `global_mountain_era5_v6_10yr` (ARCO-ERA5, 292 stns, `v5/v6` holdout `n=15,074`; **promoted**) | Colab GPU (5f CB+LGBM+XGB Kuchera-Residual -> 5-seed MLP, `270.06 KB`) | 4.71 cm | 3.12 cm | 81.3% | 6.45 cm |
+| `run-20261216-035234-cirque31-conus-mh` (24-72h) | 2026-12-16 | `snotel_hrrr_3km_2026_backfill` (unseen MH `n=16,278`; **promoted US >=48h**) | Colab L4 (5f CB+LGBM+XGB MH -> 5-seed MLP, `365.96 KB`) | 5.42 cm | 3.44 cm | 79.8% | — |
+| `run-20261216-035234-cirque31-conus-mh` (24h) | 2026-12-16 | `snotel_hrrr_3km_2026_backfill` (unseen 24h `n=11,654`; `48h` `4.73 cm` / `72h` `6.46 cm` CRPS) | Colab L4 (5f CB+LGBM+XGB MH -> 5-seed MLP, `365.96 KB`) | 4.42 cm | 2.78 cm | 78.2% | 6.97 cm |
 | `run-20261215-210929-cirque30-global` | 2026-12-15 | `global_mountain_era5_v5` (ARCO-ERA5, 286 stns) | Colab L4 (5f CB+LGBM -> 5-seed EMA MLP) | 4.75 cm | 3.15 cm | 81.6% | 6.45 cm |
 | `run-20261215-210103-cirque30-conus` | 2026-12-15 | `snotel_hrrr_3km_2026_backfill` (unseen, 5f CB+LGBM+XGB) | Colab L4 (5f 3-family -> 5-seed EMA MLP) | 4.29 cm | 2.70 cm | 80.4% | 6.97 cm |
 | `run-20261215-084746-cirque24-conus` | 2026-12-15 | `snotel_hrrr_3km_2026_backfill` (unseen, 5f 18f LGBM Teacher) | CPU (LGBM Teacher -> Distilled MLP+Mondrian) | 4.29 cm | 2.70 cm | 79.8% | 6.97 cm |

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from cirque_engine.ml.joint_quantile import (
+    MAX_EDGE_MODEL_BYTES,
     EdgeModelV3,
     JointQuantileFeatures,
     ProbabilisticEvalRecord,
@@ -183,7 +184,11 @@ def test_edge_model_v3_fit_export_roundtrip_and_size(tmp_path: Path) -> None:
     out_file = export_edge_model_v3(tmp_path / "edge_model_v3.json", model)
     assert out_file.exists()
     size_bytes = out_file.stat().st_size
-    assert size_bytes < 200 * 1024
+    assert size_bytes <= MAX_EDGE_MODEL_BYTES
+    # Accommodates promoted Cirque-3.2-Edge-Global (270.06 KB) and Cirque-3.0/3.1 CONUS (~366 KB)
+    assert MAX_EDGE_MODEL_BYTES >= 370 * 1024
+    with pytest.raises(ValueError, match="exceeds"):
+        export_edge_model_v3(tmp_path / "too_small.json", model, max_bytes=64)
 
     raw_json = json.loads(out_file.read_text(encoding="utf-8"))
     assert raw_json["r2Key"] == "models/edge_model_v3.json"

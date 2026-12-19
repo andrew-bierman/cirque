@@ -1,6 +1,6 @@
 # Cirque Engine
 
-Python 3.13 + `uv` ML & mountain snow forecasting engine for Cirque.
+Python 3.12+ + `uv` ML & mountain snow forecasting engine for Cirque.
 
 ## Setup
 
