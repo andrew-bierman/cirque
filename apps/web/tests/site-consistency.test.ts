@@ -25,13 +25,14 @@ describe("site and model consistency", () => {
     expect(joined).not.toMatch(/2[×x]\s*closer/i);
   });
 
-  test("README benchmark summary matches canonical @cirque/contracts counts", () => {
-    const readme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-    expect(readme).toContain(`${CIRQUE_BENCHMARK_SUMMARY.totalStations} mountain stations`);
-    expect(readme).toContain(
+  test("research benchmarks doc matches canonical @cirque/contracts counts", () => {
+    const benchmarks = readFileSync(path.join(REPO_ROOT, "docs/research/benchmarks.md"), "utf8");
+    expect(benchmarks).toContain("not live production forecast accuracy");
+    expect(benchmarks).toContain(`${CIRQUE_BENCHMARK_SUMMARY.totalStations} mountain stations`);
+    expect(benchmarks).toContain(
       `${CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US")} storm rows`,
     );
-    expect(readme).toContain(
+    expect(benchmarks).toContain(
       `${CIRQUE_BENCHMARK_SUMMARY.totalHoldoutStormsV3.toLocaleString("en-US")}`,
     );
   });
@@ -50,7 +51,7 @@ describe("site and model consistency", () => {
 
   test("README resort count matches RESORTS_CATALOG.length", () => {
     const readme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-    expect(readme).toContain(`${RESORTS_CATALOG.length} Curated Resorts`);
+    expect(readme).toContain(`${RESORTS_CATALOG.length} curated resorts`);
   });
 
   test("no active docs or manifests instruct running unpublished bunx/npx @cirque/mcp", () => {
@@ -92,12 +93,6 @@ describe("site and model consistency", () => {
       expect(content).not.toContain("197 SNOTEL");
       expect(content).not.toContain("33,500+");
     }
-  });
-
-  test("README roadmap checks off App Store launch and notes Android Play Store status", () => {
-    const readme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-    expect(readme).toContain("- [x] Public App Store launch across iOS, iPadOS & macOS");
-    expect(readme).toContain("not yet published on Google Play Store");
   });
 
   test("root doctor script pins react-doctor in devDependencies", () => {
