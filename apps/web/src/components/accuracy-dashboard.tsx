@@ -324,8 +324,8 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         </div>
       </Card>
 
-      {/* Cirque ML 10-Winter Holdout Leaderboard */}
-      <MlHoldoutLeaderboard variant="full" />
+      {/* Cirque ML Holdout Leaderboard */}
+      <MlHoldoutLeaderboard variant="full" unit={unit} />
 
       {/* Horizon Improvement Chart */}
       <Card>

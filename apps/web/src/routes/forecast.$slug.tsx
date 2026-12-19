@@ -150,13 +150,13 @@ function ForecastNotFoundComponent() {
           <div className="flex flex-wrap gap-3 pt-2 text-sm font-medium">
             <Link
               to="/dashboard"
-              className="rounded-lg bg-accent px-4 py-2 text-white hover:opacity-90"
+              className="rounded-lg bg-ink px-4 py-2 text-surface hover:opacity-90"
             >
               Browse All Resorts
             </Link>
             <Link
               to="/"
-              className="rounded-lg border border-border px-4 py-2 text-ink hover:bg-surface-secondary"
+              className="rounded-lg border border-border px-4 py-2 text-ink hover:bg-surface-subtle"
             >
               Back to Home
             </Link>

@@ -211,6 +211,15 @@ export function SnowfallChart({
   onHorizonChange,
 }: SnowfallChartProps) {
   const [internalWindow, setInternalWindow] = useState<ChartWindow>("24h");
+  const [prevControlledHorizon, setPrevControlledHorizon] = useState<ForecastHorizon | undefined>(
+    controlledHorizon,
+  );
+  if (controlledHorizon !== prevControlledHorizon) {
+    setPrevControlledHorizon(controlledHorizon);
+    if (controlledHorizon !== undefined) {
+      setInternalWindow(controlledHorizon);
+    }
+  }
   const windowMode: ChartWindow =
     internalWindow === "daily" ? "daily" : (controlledHorizon ?? internalWindow);
 

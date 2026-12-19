@@ -165,7 +165,7 @@ export function CompareView({
               value="all"
               className="whitespace-nowrap tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
-              All ({items.length})
+              All ({sourceItems.length})
             </TabsTrigger>
             {CONTINENT_OPTIONS.map(({ key, label }) => (
               <TabsTrigger
@@ -242,6 +242,7 @@ export function CompareView({
                   key={key}
                   size="sm"
                   variant={activeQuickSort === key ? "primary" : "secondary"}
+                  aria-pressed={activeQuickSort === key}
                   onClick={() => setSorting([{ id: key, desc: true }])}
                   className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
                 >

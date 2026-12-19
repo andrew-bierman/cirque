@@ -1,72 +1,108 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ML_HOLDOUT_LEADERBOARD } from "@/lib/ml-holdout-data";
+import { type UnitSystem, cmToIn } from "@/lib/units";
 import { cn } from "@/lib/utils";
+import {
+  CIRQUE_BENCHMARKS,
+  CIRQUE_BENCHMARK_SUMMARY,
+  CIRQUE_CONUS_MODEL_ID,
+  CIRQUE_MODEL_DISPLAY_NAME,
+} from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 
 export interface MlHoldoutLeaderboardProps {
   variant?: "compact" | "full";
   showAccuracyLink?: boolean;
+  unit?: UnitSystem;
   className?: string;
 }
 
-const METRIC_GLOSSARY: ReadonlyArray<{ term: string; plain: string }> = [
-  {
-    term: "MAE (Average Miss)",
-    plain: "How many inches or cm off our median forecast is on a typical storm. Lower is closer to the snow stake.",
-  },
-  {
-    term: "CRPS (Range Accuracy)",
-    plain: "Scores the entire p10–p90 snowfall range, not just one number — rewarding honest, sharp uncertainty.",
-  },
-  {
-    term: "80% Conformal Coverage",
-    plain: "How often the real storm total lands inside our predicted range. 80% means 8 out of 10 storms hit the window.",
-  },
-  {
-    term: 'Brier 12" (Big-Storm Call)',
-    plain: "Probability accuracy for calling a 12\"+ (30 cm) powder day ahead of time. 0.000 is a perfect call.",
-  },
-  {
-    term: "SWE & SLR (Snow Density)",
-    plain: "SWE is liquid water inside the storm; SLR is fluffiness (15:1 blower powder vs 7:1 wet cement).",
-  },
-  {
-    term: "700 hPa DGZ (~10,000 ft)",
-    plain: "Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; distilled into Cirque-2.0-Edge-CONUS (cirque-2.0-conus.json, < 5 ms).",
-  },
-  {
-    term: "Unseen 2025–26 Winter & NOAA NBM 2.5km",
-    plain: "On unseen 2025–26 storms across all 169 storm days (n = 11,654), Cirque-2.0 reaches 2.71 cm CRPS (41.7% >=30 cm cov vs 29.8% in v4) and beats operational NOAA NBM 2.5km (2.71 vs 6.26 cm CRPS, DM = -15.59, p = 1.78e-34).",
-  },
-  {
-    term: "Statistical Baselines & DM Significance",
-    plain: "Beats Censored-Normal EMOS (2.79 cm CRPS, p = 2.20e-21) and Linear Quantile Regression (2.66 cm, p = 2.06e-09) on date-clustered Diebold–Mariano tests.",
-  },
-  {
-    term: "SNOTEL SWE (WTEQ) vs. Depth (SNWD)",
-    plain: "Snow pillows measure liquid mass (WTEQ) without ultrasonic settling noise; QC bounds enforce >= 2 mm SWE, >= 1.5 cm depth, and 3–30 SLR (median 8.57:1).",
-  },
-];
+function formatHoldoutError(cm: number, unit: UnitSystem): string {
+  if (unit === "imperial") {
+    return `${cmToIn(cm).toFixed(2)}"`;
+  }
+  return `${cm.toFixed(2)} cm`;
+}
 
-/** Displays the 487-station 3km HRRR chronological holdout leaderboard (15,933 holdout / 79,421 total). */
+function getMetricGlossary(unit: UnitSystem): ReadonlyArray<{ term: string; plain: string }> {
+  const { conus2026Unseen } = CIRQUE_BENCHMARKS;
+  const thresholdLabel = unit === "imperial" ? '12"+ (30 cm)' : '30 cm+ (12")';
+  return [
+    {
+      term: "MAE (Average Miss)",
+      plain:
+        "How many inches or cm off our median forecast is on a typical storm. Lower is closer to the snow stake.",
+    },
+    {
+      term: "CRPS (Range Accuracy)",
+      plain:
+        "Scores the entire p10–p90 snowfall range, not just one number — rewarding honest, sharp uncertainty.",
+    },
+    {
+      term: "80% Conformal Coverage",
+      plain:
+        "How often the real storm total lands inside our predicted range on offline holdout storms. Live operational coverage is tracked separately in the Live Verification Ledger.",
+    },
+    {
+      term: unit === "imperial" ? 'Brier 12" (Big-Storm Call)' : "Brier 30 cm (Big-Storm Call)",
+      plain: `Probability accuracy for calling a ${thresholdLabel} powder day ahead of time. 0.000 is a perfect call.`,
+    },
+    {
+      term: "SWE & SLR (Snow Density)",
+      plain:
+        "SWE is liquid water inside the storm; SLR is fluffiness (15:1 blower powder vs 7:1 wet cement).",
+    },
+    {
+      term: "700 hPa DGZ (~10,000 ft)",
+      plain: `Storm-cloud layer between -12°C and -18°C where snow crystals grow light flakes; distilled into ${conus2026Unseen.model} (${CIRQUE_CONUS_MODEL_ID}.json, < 5 ms).`,
+    },
+    {
+      term: "Unseen 2025–26 Winter & NOAA NBM 2.5km",
+      plain: `On unseen 2025–26 storms across ${conus2026Unseen.days} storm days (n = ${conus2026Unseen.holdoutStorms.toLocaleString("en-US")}), ${conus2026Unseen.model} reaches ${formatHoldoutError(conus2026Unseen.crpsCm, unit)} CRPS (${conus2026Unseen.heavyStormCovPct}% >=30 cm cov) vs operational NOAA NBM 2.5km (${formatHoldoutError(conus2026Unseen.noaaNbmCrpsCm, unit)} CRPS).`,
+    },
+    {
+      term: "Statistical Baselines & DM Significance",
+      plain: `Outperforms Censored-Normal EMOS (${formatHoldoutError(conus2026Unseen.emosCrpsCm, unit)} CRPS) and raw HRRR Kuchera (${formatHoldoutError(conus2026Unseen.hrrrKucheraCrpsCm, unit)} CRPS) on date-clustered Diebold–Mariano holdout tests.`,
+    },
+    {
+      term: "SNOTEL SWE (WTEQ) vs. Depth (SNWD)",
+      plain:
+        "Snow pillows measure liquid mass (WTEQ) without ultrasonic settling noise; QC bounds enforce >= 2 mm SWE, >= 1.5 cm depth, and 3–30 SLR (median 8.57:1).",
+    },
+  ];
+}
+
+/** Displays the canonical Cirque-3.0 chronological research holdout leaderboard. */
 export function MlHoldoutLeaderboard({
   variant = "compact",
   showAccuracyLink = false,
+  unit = "imperial",
   className,
 }: MlHoldoutLeaderboardProps) {
+  const { conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
+  const rawHrrrBaseline = ML_HOLDOUT_LEADERBOARD.find((entry) => entry.isBaseline);
+  const glossaryItems = getMetricGlossary(unit);
+  const brierHeaderLabel = unit === "imperial" ? 'Brier 12"' : "Brier 30 cm";
+  const brierSubLabel = unit === "imperial" ? '12"+ storm call' : "30 cm+ storm call";
+  const brierCompactLabel =
+    unit === "imperial" ? 'Brier 12" · 12"+ call' : "Brier 30 cm · 30 cm+ call";
+
   return (
     <Card className={className}>
       <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <CardTitle>Cirque ML Holdout Leaderboard</CardTitle>
+          <CardTitle>Cirque ML Research Holdout Leaderboard</CardTitle>
           <CardDescription>
-            487 SNOTEL stations · 10-state Leave-Region-Out · 15,933 holdout storms (79,421 total) vs raw 3km NOAA HRRR
+            {conus2026Unseen.stations} US SNOTEL &amp; {globalV4.stations} global stations ·{" "}
+            {CIRQUE_BENCHMARK_SUMMARY.totalHoldoutStormsV3.toLocaleString("en-US")} unseen holdout
+            storms ({CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US")} total) vs raw
+            3km NOAA HRRR
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
-          Cirque-2.0 · 3km HRRR
+          {CIRQUE_MODEL_DISPLAY_NAME} · Research Holdout
         </Badge>
       </CardHeader>
 
@@ -77,8 +113,11 @@ export function MlHoldoutLeaderboard({
         >
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-glacier" aria-hidden="true" />
           <p>
-            <span className="font-semibold text-ink">Offline 2024–25 CONUS holdout: 4.13 cm MAE</span>
-            {" vs 6.80 cm raw NOAA HRRR (80.8% storm-filtered holdout coverage; live operational coverage is tracked separately in the Live Verification Ledger)."}
+            <span className="font-semibold text-ink">
+              Offline 2025–26 CONUS holdout: {formatHoldoutError(conus2026Unseen.maeCm, unit)} MAE (
+              {formatHoldoutError(conus2026Unseen.crpsCm, unit)} CRPS)
+            </span>
+            {` vs ${formatHoldoutError(rawHrrrBaseline?.maeCm ?? 7.19, unit)} raw NOAA HRRR (${(conus2026Unseen.coverage80pct * 100).toFixed(1)}% storm-filtered holdout coverage; live operational coverage is tracked separately in the Live Verification Ledger).`}
           </p>
         </div>
 
@@ -103,81 +142,89 @@ export function MlHoldoutLeaderboard({
                     <div className="text-[11px] font-normal text-ink-muted">storms in range</div>
                   </th>
                   <th scope="col" className="py-3 pr-6 pl-3 text-right">
-                    <div>Brier 12&quot;</div>
-                    <div className="text-[11px] font-normal text-ink-muted">12&quot;+ storm call</div>
+                    <div>{brierHeaderLabel}</div>
+                    <div className="text-[11px] font-normal text-ink-muted">{brierSubLabel}</div>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {ML_HOLDOUT_LEADERBOARD.map((entry) => (
-                  <tr
-                    key={entry.id}
-                    className={cn(
-                      "transition-colors hover:bg-surface-subtle/40",
-                      entry.isBaseline ? "bg-surface-subtle/35 text-ink-secondary" : "bg-glacier-soft/20",
-                    )}
-                  >
-                    <td className="py-3.5 pr-3 pl-6">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={cn(
-                            "font-semibold",
-                            entry.isBaseline ? "text-ink-secondary" : "text-ink",
-                          )}
-                        >
-                          {entry.modelName}
-                        </span>
-                        <Badge variant={entry.tagVariant}>{entry.tag}</Badge>
-                      </div>
-                    </td>
-                    <td
+                {ML_HOLDOUT_LEADERBOARD.map((entry) => {
+                  const isBestMae = entry.bestMetric === "mae" || entry.bestMetric === "both";
+                  const isBestCrps = entry.bestMetric === "crps" || entry.bestMetric === "both";
+                  return (
+                    <tr
+                      key={entry.id}
                       className={cn(
-                        "px-3 py-3.5 text-right tabular-nums",
-                        entry.bestMetric === "mae"
-                          ? "font-semibold text-alpine"
-                          : entry.isBaseline
-                            ? "text-ink-secondary"
-                            : "font-medium text-ink",
+                        "transition-colors hover:bg-surface-subtle/40",
+                        entry.isBaseline
+                          ? "bg-surface-subtle/35 text-ink-secondary"
+                          : "bg-glacier-soft/20",
                       )}
                     >
-                      {entry.maeCm.toFixed(2)} cm
-                    </td>
-                    <td
-                      className={cn(
-                        "px-3 py-3.5 text-right tabular-nums",
-                        entry.bestMetric === "crps"
-                          ? "font-semibold text-glacier"
-                          : entry.isBaseline
-                            ? "text-ink-secondary"
-                            : "font-medium text-ink",
-                      )}
-                    >
-                      {entry.crpsCm.toFixed(2)} cm
-                    </td>
-                    <td
-                      className={cn(
-                        "px-3 py-3.5 text-right tabular-nums",
-                        entry.bestMetric === "coverage"
-                          ? "font-semibold text-glacier"
-                          : entry.isBaseline
-                            ? "text-rose"
-                            : "font-medium text-ink",
-                      )}
-                    >
-                      {entry.coverage80Pct !== undefined ? `${entry.coverage80Pct.toFixed(1)}%` : "—"}
-                    </td>
-                    <td
-                      className={cn(
-                        "py-3.5 pr-6 pl-3 text-right tabular-nums",
-                        entry.brier12In !== undefined
-                          ? "font-semibold text-alpine"
-                          : "text-ink-muted",
-                      )}
-                    >
-                      {entry.brier12In !== undefined ? entry.brier12In.toFixed(4) : "—"}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="py-3.5 pr-3 pl-6">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              entry.isBaseline ? "text-ink-secondary" : "text-ink",
+                            )}
+                          >
+                            {entry.modelName}
+                          </span>
+                          <Badge variant={entry.tagVariant}>{entry.tag}</Badge>
+                        </div>
+                      </td>
+                      <td
+                        className={cn(
+                          "px-3 py-3.5 text-right tabular-nums",
+                          isBestMae
+                            ? "font-semibold text-alpine"
+                            : entry.isBaseline
+                              ? "text-ink-secondary"
+                              : "font-medium text-ink",
+                        )}
+                      >
+                        {formatHoldoutError(entry.maeCm, unit)}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-3 py-3.5 text-right tabular-nums",
+                          isBestCrps
+                            ? "font-semibold text-glacier"
+                            : entry.isBaseline
+                              ? "text-ink-secondary"
+                              : "font-medium text-ink",
+                        )}
+                      >
+                        {formatHoldoutError(entry.crpsCm, unit)}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-3 py-3.5 text-right tabular-nums",
+                          entry.bestMetric === "coverage"
+                            ? "font-semibold text-glacier"
+                            : entry.isBaseline
+                              ? "text-rose"
+                              : "font-medium text-ink",
+                        )}
+                      >
+                        {entry.coverage80Pct !== undefined
+                          ? `${entry.coverage80Pct.toFixed(1)}%`
+                          : "—"}
+                      </td>
+                      <td
+                        className={cn(
+                          "py-3.5 pr-6 pl-3 text-right tabular-nums",
+                          entry.brier12In !== undefined
+                            ? "font-semibold text-alpine"
+                            : "text-ink-muted",
+                        )}
+                      >
+                        {entry.brier12In !== undefined ? entry.brier12In.toFixed(4) : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -189,8 +236,10 @@ export function MlHoldoutLeaderboard({
           )}
         >
           {ML_HOLDOUT_LEADERBOARD.map((entry) => {
+            const isBestMae = entry.bestMetric === "mae" || entry.bestMetric === "both";
+            const isBestCrps = entry.bestMetric === "crps" || entry.bestMetric === "both";
             const thirdMetricLabel =
-              entry.brier12In !== undefined ? 'Brier 12" · 12"+ call' : "80% Cov · in range";
+              entry.brier12In !== undefined ? brierCompactLabel : "80% Cov · in range";
             const thirdMetricValue =
               entry.brier12In !== undefined
                 ? entry.brier12In.toFixed(4)
@@ -224,14 +273,14 @@ export function MlHoldoutLeaderboard({
                     <dd
                       className={cn(
                         "font-semibold",
-                        entry.bestMetric === "mae"
+                        isBestMae
                           ? "text-alpine"
                           : entry.isBaseline
                             ? "text-ink-secondary"
                             : "text-ink",
                       )}
                     >
-                      {entry.maeCm.toFixed(2)} cm
+                      {formatHoldoutError(entry.maeCm, unit)}
                     </dd>
                   </div>
                   <div>
@@ -239,14 +288,14 @@ export function MlHoldoutLeaderboard({
                     <dd
                       className={cn(
                         "font-semibold",
-                        entry.bestMetric === "crps"
+                        isBestCrps
                           ? "text-glacier"
                           : entry.isBaseline
                             ? "text-ink-secondary"
                             : "text-ink",
                       )}
                     >
-                      {entry.crpsCm.toFixed(2)} cm
+                      {formatHoldoutError(entry.crpsCm, unit)}
                     </dd>
                   </div>
                   <div>
@@ -278,7 +327,7 @@ export function MlHoldoutLeaderboard({
               Reading the weather &amp; ML metrics
             </summary>
             <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              {METRIC_GLOSSARY.map((item) => (
+              {glossaryItems.map((item) => (
                 <div key={item.term} className="space-y-0.5">
                   <p className="font-semibold text-ink">{item.term}</p>
                   <p className="leading-relaxed text-ink-secondary">{item.plain}</p>
@@ -298,7 +347,7 @@ export function MlHoldoutLeaderboard({
                 rel="noreferrer"
                 className="font-medium text-glacier underline-offset-4 hover:underline"
               >
-                Hugging Face Weights (Cirque-1)
+                Hugging Face Weights ({CIRQUE_MODEL_DISPLAY_NAME})
               </a>
             </div>
           </details>
@@ -308,7 +357,8 @@ export function MlHoldoutLeaderboard({
       {showAccuracyLink && (
         <CardFooter className="justify-between gap-3">
           <span className="text-xs text-ink-muted">
-            Chronological 79,421-storm SNOTEL + 3km HRRR out-of-sample split
+            Chronological {CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US")}-storm
+            SNOTEL + ARCO-ERA5 research holdout
           </span>
           <Link
             to="/accuracy"

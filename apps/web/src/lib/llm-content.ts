@@ -1,4 +1,7 @@
 import {
+  CIRQUE_CONUS_MODEL_ID,
+  CIRQUE_GLOBAL_MODEL_ID,
+  CIRQUE_MODEL_DISPLAY_NAME,
   type DashboardResponse,
   type ForecastResponse,
   RESORTS_CATALOG,
@@ -99,10 +102,9 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
         title: "Cirque — Open Mountain Weather",
         description:
           "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands. Free, open-source, and verified against SNOTEL.",
-        summary:
-          "Elevation-calibrated mountain snowfall forecasts across **Base**, **Mid**, and **Summit** bands, powered by free public weather feeds and **Cirque-2** (`Cirque-2.0-Edge-CONUS`, `Cirque-2.1-Edge-Global`).",
+        summary: `Elevation-calibrated mountain snowfall forecasts across **Base**, **Mid**, and **Summit** bands, powered by free public weather feeds and **${CIRQUE_MODEL_DISPLAY_NAME}** (\`${conus2026Unseen.model}\`, \`${globalV4.model}\`).`,
         blocks: [
-          { type: "heading", level: 2, text: "Verified Benchmarks" },
+          { type: "heading", level: 2, text: "Research Holdout Benchmarks (Offline)" },
           {
             type: "kv",
             items: HOLDOUT_METRICS.map((m) => ({
@@ -115,9 +117,9 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
             type: "list",
             items: [
               "**Routes:** `/dashboard`, `/forecast/<slug>`, `/compare`, `/map`, `/accuracy`, `/research`, `/about`, `/privacy`",
-              `**CONUS 2024–25 Holdout:** \`${conus2025.crpsCm} cm\` CRPS (\`${(conus2025.coverage80pct * 100).toFixed(1)}%\` cov) vs. \`${conus2025.emosCrpsCm} cm\` EMOS and \`${conus2025.hrrrKucheraCrpsCm} cm\` HRRR Kuchera.`,
-              `**Unseen Winter 2025–26:** \`${conus2026Unseen.crpsCm} cm\` CRPS (\`${(conus2026Unseen.coverage80pct * 100).toFixed(1)}%\` cov) vs. \`${conus2026Unseen.noaaNbmCrpsCm} cm\` operational NOAA NBM 2.5 km (\`DM = -15.59, p = 1.78e-34\`).`,
-              `**Global ARCO-ERA5 Holdout:** \`${globalV4.crpsCm} cm\` CRPS (\`${(globalV4.coverage80pct * 100).toFixed(1)}%\` cov) across 286 mountain stations.`,
+              `**Unseen Winter 2025–26 Holdout (${conus2026Unseen.model}):** \`${conus2026Unseen.crpsCm} cm\` CRPS (\`${(conus2026Unseen.coverage80pct * 100).toFixed(1)}%\` storm-filtered holdout cov) across ${conus2026Unseen.stations} SNOTEL stations vs. \`${conus2026Unseen.noaaNbmCrpsCm} cm\` operational NOAA NBM 2.5 km (offline research holdout; live accuracy is tracked separately in the D1 ledger).`,
+              `**Global ARCO-ERA5 Holdout (${globalV4.model}):** \`${globalV4.crpsCm} cm\` CRPS (\`${(globalV4.coverage80pct * 100).toFixed(1)}%\` holdout cov) across ${globalV4.stations} mountain stations vs. \`${globalV4.rawEra5CrpsCm} cm\` raw ERA5.`,
+              `**Prior 2024–25 CONUS Split:** \`${conus2025.crpsCm} cm\` CRPS vs. \`${conus2025.emosCrpsCm} cm\` EMOS and \`${conus2025.hrrrKucheraCrpsCm} cm\` HRRR Kuchera across ${conus2025.stations} stations.`,
               "**Machine-Readable Endpoints:** Append `.md` or `.json` to any page URL, or send `Accept: text/markdown` / `Accept: application/json`.",
             ],
           },
@@ -135,43 +137,43 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
   {
     path: "/research",
     title: "Cirque Research — White Paper & Engineering Overview",
-    description:
-      "Cirque-2 technical white paper, statistical baselines, Diebold-Mariano significance tests, and engineering architecture.",
+    description: `${CIRQUE_MODEL_DISPLAY_NAME} research white paper, statistical baselines, Diebold-Mariano significance tests, and engineering architecture.`,
     section: "docs",
     indexLabel: "Technical White Paper & Engineering Overview",
-    indexSummary:
-      "Full Cirque-2 white paper, Diebold-Mariano significance tests, feature ablations, and architecture.",
-    build: () => ({
-      path: "/research",
-      canonicalUrl: canonicalFor("/research"),
-      title: "Cirque Research — White Paper & Engineering Overview",
-      description:
-        "Cirque-2 technical white paper, statistical baselines, Diebold-Mariano significance tests, and engineering architecture.",
-      blocks: [
-        { type: "raw", markdown: whitePaperMarkdown.trim() },
-        { type: "raw", markdown: "---" },
-        { type: "raw", markdown: engineeringOverviewMarkdown.trim() },
-      ],
-      data: {
+    indexSummary: `Full ${CIRQUE_MODEL_DISPLAY_NAME} research paper, Diebold-Mariano significance tests, feature ablations, and architecture.`,
+    build: () => {
+      const { conus2025, conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
+      return {
         path: "/research",
         canonicalUrl: canonicalFor("/research"),
-        models: {
-          conus: "Cirque-3.0-Edge-CONUS (models/cirque-3.0-conus.json, Mondrian conformal)",
-          global: "Cirque-3.0-Edge-Global (models/cirque-3.0-global.json, ARCO-ERA5 v5 + Mondrian conformal)",
+        title: "Cirque Research — White Paper & Engineering Overview",
+        description: `${CIRQUE_MODEL_DISPLAY_NAME} research white paper, statistical baselines, Diebold-Mariano significance tests, and engineering architecture.`,
+        summary: `Current production edge models: **${CIRQUE_MODEL_DISPLAY_NAME}** (\`${conus2026Unseen.model}\`, \`${globalV4.model}\`). Results in the archived technical paper below reflect offline research holdout splits; live operational accuracy is tracked separately in the D1 ledger at \`/accuracy\`.`,
+        blocks: [
+          { type: "raw", markdown: whitePaperMarkdown.trim() },
+          { type: "raw", markdown: "---" },
+          { type: "raw", markdown: engineeringOverviewMarkdown.trim() },
+        ],
+        data: {
+          path: "/research",
+          canonicalUrl: canonicalFor("/research"),
+          models: {
+            conus: `${conus2026Unseen.model} (models/${CIRQUE_CONUS_MODEL_ID}.json, Mondrian conformal)`,
+            global: `${globalV4.model} (models/${CIRQUE_GLOBAL_MODEL_ID}.json, ARCO-ERA5 v5 + Mondrian conformal)`,
+          },
+          datasets: {
+            conus: `${conus2025.dataset} (${conus2025.totalRows.toLocaleString("en-US")} total rows) + ${conus2026Unseen.dataset}`,
+            global: `${globalV4.dataset} (${globalV4.totalRows.toLocaleString("en-US")} total rows)`,
+          },
+          huggingFace: {
+            datasets: "https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km",
+            models: "https://huggingface.co/andrewbierman/cirque-1-edge",
+          },
+          whitePaperMarkdown,
+          engineeringOverviewMarkdown,
         },
-        datasets: {
-          conus:
-            "CirqueBench-CONUS-v3 (snotel_hrrr_3km_v3, 79,421 storms, 487 stations) + Unseen 2025–26 (11,654 storms, 506 stations)",
-          global: "CirqueBench-Global-v5 (global_mountain_era5_v5, 106,275 rows, 286 stations via ARCO-ERA5)",
-        },
-        huggingFace: {
-          datasets: "https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km",
-          models: "https://huggingface.co/andrewbierman/cirque-1-edge",
-        },
-        whitePaperMarkdown,
-        engineeringOverviewMarkdown,
-      },
-    }),
+      };
+    },
   },
   {
     path: "/accuracy",
@@ -184,9 +186,13 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
       const liveSummary = await fetchJsonSafe<Record<string, unknown>>(
         `${apiOrigin}/v1/accuracy/live-summary`,
       );
-      const { conus2025, conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
+      const { conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
       const blocks: DocBlock[] = [
-        { type: "heading", level: 2, text: "Historical Zero-Leakage Holdout (`CirqueBench`)" },
+        {
+          type: "heading",
+          level: 2,
+          text: "Offline Research Holdout (`CirqueBench`, Not Live Operational Accuracy)",
+        },
         {
           type: "table",
           headers: ["Model", "Dataset", "MAE (cm)", "CRPS (cm)", "80% Cov"],
@@ -197,13 +203,6 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
               String(conus2026Unseen.maeCm),
               String(conus2026Unseen.crpsCm),
               `${(conus2026Unseen.coverage80pct * 100).toFixed(1)}%`,
-            ],
-            [
-              conus2025.model,
-              conus2025.dataset,
-              String(conus2025.maeCm),
-              String(conus2025.crpsCm),
-              `${(conus2025.coverage80pct * 100).toFixed(1)}%`,
             ],
             [
               globalV4.model,
@@ -555,7 +554,7 @@ export function buildLlmsTxtIndex(): string {
   return [
     "# Cirque",
     "",
-    "> Elevation-calibrated mountain snowfall forecasting across Base, Mid, and Summit bands, powered by free public NWP models and Cirque-2 distilled quantile ML.",
+    `> Elevation-calibrated mountain snowfall forecasting across Base, Mid, and Summit bands, powered by free public NWP models and ${CIRQUE_MODEL_DISPLAY_NAME} distilled quantile ML.`,
     "",
     "Every HTML route on cirque.ski supports `.md` and `.json` suffixes (e.g., `/research.md`, `/accuracy.json`, `/forecast/alta.md`) as well as HTTP `Accept: text/markdown` or `Accept: application/json` content negotiation.",
     "",

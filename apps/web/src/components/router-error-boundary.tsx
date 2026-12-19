@@ -33,7 +33,7 @@ export function DefaultRouterErrorComponent({ error }: { error: unknown }) {
               window.location.reload();
             }
           }}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-glacier px-4 text-xs font-semibold text-white shadow-xs transition-opacity duration-150 hover:opacity-92 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-glacier px-4 text-xs font-semibold text-white dark:text-slate-950 shadow-xs transition-opacity duration-150 hover:opacity-92 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Reload page</span>

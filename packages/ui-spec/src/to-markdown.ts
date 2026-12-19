@@ -1,4 +1,5 @@
 import {
+  BadgePropsSchema,
   type CirqueUiSpec,
   KeyValueListPropsSchema,
   MetricPropsSchema,
@@ -9,6 +10,14 @@ import {
 
 function escapeTableCell(cell: string): string {
   return cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
+function formatCodeFence(text: string): string {
+  const body = text.trimEnd();
+  const runs = body.match(/`+/g);
+  const longestRun = runs ? Math.max(...runs.map((run) => run.length)) : 0;
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  return `${fence}\n${body}\n${fence}`;
 }
 
 function renderElement(
@@ -44,7 +53,8 @@ function renderElement(
       break;
     }
     case "Badge": {
-      const label = typeof el.props.label === "string" ? el.props.label : "";
+      const props = BadgePropsSchema.parse(el.props);
+      const label = props.label.trim();
       if (label) chunks.push(`**${label}**`);
       break;
     }
@@ -71,7 +81,7 @@ function renderElement(
     case "Text": {
       const props = TextPropsSchema.parse(el.props);
       if (props.variant === "code") {
-        chunks.push(`\`\`\`\n${props.text.trimEnd()}\n\`\`\``);
+        chunks.push(formatCodeFence(props.text));
       } else {
         chunks.push(props.text.trim());
       }

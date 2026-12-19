@@ -423,7 +423,7 @@ export function LandingStormLeadersSection({
                 key={item.slug}
                 to="/forecast/$slug"
                 params={{ slug: item.slug }}
-                className="group flex flex-col justify-between gap-5 p-5 transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-glacier sm:p-6"
+                className="group flex flex-col justify-between gap-5 p-5 transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier sm:p-6"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

@@ -113,4 +113,47 @@ describe("site and model consistency", () => {
     expect(semverYml).toContain('git commit -m "🔖 Release ${TAG}" -m "[skip ci]"');
     expect(semverYml).toContain('commit_message="Automated SemVer bump to ${TAG}."');
   });
+
+  test("web routes, leaderboard, and llm-content stay free of stale Cirque-1/Cirque-2/197-station drift", () => {
+    const webFiles = [
+      "apps/web/src/components/ml-holdout-leaderboard.tsx",
+      "apps/web/src/lib/ml-holdout-data.ts",
+      "apps/web/src/routes/dashboard.tsx",
+      "apps/web/src/routes/research.tsx",
+      "apps/web/src/lib/llm-content.ts",
+    ];
+    for (const rel of webFiles) {
+      const content = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      expect(content, `${rel} should not contain stale 197-station`).not.toContain("197-station");
+      expect(content, `${rel} should not contain stale Cirque-1 label`).not.toContain("Cirque-1");
+      expect(content, `${rel} should not contain stale Cirque-2 label`).not.toContain("Cirque-2");
+    }
+
+    const leaderboard = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/ml-holdout-leaderboard.tsx"),
+      "utf8",
+    );
+    expect(leaderboard).not.toContain("2.71 cm");
+    expect(leaderboard).not.toContain("4.13 cm");
+    expect(leaderboard).not.toContain("6.80 cm");
+  });
+
+  test("web UI components avoid undefined Tailwind tokens and invalid outline-inset", () => {
+    const uiFiles = [
+      "apps/web/src/components/about-page.tsx",
+      "apps/web/src/components/dashboard-rankings-list.tsx",
+      "apps/web/src/components/landing-sections.tsx",
+      "apps/web/src/routes/forecast.$slug.tsx",
+      "apps/web/src/routes/map_.$slug.tsx",
+    ];
+    for (const rel of uiFiles) {
+      const content = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      expect(content, `${rel} should not use undefined text-accent`).not.toContain("text-accent");
+      expect(content, `${rel} should not use undefined bg-accent`).not.toContain("bg-accent");
+      expect(content, `${rel} should not use undefined bg-surface-secondary`).not.toContain(
+        "bg-surface-secondary",
+      );
+      expect(content, `${rel} should not use invalid outline-inset`).not.toContain("outline-inset");
+    }
+  });
 });

@@ -143,6 +143,7 @@ export function HourlyStrip({
         const btn = scrollRef.current?.querySelector<HTMLButtonElement>(
           `[data-hour-time="${CSS.escape(nextPt.time)}"]`,
         );
+        btn?.focus({ preventScroll: true });
         btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
       }
     } else if (e.key === "ArrowLeft") {
@@ -154,6 +155,7 @@ export function HourlyStrip({
         const btn = scrollRef.current?.querySelector<HTMLButtonElement>(
           `[data-hour-time="${CSS.escape(prevPt.time)}"]`,
         );
+        btn?.focus({ preventScroll: true });
         btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
       }
     }

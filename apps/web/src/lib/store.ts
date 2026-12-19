@@ -13,6 +13,7 @@ import {
 } from "@cirque/contracts";
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
+import { DEFAULT_DASHBOARD_STORAGE_KEY } from "./preferences";
 import { type ThemeMode, getSystemTheme } from "./theme";
 import type { UnitSystem } from "./units";
 
@@ -355,4 +356,49 @@ export const toggleSavedMountainAtom = atom(
       toggleSavedMountainList(get(savedMountainsAtom), target),
     );
   },
+);
+
+export function createDefaultToDashboardStorage(
+  getStorage: () => SyncStringStorage = getSafeStringStorage,
+) {
+  return {
+    getItem(key: string, _initialValue: boolean): boolean {
+      return getStorage().getItem(key) === "true";
+    },
+    setItem(key: string, newValue: boolean): void {
+      const storage = getStorage();
+      if (newValue) {
+        storage.setItem(key, "true");
+      } else {
+        storage.removeItem(key);
+      }
+    },
+    removeItem(key: string): void {
+      getStorage().removeItem(key);
+    },
+    subscribe(
+      key: string,
+      callback: (value: boolean) => void,
+      _initialValue: boolean,
+    ): () => void {
+      if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+        return () => {};
+      }
+      const handler = (event: StorageEvent) => {
+        if (event.key !== key) {
+          return;
+        }
+        callback(event.newValue === "true");
+      };
+      window.addEventListener("storage", handler);
+      return () => window.removeEventListener("storage", handler);
+    },
+  };
+}
+
+export const defaultToDashboardAtom = atomWithStorage<boolean>(
+  DEFAULT_DASHBOARD_STORAGE_KEY,
+  false,
+  createDefaultToDashboardStorage(getSafeStringStorage),
+  { getOnInit: true },
 );

@@ -130,6 +130,7 @@ export function MapRegionAndRadarBar({
             key={key}
             size="sm"
             variant={regionPreset === key ? "primary" : "secondary"}
+            aria-pressed={regionPreset === key}
             onClick={() => onSelectPreset(key)}
           >
             {label}
@@ -445,7 +446,9 @@ export function MapFloatingControls({
                       aria-hidden="true"
                       className={cn(
                         "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
-                        layer.active ? "border-glacier bg-glacier text-white" : "border-border-strong bg-surface",
+                        layer.active
+                          ? "border-glacier bg-glacier text-white dark:text-slate-950"
+                          : "border-border-strong bg-surface",
                       )}
                     >
                       {layer.active && <Check className="h-3 w-3" />}

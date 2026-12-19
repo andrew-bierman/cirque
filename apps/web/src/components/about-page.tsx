@@ -82,13 +82,13 @@ export function AboutPage() {
             <div className="flex flex-wrap gap-3 pt-1 text-sm font-medium">
               <Link
                 to="/accuracy"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Accuracy &amp; Verification
               </Link>
               <Link
                 to="/research"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Research &amp; White Paper
               </Link>
@@ -96,7 +96,7 @@ export function AboutPage() {
                 href="https://huggingface.co/datasets/andrewbierman/cirque-snotel-hrrr-3km"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Hugging Face Datasets
               </a>
@@ -104,7 +104,7 @@ export function AboutPage() {
                 href="https://huggingface.co/andrewbierman/cirque-1-edge"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Hugging Face Weights
               </a>
@@ -123,13 +123,13 @@ export function AboutPage() {
             <div className="flex flex-wrap gap-3 pt-1 text-sm font-medium">
               <Link
                 to="/dashboard"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Browse All Resorts
               </Link>
               <Link
                 to="/privacy"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Privacy Policy
               </Link>
@@ -137,7 +137,7 @@ export function AboutPage() {
                 href={CIRQUE_GITHUB_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent underline-offset-4 hover:underline"
+                className="text-glacier underline-offset-4 hover:underline"
               >
                 Source on GitHub
               </a>
