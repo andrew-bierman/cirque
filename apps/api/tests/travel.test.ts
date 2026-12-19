@@ -297,3 +297,197 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
     expect(first.traction.checkpoints?.[0]?.fresh).toBe(true);
   });
 });
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  NWS_UTZ111_ALERTS_FEED,
+  UDOT_EVENTS_FEED,
+  UDOT_EVENTS_SNAPSHOT,
+  UDOT_NWS_SNAPSHOT,
+  UDOT_RTR_FEED,
+  UDOT_RTR_SNAPSHOT,
+  parseNwsUtz111Alerts,
+  parseUdotTrafficEvents,
+  parseUdotTravelTimes,
+} from "../src/services/travel-udot";
+
+function loadTravelFixture(name: string): unknown {
+  return JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/travel", name), "utf8"));
+}
+
+describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
+  test("parses recorded real UDOT Cottonwood travel times for SR-210 and SR-190 with directional Up/Down observations", () => {
+    const rtrPayload = loadTravelFixture("udot-rtr-cottonwood.json") as {
+      features: Array<{ attributes: { LATEST_LOCAL_DATETIME: number } }>;
+    };
+    const latestMs = Math.max(...rtrPayload.features.map((f) => f.attributes.LATEST_LOCAL_DATETIME));
+    const evalNow = latestMs + 5 * 60_000;
+
+    const lcc = parseUdotTravelTimes(rtrPayload, little!, evalNow);
+    const bcc = parseUdotTravelTimes(rtrPayload, big!, evalNow);
+
+    expect(lcc.hasFreshRows).toBe(true);
+    expect(lcc.observations.some((o) => o.segment.startsWith("Up:"))).toBe(true);
+    expect(lcc.observations.some((o) => o.segment.startsWith("Down:"))).toBe(true);
+    expect(lcc.latestUpdatedAt).toBe(new Date(latestMs).toISOString());
+
+    expect(bcc.hasFreshRows).toBe(true);
+    expect(bcc.observations.some((o) => o.segment.startsWith("Up:"))).toBe(true);
+    expect(bcc.observations.some((o) => o.segment.startsWith("Down:"))).toBe(true);
+  });
+
+  test("rejects stale, missing, future, and duplicate UDOT RTR records", () => {
+    const rtrPayload = loadTravelFixture("udot-rtr-cottonwood.json") as {
+      features: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const latestMs = Math.max(...rtrPayload.features.map((f) => Number(f.attributes.LATEST_LOCAL_DATETIME)));
+
+    // Stale (> 30 min old)
+    const stale = parseUdotTravelTimes(rtrPayload, little!, latestMs + 31 * 60_000);
+    expect(stale.hasFreshRows).toBe(false);
+    expect(stale.observations).toEqual([]);
+
+    // Future (> 60s ahead)
+    const future = parseUdotTravelTimes(rtrPayload, little!, latestMs - 120_000);
+    expect(future.hasFreshRows).toBe(false);
+
+    // Duplicate OBJECTID_1 fails closed
+    const lccFirst = rtrPayload.features.find((f) => f.attributes.CANYON === "Little Cottonwood Canyon")!;
+    const dupPayload = { features: [lccFirst, lccFirst] };
+    const dup = parseUdotTravelTimes(dupPayload, little!, latestMs + 1000);
+    expect(dup.hasFreshRows).toBe(false);
+    expect(dup.observations).toEqual([]);
+  });
+
+  test("normalizes directional closures, full closures, traction orders, and NWS alerts without inferring open", () => {
+    const evalNow = Date.UTC(2026, 11, 19, 15, 30, 0);
+    const eventsPayload = {
+      features: [
+        {
+          attributes: {
+            OBJECTID: 101,
+            RoadwayName: "SR-210",
+            Location: "SR-210 Little Cottonwood Canyon",
+            Description: "Uphill avalanche control closure; traction law active",
+            Direction: "Up",
+            EventCategory: "Closure",
+            EventSubType: "Avalanche Control",
+            IsFullClosure: 1,
+            LastUpdated: "12/19/2026 03:20 PM",
+            EndTime: "12/19/2026 06:00 PM",
+          },
+        },
+        {
+          attributes: {
+            OBJECTID: 102,
+            RoadwayName: "SR-190",
+            Location: "SR-190 Big Cottonwood Canyon",
+            Description: "Full canyon closure",
+            Direction: "Both Directions",
+            EventCategory: "Closure",
+            EventSubType: "Road Closure",
+            IsFullClosure: 1,
+            LastUpdated: "12/19/2026 03:25 PM",
+            EndTime: null,
+          },
+        },
+      ],
+    };
+
+    const lccEvents = parseUdotTrafficEvents(eventsPayload, little!, evalNow);
+    expect(lccEvents.closures).toHaveLength(1);
+    expect(lccEvents.closures[0]?.scope).toBe("directional");
+    expect(lccEvents.closures[0]?.direction).toBe("Up");
+    expect(lccEvents.tractionOrder).toMatchObject({ devicesRequired: true });
+    expect(lccEvents.alerts).toHaveLength(1);
+
+    const bccEvents = parseUdotTrafficEvents(eventsPayload, big!, evalNow);
+    expect(bccEvents.closures).toHaveLength(1);
+    expect(bccEvents.closures[0]?.scope).toBe("both_directions");
+
+    // NWS alerts: active vs expired
+    const nwsPayload = {
+      features: [
+        {
+          properties: {
+            id: "urn:oid:2.49.0.1.840.0.active",
+            headline: "Winter Storm Warning issued for Wasatch Mountains South of I-80",
+            sent: "2026-12-19T14:00:00Z",
+            expires: "2026-12-20T00:00:00Z",
+          },
+        },
+        {
+          properties: {
+            id: "urn:oid:2.49.0.1.840.0.expired",
+            headline: "Expired Advisory",
+            sent: "2026-12-18T14:00:00Z",
+            expires: "2026-12-19T12:00:00Z",
+          },
+        },
+      ],
+    };
+    const nws = parseNwsUtz111Alerts(nwsPayload, evalNow);
+    expect(nws.items).toHaveLength(1);
+    expect(nws.items[0]?.message).toContain("Winter Storm Warning");
+  });
+
+  test("coalesces R2-backed UDOT refresh and degrades to unknown on provider outage", async () => {
+    const rtrFixture = loadTravelFixture("udot-rtr-cottonwood.json") as {
+      features: Array<{ attributes: { LATEST_LOCAL_DATETIME: number } }>;
+    };
+    const eventsFixture = loadTravelFixture("udot-traffic-events.json");
+    const nwsFixture = loadTravelFixture("nws-utz111-alerts.json");
+    const latestMs = Math.max(...rtrFixture.features.map((f) => f.attributes.LATEST_LOCAL_DATETIME));
+
+    const stored = new Map<string, string>();
+    const puts: string[] = [];
+    const upstreamUrls: string[] = [];
+    const bucket = {
+      async get(key: string) {
+        const val = stored.get(key);
+        if (val === undefined) return null;
+        const body = new Response(val);
+        return { size: new TextEncoder().encode(val).byteLength, json: () => body.json() };
+      },
+      async put(key: string, value: string) {
+        puts.push(key);
+        stored.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const provider = createUdotProvider(async (url) => {
+      const s = String(url);
+      upstreamUrls.push(s);
+      if (s === UDOT_RTR_FEED) return Response.json(rtrFixture);
+      if (s === UDOT_EVENTS_FEED) return Response.json(eventsFixture);
+      if (s === NWS_UTZ111_ALERTS_FEED) return Response.json(nwsFixture);
+      return new Response("Not found", { status: 404 });
+    }, () => latestMs + 5 * 60_000);
+
+    const [lccRes, bccRes] = await Promise.all([
+      provider.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket }),
+      provider.read(big!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket }),
+    ]);
+
+    expect(upstreamUrls).toHaveLength(3);
+    expect(puts.sort()).toEqual([UDOT_EVENTS_SNAPSHOT, UDOT_NWS_SNAPSHOT, UDOT_RTR_SNAPSHOT].sort());
+    expect(lccRes.road.status).toBe("reported");
+    expect(bccRes.road.status).toBe("reported");
+    expect(lccRes.closure.status).toBe("unknown");
+
+    // Outage test: HTTP 500 with empty bucket degrades to unknown
+    const emptyBucket = {
+      async get() { return null; },
+      async put() {},
+    } as unknown as R2Bucket;
+    const outageProvider = createUdotProvider(
+      async () => new Response("Upstream error", { status: 500 }),
+      () => latestMs + 5 * 60_000,
+    );
+    const outage = await outageProvider.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: emptyBucket });
+    expect(outage.road.status).toBe("unknown");
+    expect(outage.closure.status).toBe("unknown");
+    expect(outage.traction.status).toBe("unknown");
+  });
+});

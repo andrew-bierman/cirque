@@ -5,6 +5,7 @@ import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
 import { loadEdgeModelForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
+import { refreshUdotTravelSnapshots } from "./services/travel-udot";
 import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
@@ -121,7 +122,7 @@ export default {
           // Best-effort scoring: never fail scheduled forecast refreshes
         }
         try {
-          await refreshCaltransChainSnapshot(env);
+          await Promise.all([refreshCaltransChainSnapshot(env), refreshUdotTravelSnapshots(env)]);
         } catch {
           // Best-effort travel snapshot refresh
         }
