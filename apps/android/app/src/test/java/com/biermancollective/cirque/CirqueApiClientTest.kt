@@ -2,16 +2,24 @@ package com.biermancollective.cirque
 
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.data.CirqueApiException
+import com.biermancollective.cirque.model.SearchLocationResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CirqueApiClientTest {
     private fun loadFixture(name: String): String {
@@ -124,5 +132,111 @@ class CirqueApiClientTest {
             caught = e
         }
         assertEquals(404, caught?.statusCode)
+    }
+
+    @Test
+    fun encodesPathSegmentsAndSupportsSearchEnvelopes() = runTest {
+        val searchJson = """
+            [
+              {
+                "name": "Mount Hood",
+                "region": "Oregon",
+                "country": "US",
+                "latitude": 45.373,
+                "longitude": -121.696,
+                "elevationM": 3429.0,
+                "timezone": "America/Los_Angeles",
+                "isCurated": false
+              }
+            ]
+        """.trimIndent()
+        val client = clientWithRoutes(
+            mapOf(
+                "/v1/resorts/alta%2Futah/forecast" to (200 to loadFixture("forecast-alta.json")),
+                "/v1/resorts/search" to (200 to """{"results":$searchJson}"""),
+                "/v1/travel/corridors/donner-pass-i80" to (200 to loadFixture("travel-corridor-donner.json")),
+                "/v1/accuracy" to (200 to loadFixture("accuracy-scorecard.json")),
+                "/v1/accuracy/live-summary" to (200 to loadFixture("live-verification-summary.json")),
+                "/v1/forecast/point" to (200 to loadFixture("forecast-alta.json")),
+            ),
+        )
+
+        assertEquals("alta", client.fetchForecast("alta/utah").resortSlug)
+        assertEquals("Mount Hood", client.searchLocations("  hood ").single().name)
+        assertTrue(client.searchLocations("   ").isEmpty())
+        assertEquals("donner-pass-i80", client.fetchTravelCorridor("donner-pass-i80").corridor.id)
+        assertTrue(client.fetchAccuracy().models.isNotEmpty())
+        assertTrue(client.fetchLiveVerificationSummary().sampleCount >= 0)
+
+        val point = SearchLocationResult(
+            name = "Mount Hood",
+            region = "Oregon",
+            country = "US",
+            latitude = 45.373,
+            longitude = -121.696,
+            elevationM = 3429.0,
+            timezone = "America/Los_Angeles",
+        )
+        assertEquals("alta", client.fetchPointForecast(point).resortSlug)
+    }
+
+    @Test
+    fun wrapsSerializationErrorsInCirqueApiExceptionWithoutMaskingArrayErrors() = runTest {
+        val client = clientWithRoutes(
+            mapOf(
+                "/v1/resorts" to (200 to """[{"slug":"alta"}]"""),
+                "/v1/resorts/search" to (200 to """{"unexpected":[]}"""),
+            ),
+        )
+
+        var resortsErr: CirqueApiException? = null
+        try {
+            client.fetchResorts()
+        } catch (e: CirqueApiException) {
+            resortsErr = e
+        }
+        assertNotNull(resortsErr)
+        assertTrue(resortsErr!!.message!!.contains("resorts"))
+
+        var searchErr: CirqueApiException? = null
+        try {
+            client.searchLocations("alta")
+        } catch (e: CirqueApiException) {
+            searchErr = e
+        }
+        assertNotNull(searchErr)
+        assertTrue(searchErr!!.message!!.contains("missing results/items"))
+    }
+
+    @Test
+    fun cancellingCoroutineCancelsInFlightOkHttpCall() = runTest {
+        val startedLatch = CountDownLatch(1)
+        val cancelledLatch = CountDownLatch(1)
+        var capturedCall: Call? = null
+
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                capturedCall = chain.call()
+                startedLatch.countDown()
+                try {
+                    Thread.sleep(5_000)
+                } catch (_: InterruptedException) {
+                    // Expected on cancellation
+                }
+                if (chain.call().isCanceled()) {
+                    cancelledLatch.countDown()
+                }
+                throw IOException("cancelled")
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        val job = async(Dispatchers.IO) {
+            client.fetchAccuracy()
+        }
+
+        assertTrue(startedLatch.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        assertTrue(cancelledLatch.await(2, TimeUnit.SECONDS) || capturedCall?.isCanceled() == true)
     }
 }

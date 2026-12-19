@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -109,7 +110,21 @@ fun MountainsScreen(
                         }
                     }
 
-                    if (!state.isSearching && state.searchResults.isEmpty()) {
+                    if (state.searchError != null) {
+                        item {
+                            Text(
+                                text = state.searchError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.searchResults.isEmpty()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+
+                    if (!state.isSearching && state.searchResults.isEmpty() && state.searchError == null) {
                         item {
                             Text(
                                 text = "No matching mountains found for \"${state.searchQuery.trim()}\".",
@@ -117,11 +132,11 @@ fun MountainsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    } else {
-                        items(
+                    } else if (state.searchResults.isNotEmpty()) {
+                        itemsIndexed(
                             items = state.searchResults,
-                            key = { "${it.slug ?: "pt"}-${it.latitude}-${it.longitude}" },
-                        ) { result ->
+                            key = { index, it -> "$index-${it.slug ?: "pt"}-${it.latitude}-${it.longitude}" },
+                        ) { _, result ->
                             SearchResultRow(
                                 result = result,
                                 unitSystem = unitSystem,

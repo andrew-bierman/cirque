@@ -43,6 +43,7 @@ import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -145,7 +146,7 @@ fun MapScreen(
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
                             var bestSlug: String? = null
-                            var bestDist = 48f
+                            var bestDist = 28.dp.toPx()
                             filteredResorts.forEach { resort ->
                                 val pos = projectToCanvas(resort, bounds, w, h, scale, panOffset)
                                 val d = hypot(pos.x - tap.x, pos.y - tap.y)
@@ -264,7 +265,7 @@ fun MapScreen(
                         )
                         if (leader != null) {
                             Text(
-                                text = "24h ${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} · Score ${String.format("%.1f", leader.powderScore)}",
+                                text = "24h ${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} · Score ${String.format(Locale.US, "%.1f", leader.powderScore)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )

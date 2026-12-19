@@ -490,9 +490,9 @@ enum class TrailCondition(val label: String) {
 @Serializable
 data class SummerMetrics(
     val trailScore: Double,
-    val lightningRisk: LightningRisk,
+    val lightningRisk: LightningRisk = LightningRisk.LOW,
     val convectiveWindow: String,
-    val trailCondition: TrailCondition,
+    val trailCondition: TrailCondition = TrailCondition.DRY_ALPINE,
     val precip24hMm: Double,
     val peakGust24hKph: Double,
 )
