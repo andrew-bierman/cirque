@@ -386,59 +386,50 @@ class ContractDecodingTest {
             loadSharedFixture("travel-corridor-donner.json"),
         )
         assertEquals("donner-pass-i80", donner.corridor.id)
-        assertTrue(donner.traction.checkpoints.isNotEmpty())
+        assertEquals("required", donner.traction.status)
+        assertEquals("sampled_checkpoints_only", donner.traction.scope)
+        assertEquals(1, donner.traction.checkpoints.size)
+        assertTrue(donner.traction.checkpoints.first().fresh)
 
         val lcc = json.decodeFromString<TravelCorridorResponse>(
             loadSharedFixture("travel-corridor-lcc.json"),
         )
         assertEquals("little-cottonwood-canyon", lcc.corridor.id)
+        assertEquals("reported", lcc.road.status)
+        assertEquals(1, lcc.road.observations.size)
+        assertEquals("reported", lcc.alerts.status)
+        assertEquals(1, lcc.alerts.items.size)
     }
 
     @Test
-    fun coercesUnknownEnumsToSafeDefaults() {
-        val bandJson = """
+    fun coercesUnknownEnumsForwardCompatibly() {
+        val unknownSummerJson = """
             {
-              "band": "mid",
-              "elevationM": 2800.0,
-              "elevationFt": 9186.0,
-              "snowOvernightCm": 0.0,
-              "snow24h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
-              "snow48h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
-              "snow7d": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
-              "currentTempC": 14.5,
-              "currentWindKph": 18.0,
-              "avgSlr24h": 0.0,
-              "snowQuality": "future_snow_type",
-              "powderScore": 0.0,
-              "hourly": [],
-              "daily": [],
-              "summerMetrics": {
-                "trailScore": 7.5,
-                "lightningRisk": "extreme_future",
-                "convectiveWindow": "13:00–17:00 MDT",
-                "trailCondition": "Future Glacier",
-                "precip24hMm": 1.0,
-                "peakGust24hKph": 25.0
-              }
+              "trailScore": 6.5,
+              "lightningRisk": "extreme_future_level",
+              "convectiveWindow": "12:00–18:00 MDT",
+              "trailCondition": "Glacial Ice",
+              "precip24hMm": 5.0,
+              "peakGust24hKph": 40.0
             }
         """.trimIndent()
-        val band = json.decodeFromString<com.biermancollective.cirque.model.BandForecast>(bandJson)
-        assertEquals(SnowQuality.DRY, band.snowQuality)
-        assertNotNull(band.summerMetrics)
-        assertEquals(LightningRisk.LOW, band.summerMetrics!!.lightningRisk)
-        assertEquals(TrailCondition.DRY_ALPINE, band.summerMetrics!!.trailCondition)
+        val summer = json.decodeFromString<com.biermancollective.cirque.model.SummerMetrics>(unknownSummerJson)
+        assertEquals(LightningRisk.UNKNOWN, summer.lightningRisk)
+        assertEquals(TrailCondition.UNKNOWN, summer.trailCondition)
+        assertEquals("Unknown", summer.lightningRisk.label)
+        assertEquals("Unknown", summer.trailCondition.label)
 
-        val alertsJson = """
+        val unknownAlertJson = """
             {
               "resortSlug": "alta",
               "resortName": "Alta",
               "alerts": [
                 {
-                  "id": "a1",
+                  "id": "a-future",
                   "event": "Future Advisory",
-                  "severity": "catastrophic_future",
-                  "headline": "Headline",
-                  "description": "Desc",
+                  "severity": "catastrophic_v2",
+                  "headline": "Heads up",
+                  "description": "Details",
                   "startsAt": "2026-12-19T12:00:00Z",
                   "expiresAt": "2026-12-20T12:00:00Z",
                   "source": "NWS"
@@ -447,8 +438,8 @@ class ContractDecodingTest {
               "updatedAt": "2026-12-19T12:00:00Z"
             }
         """.trimIndent()
-        val alerts = json.decodeFromString<AlertsResponse>(alertsJson)
-        assertEquals(AlertSeverity.UNKNOWN, alerts.alerts.single().severity)
+        val alerts = json.decodeFromString<AlertsResponse>(unknownAlertJson)
+        assertEquals(AlertSeverity.UNKNOWN, alerts.alerts.first().severity)
     }
 
     @Test

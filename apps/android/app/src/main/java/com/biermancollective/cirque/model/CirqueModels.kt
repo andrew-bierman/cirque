@@ -470,6 +470,9 @@ enum class LightningRisk(val label: String) {
 
     @SerialName("high")
     HIGH("High"),
+
+    @SerialName("unknown")
+    UNKNOWN("Unknown"),
 }
 
 @Serializable
@@ -485,14 +488,17 @@ enum class TrailCondition(val label: String) {
 
     @SerialName("Stormy")
     STORMY("Stormy"),
+
+    @SerialName("unknown")
+    UNKNOWN("Unknown"),
 }
 
 @Serializable
 data class SummerMetrics(
     val trailScore: Double,
-    val lightningRisk: LightningRisk = LightningRisk.LOW,
+    val lightningRisk: LightningRisk = LightningRisk.UNKNOWN,
     val convectiveWindow: String,
-    val trailCondition: TrailCondition = TrailCondition.DRY_ALPINE,
+    val trailCondition: TrailCondition = TrailCondition.UNKNOWN,
     val precip24hMm: Double,
     val peakGust24hKph: Double,
 )

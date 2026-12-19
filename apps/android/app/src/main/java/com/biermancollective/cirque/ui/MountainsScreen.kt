@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -110,17 +111,28 @@ fun MountainsScreen(
                         }
                     }
 
-                    if (state.searchError != null) {
+                    if (!state.isSearching && state.searchError != null) {
                         item {
-                            Text(
-                                text = state.searchError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (state.searchResults.isEmpty()) {
-                                    MaterialTheme.colorScheme.error
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = if (state.searchResults.isEmpty()) {
+                                    CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
                                 },
-                            )
+                            ) {
+                                Text(
+                                    text = state.searchError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                         }
                     }
 
@@ -135,7 +147,9 @@ fun MountainsScreen(
                     } else if (state.searchResults.isNotEmpty()) {
                         itemsIndexed(
                             items = state.searchResults,
-                            key = { index, it -> "$index-${it.slug ?: "pt"}-${it.latitude}-${it.longitude}" },
+                            key = { index, item ->
+                                "search-$index-${item.slug ?: "pt"}-${item.latitude}-${item.longitude}"
+                            },
                         ) { _, result ->
                             SearchResultRow(
                                 result = result,

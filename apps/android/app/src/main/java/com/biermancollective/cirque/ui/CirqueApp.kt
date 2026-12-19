@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terrain
@@ -34,15 +34,30 @@ import kotlinx.serialization.encodeToString
 
 enum class CirqueTab(val label: String, val icon: ImageVector) {
     MOUNTAINS("Mountains", Icons.Default.Terrain),
-    COMPARE("Compare", Icons.Default.CompareArrows),
+    COMPARE("Compare", Icons.AutoMirrored.Filled.CompareArrows),
     MAP("Map", Icons.Default.Map),
     ACCURACY("Accuracy", Icons.Default.Analytics),
     SETTINGS("Settings", Icons.Default.Settings),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
+    CirqueApp(
+        viewModel = viewModel,
+        initialShowingForecast = false,
+        initialForecastSlug = null,
+        initialPointForecastJson = null,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CirqueApp(
+    viewModel: CirqueViewModel,
+    initialShowingForecast: Boolean,
+    initialForecastSlug: String?,
+    initialPointForecastJson: String?,
+) {
     val unitSystem by viewModel.unitSystem.collectAsState()
     val themePreference by viewModel.themePreference.collectAsState()
     val seasonMode by viewModel.seasonMode.collectAsState()
@@ -53,9 +68,37 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
     val accuracyState by viewModel.accuracyState.collectAsState()
 
     var selectedTab by rememberSaveable { mutableStateOf(CirqueTab.MOUNTAINS) }
-    var showingForecast by rememberSaveable { mutableStateOf(false) }
-    var savedForecastSlug by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedPointLocationJson by rememberSaveable { mutableStateOf<String?>(null) }
+    var showingForecast by rememberSaveable { mutableStateOf(initialShowingForecast) }
+    var activeForecastSlug by rememberSaveable { mutableStateOf(initialForecastSlug) }
+    var activePointForecastJson by rememberSaveable { mutableStateOf(initialPointForecastJson) }
+
+    fun openResort(slug: String) {
+        activeForecastSlug = slug
+        activePointForecastJson = null
+        viewModel.openResortForecast(slug)
+        showingForecast = true
+    }
+
+    fun openPoint(result: SearchLocationResult) {
+        val curatedSlug = result.slug?.takeIf { result.isCurated && it.isNotBlank() }
+        if (curatedSlug != null) {
+            openResort(curatedSlug)
+        } else {
+            activeForecastSlug = null
+            activePointForecastJson = runCatching {
+                CirqueApiClient.json.encodeToString(result)
+            }.getOrNull()
+            viewModel.openPointForecast(result)
+            showingForecast = true
+        }
+    }
+
+    fun closeForecast() {
+        viewModel.cancelForecastLoad()
+        showingForecast = false
+        activeForecastSlug = null
+        activePointForecastJson = null
+    }
 
     LaunchedEffect(selectedTab) {
         if (selectedTab == CirqueTab.COMPARE && compareState.items.isEmpty() && !compareState.isLoading) {
@@ -63,71 +106,44 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(showingForecast, savedForecastSlug, savedPointLocationJson) {
-        if (showingForecast &&
-            forecastState.selectedResortSlug == null &&
-            forecastState.selectedPointLocation == null &&
+    LaunchedEffect(showingForecast, activeForecastSlug, activePointForecastJson) {
+        if (
+            showingForecast &&
             forecastState.forecast == null &&
-            !forecastState.isLoading
+            !forecastState.isLoading &&
+            !forecastState.isRefreshing &&
+            forecastState.errorMessage == null
         ) {
-            val slug = savedForecastSlug
-            val pointJson = savedPointLocationJson
+            val savedSlug = activeForecastSlug
+            val savedPoint = activePointForecastJson?.let { raw ->
+                runCatching {
+                    CirqueApiClient.json.decodeFromString<SearchLocationResult>(raw)
+                }.getOrNull()
+            }
             when {
-                slug != null -> viewModel.openResortForecast(slug)
-                pointJson != null -> {
-                    val point = runCatching {
-                        CirqueApiClient.json.decodeFromString<SearchLocationResult>(pointJson)
-                    }.getOrNull()
-                    if (point != null) {
-                        viewModel.openPointForecast(point)
-                    } else {
-                        savedPointLocationJson = null
-                        showingForecast = false
-                    }
+                savedSlug != null -> viewModel.openResortForecast(savedSlug)
+                savedPoint != null -> viewModel.openPointForecast(savedPoint)
+                else -> {
+                    activePointForecastJson = null
+                    showingForecast = false
                 }
-                else -> showingForecast = false
             }
         }
     }
 
-    val closeForecast: () -> Unit = {
-        viewModel.cancelForecastLoad()
-        showingForecast = false
-        savedForecastSlug = null
-        savedPointLocationJson = null
+    BackHandler(enabled = showingForecast) {
+        closeForecast()
     }
-
-    val openResort: (String) -> Unit = { slug ->
-        savedForecastSlug = slug
-        savedPointLocationJson = null
-        viewModel.openResortForecast(slug)
-        showingForecast = true
-    }
-
-    val openPoint: (SearchLocationResult) -> Unit = { result ->
-        val curatedSlug = result.slug?.takeIf { result.isCurated && it.isNotBlank() }
-        if (curatedSlug != null) {
-            savedForecastSlug = curatedSlug
-            savedPointLocationJson = null
-        } else {
-            savedForecastSlug = null
-            savedPointLocationJson = CirqueApiClient.json.encodeToString(result)
-        }
-        viewModel.openPointForecast(result)
-        showingForecast = true
-    }
-
-    BackHandler(enabled = showingForecast, onBack = closeForecast)
 
     CirqueTheme(themePreference = themePreference) {
         if (showingForecast) {
-            val activeSlug = forecastState.selectedResortSlug
+            val activeSlug = forecastState.selectedResortSlug ?: activeForecastSlug
             ResortForecastScreen(
                 state = forecastState,
                 isSaved = activeSlug != null && activeSlug in savedSlugs,
                 unitSystem = unitSystem,
                 seasonMode = seasonMode,
-                onBack = closeForecast,
+                onBack = ::closeForecast,
                 onRefresh = { viewModel.refreshForecast() },
                 onSelectBand = { viewModel.selectElevationBand(it) },
                 onToggleSave = activeSlug?.let { slug -> { viewModel.toggleSavedResort(slug) } },
@@ -166,8 +182,8 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                             onClearSearch = viewModel::clearSearch,
                             onRefresh = { viewModel.loadMountains(isRefresh = true) },
                             onToggleSave = viewModel::toggleSavedResort,
-                            onSelectResort = openResort,
-                            onSelectSearchResult = openPoint,
+                            onSelectResort = ::openResort,
+                            onSelectSearchResult = ::openPoint,
                         )
 
                         CirqueTab.COMPARE -> CompareScreen(
@@ -177,7 +193,7 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                             onRefresh = { viewModel.loadCompare(isRefresh = true) },
                             onSelectSort = viewModel::setCompareSort,
                             onToggleSavedOnly = viewModel::setCompareSavedOnly,
-                            onSelectResort = openResort,
+                            onSelectResort = ::openResort,
                         )
 
                         CirqueTab.MAP -> MapScreen(
@@ -186,7 +202,7 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                                 mountainsState.dashboard?.leaders.orEmpty()
                             },
                             unitSystem = unitSystem,
-                            onSelectResort = openResort,
+                            onSelectResort = ::openResort,
                         )
 
                         CirqueTab.ACCURACY -> AccuracyScreen(

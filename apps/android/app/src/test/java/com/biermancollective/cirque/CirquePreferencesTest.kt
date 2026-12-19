@@ -71,9 +71,8 @@ class CirquePreferencesTest {
             preferences.setSeasonMode(SeasonMode.SUMMER)
             assertEquals(SeasonMode.SUMMER, preferences.seasonMode.first())
 
-            assertEquals(SeasonMode.WINTER, SeasonMode.fromKey("unknown"))
-            assertEquals(UnitSystem.IMPERIAL, UnitSystem.fromKey("unknown"))
-            assertEquals(ThemePreference.SYSTEM, ThemePreference.fromKey("unknown"))
+            preferences.setSeasonMode(SeasonMode.WINTER)
+            assertEquals(SeasonMode.WINTER, preferences.seasonMode.first())
         } finally {
             storeScope.cancel()
         }

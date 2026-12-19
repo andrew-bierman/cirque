@@ -10,14 +10,13 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.TravelCorridorResponse
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -53,7 +52,7 @@ class CirqueApiClient(
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -70,33 +69,46 @@ class CirqueApiClient(
     private data class CompareItemsEnvelope(val items: List<CompareResortItem>)
 
     suspend fun fetchResorts(): List<Resort> {
-        val body = get("resorts")
-        return decodeArrayOrObject(
-            body = body,
-            context = "resorts",
-            decodeObject = { obj ->
-                json.decodeFromJsonElement<ResortsEnvelope>(obj).resorts
-            },
-        )
+        val body = requireNonBlankBody(get(listOf("resorts")), "resorts")
+        return decodeJson("resorts") {
+            when (firstNonWhitespaceChar(body)) {
+                '[' -> json.decodeFromString<List<Resort>>(body)
+                '{' -> json.decodeFromString<ResortsEnvelope>(body).resorts
+                else -> throw CirqueApiException(
+                    message = "Unexpected resorts response format from Cirque API",
+                )
+            }
+        }
     }
 
     suspend fun searchLocations(query: String): List<SearchLocationResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val body = get("resorts", "search", queryParams = mapOf("q" to trimmed))
-        return decodeArrayOrObject(
-            body = body,
-            context = "search results",
-            decodeObject = { obj ->
-                when {
-                    "results" in obj -> json.decodeFromJsonElement<SearchResultsEnvelope>(obj).results
-                    "items" in obj -> json.decodeFromJsonElement<SearchItemsEnvelope>(obj).items
-                    else -> throw CirqueApiException(
-                        message = "Unexpected search response shape: missing results/items key",
-                    )
-                }
-            },
+        val body = requireNonBlankBody(
+            get(listOf("resorts", "search"), mapOf("q" to trimmed)),
+            "search",
         )
+        return decodeJson("search") {
+            when (firstNonWhitespaceChar(body)) {
+                '[' -> json.decodeFromString<List<SearchLocationResult>>(body)
+                '{' -> {
+                    val obj = json.parseToJsonElement(body) as? JsonObject
+                        ?: throw CirqueApiException(
+                            message = "Unexpected search response format from Cirque API",
+                        )
+                    when {
+                        "results" in obj -> json.decodeFromString<SearchResultsEnvelope>(body).results
+                        "items" in obj -> json.decodeFromString<SearchItemsEnvelope>(body).items
+                        else -> throw CirqueApiException(
+                            message = "Unexpected search response format from Cirque API",
+                        )
+                    }
+                }
+                else -> throw CirqueApiException(
+                    message = "Unexpected search response format from Cirque API",
+                )
+            }
+        }
     }
 
     suspend fun fetchDashboard(slugs: List<String>? = null, limit: Int = 100): DashboardResponse {
@@ -106,11 +118,14 @@ class CirqueApiClient(
                 put("slugs", slugs.joinToString(","))
             }
         }
-        return decodeJson(get("dashboard", queryParams = params), context = "dashboard")
+        val body = requireNonBlankBody(get(listOf("dashboard"), params), "dashboard")
+        return decodeJson("dashboard") { json.decodeFromString(body) }
     }
 
-    suspend fun fetchForecast(slug: String): ForecastResponse =
-        decodeJson(get("resorts", slug, "forecast"), context = "forecast")
+    suspend fun fetchForecast(slug: String): ForecastResponse {
+        val body = requireNonBlankBody(get(listOf("resorts", slug, "forecast")), "forecast")
+        return decodeJson("forecast") { json.decodeFromString(body) }
+    }
 
     suspend fun fetchPointForecast(location: SearchLocationResult): ForecastResponse {
         val params = mapOf(
@@ -122,23 +137,40 @@ class CirqueApiClient(
             "country" to location.country,
             "timezone" to location.timezone,
         )
-        return decodeJson(get("forecast", "point", queryParams = params), context = "point forecast")
+        val body = requireNonBlankBody(get(listOf("forecast", "point"), params), "point forecast")
+        return decodeJson("point forecast") { json.decodeFromString(body) }
     }
 
-    suspend fun fetchObservations(slug: String): ObservationsResponse =
-        decodeJson(get("resorts", slug, "observations"), context = "observations")
+    suspend fun fetchObservations(slug: String): ObservationsResponse {
+        val body = requireNonBlankBody(get(listOf("resorts", slug, "observations")), "observations")
+        return decodeJson("observations") { json.decodeFromString(body) }
+    }
 
-    suspend fun fetchTravelCorridor(corridorId: String): TravelCorridorResponse =
-        decodeJson(get("travel", "corridors", corridorId), context = "travel corridor")
+    suspend fun fetchTravelCorridor(corridorId: String): TravelCorridorResponse {
+        val body = requireNonBlankBody(
+            get(listOf("travel", "corridors", corridorId)),
+            "travel corridor",
+        )
+        return decodeJson("travel corridor") { json.decodeFromString(body) }
+    }
 
-    suspend fun fetchAccuracy(): AccuracyScorecard =
-        decodeJson(get("accuracy"), context = "accuracy")
+    suspend fun fetchAccuracy(): AccuracyScorecard {
+        val body = requireNonBlankBody(get(listOf("accuracy")), "accuracy")
+        return decodeJson("accuracy") { json.decodeFromString(body) }
+    }
 
-    suspend fun fetchLiveVerificationSummary(): LiveVerificationSummary =
-        decodeJson(get("accuracy", "live-summary"), context = "live verification summary")
+    suspend fun fetchLiveVerificationSummary(): LiveVerificationSummary {
+        val body = requireNonBlankBody(
+            get(listOf("accuracy", "live-summary")),
+            "live verification",
+        )
+        return decodeJson("live verification") { json.decodeFromString(body) }
+    }
 
-    suspend fun fetchAlerts(slug: String): AlertsResponse =
-        decodeJson(get("resorts", slug, "alerts"), context = "alerts")
+    suspend fun fetchAlerts(slug: String): AlertsResponse {
+        val body = requireNonBlankBody(get(listOf("resorts", slug, "alerts")), "alerts")
+        return decodeJson("alerts") { json.decodeFromString(body) }
+    }
 
     suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> {
         val params = buildMap {
@@ -146,62 +178,22 @@ class CirqueApiClient(
                 put("slugs", slugs.joinToString(","))
             }
         }
-        val body = get("compare", queryParams = params)
-        return decodeArrayOrObject(
-            body = body,
-            context = "compare",
-            decodeObject = { obj ->
-                json.decodeFromJsonElement<CompareItemsEnvelope>(obj).items
-            },
-        )
-    }
-
-    private inline fun <reified T> decodeJson(body: String, context: String): T =
-        try {
-            json.decodeFromString<T>(body)
-        } catch (e: SerializationException) {
-            throw CirqueApiException(
-                message = "Invalid Cirque API $context payload: ${e.message}",
-                cause = e,
-            )
-        } catch (e: IllegalArgumentException) {
-            throw CirqueApiException(
-                message = "Invalid Cirque API $context payload: ${e.message}",
-                cause = e,
-            )
-        }
-
-    private inline fun <reified T> decodeArrayOrObject(
-        body: String,
-        context: String,
-        decodeObject: (JsonObject) -> List<T>,
-    ): List<T> =
-        try {
-            when (val element: JsonElement = json.parseToJsonElement(body)) {
-                is JsonArray -> json.decodeFromJsonElement<List<T>>(element)
-                is JsonObject -> decodeObject(element)
+        val body = requireNonBlankBody(get(listOf("compare"), params), "compare")
+        return decodeJson("compare") {
+            when (firstNonWhitespaceChar(body)) {
+                '[' -> json.decodeFromString<List<CompareResortItem>>(body)
+                '{' -> json.decodeFromString<CompareItemsEnvelope>(body).items
                 else -> throw CirqueApiException(
-                    message = "Unexpected JSON root for $context",
+                    message = "Unexpected compare response format from Cirque API",
                 )
             }
-        } catch (e: CirqueApiException) {
-            throw e
-        } catch (e: SerializationException) {
-            throw CirqueApiException(
-                message = "Invalid Cirque API $context payload: ${e.message}",
-                cause = e,
-            )
-        } catch (e: IllegalArgumentException) {
-            throw CirqueApiException(
-                message = "Invalid Cirque API $context payload: ${e.message}",
-                cause = e,
-            )
         }
+    }
 
     private suspend fun get(
-        vararg pathSegments: String,
+        pathSegments: List<String>,
         queryParams: Map<String, String> = emptyMap(),
-    ): String {
+    ): String = withContext(Dispatchers.IO) {
         val urlBuilder = baseUrl.trimEnd('/').toHttpUrl().newBuilder()
         pathSegments.forEach { segment ->
             urlBuilder.addPathSegment(segment)
@@ -215,8 +207,8 @@ class CirqueApiClient(
             .get()
             .build()
 
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
+        val call = client.newCall(request)
+        suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation {
                 call.cancel()
             }
@@ -231,18 +223,18 @@ class CirqueApiClient(
                     override fun onResponse(call: Call, response: Response) {
                         try {
                             response.use { res ->
-                                val body = res.body?.string().orEmpty()
                                 if (!res.isSuccessful) {
                                     if (continuation.isActive) {
                                         continuation.resumeWithException(
                                             CirqueApiException(
                                                 statusCode = res.code,
-                                                message = "Cirque API HTTP ${res.code}: ${body.take(256)}",
+                                                message = httpErrorMessage(res.code),
                                             ),
                                         )
                                     }
                                     return
                                 }
+                                val body = res.body?.string().orEmpty()
                                 if (continuation.isActive) {
                                     continuation.resume(body)
                                 }
@@ -257,4 +249,40 @@ class CirqueApiClient(
             )
         }
     }
+
+    private fun requireNonBlankBody(body: String, endpoint: String): String {
+        if (body.isBlank()) {
+            throw CirqueApiException(
+                message = "Received an empty $endpoint response from Cirque API",
+            )
+        }
+        return body
+    }
+
+    private fun firstNonWhitespaceChar(body: String): Char? =
+        body.firstOrNull { !it.isWhitespace() }
+
+    private fun httpErrorMessage(statusCode: Int): String = when (statusCode) {
+        404 -> "Requested mountain data was not found (HTTP 404)"
+        429 -> "Too many requests to Cirque API. Please try again shortly (HTTP 429)"
+        in 500..599 -> "Cirque weather service is temporarily unavailable (HTTP $statusCode)"
+        else -> "Cirque API request failed (HTTP $statusCode)"
+    }
+
+    private inline fun <T> decodeJson(endpoint: String, block: () -> T): T =
+        try {
+            block()
+        } catch (e: CirqueApiException) {
+            throw e
+        } catch (e: SerializationException) {
+            throw CirqueApiException(
+                message = "Unable to parse $endpoint response from Cirque API",
+                cause = e,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw CirqueApiException(
+                message = "Unable to parse $endpoint response from Cirque API",
+                cause = e,
+            )
+        }
 }

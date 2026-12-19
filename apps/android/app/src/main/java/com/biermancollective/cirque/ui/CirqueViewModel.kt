@@ -30,9 +30,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 data class MountainsUiState(
     val isLoading: Boolean = false,
@@ -129,21 +131,30 @@ class CirqueViewModel internal constructor(
     private val _compareState = MutableStateFlow(CompareUiState())
     val compareState: StateFlow<CompareUiState> = _compareState.asStateFlow()
 
+    private var mountainsJob: Job? = null
     private var searchJob: Job? = null
     private var forecastJob: Job? = null
-    private var mountainsJob: Job? = null
     private var accuracyJob: Job? = null
     private var compareJob: Job? = null
 
+    private var mountainsGeneration: Long = 0L
+    private var searchGeneration: Long = 0L
+    private var forecastGeneration: Long = 0L
+    private var accuracyGeneration: Long = 0L
+    private var compareGeneration: Long = 0L
+
     init {
         viewModelScope.launch {
-            var previousSlugs: Set<String>? = null
-            savedResortSlugs.collect { slugs ->
-                if (previousSlugs != null && previousSlugs != slugs && _compareState.value.savedOnly) {
-                    loadCompare(isRefresh = false)
+            savedResortSlugs
+                .drop(1)
+                .collect { slugs ->
+                    if (_compareState.value.savedOnly) {
+                        _compareState.update { current ->
+                            current.copy(items = current.items.filter { it.slug in slugs })
+                        }
+                        loadCompare(isRefresh = false)
+                    }
                 }
-                previousSlugs = slugs
-            }
         }
         if (autoLoad) {
             loadMountains(isRefresh = false)
@@ -153,6 +164,7 @@ class CirqueViewModel internal constructor(
 
     fun loadMountains(isRefresh: Boolean = true) {
         mountainsJob?.cancel()
+        val generation = ++mountainsGeneration
         mountainsJob = viewModelScope.launch {
             _mountainsState.update {
                 it.copy(
@@ -162,44 +174,84 @@ class CirqueViewModel internal constructor(
                 )
             }
             try {
+                var resortsError: Throwable? = null
+                var dashboardError: Throwable? = null
                 val (resorts, dashboard) = coroutineScope {
-                    val resortsDeferred = async { apiClient.fetchResorts() }
+                    val resortsDeferred = async {
+                        try {
+                            apiClient.fetchResorts()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            resortsError = t
+                            null
+                        }
+                    }
                     val dashboardDeferred = async {
                         try {
                             apiClient.fetchDashboard()
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            dashboardError = t
                             null
                         }
                     }
                     resortsDeferred.await() to dashboardDeferred.await()
                 }
-                diskCache.saveResorts(resorts)
+                if (generation != mountainsGeneration) return@launch
+
+                if (resorts == null && dashboard == null) {
+                    throw resortsError ?: dashboardError ?: IllegalStateException("Unable to load mountains")
+                }
+
+                if (resorts != null) {
+                    diskCache.saveResorts(resorts)
+                }
                 if (dashboard != null) {
                     diskCache.saveDashboard(dashboard)
                 }
-                val fallbackDashboard = if (dashboard == null) {
-                    diskCache.loadDashboard()?.data
-                } else {
-                    null
-                }
-                _mountainsState.update {
-                    it.copy(
+
+                val cachedResorts = if (resorts == null) diskCache.loadResorts() else null
+                val cachedDashboard = if (dashboard == null) diskCache.loadDashboard() else null
+                if (generation != mountainsGeneration) return@launch
+
+                _mountainsState.update { current ->
+                    val resolvedResorts = resorts ?: cachedResorts?.data ?: current.resorts
+                    val resolvedDashboard = dashboard ?: cachedDashboard?.data ?: current.dashboard
+                    val usedCachedResorts = resorts == null && resolvedResorts.isNotEmpty()
+                    val usedCachedDashboard = dashboard == null && resolvedDashboard != null
+                    val usedCached = usedCachedResorts || usedCachedDashboard
+                    val cachedTimestamp = when {
+                        usedCachedResorts && usedCachedDashboard ->
+                            cachedResorts?.cachedAtEpochMs
+                                ?: cachedDashboard?.cachedAtEpochMs
+                                ?: current.cachedAtEpochMs
+                        usedCachedResorts -> cachedResorts?.cachedAtEpochMs ?: current.cachedAtEpochMs
+                        usedCachedDashboard -> cachedDashboard?.cachedAtEpochMs ?: current.cachedAtEpochMs
+                        else -> null
+                    }
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        resorts = resorts,
-                        dashboard = dashboard ?: it.dashboard ?: fallbackDashboard,
-                        isShowingCachedData = false,
-                        cachedAtEpochMs = null,
-                        errorMessage = null,
+                        resorts = resolvedResorts,
+                        dashboard = resolvedDashboard,
+                        isShowingCachedData = usedCached,
+                        cachedAtEpochMs = if (usedCached) cachedTimestamp else null,
+                        errorMessage = if (resolvedResorts.isEmpty() && resortsError != null) {
+                            resortsError?.message ?: "Unable to load mountains"
+                        } else {
+                            null
+                        },
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                if (generation != mountainsGeneration) return@launch
                 val cachedResorts = diskCache.loadResorts()
                 val cachedDashboard = diskCache.loadDashboard()
+                if (generation != mountainsGeneration) return@launch
                 _mountainsState.update { current ->
                     val fallbackResorts = cachedResorts?.data ?: current.resorts
                     val fallbackDashboard = cachedDashboard?.data ?: current.dashboard
@@ -228,6 +280,7 @@ class CirqueViewModel internal constructor(
         searchJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
+            ++searchGeneration
             _mountainsState.update {
                 it.copy(
                     searchQuery = query,
@@ -238,6 +291,7 @@ class CirqueViewModel internal constructor(
             }
             return
         }
+        val generation = ++searchGeneration
         _mountainsState.update {
             it.copy(
                 searchQuery = query,
@@ -249,6 +303,7 @@ class CirqueViewModel internal constructor(
             delay(250)
             try {
                 val results = apiClient.searchLocations(trimmed)
+                if (generation != searchGeneration) return@launch
                 _mountainsState.update {
                     it.copy(
                         isSearching = false,
@@ -259,32 +314,16 @@ class CirqueViewModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                val offlineMatches = _mountainsState.value.resorts
-                    .filter {
-                        it.name.contains(trimmed, ignoreCase = true) ||
-                            it.region.contains(trimmed, ignoreCase = true)
-                    }
-                    .map { resort ->
-                        SearchLocationResult(
-                            slug = resort.slug,
-                            name = resort.name,
-                            region = resort.region,
-                            country = resort.country,
-                            latitude = resort.latitude,
-                            longitude = resort.longitude,
-                            elevationM = resort.bands.mid.elevationM,
-                            timezone = resort.timezone,
-                            isCurated = true,
-                        )
-                    }
+                if (generation != searchGeneration) return@launch
+                val localMatches = localResortMatches(trimmed)
                 _mountainsState.update {
                     it.copy(
                         isSearching = false,
-                        searchResults = offlineMatches,
-                        searchError = if (offlineMatches.isEmpty()) {
-                            t.message ?: "Search unavailable offline"
+                        searchResults = localMatches,
+                        searchError = if (localMatches.isEmpty()) {
+                            t.message ?: "Unable to search mountains"
                         } else {
-                            "Offline — showing matching tracked resorts"
+                            "Offline search • Showing matching tracked resorts"
                         },
                     )
                 }
@@ -292,8 +331,32 @@ class CirqueViewModel internal constructor(
         }
     }
 
+    private fun localResortMatches(query: String): List<SearchLocationResult> {
+        val needle = query.lowercase(Locale.US)
+        return _mountainsState.value.resorts
+            .filter { resort ->
+                resort.name.lowercase(Locale.US).contains(needle) ||
+                    resort.region.lowercase(Locale.US).contains(needle) ||
+                    resort.slug.lowercase(Locale.US).contains(needle)
+            }
+            .map { resort ->
+                SearchLocationResult(
+                    slug = resort.slug,
+                    name = resort.name,
+                    region = resort.region,
+                    country = resort.country,
+                    latitude = resort.latitude,
+                    longitude = resort.longitude,
+                    elevationM = resort.bands.summit.elevationM,
+                    timezone = resort.timezone,
+                    isCurated = true,
+                )
+            }
+    }
+
     fun clearSearch() {
         searchJob?.cancel()
+        ++searchGeneration
         _mountainsState.update {
             it.copy(
                 searchQuery = "",
@@ -332,6 +395,7 @@ class CirqueViewModel internal constructor(
     fun cancelForecastLoad() {
         forecastJob?.cancel()
         forecastJob = null
+        ++forecastGeneration
     }
 
     fun refreshForecast() {
@@ -339,7 +403,7 @@ class CirqueViewModel internal constructor(
         loadForecastInternal(
             slug = current.selectedResortSlug,
             pointLocation = current.selectedPointLocation,
-            isRefresh = true,
+            isRefresh = current.forecast != null,
         )
     }
 
@@ -356,6 +420,7 @@ class CirqueViewModel internal constructor(
         if (slug == null && pointLocation == null) {
             return
         }
+        val generation = ++forecastGeneration
         forecastJob = viewModelScope.launch {
             _forecastState.update {
                 it.copy(
@@ -409,8 +474,10 @@ class CirqueViewModel internal constructor(
                         travel = travelDeferred.await()
                         alerts = alertsDeferred.await()
                     }
+                    if (generation != forecastGeneration) return@launch
                     val loadedForecast = requireNotNull(forecast)
                     diskCache.saveForecast(slug, loadedForecast)
+                    if (generation != forecastGeneration) return@launch
                     _forecastState.update {
                         it.copy(
                             isLoading = false,
@@ -426,6 +493,7 @@ class CirqueViewModel internal constructor(
                     }
                 } else if (pointLocation != null) {
                     val forecast = apiClient.fetchPointForecast(pointLocation)
+                    if (generation != forecastGeneration) return@launch
                     _forecastState.update {
                         it.copy(
                             isLoading = false,
@@ -443,7 +511,9 @@ class CirqueViewModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                if (generation != forecastGeneration) return@launch
                 val cachedForecast = slug?.let { diskCache.loadForecast(it) }
+                if (generation != forecastGeneration) return@launch
                 _forecastState.update { current ->
                     val fallbackForecast = cachedForecast?.data ?: current.forecast
                     val hasCached = fallbackForecast != null
@@ -466,6 +536,7 @@ class CirqueViewModel internal constructor(
 
     fun loadAccuracy(isRefresh: Boolean = true) {
         accuracyJob?.cancel()
+        val generation = ++accuracyGeneration
         accuracyJob = viewModelScope.launch {
             _accuracyState.update {
                 it.copy(
@@ -475,13 +546,16 @@ class CirqueViewModel internal constructor(
                 )
             }
             try {
+                var liveError: Throwable? = null
+                var scorecardError: Throwable? = null
                 val (live, scorecard) = coroutineScope {
                     val liveDeferred = async {
                         try {
                             apiClient.fetchLiveVerificationSummary()
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            liveError = t
                             null
                         }
                     }
@@ -490,32 +564,36 @@ class CirqueViewModel internal constructor(
                             apiClient.fetchAccuracy()
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            scorecardError = t
                             null
                         }
                     }
                     liveDeferred.await() to scorecardDeferred.await()
                 }
+                if (generation != accuracyGeneration) return@launch
                 if (live != null) {
                     diskCache.saveLiveVerificationSummary(live)
                 }
-                val cachedLive = if (live == null) diskCache.loadLiveVerificationSummary() else null
-                val current = _accuracyState.value
-                val resolvedLive = live ?: current.liveSummary ?: cachedLive?.data
-                val resolvedScorecard = scorecard ?: current.scorecard
-                if (resolvedLive == null && resolvedScorecard == null) {
-                    throw IllegalStateException("Unable to load verification metrics")
+                if (live == null && scorecard == null) {
+                    throw liveError ?: scorecardError ?: IllegalStateException("Unable to load verification metrics")
                 }
-                val usingCachedLive = live == null && resolvedLive != null
-                _accuracyState.update {
-                    it.copy(
+                val cachedLive = if (live == null) diskCache.loadLiveVerificationSummary() else null
+                if (generation != accuracyGeneration) return@launch
+                _accuracyState.update { current ->
+                    val resolvedLive = live ?: cachedLive?.data ?: current.liveSummary
+                    val resolvedScorecard = scorecard ?: current.scorecard
+                    val usedCachedLive = live == null && resolvedLive != null
+                    val usedPriorScorecard = scorecard == null && resolvedScorecard != null
+                    val usedCached = usedCachedLive || usedPriorScorecard
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
                         liveSummary = resolvedLive,
                         scorecard = resolvedScorecard,
-                        isShowingCachedData = usingCachedLive,
-                        cachedAtEpochMs = if (usingCachedLive) {
-                            cachedLive?.cachedAtEpochMs ?: it.cachedAtEpochMs
+                        isShowingCachedData = usedCached,
+                        cachedAtEpochMs = if (usedCached) {
+                            cachedLive?.cachedAtEpochMs ?: current.cachedAtEpochMs
                         } else {
                             null
                         },
@@ -525,7 +603,9 @@ class CirqueViewModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                if (generation != accuracyGeneration) return@launch
                 val cachedLive = diskCache.loadLiveVerificationSummary()
+                if (generation != accuracyGeneration) return@launch
                 _accuracyState.update { current ->
                     val fallbackLive = cachedLive?.data ?: current.liveSummary
                     val hasCached = fallbackLive != null || current.scorecard != null
@@ -566,21 +646,21 @@ class CirqueViewModel internal constructor(
 
     fun loadCompare(isRefresh: Boolean = false) {
         compareJob?.cancel()
-        compareJob = viewModelScope.launch {
-            val savedOnly = _compareState.value.savedOnly
-            val savedSet = savedResortSlugs.value
-            val slugs = if (savedOnly) savedSet.sorted() else null
-            if (savedOnly && slugs.isNullOrEmpty()) {
-                _compareState.update {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        items = emptyList(),
-                        errorMessage = null,
-                    )
-                }
-                return@launch
+        val generation = ++compareGeneration
+        val requestedSavedOnly = _compareState.value.savedOnly
+        val requestedSlugs = if (requestedSavedOnly) savedResortSlugs.value.sorted() else null
+        if (requestedSavedOnly && requestedSlugs.isNullOrEmpty()) {
+            _compareState.update {
+                it.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    items = emptyList(),
+                    errorMessage = null,
+                )
             }
+            return
+        }
+        compareJob = viewModelScope.launch {
             _compareState.update {
                 it.copy(
                     isLoading = !isRefresh && it.items.isEmpty(),
@@ -589,9 +669,15 @@ class CirqueViewModel internal constructor(
                 )
             }
             try {
-                val items = apiClient.fetchCompare(slugs)
-                _compareState.update {
-                    it.copy(
+                val items = apiClient.fetchCompare(requestedSlugs)
+                if (generation != compareGeneration || _compareState.value.savedOnly != requestedSavedOnly) {
+                    return@launch
+                }
+                _compareState.update { current ->
+                    if (generation != compareGeneration || current.savedOnly != requestedSavedOnly) {
+                        return@update current
+                    }
+                    current.copy(
                         isLoading = false,
                         isRefreshing = false,
                         items = items,
@@ -601,16 +687,35 @@ class CirqueViewModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                val leaders = _mountainsState.value.dashboard?.leaders.orEmpty()
-                val fallback = if (savedOnly) leaders.filter { it.slug in savedSet } else leaders
+                if (generation != compareGeneration || _compareState.value.savedOnly != requestedSavedOnly) {
+                    return@launch
+                }
+                val savedSet = requestedSlugs?.toSet().orEmpty()
+                val dashboardLeaders = _mountainsState.value.dashboard?.leaders.orEmpty()
+                val fallback = if (requestedSavedOnly) {
+                    dashboardLeaders.filter { it.slug in savedSet }
+                } else {
+                    dashboardLeaders
+                }
                 _compareState.update { current ->
-                    val existing = if (savedOnly) current.items.filter { it.slug in savedSet } else current.items
-                    val kept = existing.ifEmpty { fallback }
+                    if (generation != compareGeneration || current.savedOnly != requestedSavedOnly) {
+                        return@update current
+                    }
+                    val validCurrent = if (requestedSavedOnly) {
+                        current.items.filter { it.slug in savedSet }
+                    } else {
+                        current.items
+                    }
+                    val kept = validCurrent.ifEmpty { fallback }
                     current.copy(
                         isLoading = false,
                         isRefreshing = false,
                         items = kept,
-                        errorMessage = if (kept.isEmpty()) (t.message ?: "Unable to load comparison") else null,
+                        errorMessage = if (kept.isEmpty()) {
+                            t.message ?: "Unable to load comparison"
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -622,15 +727,15 @@ class CirqueViewModel internal constructor(
     }
 
     fun setCompareSavedOnly(savedOnly: Boolean) {
+        val changed = _compareState.value.savedOnly != savedOnly
         _compareState.update { current ->
-            val filtered = if (savedOnly) {
-                current.items.filter { it.slug in savedResortSlugs.value }
-            } else {
-                current.items
-            }
-            current.copy(savedOnly = savedOnly, items = filtered)
+            current.copy(
+                savedOnly = savedOnly,
+                items = if (changed) emptyList() else current.items,
+                errorMessage = if (changed) null else current.errorMessage,
+            )
         }
-        loadCompare(isRefresh = true)
+        loadCompare(isRefresh = !changed)
     }
 
     fun setSeasonMode(seasonMode: SeasonMode) {

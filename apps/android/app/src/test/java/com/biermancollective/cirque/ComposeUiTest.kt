@@ -1,19 +1,36 @@
 package com.biermancollective.cirque
 
+import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
 import com.biermancollective.cirque.data.CirqueApiClient
+import com.biermancollective.cirque.data.CirquePreferences
+import com.biermancollective.cirque.data.ForecastDiskCache
+import com.biermancollective.cirque.model.AccuracyScorecard
 import com.biermancollective.cirque.model.AlertSeverity
 import com.biermancollective.cirque.model.AlertsResponse
 import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.LightningRisk
+import com.biermancollective.cirque.model.LiveVerificationSummary
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.SeasonMode
@@ -21,7 +38,12 @@ import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.SummerMetrics
 import com.biermancollective.cirque.model.TrailCondition
+import com.biermancollective.cirque.model.TravelCorridorResponse
 import com.biermancollective.cirque.model.WeatherAlert
+import com.biermancollective.cirque.ui.AccuracyScreen
+import com.biermancollective.cirque.ui.AccuracyUiState
+import com.biermancollective.cirque.ui.CirqueApp
+import com.biermancollective.cirque.ui.CirqueViewModel
 import com.biermancollective.cirque.ui.CompareScreen
 import com.biermancollective.cirque.ui.CompareUiState
 import com.biermancollective.cirque.ui.ForecastUiState
@@ -30,20 +52,106 @@ import com.biermancollective.cirque.ui.MountainsScreen
 import com.biermancollective.cirque.ui.MountainsUiState
 import com.biermancollective.cirque.ui.ResortForecastScreen
 import com.biermancollective.cirque.ui.SettingsScreen
+import com.biermancollective.cirque.ui.TravelCorridorCard
 import com.biermancollective.cirque.ui.theme.CirqueTheme
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class ComposeUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    private lateinit var tempDir: File
+    private lateinit var storeScope: CoroutineScope
+
+    @Before
+    fun setUp() {
+        tempDir = Files.createTempDirectory("cirque-compose-test").toFile()
+        storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    }
+
+    @After
+    fun tearDown() {
+        storeScope.cancel()
+        tempDir.deleteRecursively()
+    }
+
+    private fun makeAppViewModel(
+        routes: Map<String, Pair<Int, String>>,
+        autoLoad: Boolean = false,
+    ): CirqueViewModel {
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val (code, body) = routes[req.url.encodedPath] ?: (404 to """{"error":"Not found"}""")
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "Error")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = storeScope,
+            produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+        )
+        return CirqueViewModel(
+            application = app,
+            apiClient = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp),
+            preferences = CirquePreferences(dataStore),
+            diskCache = ForecastDiskCache(File(tempDir, "cache_${UUID.randomUUID()}")),
+            autoLoad = autoLoad,
+        )
+    }
+
+    private fun singleAltaResortJson(): String = """
+        [
+          {
+            "slug": "alta",
+            "name": "Alta",
+            "region": "Wasatch",
+            "country": "US",
+            "timezone": "America/Denver",
+            "latitude": 40.588,
+            "longitude": -111.638,
+            "primaryAspect": "N",
+            "featured": true,
+            "bands": {
+              "base": { "key": "base", "label": "Base", "elevationM": 2600.0, "elevationFt": 8530.0 },
+              "mid": { "key": "mid", "label": "Mid", "elevationM": 2950.0, "elevationFt": 9678.0 },
+              "summit": { "key": "summit", "label": "Summit", "elevationM": 3370.0, "elevationFt": 11056.0 }
+            },
+            "stations": []
+          }
+        ]
+    """.trimIndent()
 
     private fun loadFixture(name: String): String {
         val candidates = listOf(
@@ -95,6 +203,51 @@ class ComposeUiTest {
     }
 
     @Test
+    fun compareScreenDisplaysErrorAndRetryAndEmptySavedState() {
+        var retried = false
+        composeRule.setContent {
+            CirqueTheme {
+                CompareScreen(
+                    state = CompareUiState(
+                        savedOnly = true,
+                        items = emptyList(),
+                        errorMessage = "Cirque weather service is temporarily unavailable (HTTP 503)",
+                    ),
+                    savedSlugs = setOf("alta"),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onRefresh = { retried = true },
+                    onSelectSort = {},
+                    onToggleSavedOnly = {},
+                    onSelectResort = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cirque weather service is temporarily unavailable (HTTP 503)").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").performClick()
+        assertTrue(retried)
+    }
+
+    @Test
+    fun compareScreenDisplaysEmptySavedResortsMessage() {
+        composeRule.setContent {
+            CirqueTheme {
+                CompareScreen(
+                    state = CompareUiState(savedOnly = true, items = emptyList()),
+                    savedSlugs = emptySet(),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onRefresh = {},
+                    onSelectSort = {},
+                    onToggleSavedOnly = {},
+                    onSelectResort = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No saved resorts to compare").assertIsDisplayed()
+    }
+
+    @Test
     fun mapScreenDisplaysResortsAndOpensForecast() {
         val resorts = CirqueApiClient.json.decodeFromString<List<Resort>>(loadFixture("resorts.json"))
         var openedSlug: String? = null
@@ -136,7 +289,172 @@ class ComposeUiTest {
     }
 
     @Test
-    fun forecastScreenRendersAlertsHourlyAndSummerMode() {
+    fun mountainsScreenDisplaysDashboardAndSavedResorts() {
+        val resorts = CirqueApiClient.json.decodeFromString<List<Resort>>(loadFixture("resorts.json")).take(3)
+        val dashboard = CirqueApiClient.json.decodeFromString<DashboardResponse>(loadFixture("dashboard.json"))
+        var selectedSlug: String? = null
+
+        composeRule.setContent {
+            CirqueTheme {
+                MountainsScreen(
+                    state = MountainsUiState(
+                        resorts = resorts,
+                        dashboard = dashboard,
+                    ),
+                    savedSlugs = setOf(resorts.first().slug),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onSearchQueryChange = {},
+                    onClearSearch = {},
+                    onRefresh = {},
+                    onToggleSave = {},
+                    onSelectResort = { selectedSlug = it },
+                    onSelectSearchResult = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("ACTIVE STORM TRACKER").assertIsDisplayed()
+        composeRule.onNodeWithText("Saved Mountains").assertIsDisplayed()
+        composeRule.onNodeWithText(resorts.first().name).performClick()
+        assertEquals(resorts.first().slug, selectedSlug)
+    }
+
+    @Test
+    fun mountainsScreenRendersDuplicateCoordinateSearchResultsAndSearchError() {
+        val duplicateA = SearchLocationResult(
+            slug = null,
+            name = "Summit Station",
+            region = "Utah",
+            country = "US",
+            latitude = 40.588,
+            longitude = -111.638,
+            elevationM = 3200.0,
+            timezone = "America/Denver",
+            isCurated = false,
+        )
+        val duplicateB = duplicateA.copy(name = "Summit Ridge")
+        var picked: SearchLocationResult? = null
+
+        composeRule.setContent {
+            CirqueTheme {
+                MountainsScreen(
+                    state = MountainsUiState(
+                        searchQuery = "summit",
+                        isSearching = false,
+                        searchResults = listOf(duplicateA, duplicateB),
+                        searchError = "Offline search • Showing matching tracked resorts",
+                    ),
+                    savedSlugs = emptySet(),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onSearchQueryChange = {},
+                    onClearSearch = {},
+                    onRefresh = {},
+                    onToggleSave = {},
+                    onSelectResort = {},
+                    onSelectSearchResult = { picked = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Offline search • Showing matching tracked resorts").assertIsDisplayed()
+        composeRule.onNodeWithText("Summit Station").assertIsDisplayed()
+        composeRule.onNodeWithText("Summit Ridge").performClick()
+        assertEquals(duplicateB, picked)
+    }
+
+    @Test
+    fun accuracyScreenDisplaysLiveVerificationScorecardAndErrorState() {
+        val live = CirqueApiClient.json.decodeFromString<LiveVerificationSummary>(
+            loadFixture("live-verification-summary.json"),
+        )
+        val scorecard = CirqueApiClient.json.decodeFromString<AccuracyScorecard>(
+            loadFixture("accuracy-scorecard.json"),
+        )
+
+        composeRule.setContent {
+            CirqueTheme {
+                AccuracyScreen(
+                    state = AccuracyUiState(
+                        liveSummary = live,
+                        scorecard = scorecard,
+                    ),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("How Cirque Measures Up").assertIsDisplayed()
+        composeRule.onNodeWithText("Live D1 Verification").assertIsDisplayed()
+    }
+
+    @Test
+    fun accuracyScreenDisplaysErrorAndTriggersRetry() {
+        var retried = false
+        composeRule.setContent {
+            CirqueTheme {
+                AccuracyScreen(
+                    state = AccuracyUiState(errorMessage = "Unable to load verification metrics"),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onRefresh = { retried = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Verification metrics unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").performClick()
+        assertTrue(retried)
+    }
+
+    @Test
+    fun travelCorridorCardDisplaysDonnerAndLccFixtures() {
+        val donner = CirqueApiClient.json.decodeFromString<TravelCorridorResponse>(
+            loadFixture("travel-corridor-donner.json"),
+        )
+        val lcc = CirqueApiClient.json.decodeFromString<TravelCorridorResponse>(
+            loadFixture("travel-corridor-lcc.json"),
+        )
+
+        composeRule.setContent {
+            CirqueTheme {
+                Column {
+                    TravelCorridorCard(data = donner)
+                    TravelCorridorCard(data = lcc)
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Traction Law Required").assertIsDisplayed()
+        composeRule.onNodeWithText("Sampled checkpoints only").assertIsDisplayed()
+        composeRule.onNodeWithText("Kingvale (East, MP 170.6): R-2").assertIsDisplayed()
+        composeRule.onNodeWithText("SR-210 Up Canyon: 18 min (free flow 14 min)").assertIsDisplayed()
+    }
+
+    @Test
+    fun forecastScreenRendersEmptyFallbackWhenNoTargetSelected() {
+        var backed = false
+        composeRule.setContent {
+            CirqueTheme {
+                ResortForecastScreen(
+                    state = ForecastUiState(),
+                    isSaved = false,
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onBack = { backed = true },
+                    onRefresh = {},
+                    onSelectBand = {},
+                    onToggleSave = null,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("forecast_empty_fallback").assertIsDisplayed()
+        composeRule.onNodeWithText("No forecast selected").assertIsDisplayed()
+        composeRule.onNodeWithText("Back to Mountains").performClick()
+        assertTrue(backed)
+    }
+
+    @Test
+    fun forecastScreenRendersAlertsHourlyAndSummerModeAndHighestSeverityAlert() {
         val baseForecast = CirqueApiClient.json.decodeFromString<ForecastResponse>(
             loadFixture("forecast-alta-enriched.json"),
         )
@@ -158,14 +476,24 @@ class ComposeUiTest {
             resortName = "Alta",
             alerts = listOf(
                 WeatherAlert(
-                    id = "a1",
-                    event = "Winter Storm Warning",
-                    severity = AlertSeverity.SEVERE,
-                    headline = "Heavy snow expected",
-                    description = "12-18 inches expected above 7000 ft.",
+                    id = "a-minor",
+                    event = "Wind Advisory",
+                    severity = AlertSeverity.MINOR,
+                    headline = "Breezy ridge winds",
+                    description = "Gusts up to 35 mph.",
+                    startsAt = "2026-12-19T12:00:00Z",
+                    expiresAt = "2026-12-20T06:00:00Z",
+                    source = "NWS",
+                ),
+                WeatherAlert(
+                    id = "a-extreme",
+                    event = "Avalanche Warning",
+                    severity = AlertSeverity.EXTREME,
+                    headline = "High avalanche danger",
+                    description = "Backcountry travel not recommended.",
                     startsAt = "2026-12-19T12:00:00Z",
                     expiresAt = "2026-12-20T12:00:00Z",
-                    source = "NWS",
+                    source = "UAC",
                 ),
             ),
             updatedAt = "2026-12-19T12:00:00Z",
@@ -192,6 +520,9 @@ class ComposeUiTest {
 
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("weather_alerts_panel"))
         composeRule.onNodeWithTag("weather_alerts_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Active Weather Alerts").assertIsDisplayed()
+        composeRule.onNodeWithText("Avalanche Warning").assertIsDisplayed()
+
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("summer_conditions_card"))
         composeRule.onNodeWithTag("summer_conditions_card").assertIsDisplayed()
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("hourly_forecast_section"))
@@ -199,7 +530,32 @@ class ComposeUiTest {
     }
 
     @Test
-    fun mountainsScreenShowsSearchingWithoutEmptyFlashAndHandlesDuplicateCoords() {
+    fun forecastScreenRefreshingWithNullForecastDoesNotFlashEmptyFallback() {
+        composeRule.setContent {
+            CirqueTheme {
+                ResortForecastScreen(
+                    state = ForecastUiState(
+                        selectedResortSlug = "alta",
+                        isLoading = false,
+                        isRefreshing = true,
+                        forecast = null,
+                    ),
+                    isSaved = false,
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onBack = {},
+                    onRefresh = {},
+                    onSelectBand = {},
+                    onToggleSave = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("forecast_empty_fallback").assertDoesNotExist()
+        composeRule.onNodeWithText("Forecast not loaded").assertDoesNotExist()
+    }
+
+    @Test
+    fun mountainsScreenSearchingDoesNotFlashEmptyResults() {
         composeRule.setContent {
             CirqueTheme {
                 MountainsScreen(
@@ -224,118 +580,172 @@ class ComposeUiTest {
     }
 
     @Test
-    fun mountainsScreenSurfacesSearchErrorAndDuplicateCoordinates() {
-        val dupA = SearchLocationResult(
-            name = "Peak Alpha",
-            region = "Utah",
-            country = "US",
-            latitude = 40.588,
-            longitude = -111.638,
-            elevationM = 3000.0,
-            timezone = "America/Denver",
+    fun cirqueAppRestoresResortForecastAfterProcessDeath() {
+        val routes = mapOf(
+            "/v1/resorts" to (200 to singleAltaResortJson()),
+            "/v1/resorts/alta/forecast" to (200 to loadFixture("forecast-alta-enriched.json")),
         )
-        val dupB = dupA.copy(name = "Peak Beta", elevationM = 3200.0)
+        var currentViewModel by mutableStateOf(makeAppViewModel(routes, autoLoad = true))
+        val restorationTester = StateRestorationTester(composeRule)
 
-        composeRule.setContent {
-            CirqueTheme {
-                MountainsScreen(
-                    state = MountainsUiState(
-                        searchQuery = "peak",
-                        isSearching = false,
-                        searchResults = listOf(dupA, dupB),
-                        searchError = "Offline — showing matching tracked resorts",
-                    ),
-                    savedSlugs = emptySet(),
-                    unitSystem = UnitSystem.IMPERIAL,
-                    onSearchQueryChange = {},
-                    onClearSearch = {},
-                    onRefresh = {},
-                    onToggleSave = {},
-                    onSelectResort = {},
-                    onSelectSearchResult = {},
-                )
-            }
+        restorationTester.setContent {
+            CirqueApp(viewModel = currentViewModel)
         }
 
-        composeRule.onNodeWithText("Offline — showing matching tracked resorts").assertIsDisplayed()
-        composeRule.onNodeWithText("Peak Alpha").assertIsDisplayed()
-        composeRule.onNodeWithText("Peak Beta").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Alta").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Alta").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Simulate process death: swap in fresh ViewModel with empty ForecastUiState and restore saved state.
+        val restoredViewModel = makeAppViewModel(routes, autoLoad = false)
+        currentViewModel = restoredViewModel
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            restoredViewModel.forecastState.value.forecast != null &&
+                composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("alta", restoredViewModel.forecastState.value.selectedResortSlug)
+        composeRule.onNodeWithTag("forecast_empty_fallback").assertDoesNotExist()
     }
 
     @Test
-    fun forecastScreenDisplaysTopSeverityAlertEventInDarkModeAndEmptyFallback() {
-        val baseForecast = CirqueApiClient.json.decodeFromString<ForecastResponse>(
-            loadFixture("forecast-alta-enriched.json"),
+    fun cirqueAppRestoresPointForecastAfterProcessDeath() {
+        val searchJson = """
+            [
+              {
+                "name": "Mount Hood",
+                "region": "Oregon",
+                "country": "US",
+                "latitude": 45.373,
+                "longitude": -121.696,
+                "elevationM": 3429.0,
+                "timezone": "America/Los_Angeles",
+                "isCurated": false
+              }
+            ]
+        """.trimIndent()
+        val routes = mapOf(
+            "/v1/resorts" to (200 to singleAltaResortJson()),
+            "/v1/resorts/search" to (200 to searchJson),
+            "/v1/forecast/point" to (200 to loadFixture("forecast-alta.json")),
         )
-        val alerts = AlertsResponse(
-            resortSlug = "alta",
-            resortName = "Alta",
-            alerts = listOf(
-                WeatherAlert(
-                    id = "minor-1",
-                    event = "Wind Advisory",
-                    severity = AlertSeverity.MINOR,
-                    headline = "Breezy",
-                    description = "Gusts to 35 mph.",
-                    startsAt = "2026-12-19T12:00:00Z",
-                    expiresAt = "2026-12-20T12:00:00Z",
-                    source = "NWS",
-                ),
-                WeatherAlert(
-                    id = "mod-1",
-                    event = "Winter Weather Advisory",
-                    severity = AlertSeverity.MODERATE,
-                    headline = "Snow showers",
-                    description = "4-8 inches expected.",
-                    startsAt = "2026-12-19T12:00:00Z",
-                    expiresAt = "2026-12-20T12:00:00Z",
-                    source = "NWS",
-                ),
-            ),
-            updatedAt = "2026-12-19T12:00:00Z",
-        )
+        var currentViewModel by mutableStateOf(makeAppViewModel(routes, autoLoad = true))
+        val restorationTester = StateRestorationTester(composeRule)
 
-        composeRule.setContent {
-            CirqueTheme(themePreference = ThemePreference.DARK) {
-                ResortForecastScreen(
-                    state = ForecastUiState(
-                        selectedResortSlug = "alta",
-                        forecast = baseForecast,
-                        alerts = alerts,
-                    ),
-                    isSaved = false,
-                    unitSystem = UnitSystem.IMPERIAL,
-                    onBack = {},
-                    onRefresh = {},
-                    onSelectBand = {},
-                    onToggleSave = {},
-                )
-            }
+        restorationTester.setContent {
+            CirqueApp(viewModel = currentViewModel)
         }
 
-        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("weather_alerts_panel"))
-        composeRule.onNodeWithText("Winter Weather Advisory").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Alta").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("Mount Hood")
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
+            composeRule.onAllNodesWithText("Mount Hood").fetchSemanticsNodes().size >= 2
+        }
+        composeRule.onAllNodesWithText("Mount Hood")[1].performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val restoredViewModel = makeAppViewModel(routes, autoLoad = false)
+        currentViewModel = restoredViewModel
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            restoredViewModel.forecastState.value.forecast != null &&
+                composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertNull(restoredViewModel.forecastState.value.selectedResortSlug)
+        assertEquals("Mount Hood", restoredViewModel.forecastState.value.selectedPointLocation?.name)
     }
 
     @Test
-    fun forecastScreenRendersFallbackWhenNoMountainSelected() {
-        var backClicked = false
-        composeRule.setContent {
-            CirqueTheme {
-                ResortForecastScreen(
-                    state = ForecastUiState(),
-                    isSaved = false,
-                    unitSystem = UnitSystem.IMPERIAL,
-                    onBack = { backClicked = true },
-                    onRefresh = {},
-                    onSelectBand = {},
-                    onToggleSave = null,
-                )
-            }
+    fun cirqueAppCloseForecastClearsSavedTargetAcrossRestore() {
+        val routes = mapOf(
+            "/v1/resorts" to (200 to singleAltaResortJson()),
+            "/v1/resorts/alta/forecast" to (200 to loadFixture("forecast-alta-enriched.json")),
+        )
+        var currentViewModel by mutableStateOf(makeAppViewModel(routes, autoLoad = true))
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            CirqueApp(viewModel = currentViewModel)
         }
 
-        composeRule.onNodeWithText("No mountain selected").assertIsDisplayed()
-        composeRule.onNodeWithText("Back to Mountains").performClick()
-        assertEquals(true, backClicked)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Alta").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Alta").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Mountains").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val restoredViewModel = makeAppViewModel(routes, autoLoad = true)
+        currentViewModel = restoredViewModel
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Alta").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertNull(restoredViewModel.forecastState.value.selectedResortSlug)
+        assertNull(restoredViewModel.forecastState.value.forecast)
+        composeRule.onAllNodesWithText("Likely 24h Snowfall").fetchSemanticsNodes().let { nodes ->
+            assertTrue("Closed forecast must not reopen after restore", nodes.isEmpty())
+        }
+    }
+
+    @Test
+    fun cirqueAppResetsShowingForecastWhenRestoredTargetIsInvalidOrMissing() {
+        val routes = mapOf(
+            "/v1/resorts" to (200 to singleAltaResortJson()),
+        )
+        val viewModel = makeAppViewModel(routes, autoLoad = true)
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            CirqueApp(
+                viewModel = viewModel,
+                initialShowingForecast = true,
+                initialForecastSlug = null,
+                initialPointForecastJson = "{corrupted-json",
+            )
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Mountains").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("forecast_empty_fallback").assertDoesNotExist()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Mountains").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

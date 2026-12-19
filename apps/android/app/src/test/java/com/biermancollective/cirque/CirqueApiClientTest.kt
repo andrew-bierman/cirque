@@ -6,20 +6,35 @@ import com.biermancollective.cirque.model.SearchLocationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
-import okhttp3.Call
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import okhttp3.HttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class CirqueApiClientTest {
     private fun loadFixture(name: String): String {
@@ -31,17 +46,20 @@ class CirqueApiClientTest {
         return candidates.first { it.exists() }.readText()
     }
 
-    private fun clientWithRoutes(routes: Map<String, Pair<Int, String>>): CirqueApiClient {
+    private fun clientWithHandler(
+        recordedUrls: MutableList<HttpUrl> = CopyOnWriteArrayList(),
+        handler: (Request) -> Pair<Int, String>,
+    ): CirqueApiClient {
         val okHttp = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
-                val path = req.url.encodedPath
-                val (code, body) = routes[path] ?: (404 to """{"error":"Not found"}""")
+                recordedUrls.add(req.url)
+                val (code, body) = handler(req)
                 Response.Builder()
                     .request(req)
                     .protocol(Protocol.HTTP_1_1)
                     .code(code)
-                    .message("OK")
+                    .message(if (code in 200..299) "OK" else "Error")
                     .body(body.toResponseBody("application/json".toMediaType()))
                     .build()
             }
@@ -49,194 +67,411 @@ class CirqueApiClientTest {
         return CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
     }
 
+    private fun clientWithRoutes(
+        routes: Map<String, Pair<Int, String>>,
+        recordedUrls: MutableList<HttpUrl> = CopyOnWriteArrayList(),
+    ): CirqueApiClient = clientWithHandler(recordedUrls) { req ->
+        routes[req.url.encodedPath] ?: (404 to """{"error":"Not found"}""")
+    }
+
     @Test
-    fun fetchesResortsDashboardForecastAlertsAndCompare() = runTest {
+    fun fetchesAllElevenEndpointsWithExpectedPathsAndQueryParams() = runTest {
+        val recordedUrls = CopyOnWriteArrayList<HttpUrl>()
+        val searchItemJson = """
+            {
+              "slug": "alta",
+              "name": "Alta",
+              "region": "Wasatch",
+              "country": "US",
+              "latitude": 40.588,
+              "longitude": -111.638,
+              "elevationM": 3370.0,
+              "timezone": "America/Denver",
+              "isCurated": true
+            }
+        """.trimIndent()
+        val compareItemJson = """
+            {
+              "slug": "alta",
+              "name": "Alta",
+              "region": "Utah",
+              "country": "US",
+              "midElevationM": 2895.0,
+              "snow24h": { "p10Cm": 15.0, "p50Cm": 22.0, "p90Cm": 30.0 },
+              "snow48h": { "p10Cm": 25.0, "p50Cm": 36.0, "p90Cm": 48.0 },
+              "snow7d": { "p10Cm": 40.0, "p50Cm": 55.0, "p90Cm": 75.0 },
+              "avgSlr24h": 14.0,
+              "snowQuality": "blower",
+              "powderScore": 9.2,
+              "confidencePct": 86.0,
+              "currentTempC": -8.0,
+              "windHoldRisk": "low"
+            }
+        """.trimIndent()
+        val observationsJson = """
+            {
+              "resortSlug": "alta",
+              "resortName": "Alta",
+              "stations": [
+                {
+                  "stationId": "766",
+                  "stationName": "Snowbird",
+                  "network": "SNOTEL",
+                  "elevationM": 2938.0,
+                  "observedAt": "2026-12-19T12:00:00Z",
+                  "snowDepthCm": 180.0,
+                  "sweMm": 390.0,
+                  "snow24hCm": 16.0,
+                  "snow72hCm": 34.0,
+                  "tempC": -7.0
+                }
+              ],
+              "updatedAt": "2026-12-19T12:05:00Z"
+            }
+        """.trimIndent()
+        val alertsJson = """
+            {
+              "resortSlug": "alta",
+              "resortName": "Alta",
+              "alerts": [
+                {
+                  "id": "alert-1",
+                  "event": "Winter Storm Warning",
+                  "severity": "severe",
+                  "headline": "Heavy snow",
+                  "description": "12-18 inches expected.",
+                  "startsAt": "2026-12-19T12:00:00Z",
+                  "expiresAt": "2026-12-20T12:00:00Z",
+                  "source": "NWS"
+                }
+              ],
+              "updatedAt": "2026-12-19T12:00:00Z"
+            }
+        """.trimIndent()
+
         val client = clientWithRoutes(
-            mapOf(
+            routes = mapOf(
                 "/v1/resorts" to (200 to loadFixture("resorts.json")),
+                "/v1/resorts/search" to (200 to "[$searchItemJson]"),
                 "/v1/dashboard" to (200 to loadFixture("dashboard.json")),
                 "/v1/resorts/alta/forecast" to (200 to loadFixture("forecast-alta-enriched.json")),
-                "/v1/resorts/alta/alerts" to (
-                    200 to """
-                        {
-                          "resortSlug": "alta",
-                          "resortName": "Alta",
-                          "alerts": [
-                            {
-                              "id": "alert-1",
-                              "event": "Winter Storm Warning",
-                              "severity": "severe",
-                              "headline": "Heavy snow",
-                              "description": "12-18 inches expected.",
-                              "startsAt": "2026-12-19T12:00:00Z",
-                              "expiresAt": "2026-12-20T12:00:00Z",
-                              "source": "NWS"
-                            }
-                          ],
-                          "updatedAt": "2026-12-19T12:00:00Z"
-                        }
-                    """.trimIndent()
-                ),
-                "/v1/compare" to (
-                    200 to """
-                        [
-                          {
-                            "slug": "alta",
-                            "name": "Alta",
-                            "region": "Utah",
-                            "country": "US",
-                            "midElevationM": 2895.0,
-                            "snow24h": { "p10Cm": 15.0, "p50Cm": 22.0, "p90Cm": 30.0 },
-                            "snow48h": { "p10Cm": 25.0, "p50Cm": 36.0, "p90Cm": 48.0 },
-                            "snow7d": { "p10Cm": 40.0, "p50Cm": 55.0, "p90Cm": 75.0 },
-                            "avgSlr24h": 14.0,
-                            "snowQuality": "blower",
-                            "powderScore": 9.2,
-                            "confidencePct": 86.0,
-                            "currentTempC": -8.0,
-                            "windHoldRisk": "low"
-                          }
-                        ]
-                    """.trimIndent()
-                ),
+                "/v1/forecast/point" to (200 to loadFixture("forecast-alta.json")),
+                "/v1/resorts/alta/observations" to (200 to observationsJson),
+                "/v1/travel/corridors/donner-pass-i80" to (200 to loadFixture("travel-corridor-donner.json")),
+                "/v1/accuracy" to (200 to loadFixture("accuracy-scorecard.json")),
+                "/v1/accuracy/live-summary" to (200 to loadFixture("live-verification-summary.json")),
+                "/v1/resorts/alta/alerts" to (200 to alertsJson),
+                "/v1/compare" to (200 to "[$compareItemJson]"),
             ),
+            recordedUrls = recordedUrls,
         )
 
         val resorts = client.fetchResorts()
         assertTrue(resorts.any { it.slug == "alta" })
 
-        val dashboard = client.fetchDashboard()
+        assertTrue(client.searchLocations("   ").isEmpty())
+        val search = client.searchLocations("  alta ")
+        assertEquals(1, search.size)
+        assertEquals("alta", search[0].slug)
+
+        val dashboard = client.fetchDashboard(slugs = listOf("alta", "snowbird"), limit = 25)
         assertTrue(dashboard.totalResortsTracked > 0)
 
         val forecast = client.fetchForecast("alta")
         assertEquals("alta", forecast.resortSlug)
 
-        val alerts = client.fetchAlerts("alta")
-        assertEquals(1, alerts.alerts.size)
-        assertEquals("Winter Storm Warning", alerts.alerts[0].event)
-
-        val compare = client.fetchCompare(listOf("alta"))
-        assertEquals(1, compare.size)
-        assertEquals("alta", compare[0].slug)
-    }
-
-    @Test
-    fun throwsCirqueApiExceptionOnHttpError() = runTest {
-        val client = clientWithRoutes(
-            mapOf("/v1/resorts/missing/alerts" to (404 to """{"error":"Not found"}""")),
-        )
-        var caught: CirqueApiException? = null
-        try {
-            client.fetchAlerts("missing")
-        } catch (e: CirqueApiException) {
-            caught = e
-        }
-        assertEquals(404, caught?.statusCode)
-    }
-
-    @Test
-    fun encodesPathSegmentsAndSupportsSearchEnvelopes() = runTest {
-        val searchJson = """
-            [
-              {
-                "name": "Mount Hood",
-                "region": "Oregon",
-                "country": "US",
-                "latitude": 45.373,
-                "longitude": -121.696,
-                "elevationM": 3429.0,
-                "timezone": "America/Los_Angeles",
-                "isCurated": false
-              }
-            ]
-        """.trimIndent()
-        val client = clientWithRoutes(
-            mapOf(
-                "/v1/resorts/alta%2Futah/forecast" to (200 to loadFixture("forecast-alta.json")),
-                "/v1/resorts/search" to (200 to """{"results":$searchJson}"""),
-                "/v1/travel/corridors/donner-pass-i80" to (200 to loadFixture("travel-corridor-donner.json")),
-                "/v1/accuracy" to (200 to loadFixture("accuracy-scorecard.json")),
-                "/v1/accuracy/live-summary" to (200 to loadFixture("live-verification-summary.json")),
-                "/v1/forecast/point" to (200 to loadFixture("forecast-alta.json")),
-            ),
-        )
-
-        assertEquals("alta", client.fetchForecast("alta/utah").resortSlug)
-        assertEquals("Mount Hood", client.searchLocations("  hood ").single().name)
-        assertTrue(client.searchLocations("   ").isEmpty())
-        assertEquals("donner-pass-i80", client.fetchTravelCorridor("donner-pass-i80").corridor.id)
-        assertTrue(client.fetchAccuracy().models.isNotEmpty())
-        assertTrue(client.fetchLiveVerificationSummary().sampleCount >= 0)
-
-        val point = SearchLocationResult(
+        val pointLocation = SearchLocationResult(
             name = "Mount Hood",
             region = "Oregon",
             country = "US",
             latitude = 45.373,
             longitude = -121.696,
-            elevationM = 3429.0,
+            elevationM = 3428.6,
             timezone = "America/Los_Angeles",
+            isCurated = false,
         )
-        assertEquals("alta", client.fetchPointForecast(point).resortSlug)
+        val pointForecast = client.fetchPointForecast(pointLocation)
+        assertEquals("alta", pointForecast.resortSlug)
+
+        val observations = client.fetchObservations("alta")
+        assertEquals(1, observations.stations.size)
+
+        val travel = client.fetchTravelCorridor("donner-pass-i80")
+        assertEquals("donner-pass-i80", travel.corridor.id)
+
+        val accuracy = client.fetchAccuracy()
+        assertTrue(accuracy.models.isNotEmpty())
+
+        val liveSummary = client.fetchLiveVerificationSummary()
+        assertTrue(liveSummary.sampleCount >= 0)
+
+        val alerts = client.fetchAlerts("alta")
+        assertEquals(1, alerts.alerts.size)
+        assertEquals("Winter Storm Warning", alerts.alerts[0].event)
+
+        val compare = client.fetchCompare(listOf("alta", "snowbird"))
+        assertEquals(1, compare.size)
+        assertEquals("alta", compare[0].slug)
+
+        val searchUrl = recordedUrls.first { it.encodedPath == "/v1/resorts/search" }
+        assertEquals("alta", searchUrl.queryParameter("q"))
+
+        val dashboardUrl = recordedUrls.first { it.encodedPath == "/v1/dashboard" }
+        assertEquals("25", dashboardUrl.queryParameter("limit"))
+        assertEquals("alta,snowbird", dashboardUrl.queryParameter("slugs"))
+
+        val pointUrl = recordedUrls.first { it.encodedPath == "/v1/forecast/point" }
+        assertEquals("45.373", pointUrl.queryParameter("lat"))
+        assertEquals("-121.696", pointUrl.queryParameter("lon"))
+        assertEquals("3429", pointUrl.queryParameter("elevationM"))
+        assertEquals("Mount Hood", pointUrl.queryParameter("name"))
+        assertEquals("Oregon", pointUrl.queryParameter("region"))
+        assertEquals("US", pointUrl.queryParameter("country"))
+        assertEquals("America/Los_Angeles", pointUrl.queryParameter("timezone"))
+
+        val compareUrl = recordedUrls.first { it.encodedPath == "/v1/compare" }
+        assertEquals("alta,snowbird", compareUrl.queryParameter("slugs"))
     }
 
     @Test
-    fun wrapsSerializationErrorsInCirqueApiExceptionWithoutMaskingArrayErrors() = runTest {
-        val client = clientWithRoutes(
+    fun supportsEnvelopePayloadsForResortsSearchAndCompare() = runTest {
+        val resortsFixture = loadFixture("resorts.json")
+        val searchItem = """
+            {
+              "name": "Mount Baker",
+              "region": "Washington",
+              "country": "US",
+              "latitude": 48.776,
+              "longitude": -121.814,
+              "elevationM": 3286.0,
+              "timezone": "America/Los_Angeles",
+              "isCurated": false
+            }
+        """.trimIndent()
+        val compareItem = """
+            {
+              "slug": "alta",
+              "name": "Alta",
+              "region": "Utah",
+              "country": "US",
+              "midElevationM": 2895.0,
+              "snow24h": { "p10Cm": 15.0, "p50Cm": 22.0, "p90Cm": 30.0 },
+              "snow48h": { "p10Cm": 25.0, "p50Cm": 36.0, "p90Cm": 48.0 },
+              "snow7d": { "p10Cm": 40.0, "p50Cm": 55.0, "p90Cm": 75.0 },
+              "avgSlr24h": 14.0,
+              "snowQuality": "blower",
+              "powderScore": 9.2,
+              "confidencePct": 86.0,
+              "currentTempC": -8.0,
+              "windHoldRisk": "low"
+            }
+        """.trimIndent()
+
+        val clientResults = clientWithRoutes(
             mapOf(
-                "/v1/resorts" to (200 to """[{"slug":"alta"}]"""),
-                "/v1/resorts/search" to (200 to """{"unexpected":[]}"""),
+                "/v1/resorts" to (200 to """{"resorts": $resortsFixture}"""),
+                "/v1/resorts/search" to (200 to """{"results": [$searchItem]}"""),
+                "/v1/compare" to (200 to """{"items": [$compareItem]}"""),
             ),
         )
+        assertTrue(clientResults.fetchResorts().isNotEmpty())
+        assertEquals("Mount Baker", clientResults.searchLocations("baker").first().name)
+        assertEquals("alta", clientResults.fetchCompare().first().slug)
 
-        var resortsErr: CirqueApiException? = null
-        try {
-            client.fetchResorts()
-        } catch (e: CirqueApiException) {
-            resortsErr = e
-        }
-        assertNotNull(resortsErr)
-        assertTrue(resortsErr!!.message!!.contains("resorts"))
-
-        var searchErr: CirqueApiException? = null
-        try {
-            client.searchLocations("alta")
-        } catch (e: CirqueApiException) {
-            searchErr = e
-        }
-        assertNotNull(searchErr)
-        assertTrue(searchErr!!.message!!.contains("missing results/items"))
+        val clientItems = clientWithRoutes(
+            mapOf("/v1/resorts/search" to (200 to """{"items": [$searchItem]}""")),
+        )
+        assertEquals("Mount Baker", clientItems.searchLocations("baker").first().name)
     }
 
     @Test
-    fun cancellingCoroutineCancelsInFlightOkHttpCall() = runTest {
+    fun encodesSpecialCharactersInPathSegments() = runTest {
+        val recordedUrls = CopyOnWriteArrayList<HttpUrl>()
+        val client = clientWithHandler(recordedUrls) { req ->
+            when {
+                req.url.encodedPath.endsWith("/forecast") -> 200 to loadFixture("forecast-alta.json")
+                req.url.encodedPath.startsWith("/v1/travel/corridors/") -> 200 to loadFixture("travel-corridor-donner.json")
+                else -> 404 to "{}"
+            }
+        }
+
+        client.fetchForecast("alta/basin?inject=1#frag")
+        client.fetchTravelCorridor("corridor with spaces/1")
+
+        val forecastUrl = recordedUrls[0]
+        assertEquals("/v1/resorts/alta%2Fbasin%3Finject=1%23frag/forecast", forecastUrl.encodedPath)
+        assertEquals(
+            listOf("v1", "resorts", "alta/basin?inject=1#frag", "forecast"),
+            forecastUrl.pathSegments,
+        )
+        assertNull(forecastUrl.query)
+        assertNull(forecastUrl.fragment)
+
+        val corridorUrl = recordedUrls[1]
+        assertEquals("/v1/travel/corridors/corridor%20with%20spaces%2F1", corridorUrl.encodedPath)
+        assertEquals(
+            listOf("v1", "travel", "corridors", "corridor with spaces/1"),
+            corridorUrl.pathSegments,
+        )
+    }
+
+    @Test
+    fun coroutineCancellationCancelsUnderlyingOkHttpCall() = runTest {
         val startedLatch = CountDownLatch(1)
-        val cancelledLatch = CountDownLatch(1)
-        var capturedCall: Call? = null
+        val releaseLatch = CountDownLatch(1)
+        val observedCanceled = AtomicBoolean(false)
 
         val okHttp = OkHttpClient.Builder()
             .addInterceptor { chain ->
-                capturedCall = chain.call()
                 startedLatch.countDown()
-                try {
-                    Thread.sleep(5_000)
-                } catch (_: InterruptedException) {
-                    // Expected on cancellation
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    if (releaseLatch.await(10, TimeUnit.MILLISECONDS)) {
+                        break
+                    }
                 }
                 if (chain.call().isCanceled()) {
-                    cancelledLatch.countDown()
+                    observedCanceled.set(true)
+                    throw IOException("Canceled")
                 }
-                throw IOException("cancelled")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("[]".toResponseBody("application/json".toMediaType()))
+                    .build()
             }
             .build()
 
         val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
-        val job = async(Dispatchers.IO) {
-            client.fetchAccuracy()
+        val deferred = async(Dispatchers.Default) {
+            client.fetchResorts()
         }
 
-        assertTrue(startedLatch.await(2, TimeUnit.SECONDS))
-        job.cancel()
-        assertTrue(cancelledLatch.await(2, TimeUnit.SECONDS) || capturedCall?.isCanceled() == true)
+        val started = withContext(Dispatchers.IO) { startedLatch.await(3, TimeUnit.SECONDS) }
+        assertTrue("Expected OkHttp request to start", started)
+
+        deferred.cancel()
+        try {
+            deferred.await()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // expected
+        } finally {
+            releaseLatch.countDown()
+        }
+
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (!observedCanceled.get() && System.nanoTime() < waitDeadline) {
+            withContext(Dispatchers.IO) { Thread.sleep(10) }
+        }
+        assertTrue("Expected OkHttp Call.cancel() to be triggered", observedCanceled.get())
+    }
+
+    @Test
+    fun throwsSafeCirqueApiExceptionOnHttpAndPayloadErrorsWithoutMaskingArraySchemaErrors() = runTest {
+        val html500 = "<html><body><h1>502 Bad Gateway</h1><p>Internal stack trace secret</p></body></html>"
+        val client = clientWithRoutes(
+            mapOf(
+                "/v1/resorts/missing/alerts" to (404 to """{"error":"Not found"}"""),
+                "/v1/accuracy" to (500 to html500),
+                "/v1/dashboard" to (200 to "   "),
+                "/v1/resorts/alta/forecast" to (200 to "{not-valid-json"),
+                "/v1/resorts" to (200 to """[{"slug":"alta"}]"""),
+            ),
+        )
+
+        try {
+            client.fetchAlerts("missing")
+            fail("Expected CirqueApiException for 404")
+        } catch (e: CirqueApiException) {
+            assertEquals(404, e.statusCode)
+        }
+
+        try {
+            client.fetchAccuracy()
+            fail("Expected CirqueApiException for 500")
+        } catch (e: CirqueApiException) {
+            assertEquals(500, e.statusCode)
+            assertFalse("Must not leak raw HTML payload", e.message.orEmpty().contains("<html>"))
+            assertFalse("Must not leak internal body text", e.message.orEmpty().contains("stack trace"))
+        }
+
+        try {
+            client.fetchDashboard()
+            fail("Expected CirqueApiException for empty body")
+        } catch (e: CirqueApiException) {
+            assertTrue(e.message.orEmpty().contains("empty", ignoreCase = true))
+        }
+
+        try {
+            client.fetchForecast("alta")
+            fail("Expected CirqueApiException for malformed JSON")
+        } catch (e: CirqueApiException) {
+            assertTrue(e.cause is SerializationException)
+            assertFalse("Must not leak raw malformed body", e.message.orEmpty().contains("not-valid-json"))
+        }
+
+        try {
+            client.fetchResorts()
+            fail("Expected CirqueApiException for array item schema error")
+        } catch (e: CirqueApiException) {
+            val cause = e.cause
+            assertNotNull(cause)
+            assertTrue("Cause should be SerializationException", cause is SerializationException)
+            val causeMsg = cause?.message.orEmpty()
+            assertFalse(
+                "Array schema error must not be masked by ResortsEnvelope fallback: $causeMsg",
+                causeMsg.contains("ResortsEnvelope"),
+            )
+            assertTrue(
+                "Expected Resort schema failure detail, got: $causeMsg",
+                causeMsg.contains("Resort") || causeMsg.contains("name"),
+            )
+        }
+    }
+
+    @Test
+    fun nonSuccessfulResponseFailsFastWithoutReadingErrorBody() = runTest {
+        val bodyBytesRead = AtomicBoolean(false)
+        val bodyClosed = AtomicBoolean(false)
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val unreadSource = object : Source {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        bodyBytesRead.set(true)
+                        throw AssertionError("Error body bytes should not be read on non-2xx response")
+                    }
+
+                    override fun timeout(): Timeout = Timeout.NONE
+
+                    override fun close() {
+                        bodyClosed.set(true)
+                    }
+                }.buffer()
+                val unreadErrorBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "text/html".toMediaType()
+                    override fun contentLength(): Long = 1024L
+                    override fun source(): BufferedSource = unreadSource
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(503)
+                    .message("Service Unavailable")
+                    .body(unreadErrorBody)
+                    .build()
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        try {
+            client.fetchResorts()
+            fail("Expected CirqueApiException for 503")
+        } catch (e: CirqueApiException) {
+            assertEquals(503, e.statusCode)
+            assertFalse("Must not read error body bytes on non-2xx response", bodyBytesRead.get())
+            assertTrue("Must still close non-2xx response body", bodyClosed.get())
+        }
     }
 }
