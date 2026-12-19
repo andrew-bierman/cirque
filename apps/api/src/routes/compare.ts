@@ -13,6 +13,40 @@ import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
 const MAX_COMPARE_SLUGS = 15;
+export const MAX_CONCURRENT_RESORT_FETCHES = 6;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  if (items.length === 0) return results;
+
+  const safeConcurrency = Number.isFinite(concurrency)
+    ? Math.max(1, Math.floor(concurrency))
+    : MAX_CONCURRENT_RESORT_FETCHES;
+  const workerCount = Math.min(safeConcurrency, items.length);
+  let nextIndex = 0;
+  let failed = false;
+
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!failed) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      if (currentIndex >= items.length) break;
+      try {
+        results[currentIndex] = await mapper(items[currentIndex]!, currentIndex);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  });
+
+  await Promise.all(workers);
+  return results;
+}
 
 export function resolveResortsFromSlugs(
   slugsParam: string | undefined,
@@ -37,26 +71,25 @@ export function resolveResortsFromSlugs(
 export async function fetchCompareForecasts(
   resorts: Resort[],
   env: Env,
-  options?: { refresh?: boolean; fetchFn?: FetcherLike },
+  options?: { refresh?: boolean; fetchFn?: FetcherLike; concurrency?: number },
 ): Promise<Array<{ item: CompareResortItem; generatedAt: string }>> {
-  return Promise.all(
-    resorts.map(async (resort) => {
-      const forecast = await getOrFetchForecast(resort, env, {
-        refresh: options?.refresh,
-        fetchFn: options?.fetchFn,
-      });
-      return {
-        item: forecastToCompareItem(forecast, resort),
-        generatedAt: forecast.provenance.generatedAt,
-      };
-    }),
-  );
+  const concurrency = options?.concurrency ?? MAX_CONCURRENT_RESORT_FETCHES;
+  return mapWithConcurrency(resorts, concurrency, async (resort) => {
+    const forecast = await getOrFetchForecast(resort, env, {
+      refresh: options?.refresh,
+      fetchFn: options?.fetchFn,
+    });
+    return {
+      item: forecastToCompareItem(forecast, resort),
+      generatedAt: forecast.provenance.generatedAt,
+    };
+  });
 }
 
 export async function fetchCompareItems(
   resorts: Resort[],
   env: Env,
-  options?: { refresh?: boolean; fetchFn?: FetcherLike },
+  options?: { refresh?: boolean; fetchFn?: FetcherLike; concurrency?: number },
 ): Promise<CompareResortItem[]> {
   const entries = await fetchCompareForecasts(resorts, env, options);
   return entries.map((e) => e.item);
@@ -67,7 +100,6 @@ export function createCompareRouter(deps?: RuntimeDeps) {
     "/",
     async ({ query, request, set }) => {
       const { env } = getRequestRuntime();
-      const refresh = query.refresh === "true" || query.refresh === true;
       const resolved = resolveResortsFromSlugs(query.slugs);
 
       let resorts: Resort[];
@@ -86,8 +118,9 @@ export function createCompareRouter(deps?: RuntimeDeps) {
         resorts = RESORTS_CATALOG.filter((r) => r.featured).slice(0, MAX_COMPARE_SLUGS);
       }
 
+      // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
       const payload = await fetchCompareItems(resorts, env, {
-        refresh,
+        refresh: false,
         fetchFn: deps?.fetchFn,
       });
 
@@ -96,7 +129,11 @@ export function createCompareRouter(deps?: RuntimeDeps) {
     {
       query: t.Object({
         slugs: t.Optional(t.String()),
-        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+        refresh: t.Optional(
+          t.Union([t.String(), t.Boolean()], {
+            description: "Ignored on multi-resort compare requests; responses read through cache.",
+          }),
+        ),
       }),
     },
   );

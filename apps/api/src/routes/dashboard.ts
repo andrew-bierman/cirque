@@ -46,7 +46,6 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
     "/",
     async ({ query, request, set }) => {
       const { env } = getRequestRuntime();
-      const refresh = query.refresh === "true" || query.refresh === true;
       const limit = parseDashboardLimit(query.limit);
       const resolved = resolveResortsFromSlugs(query.slugs);
 
@@ -63,8 +62,9 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
         resorts = RESORTS_CATALOG;
       }
 
+      // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
       const entries = await fetchCompareForecasts(resorts, env, {
-        refresh,
+        refresh: false,
         fetchFn: deps?.fetchFn,
       });
       const items = entries.map((e) => e.item);
@@ -117,7 +117,11 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       query: t.Object({
         slugs: t.Optional(t.String()),
         limit: t.Optional(t.Union([t.String(), t.Number()])),
-        refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
+        refresh: t.Optional(
+          t.Union([t.String(), t.Boolean()], {
+            description: "Ignored on multi-resort dashboard requests; responses read through cache.",
+          }),
+        ),
       }),
     },
   );

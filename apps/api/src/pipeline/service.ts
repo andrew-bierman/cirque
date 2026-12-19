@@ -41,15 +41,15 @@ export async function getOrFetchForecast(
   return forecast;
 }
 
-export async function getOrFetchObservations(
+export async function getOrFetchObservationsWithStatus(
   resort: Resort,
   env: Env,
   options?: { refresh?: boolean; fetchFn?: FetcherLike },
-): Promise<ObservationsResponse> {
+): Promise<{ observations: ObservationsResponse; live: boolean }> {
   if (!options?.refresh) {
     const cached = await getCachedObservations(env, resort.slug);
     if (cached) {
-      return cached;
+      return { observations: cached, live: true };
     }
   }
 
@@ -61,5 +61,14 @@ export async function getOrFetchObservations(
     await putCachedObservations(env, resort.slug, observations);
   }
 
+  return { observations, live };
+}
+
+export async function getOrFetchObservations(
+  resort: Resort,
+  env: Env,
+  options?: { refresh?: boolean; fetchFn?: FetcherLike },
+): Promise<ObservationsResponse> {
+  const { observations } = await getOrFetchObservationsWithStatus(resort, env, options);
   return observations;
 }

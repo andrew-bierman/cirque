@@ -34,12 +34,39 @@ interface MemoryEntry<T> {
 
 interface StoredEnvelope<T> {
   storedAt: number;
+  ttlMs?: number;
+  expiresAt?: number;
   data: T;
 }
 
-const FORECAST_TTL_MS = 90 * 60 * 1000;
+export const FORECAST_TTL_MS = 90 * 60 * 1000;
+export const FALLBACK_TTL_MS = 2 * 60 * 1000;
 const OBSERVATIONS_TTL_MS = 15 * 60 * 1000;
 const ALERTS_TTL_MS = 15 * 60 * 1000;
+
+function resolveEnvelopeExpiresAt(envelope: StoredEnvelope<unknown>, defaultTtlMs: number): number {
+  if (typeof envelope.expiresAt === "number" && Number.isFinite(envelope.expiresAt)) {
+    return envelope.expiresAt;
+  }
+  if (typeof envelope.storedAt === "number" && Number.isFinite(envelope.storedAt)) {
+    const ttlMs =
+      typeof envelope.ttlMs === "number" && Number.isFinite(envelope.ttlMs) && envelope.ttlMs >= 0
+        ? envelope.ttlMs
+        : defaultTtlMs;
+    return envelope.storedAt + ttlMs;
+  }
+  return -1;
+}
+
+function withCachedForecastProvenance(forecast: ForecastResponse): ForecastResponse {
+  return {
+    ...forecast,
+    provenance: {
+      ...forecast.provenance,
+      cacheStatus: forecast.provenance.cacheStatus === "fallback" ? "fallback" : "hit",
+    },
+  };
+}
 
 const memoryForecastCache = new Map<string, MemoryEntry<ForecastResponse>>();
 const memoryObservationsCache = new Map<string, MemoryEntry<ObservationsResponse>>();
@@ -73,16 +100,16 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
       const obj = await env.FORECAST_BUCKET.get(r2Key);
       if (obj) {
         const envelope = (await obj.json()) as StoredEnvelope<unknown>;
-        if (envelope && now - envelope.storedAt < FORECAST_TTL_MS) {
+        if (envelope) {
           const parsed = ForecastResponseSchema.safeParse(envelope.data);
           if (parsed.success) {
-            return {
-              ...parsed.data,
-              provenance: {
-                ...parsed.data.provenance,
-                cacheStatus: "hit",
-              },
-            };
+            const defaultTtlMs =
+              parsed.data.provenance.cacheStatus === "fallback"
+                ? FALLBACK_TTL_MS
+                : FORECAST_TTL_MS;
+            if (now < resolveEnvelopeExpiresAt(envelope, defaultTtlMs)) {
+              return withCachedForecastProvenance(parsed.data);
+            }
           }
         }
       }
@@ -99,13 +126,7 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
         const raw = await match.json();
         const parsed = ForecastResponseSchema.safeParse(raw);
         if (parsed.success) {
-          return {
-            ...parsed.data,
-            provenance: {
-              ...parsed.data.provenance,
-              cacheStatus: "hit",
-            },
-          };
+          return withCachedForecastProvenance(parsed.data);
         }
       }
     } catch {
@@ -115,13 +136,7 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
 
   const mem = memoryForecastCache.get(slug);
   if (mem && mem.expiresAt > now) {
-    return {
-      ...mem.value,
-      provenance: {
-        ...mem.value.provenance,
-        cacheStatus: "hit",
-      },
-    };
+    return withCachedForecastProvenance(mem.value);
   }
   if (mem) {
     memoryForecastCache.delete(slug);
@@ -136,7 +151,8 @@ export async function putCachedForecast(
   forecast: ForecastResponse,
 ): Promise<void> {
   const now = Date.now();
-  const ttlMs = forecast.provenance.cacheStatus === "fallback" ? 2 * 60 * 1000 : FORECAST_TTL_MS;
+  const ttlMs =
+    forecast.provenance.cacheStatus === "fallback" ? FALLBACK_TTL_MS : FORECAST_TTL_MS;
 
   memoryForecastCache.set(slug, {
     value: forecast,
@@ -147,6 +163,8 @@ export async function putCachedForecast(
     try {
       const envelope: StoredEnvelope<ForecastResponse> = {
         storedAt: now,
+        ttlMs,
+        expiresAt: now + ttlMs,
         data: forecast,
       };
       await env.FORECAST_BUCKET.put(`forecasts/${slug}.json`, JSON.stringify(envelope), {

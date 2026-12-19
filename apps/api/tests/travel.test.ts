@@ -496,6 +496,171 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
     expect(outage.closure.status).toBe("unknown");
     expect(outage.traction.status).toBe("unknown");
   });
+
+  test("documents travel corridor routes in /openapi/json and narrows UDOT_EVENTS_FEED query (#349)", async () => {
+    const app = createApp({ fetchFn: async () => new Response(null, { status: 503 }) });
+    const specRes = await app.request("/openapi/json");
+    expect(specRes.status).toBe(200);
+    const spec = (await specRes.json()) as {
+      paths: Record<
+        string,
+        { get?: { summary?: string; tags?: string[]; parameters?: Array<{ name: string; in: string }> } }
+      >;
+    };
+
+    expect(spec.paths["/v1/travel/corridors"]?.get?.summary).toBeTruthy();
+    expect(spec.paths["/v1/travel/corridors"]?.get?.tags).toContain("Travel");
+    const detailOp = spec.paths["/v1/travel/corridors/{id}"]?.get;
+    expect(detailOp?.summary).toBeTruthy();
+    expect(detailOp?.tags).toContain("Travel");
+    expect(detailOp?.parameters?.some((p) => p.name === "id" && p.in === "path")).toBe(true);
+
+    const eventsUrl = new URL(UDOT_EVENTS_FEED);
+    const where = eventsUrl.searchParams.get("where") ?? "";
+    expect(where).not.toBe("1=1");
+    for (const token of [
+      "RoadwayName",
+      "Location",
+      "Description",
+      "SR-210",
+      "SR210",
+      "SR-190",
+      "SR190",
+      "COTTONWOOD",
+      "ALTA",
+      "SNOWBIRD",
+      "BRIGHTON",
+      "SOLITUDE",
+    ]) {
+      expect(where).toContain(token);
+    }
+  });
+
+  test("refreshes UDOT snapshots when events or nws snapshots are missing or stale even if RTR is fresh (#349)", async () => {
+    const rtrFixture = loadTravelFixture("udot-rtr-cottonwood.json") as {
+      features: Array<{ attributes: { LATEST_LOCAL_DATETIME: number } }>;
+    };
+    const eventsFixture = loadTravelFixture("udot-traffic-events.json");
+    const nwsFixture = loadTravelFixture("nws-utz111-alerts.json") as {
+      features: unknown[];
+      updated: string;
+    };
+    const latestMs = Math.max(...rtrFixture.features.map((f) => f.attributes.LATEST_LOCAL_DATETIME));
+    const evalNow = latestMs + 5 * 60_000;
+
+    // Case 1: RTR is fresh in R2, but events & NWS snapshots are missing
+    const stored1 = new Map<string, { value: string; uploaded?: Date }>([
+      [UDOT_RTR_SNAPSHOT, { value: JSON.stringify(rtrFixture), uploaded: new Date(evalNow - 60_000) }],
+    ]);
+    const upstream1: string[] = [];
+    const bucket1 = {
+      async get(key: string) {
+        const entry = stored1.get(key);
+        if (!entry) return null;
+        const body = new Response(entry.value);
+        return {
+          size: new TextEncoder().encode(entry.value).byteLength,
+          uploaded: entry.uploaded,
+          json: () => body.json(),
+        };
+      },
+      async put(key: string, value: string) {
+        stored1.set(key, { value, uploaded: new Date(evalNow) });
+      },
+    } as unknown as R2Bucket;
+
+    const provider1 = createUdotProvider(async (url) => {
+      const s = String(url);
+      upstream1.push(s);
+      if (s === UDOT_RTR_FEED) return Response.json(rtrFixture);
+      if (s === UDOT_EVENTS_FEED) return Response.json(eventsFixture);
+      if (s === NWS_UTZ111_ALERTS_FEED) return Response.json(nwsFixture);
+      return new Response("Not found", { status: 404 });
+    }, () => evalNow);
+
+    await provider1.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket1 });
+    expect(upstream1).toHaveLength(3);
+    expect(stored1.has(UDOT_EVENTS_SNAPSHOT)).toBe(true);
+    expect(stored1.has(UDOT_NWS_SNAPSHOT)).toBe(true);
+
+    // Case 2: RTR and events are fresh, but NWS snapshot has stale updated timestamp (> 30m old)
+    const staleNws = {
+      ...nwsFixture,
+      updated: new Date(evalNow - 45 * 60_000).toISOString(),
+    };
+    const freshNws = {
+      ...nwsFixture,
+      updated: new Date(evalNow - 60_000).toISOString(),
+    };
+    const stored2 = new Map<string, { value: string; uploaded?: Date }>([
+      [UDOT_RTR_SNAPSHOT, { value: JSON.stringify(rtrFixture), uploaded: new Date(evalNow - 60_000) }],
+      [UDOT_EVENTS_SNAPSHOT, { value: JSON.stringify(eventsFixture), uploaded: new Date(evalNow - 60_000) }],
+      [UDOT_NWS_SNAPSHOT, { value: JSON.stringify(staleNws), uploaded: new Date(evalNow - 60_000) }],
+    ]);
+    const upstream2: string[] = [];
+    const bucket2 = {
+      async get(key: string) {
+        const entry = stored2.get(key);
+        if (!entry) return null;
+        const body = new Response(entry.value);
+        return {
+          size: new TextEncoder().encode(entry.value).byteLength,
+          uploaded: entry.uploaded,
+          json: () => body.json(),
+        };
+      },
+      async put(key: string, value: string) {
+        stored2.set(key, { value, uploaded: new Date(evalNow) });
+      },
+    } as unknown as R2Bucket;
+
+    const provider2 = createUdotProvider(async (url) => {
+      const s = String(url);
+      upstream2.push(s);
+      if (s === UDOT_RTR_FEED) return Response.json(rtrFixture);
+      if (s === UDOT_EVENTS_FEED) return Response.json(eventsFixture);
+      if (s === NWS_UTZ111_ALERTS_FEED) return Response.json(freshNws);
+      return new Response("Not found", { status: 404 });
+    }, () => evalNow);
+
+    await provider2.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket2 });
+    expect(upstream2).toHaveLength(3);
+
+    // Case 3: RTR and NWS are fresh, but events snapshot R2 uploaded time is stale (> 30m old)
+    const stored3 = new Map<string, { value: string; uploaded?: Date }>([
+      [UDOT_RTR_SNAPSHOT, { value: JSON.stringify(rtrFixture), uploaded: new Date(evalNow - 60_000) }],
+      [UDOT_EVENTS_SNAPSHOT, { value: JSON.stringify(eventsFixture), uploaded: new Date(evalNow - 45 * 60_000) }],
+      [UDOT_NWS_SNAPSHOT, { value: JSON.stringify(freshNws), uploaded: new Date(evalNow - 60_000) }],
+    ]);
+    const upstream3: string[] = [];
+    const bucket3 = {
+      async get(key: string) {
+        const entry = stored3.get(key);
+        if (!entry) return null;
+        const body = new Response(entry.value);
+        return {
+          size: new TextEncoder().encode(entry.value).byteLength,
+          uploaded: entry.uploaded,
+          json: () => body.json(),
+        };
+      },
+      async put(key: string, value: string) {
+        stored3.set(key, { value, uploaded: new Date(evalNow) });
+      },
+    } as unknown as R2Bucket;
+
+    const provider3 = createUdotProvider(async (url) => {
+      const s = String(url);
+      upstream3.push(s);
+      if (s === UDOT_RTR_FEED) return Response.json(rtrFixture);
+      if (s === UDOT_EVENTS_FEED) return Response.json(eventsFixture);
+      if (s === NWS_UTZ111_ALERTS_FEED) return Response.json(freshNws);
+      return new Response("Not found", { status: 404 });
+    }, () => evalNow);
+
+    await provider3.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket3 });
+    expect(upstream3).toHaveLength(3);
+  });
 });
 
 describe("scheduled cron routing for travel snapshots", () => {

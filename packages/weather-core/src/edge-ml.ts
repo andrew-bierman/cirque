@@ -118,6 +118,7 @@ export interface CirqueEdgeModelInput {
   windKph?: number;
   windDirDeg?: number;
   aspectDeg?: number;
+  slopeDeg?: number;
   elevationM?: number;
   horizonHours?: number;
   dgzProximity?: number;
@@ -180,6 +181,8 @@ export async function loadEdgeModelForCountry(
       ? [
           CIRQUE_CONUS_MH_MODEL_R2_KEY,
           CIRQUE_CONUS_MODEL_R2_KEY,
+          CIRQUE_CONUS_V24_MODEL_R2_KEY,
+          CIRQUE_CONUS_V20_MODEL_R2_KEY,
           EDGE_MODEL_V5_R2_KEY,
           EDGE_MODEL_V4_R2_KEY,
           EDGE_MODEL_V3_R2_KEY,
@@ -187,6 +190,8 @@ export async function loadEdgeModelForCountry(
       : primaryKey === CIRQUE_CONUS_MODEL_R2_KEY
         ? [
             CIRQUE_CONUS_MODEL_R2_KEY,
+            CIRQUE_CONUS_V24_MODEL_R2_KEY,
+            CIRQUE_CONUS_V20_MODEL_R2_KEY,
             EDGE_MODEL_V5_R2_KEY,
             EDGE_MODEL_V4_R2_KEY,
             EDGE_MODEL_V3_R2_KEY,
@@ -194,6 +199,8 @@ export async function loadEdgeModelForCountry(
         : [
             CIRQUE_GLOBAL_MODEL_R2_KEY,
             CIRQUE_GLOBAL_V30_MODEL_R2_KEY,
+            CIRQUE_GLOBAL_V23_MODEL_R2_KEY,
+            CIRQUE_GLOBAL_V22_MODEL_R2_KEY,
             CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
             CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
             EDGE_MODEL_GLOBAL_V7_R2_KEY,
@@ -201,6 +208,8 @@ export async function loadEdgeModelForCountry(
             EDGE_MODEL_GLOBAL_V5_R2_KEY,
             EDGE_MODEL_GLOBAL_V4_R2_KEY,
             CIRQUE_CONUS_MODEL_R2_KEY,
+            CIRQUE_CONUS_V24_MODEL_R2_KEY,
+            CIRQUE_CONUS_V20_MODEL_R2_KEY,
             EDGE_MODEL_V5_R2_KEY,
             EDGE_MODEL_V4_R2_KEY,
             EDGE_MODEL_V3_R2_KEY,
@@ -388,6 +397,10 @@ export function evaluateCirqueEdgeModel(
         : 0.25;
     const temp700 = input.tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
     const elevAnom = clamp(elevationM - 2500, -250, 600);
+    const slopeDeg =
+      input.slopeDeg !== undefined && Number.isFinite(input.slopeDeg)
+        ? clamp(input.slopeDeg, 0, 90)
+        : 24;
     const mlpVec = [
       p10Swe,
       rawPrecipMm,
@@ -399,7 +412,7 @@ export function evaluateCirqueEdgeModel(
       windKph,
       align,
       elevAnom,
-      24,
+      slopeDeg,
       Math.sin(aspectRad),
       Math.cos(aspectRad),
       lakeFactor,

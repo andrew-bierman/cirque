@@ -99,13 +99,15 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
   return alerts;
 }
 
+export const ALERTS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
+
 /**
  * Creates the resort weather alerts router (`GET /v1/resorts/:slug/alerts`).
  */
 export function createAlertsRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/alerts",
-    async ({ params, query }) => {
+    async ({ params, query, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
         return status(404, { error: "Resort not found", slug: params.slug });
@@ -121,6 +123,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         });
 
       if (resort.country !== "US") {
+        set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
         return emptyResponse();
       }
 
@@ -129,6 +132,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       if (!refresh) {
         const cached = await getCachedAlerts(env, resort.slug);
         if (cached) {
+          set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
           return cached;
         }
       }
@@ -146,6 +150,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         });
 
         if (!response.ok) {
+          set.headers["Cache-Control"] = "no-store";
           return emptyResponse();
         }
 
@@ -166,8 +171,10 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
           await persistTask;
         }
 
+        set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
         return alertsResponse;
       } catch {
+        set.headers["Cache-Control"] = "no-store";
         return emptyResponse();
       }
     },

@@ -18,8 +18,11 @@ import {
 } from "@cirque/contracts";
 import { z } from "zod";
 import apiPackageJson from "../package.json";
-import { createApp } from "../src/app";
-import { mapNwsFeatures } from "../src/routes/alerts";
+import { checkRateLimit, createApp } from "../src/app";
+import { ALERTS_CACHE_CONTROL, mapNwsFeatures } from "../src/routes/alerts";
+import { MAX_CONCURRENT_RESORT_FETCHES } from "../src/routes/compare";
+import { FORECAST_CACHE_CONTROL } from "../src/routes/forecast";
+import { OBSERVATIONS_CACHE_CONTROL } from "../src/routes/observations";
 import {
   EDGE_SW_CACHE_CONTROL,
   computeEtag,
@@ -48,7 +51,13 @@ import {
   selectEdgeModelKey,
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
-import { VerificationLedgerResponseSchema, clearInMemoryCaches } from "../src/storage/cache";
+import {
+  FALLBACK_TTL_MS,
+  VerificationLedgerResponseSchema,
+  clearInMemoryCaches,
+  getCachedForecast,
+  putCachedForecast,
+} from "../src/storage/cache";
 import type { Env } from "../src/types";
 
 function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: number }) {
@@ -2182,5 +2191,250 @@ describe("@cirque/api routes", () => {
     });
     expect(legacyParsed.regions).toBeUndefined();
     expect(legacyParsed.edgeModels).toBeUndefined();
+  });
+
+  it("enforces short R2 fallback TTL and preserves cacheStatus='fallback' without poisoning (#349)", async () => {
+    const r2Store = new Map<string, string>();
+    const bucket = {
+      async get(key: string) {
+        const val = r2Store.get(key);
+        return val ? { json: async () => JSON.parse(val) } : null;
+      },
+      async put(key: string, value: string) {
+        r2Store.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const env: Env = { FORECAST_BUCKET: bucket };
+    const failMock = createMockFetcher({ failOpenMeteo: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+
+    const originalNow = Date.now;
+    let fakeNow = Date.UTC(2026, 11, 19, 12, 0, 0);
+    Date.now = () => fakeNow;
+    try {
+      const res = await appFail.request("/v1/resorts/alta/forecast", undefined, env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      const fallback = ForecastResponseSchema.parse(await res.json());
+      expect(fallback.provenance.cacheStatus).toBe("fallback");
+
+      // Envelope persisted in R2 carries the 2-minute fallback TTL
+      const rawStored = r2Store.get("forecasts/alta.json");
+      expect(rawStored).toBeDefined();
+      const envelope = JSON.parse(rawStored!) as {
+        storedAt: number;
+        ttlMs?: number;
+        expiresAt?: number;
+      };
+      expect(envelope.ttlMs).toBe(FALLBACK_TTL_MS);
+      expect(envelope.expiresAt).toBe(fakeNow + FALLBACK_TTL_MS);
+
+      // In-memory read within 2 minutes preserves cacheStatus='fallback'
+      const memCached = await getCachedForecast({}, "alta");
+      expect(memCached?.provenance.cacheStatus).toBe("fallback");
+
+      // R2 read within 2 minutes (after clearing in-memory cache) preserves cacheStatus='fallback'
+      clearInMemoryCaches();
+      fakeNow += 60_000;
+      const r2Cached = await getCachedForecast(env, "alta");
+      expect(r2Cached).not.toBeNull();
+      expect(r2Cached?.provenance.cacheStatus).toBe("fallback");
+
+      // Past the 2-minute fallback TTL (but well within 90m normal TTL), R2 entry must expire
+      fakeNow += FALLBACK_TTL_MS + 1000;
+      const expired = await getCachedForecast(env, "alta");
+      expect(expired).toBeNull();
+
+      // Legacy R2 envelope without ttlMs/expiresAt still enforces 2m TTL for fallback forecasts
+      r2Store.set(
+        "forecasts/solitude.json",
+        JSON.stringify({ storedAt: fakeNow - 3 * 60_000, data: fallback }),
+      );
+      expect(await getCachedForecast(env, "solitude")).toBeNull();
+      r2Store.set(
+        "forecasts/solitude.json",
+        JSON.stringify({ storedAt: fakeNow - 60_000, data: fallback }),
+      );
+      expect((await getCachedForecast(env, "solitude"))?.provenance.cacheStatus).toBe("fallback");
+
+      // Legacy R2 envelope without ttlMs/expiresAt still works with 90m default TTL and marks 'hit'
+      const liveForecast = {
+        ...fallback,
+        provenance: { ...fallback.provenance, cacheStatus: "live" as const },
+      };
+      r2Store.set(
+        "forecasts/snowbird.json",
+        JSON.stringify({ storedAt: fakeNow - 10 * 60_000, data: liveForecast }),
+      );
+      const legacyCached = await getCachedForecast(env, "snowbird");
+      expect(legacyCached).not.toBeNull();
+      expect(legacyCached?.provenance.cacheStatus).toBe("hit");
+
+      // Explicit putCachedForecast for live forecast writes 90m TTL
+      await putCachedForecast(env, "brighton", liveForecast);
+      const brightonEnv = JSON.parse(r2Store.get("forecasts/brighton.json")!) as {
+        ttlMs?: number;
+      };
+      expect(brightonEnv.ttlMs).toBe(90 * 60 * 1000);
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  it("bounds multi-resort fan-out concurrency and ignores unauthenticated ?refresh=true on /v1/dashboard and /v1/compare (#349)", async () => {
+    clearInMemoryCaches();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const baseMock = createMockFetcher();
+
+    const trackedFetch: FetcherLike = async (input, init) => {
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await Bun.sleep(4);
+      try {
+        return await baseMock.fetchFn(input, init);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+
+    const app = createApp({ fetchFn: trackedFetch });
+    const dashRes = await app.request("/v1/dashboard");
+    expect(dashRes.status).toBe(200);
+    const dashBody = DashboardResponseSchema.parse(await dashRes.json());
+    expect(dashBody.totalResortsTracked).toBe(RESORTS_CATALOG.length);
+    expect(maxInFlight).toBeLessThanOrEqual(MAX_CONCURRENT_RESORT_FETCHES);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+
+    const callsAfterWarm = baseMock.openMeteoCalls();
+    expect(callsAfterWarm).toBe(RESORTS_CATALOG.length);
+
+    // Unauthenticated ?refresh=true on bulk routes must NOT bypass cache or amplify upstream fetches
+    const dashRefreshRes = await app.request("/v1/dashboard?refresh=true");
+    expect(dashRefreshRes.status).toBe(200);
+    const compareRefreshRes = await app.request("/v1/compare?slugs=alta,snowbird&refresh=true");
+    expect(compareRefreshRes.status).toBe(200);
+    expect(baseMock.openMeteoCalls()).toBe(callsAfterWarm);
+  });
+
+  it("hardens rate limiter with anonymous fallback, bounded eviction, dynamic Retry-After, and lists /v1/accuracy/live-summary on / (#349)", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    // Root index includes /v1/accuracy/live-summary
+    const rootRes = await app.request("/");
+    expect(rootRes.status).toBe(200);
+    const rootBody = (await rootRes.json()) as { endpoints: string[] };
+    expect(rootBody.endpoints).toContain("/v1/accuracy/live-summary");
+
+    // Requests missing both cf-connecting-ip and x-forwarded-for still share the 'anonymous' rate bucket
+    for (let i = 0; i < 60; i++) {
+      const ok = await app.request("/v1/resorts/search?q=alta");
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("X-RateLimit-Limit")).toBe("60");
+    }
+    const anonLimited = await app.request("/v1/resorts/search?q=alta");
+    expect(anonLimited.status).toBe(429);
+    const retryAfter = Number(anonLimited.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+
+    // Bounded capacity eviction & accurate remaining Retry-After math
+    const buckets = new Map<string, { count: number; resetAt: number }>();
+    const t0 = 1_000_000;
+    expect(checkRateLimit(buckets, "ip-1", 2, t0, 3)).toEqual({
+      allowed: true,
+      remaining: 1,
+      retryAfterSeconds: 0,
+    });
+    expect(checkRateLimit(buckets, "ip-1", 2, t0 + 1000, 3)).toEqual({
+      allowed: true,
+      remaining: 0,
+      retryAfterSeconds: 0,
+    });
+    // 25s remaining before resetAt (t0 + 60_000)
+    expect(checkRateLimit(buckets, "ip-1", 2, t0 + 35_000, 3)).toEqual({
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: 25,
+    });
+    // Sub-second remaining clamps up to 1s
+    expect(checkRateLimit(buckets, "ip-1", 2, t0 + 59_600, 3)).toEqual({
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: 1,
+    });
+
+    // Inserting beyond maxBuckets evicts oldest unexpired entries strictly keeping size <= maxBuckets
+    checkRateLimit(buckets, "ip-2", 2, t0 + 2000, 3);
+    checkRateLimit(buckets, "ip-3", 2, t0 + 3000, 3);
+    expect(buckets.size).toBe(3);
+    checkRateLimit(buckets, "ip-4", 2, t0 + 4000, 3);
+    expect(buckets.size).toBe(3);
+    expect(buckets.has("ip-1")).toBe(false);
+    expect(buckets.has("ip-4")).toBe(true);
+
+    // Non-positive maxBuckets clamps safely to 1 without growing unbounded
+    const tinyBuckets = new Map<string, { count: number; resetAt: number }>();
+    checkRateLimit(tinyBuckets, "a", 2, t0, 0);
+    checkRateLimit(tinyBuckets, "b", 2, t0 + 1000, -5);
+    expect(tinyBuckets.size).toBe(1);
+    expect(tinyBuckets.has("b")).toBe(true);
+  });
+
+  it("emits Cache-Control headers on forecast, observations, and alerts routes with no-store on fallbacks (#349)", async () => {
+    clearInMemoryCaches();
+    const okMock = createMockFetcher();
+    const appOk = createApp({ fetchFn: okMock.fetchFn });
+
+    const forecastRes = await appOk.request("/v1/resorts/alta/forecast");
+    expect(forecastRes.status).toBe(200);
+    expect(forecastRes.headers.get("Cache-Control")).toBe(FORECAST_CACHE_CONTROL);
+
+    const forecast404 = await appOk.request("/v1/resorts/does-not-exist/forecast");
+    expect(forecast404.status).toBe(404);
+    expect(forecast404.headers.get("Cache-Control")).toBeNull();
+
+    const obsRes = await appOk.request("/v1/resorts/alta/observations");
+    expect(obsRes.status).toBe(200);
+    expect(obsRes.headers.get("Cache-Control")).toBe(OBSERVATIONS_CACHE_CONTROL);
+
+    const alertsRes = await appOk.request("/v1/resorts/alta/alerts");
+    expect(alertsRes.status).toBe(200);
+    expect(alertsRes.headers.get("Cache-Control")).toBe(ALERTS_CACHE_CONTROL);
+
+    const intlAlertsRes = await appOk.request("/v1/resorts/chamonix/alerts");
+    expect(intlAlertsRes.status).toBe(200);
+    expect(intlAlertsRes.headers.get("Cache-Control")).toBe(ALERTS_CACHE_CONTROL);
+
+    // Fallback responses emit Cache-Control: no-store
+    clearInMemoryCaches();
+    const failMock = createMockFetcher({ failOpenMeteo: true, failSnotel: true });
+    const failAllFetch: FetcherLike = async (input, init) => {
+      if (String(input).includes("api.weather.gov")) {
+        return new Response("NWS down", { status: 503 });
+      }
+      return failMock.fetchFn(input, init);
+    };
+    const appFail = createApp({ fetchFn: failAllFetch });
+
+    const fallbackForecast = await appFail.request("/v1/resorts/alta/forecast");
+    expect(fallbackForecast.status).toBe(200);
+    expect(fallbackForecast.headers.get("Cache-Control")).toBe("no-store");
+
+    const fallbackObs = await appFail.request("/v1/resorts/alta/observations");
+    expect(fallbackObs.status).toBe(200);
+    expect(fallbackObs.headers.get("Cache-Control")).toBe("no-store");
+
+    const fallbackAlerts = await appFail.request("/v1/resorts/alta/alerts");
+    expect(fallbackAlerts.status).toBe(200);
+    expect(fallbackAlerts.headers.get("Cache-Control")).toBe("no-store");
+
+    const fallbackPoint = await appFail.request(
+      "/v1/forecast/point?lat=40.58&lon=-111.64&name=Fallback%20Peak",
+    );
+    expect(fallbackPoint.status).toBe(200);
+    expect(fallbackPoint.headers.get("Cache-Control")).toBe("no-store");
   });
 });

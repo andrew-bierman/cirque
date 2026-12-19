@@ -99,13 +99,15 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
       const { env } = getRequestRuntime();
       const refresh = query.refresh === "true" || query.refresh === true;
 
-      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
-
-      return getOrFetchForecast(syntheticResort, env, {
+      const forecast = await getOrFetchForecast(syntheticResort, env, {
         refresh,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
+      set.headers["Cache-Control"] =
+        forecast.provenance.cacheStatus === "fallback" ? "no-store" : EDGE_CACHE_CONTROL;
+
+      return forecast;
     },
     {
       query: t.Object({
