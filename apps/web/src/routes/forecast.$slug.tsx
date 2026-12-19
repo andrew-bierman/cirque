@@ -200,6 +200,7 @@ function ForecastPointMissingComponent() {
 function ForecastSlugRouteComponent() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
+  const loaderData = Route.useLoaderData();
   const pointLocation =
     slug === "point" ? pointLocationFromForecastSearch(search) : null;
 
@@ -213,6 +214,7 @@ function ForecastSlugRouteComponent() {
       routeSlug={slug}
       selectedBand={search.band}
       pointLocation={pointLocation}
+      ssrHasData={Boolean(loaderData?.forecast)}
     />
   );
 }

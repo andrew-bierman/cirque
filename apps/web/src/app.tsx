@@ -11,6 +11,7 @@ export interface AppProps {
   routeSlug?: string;
   selectedBand?: ElevationBandKey;
   pointLocation?: SearchLocationResult | null;
+  ssrHasData?: boolean;
 }
 
 export function App({
@@ -18,6 +19,7 @@ export function App({
   routeSlug,
   selectedBand = "mid",
   pointLocation = null,
+  ssrHasData = true,
 }: AppProps) {
   const {
     isHydrated,
@@ -42,7 +44,7 @@ export function App({
     handleSelectSavedMountain,
     handleSelectBand,
     toggleSavedMountain,
-  } = useAppHandlers({ activeTab, routeSlug, selectedBand, pointLocation });
+  } = useAppHandlers({ activeTab, routeSlug, selectedBand, pointLocation, ssrHasData });
 
   return (
     <div
@@ -81,6 +83,7 @@ export function App({
         <AppMainContent
           activeTab={activeTab}
           isHydrated={isHydrated}
+          ssrHasData={ssrHasData}
           queries={queries}
           displayResort={displayResort}
           forecast={forecast}

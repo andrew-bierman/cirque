@@ -57,6 +57,7 @@ type AppQueriesState = ReturnType<typeof useAppQueries>;
 type AppMainContentProps = {
   activeTab: AppTab;
   isHydrated: boolean;
+  ssrHasData?: boolean;
   queries: AppQueriesState;
   displayResort: Resort;
   forecast: ForecastResponse | undefined;
@@ -76,15 +77,25 @@ type AppMainContentProps = {
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 };
 
-function AppDashboardTab({ queries, effectiveUnit, effectiveSavedMountains, onToggleSaveMountain }: AppMainContentProps) {
+function AppDashboardTab({
+  isHydrated,
+  ssrHasData = true,
+  queries,
+  effectiveUnit,
+  effectiveSavedMountains,
+  onToggleSaveMountain,
+}: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
+  const allowPreHydrationData = isHydrated || ssrHasData;
   return (
     <DashboardView
       resorts={resorts}
-      dashboard={dashboardQuery.data?.data}
-      compareItems={compareQuery.data?.data ?? []}
-      isLoading={dashboardQuery.isPending && compareQuery.isPending}
-      isError={dashboardQuery.isError && compareQuery.isError}
+      dashboard={allowPreHydrationData ? dashboardQuery.data?.data : undefined}
+      compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? []) : []}
+      isLoading={
+        !allowPreHydrationData || (dashboardQuery.isPending && compareQuery.isPending)
+      }
+      isError={allowPreHydrationData && dashboardQuery.isError && compareQuery.isError}
       errorMessage={
         dashboardQuery.error instanceof Error
           ? dashboardQuery.error.message

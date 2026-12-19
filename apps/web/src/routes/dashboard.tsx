@@ -59,5 +59,12 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardRouteComponent() {
   const search = Route.useSearch();
-  return <App activeTab="dashboard" routeSlug={search.resort} />;
+  const loaderData = Route.useLoaderData();
+  return (
+    <App
+      activeTab="dashboard"
+      routeSlug={search.resort}
+      ssrHasData={Boolean(loaderData?.dashboard)}
+    />
+  );
 }

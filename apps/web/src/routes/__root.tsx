@@ -67,7 +67,10 @@ function RootComponent() {
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
-    const timer = window.setTimeout(() => {
+    let rafId: number | undefined;
+    let timerId: number | undefined;
+
+    const startPersistence = () => {
       const persister = createQueryPersister();
       const [unsub] = persistQueryClient({
         queryClient,
@@ -75,9 +78,23 @@ function RootComponent() {
         maxAge: QUERY_CACHE_MAX_AGE_MS,
       });
       unsubscribe = unsub;
-    }, 0);
+    };
+
+    if (typeof window.requestAnimationFrame === "function") {
+      rafId = window.requestAnimationFrame(() => {
+        timerId = window.setTimeout(startPersistence, 0);
+      });
+    } else {
+      timerId = window.setTimeout(startPersistence, 0);
+    }
+
     return () => {
-      window.clearTimeout(timer);
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
       unsubscribe?.();
     };
   }, [queryClient]);
