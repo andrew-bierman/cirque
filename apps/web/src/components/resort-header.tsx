@@ -1,7 +1,6 @@
 import { ResortHeroCard } from "@/components/resort-header-card";
 import { Badge } from "@/components/ui/badge";
 import { getStormSlabAdvisory, copyForecastUrl } from "@/lib/resort-header-utils";
-import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
   formatElevation,
@@ -34,13 +33,6 @@ export interface ResortHeaderProps {
   unit: UnitSystem;
   isSaved?: boolean;
   onToggleSave?: () => void;
-  resorts?: Resort[];
-  selectedSlug?: string;
-  onSelectResort?: (slug: string) => void;
-  savedMountains?: SavedMountain[];
-  onSelectSavedMountain?: (mountain: SavedMountain) => void;
-  activePointId?: string;
-  pointLocationName?: string;
 }
 
 function getPowderTier(powderScore: number): string {

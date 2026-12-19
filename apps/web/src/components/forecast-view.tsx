@@ -213,13 +213,6 @@ export function ForecastView({
           unit={unit}
           isSaved={isSaved}
           onToggleSave={onToggleSave}
-          resorts={resorts}
-          selectedSlug={selectedSlug}
-          onSelectResort={onSelectResort}
-          savedMountains={savedMountains}
-          onSelectSavedMountain={onSelectSavedMountain}
-          activePointId={activePointId}
-          pointLocationName={pointLocation?.name}
         />
       </div>
 
