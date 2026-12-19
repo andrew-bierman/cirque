@@ -57,7 +57,9 @@ export const Route = createFileRoute("/forecast/$slug")({
     }
     try {
       const signal =
-        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+        typeof window === "undefined" &&
+        typeof AbortSignal !== "undefined" &&
+        "timeout" in AbortSignal
           ? AbortSignal.timeout(2500)
           : undefined;
       const result = await context.queryClient.ensureQueryData({
@@ -65,7 +67,7 @@ export const Route = createFileRoute("/forecast/$slug")({
         queryFn: () =>
           fetchForecast(params.slug, {
             signal,
-            allowFixtureFallback: false,
+            allowFixtureFallback: typeof window !== "undefined" ? undefined : false,
           }),
         staleTime: 1000 * 60 * 10,
       });
@@ -135,7 +137,7 @@ export const Route = createFileRoute("/forecast/$slug")({
 function ForecastNotFoundComponent() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <div className="space-y-4">
           <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
             404 — Unknown Resort
@@ -170,7 +172,7 @@ function ForecastNotFoundComponent() {
 function ForecastPointMissingComponent() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <div className="space-y-4">
           <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
             Missing Coordinates
@@ -200,6 +202,7 @@ function ForecastPointMissingComponent() {
 function ForecastSlugRouteComponent() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
+  const loaderData = Route.useLoaderData();
   const pointLocation =
     slug === "point" ? pointLocationFromForecastSearch(search) : null;
 
@@ -213,6 +216,7 @@ function ForecastSlugRouteComponent() {
       routeSlug={slug}
       selectedBand={search.band}
       pointLocation={pointLocation}
+      ssrHasData={Boolean(loaderData?.forecast)}
     />
   );
 }

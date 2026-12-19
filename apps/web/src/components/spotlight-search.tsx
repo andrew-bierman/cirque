@@ -390,11 +390,11 @@ export function SpotlightSearch({
         onClick={() => setIsSearchOpen((prev) => !prev)}
         aria-expanded={isSearchOpen}
         aria-haspopup="dialog"
-        aria-label="Search mountains worldwide"
         className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier md:h-9 md:w-auto md:px-3 dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
       >
         <Search className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
-        <span className="hidden md:inline">Search</span>
+        <span aria-hidden="true" className="hidden md:inline">Search</span>
+        <span className="sr-only">Search mountains worldwide</span>
         <kbd
           aria-hidden="true"
           className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"

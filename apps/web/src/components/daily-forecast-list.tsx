@@ -131,6 +131,7 @@ export function DailyForecastList({
                     {formatTemp(day.tempMinC, unit)}
                   </span>
                   <div
+                    role="img"
                     className="relative h-1.5 w-14 overflow-hidden rounded-full bg-surface-subtle sm:w-16"
                     aria-label={`Temperature range from ${formatTemp(day.tempMinC, unit)} to ${formatTemp(day.tempMaxC, unit)}`}
                   >
@@ -161,6 +162,7 @@ export function DailyForecastList({
                   </span>
 
                   <div
+                    role="img"
                     className="relative h-2 flex-1 overflow-hidden rounded-full bg-surface-subtle"
                     aria-label={`Expected snow ${formatSnow(day.snow.p50Cm, unit)}, p10 to p90 range ${formatSnowInterval(day.snow, unit)}`}
                   >

@@ -110,6 +110,7 @@ export interface UseAppHandlersOptions {
   routeSlug?: string;
   selectedBand: ElevationBandKey;
   pointLocation: SearchLocationResult | null;
+  ssrHasData?: boolean;
 }
 
 /** Encapsulates App-level hydration, queries, theme/unit toggles, and route navigation handlers. */
@@ -118,6 +119,7 @@ export function useAppHandlers({
   routeSlug,
   selectedBand,
   pointLocation,
+  ssrHasData = true,
 }: UseAppHandlersOptions) {
   const navigate = useNavigate();
 
@@ -221,15 +223,16 @@ export function useAppHandlers({
   );
 
   const isCurrentSaved = isMountainSaved(effectiveSavedMountains, activeSavedTarget);
-  const forecast = rawForecast;
+  const allowPreHydrationData = isHydrated || ssrHasData;
+  const forecast = allowPreHydrationData ? rawForecast : undefined;
 
   const displayResort = useMemo(
     () => resolveDisplayResort(pointLocation, activeResort, forecast),
     [activeResort, forecast, pointLocation],
   );
 
-  const effectiveOfflinePreview = isOfflinePreview;
-  const effectiveOfflineStatusLabel = offlineStatusLabel;
+  const effectiveOfflinePreview = allowPreHydrationData ? isOfflinePreview : false;
+  const effectiveOfflineStatusLabel = allowPreHydrationData ? offlineStatusLabel : null;
   const activeBandForecast = forecast?.bands[selectedBand];
   const skyClass = getAtmosphericSkyClass(activeTab, forecast, activeBandForecast);
 

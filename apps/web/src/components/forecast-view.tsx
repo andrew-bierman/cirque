@@ -2,6 +2,7 @@ import { AlertsBanner } from "@/components/alerts-banner";
 import { DailyForecastList } from "@/components/daily-forecast-list";
 import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
+import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { ResortHeader } from "@/components/resort-header";
 import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type ForecastHorizon, deriveHourlyDays } from "@/lib/hourly";
-import type { SavedMountain } from "@/lib/store";
 import type { UnitSystem } from "@/lib/units";
 import type {
   BandForecast,
@@ -43,12 +43,6 @@ export interface ForecastViewProps {
   alerts: WeatherAlert[];
   observations?: ObservationsResponse;
   observationsLoading: boolean;
-  resorts?: Resort[];
-  selectedSlug?: string;
-  onSelectResort?: (slug: string) => void;
-  savedMountains?: SavedMountain[];
-  onSelectSavedMountain?: (mountain: SavedMountain) => void;
-  activePointId?: string;
 }
 
 export function ForecastSkeleton() {
@@ -73,6 +67,58 @@ export function ForecastSkeleton() {
   );
 }
 
+function ForecastErrorCard({
+  resortName,
+  errorMessage,
+  pointLocation,
+  activeResortSlug,
+  activeResortName,
+  onReturnToResort,
+  onRetry,
+}: {
+  resortName: string;
+  errorMessage?: string;
+  pointLocation: SearchLocationResult | null;
+  activeResortSlug: string;
+  activeResortName: string;
+  onReturnToResort: (slug: string) => void;
+  onRetry: () => void;
+}) {
+  return (
+    <Card className="border-rose/30">
+      <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-ink">
+              Unable to load forecast for {resortName}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {errorMessage ?? "Unexpected API error"}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {pointLocation && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onReturnToResort(activeResortSlug)}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to {activeResortName}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Apple Weather-inspired progressive disclosure forecast view for /forecast/$slug. */
 export function ForecastView({
   resort,
@@ -84,7 +130,6 @@ export function ForecastView({
   onSelectBand,
   onReturnToResort,
   onRetry,
-  isPending,
   isError,
   errorMessage,
   pointLocation,
@@ -94,12 +139,6 @@ export function ForecastView({
   alerts,
   observations,
   observationsLoading,
-  resorts,
-  selectedSlug,
-  onSelectResort,
-  savedMountains,
-  onSelectSavedMountain,
-  activePointId,
 }: ForecastViewProps) {
   const [horizon, setHorizon] = useState<ForecastHorizon>("24h");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -123,48 +162,36 @@ export function ForecastView({
       hourlySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   };
-  if (isError) {
+  if (isError && (!forecast || !activeBandForecast)) {
     return (
-      <Card className="border-rose/30">
-        <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-semibold text-ink">
-                Unable to load forecast for {resort.name}
-              </p>
-              <p className="text-xs text-ink-muted">
-                {errorMessage ?? "Unexpected API error"}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {pointLocation && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => onReturnToResort(activeResortSlug)}
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Back to {activeResortName}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Retry
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <ForecastErrorCard
+        resortName={resort.name}
+        errorMessage={errorMessage}
+        pointLocation={pointLocation}
+        activeResortSlug={activeResortSlug}
+        activeResortName={activeResortName}
+        onReturnToResort={onReturnToResort}
+        onRetry={onRetry}
+      />
     );
   }
 
-  if (isPending || !forecast || !activeBandForecast) {
+  if (!forecast || !activeBandForecast) {
     return <ForecastSkeleton />;
   }
 
   return (
     <div className="space-y-8">
+      {isError && (
+        <StaleDataRetryBanner
+          message={
+            errorMessage
+              ? `Showing cached forecast — ${errorMessage}`
+              : "Showing cached forecast — live refresh failed."
+          }
+          onRetry={onRetry}
+        />
+      )}
       {/* 1. Top Hero: Resort, Current Conditions, 48h Snow, Powder Score, Elevation Switcher */}
       <div className="space-y-4">
         {pointLocation ? (
@@ -200,13 +227,6 @@ export function ForecastView({
           unit={unit}
           isSaved={isSaved}
           onToggleSave={onToggleSave}
-          resorts={resorts}
-          selectedSlug={selectedSlug}
-          onSelectResort={onSelectResort}
-          savedMountains={savedMountains}
-          onSelectSavedMountain={onSelectSavedMountain}
-          activePointId={activePointId}
-          pointLocationName={pointLocation?.name}
         />
       </div>
 

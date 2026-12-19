@@ -2,7 +2,7 @@ import { AccuracyDashboard } from "@/components/accuracy-dashboard";
 import { CompareView } from "@/components/compare-view";
 import { DashboardView } from "@/components/dashboard-view";
 import { ForecastView } from "@/components/forecast-view";
-import { QueryErrorCard } from "@/components/query-error-card";
+import { QueryErrorCard, StaleDataRetryBanner } from "@/components/query-error-card";
 import type { AppTab } from "@/components/top-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isChunkLoadError, tryChunkReload } from "@/lib/chunk-reload";
@@ -57,6 +57,7 @@ type AppQueriesState = ReturnType<typeof useAppQueries>;
 type AppMainContentProps = {
   activeTab: AppTab;
   isHydrated: boolean;
+  ssrHasData?: boolean;
   queries: AppQueriesState;
   displayResort: Resort;
   forecast: ForecastResponse | undefined;
@@ -76,15 +77,25 @@ type AppMainContentProps = {
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 };
 
-function AppDashboardTab({ queries, effectiveUnit, effectiveSavedMountains, onToggleSaveMountain }: AppMainContentProps) {
+function AppDashboardTab({
+  isHydrated,
+  ssrHasData = true,
+  queries,
+  effectiveUnit,
+  effectiveSavedMountains,
+  onToggleSaveMountain,
+}: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
+  const allowPreHydrationData = isHydrated || ssrHasData;
   return (
     <DashboardView
       resorts={resorts}
-      dashboard={dashboardQuery.data?.data}
-      compareItems={compareQuery.data?.data ?? []}
-      isLoading={dashboardQuery.isPending && compareQuery.isPending}
-      isError={dashboardQuery.isError && compareQuery.isError}
+      dashboard={allowPreHydrationData ? dashboardQuery.data?.data : undefined}
+      compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? []) : []}
+      isLoading={
+        !allowPreHydrationData || (dashboardQuery.isPending && compareQuery.isPending)
+      }
+      isError={allowPreHydrationData && dashboardQuery.isError && compareQuery.isError}
       errorMessage={
         dashboardQuery.error instanceof Error
           ? dashboardQuery.error.message
@@ -115,15 +126,11 @@ function AppForecastTab(props: AppMainContentProps) {
     effectiveUnit,
     isCurrentSaved,
     activeSavedTarget,
-    activePointId,
-    effectiveSavedMountains,
     onSelectBand,
     onSelectResort,
-    onSelectSavedMountain,
     onToggleSaveMountain,
   } = props;
   const {
-    resorts,
     activeResort,
     curatedForecastQuery,
     pointForecastQuery,
@@ -159,12 +166,6 @@ function AppForecastTab(props: AppMainContentProps) {
       alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
       observations={pointLocation ? undefined : observationsQuery.data?.data}
       observationsLoading={!pointLocation && observationsQuery.isPending}
-      resorts={resorts}
-      selectedSlug={activeResort.slug}
-      onSelectResort={onSelectResort}
-      savedMountains={effectiveSavedMountains}
-      onSelectSavedMountain={onSelectSavedMountain}
-      activePointId={activePointId}
     />
   );
 }
@@ -180,7 +181,8 @@ function AppMapTab({
   onSelectLocation,
 }: AppMainContentProps) {
   const { resorts, activeResort, compareQuery, observationsQuery } = queries;
-  if (compareQuery.isError) {
+  const hasCachedCompare = Boolean(compareQuery.data?.data);
+  if (compareQuery.isError && !hasCachedCompare) {
     return (
       <QueryErrorCard
         error={compareQuery.error}
@@ -193,21 +195,29 @@ function AppMapTab({
     return <MapSkeleton />;
   }
   return (
-    <Suspense fallback={<MapSkeleton />}>
-      <LazyMapView
-        resorts={resorts}
-        compareItems={compareQuery.data?.data ?? []}
-        observations={observationsQuery.data?.data?.stations ?? []}
-        isLoading={compareQuery.isPending}
-        unit={effectiveUnit}
-        theme={effectiveTheme}
-        selectedSlug={activeResort.slug}
-        activePointLocation={pointLocation}
-        activeForecast={forecast}
-        onSelectResort={onSelectResort}
-        onSelectLocation={onSelectLocation}
-      />
-    </Suspense>
+    <div className="space-y-4">
+      {compareQuery.isError && (
+        <StaleDataRetryBanner
+          message="Showing cached map data — live refresh failed."
+          onRetry={() => compareQuery.refetch()}
+        />
+      )}
+      <Suspense fallback={<MapSkeleton />}>
+        <LazyMapView
+          resorts={resorts}
+          compareItems={compareQuery.data?.data ?? []}
+          observations={observationsQuery.data?.data?.stations ?? []}
+          isLoading={compareQuery.isPending}
+          unit={effectiveUnit}
+          theme={effectiveTheme}
+          selectedSlug={activeResort.slug}
+          activePointLocation={pointLocation}
+          activeForecast={forecast}
+          onSelectResort={onSelectResort}
+          onSelectLocation={onSelectLocation}
+        />
+      </Suspense>
+    </div>
   );
 }
 
@@ -219,7 +229,8 @@ function AppCompareTab({
   onToggleSaveMountain,
 }: AppMainContentProps) {
   const { activeResort, compareQuery } = queries;
-  if (compareQuery.isError) {
+  const hasCachedCompare = Boolean(compareQuery.data?.data);
+  if (compareQuery.isError && !hasCachedCompare) {
     return (
       <QueryErrorCard
         error={compareQuery.error}
@@ -229,21 +240,30 @@ function AppCompareTab({
     );
   }
   return (
-    <CompareView
-      items={compareQuery.data?.data ?? []}
-      isLoading={compareQuery.isPending}
-      unit={effectiveUnit}
-      selectedSlug={activeResort.slug}
-      onSelectResort={onSelectResort}
-      savedMountains={effectiveSavedMountains}
-      onToggleSaveMountain={onToggleSaveMountain}
-    />
+    <div className="space-y-4">
+      {compareQuery.isError && (
+        <StaleDataRetryBanner
+          message="Showing cached comparison — live refresh failed."
+          onRetry={() => compareQuery.refetch()}
+        />
+      )}
+      <CompareView
+        items={compareQuery.data?.data ?? []}
+        isLoading={compareQuery.isPending}
+        unit={effectiveUnit}
+        selectedSlug={activeResort.slug}
+        onSelectResort={onSelectResort}
+        savedMountains={effectiveSavedMountains}
+        onToggleSaveMountain={onToggleSaveMountain}
+      />
+    </div>
   );
 }
 
 function AppAccuracyTab({ queries, effectiveUnit }: AppMainContentProps) {
   const { accuracyQuery } = queries;
-  if (accuracyQuery.isError) {
+  const hasCachedAccuracy = Boolean(accuracyQuery.data?.data);
+  if (accuracyQuery.isError && !hasCachedAccuracy) {
     return (
       <QueryErrorCard
         error={accuracyQuery.error}
@@ -253,11 +273,19 @@ function AppAccuracyTab({ queries, effectiveUnit }: AppMainContentProps) {
     );
   }
   return (
-    <AccuracyDashboard
-      scorecard={accuracyQuery.data?.data}
-      isLoading={accuracyQuery.isPending}
-      unit={effectiveUnit}
-    />
+    <div className="space-y-4">
+      {accuracyQuery.isError && (
+        <StaleDataRetryBanner
+          message="Showing cached accuracy scorecard — live refresh failed."
+          onRetry={() => accuracyQuery.refetch()}
+        />
+      )}
+      <AccuracyDashboard
+        scorecard={accuracyQuery.data?.data}
+        isLoading={accuracyQuery.isPending}
+        unit={effectiveUnit}
+      />
+    </div>
   );
 }
 

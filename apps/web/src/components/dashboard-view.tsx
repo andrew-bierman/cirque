@@ -4,6 +4,7 @@ import {
   DashboardRankingsList,
   DashboardTelemetrySidebar,
 } from "@/components/dashboard-rankings-list";
+import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,6 +47,185 @@ const SORT_OPTIONS: ReadonlyArray<{ key: DashboardSortKey; label: string }> = [
   { key: "snow7d", label: "7d" },
   { key: "powderScore", label: "Score" },
 ];
+
+function DashboardRankingsErrorCard({
+  errorMessage,
+  onRetry,
+}: {
+  errorMessage?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <Card className="border-rose/30">
+      <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-ink">
+              Unable to load live snowfall rankings
+            </p>
+            <p className="text-xs text-ink-muted">
+              {errorMessage || "Unexpected API error"}
+            </p>
+          </div>
+        </div>
+        {onRetry && (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DashboardRankingsPanel({
+  isError,
+  errorMessage,
+  onRetry,
+  isLoading,
+  scope,
+  onScopeChange,
+  sortBy,
+  onSortByChange,
+  featuredCount,
+  allCount,
+  savedCount,
+  rankedItems,
+  savedCuratedSlugs,
+  selectedSlug,
+  unit,
+  onToggleSaveMountain,
+}: {
+  isError: boolean;
+  errorMessage?: string;
+  onRetry?: () => void;
+  isLoading: boolean;
+  scope: DashboardScope;
+  onScopeChange: (scope: DashboardScope) => void;
+  sortBy: DashboardSortKey;
+  onSortByChange: (sortBy: DashboardSortKey) => void;
+  featuredCount: number;
+  allCount: number;
+  savedCount: number;
+  rankedItems: CompareResortItem[];
+  savedCuratedSlugs: Set<string>;
+  selectedSlug: string;
+  unit: UnitSystem;
+  onToggleSaveMountain: (mountain: SavedMountain) => void;
+}) {
+  if (isError && allCount === 0) {
+    return <DashboardRankingsErrorCard errorMessage={errorMessage} onRetry={onRetry} />;
+  }
+
+  return (
+    <>
+      {isError && (
+        <StaleDataRetryBanner
+          message={
+            errorMessage
+              ? `Showing cached rankings — ${errorMessage}`
+              : "Showing cached rankings — live refresh failed."
+          }
+          onRetry={onRetry ?? (() => {})}
+        />
+      )}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-1">
+            <CardTitle>Live Resort Snowfall Rankings</CardTitle>
+            <CardDescription>
+              Mid-mountain consensus snowfall and snow density. Select any resort for hourly bands.
+            </CardDescription>
+          </div>
+
+          <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end">
+            <fieldset
+              aria-label="Resort ranking scope"
+              className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
+            >
+              {(
+                [
+                  { key: "featured", label: `Featured (${featuredCount})` },
+                  { key: "all", label: `All (${allCount})` },
+                  { key: "saved", label: `Saved (${savedCount})` },
+                ] as const
+              ).map((opt) => {
+                const active = scope === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onScopeChange(opt.key)}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 text-xs font-medium tabular-nums transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                      active
+                        ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
+                        : "text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </fieldset>
+
+            <fieldset
+              aria-label="Sort rankings by"
+              className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
+            >
+              {SORT_OPTIONS.map((opt) => {
+                const active = sortBy === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onSortByChange(opt.key)}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-full px-2 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                      active
+                        ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
+                        : "text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </fieldset>
+          </div>
+        </CardHeader>
+
+        <CardContent className="px-0 pb-2">
+          {isLoading ? (
+            <div className="space-y-2.5 px-6 py-3">
+              {[0, 1, 2, 3, 4, 5].map((idx) => (
+                <Skeleton key={idx} className="h-12 w-full" />
+              ))}
+            </div>
+          ) : rankedItems.length === 0 ? (
+            <div className="px-6 py-10 text-center text-sm text-ink-muted">
+              {scope === "saved"
+                ? "No curated resorts saved on this device yet. Click the bookmark icon on any row to save it."
+                : "No resorts match this filter."}
+            </div>
+          ) : (
+            <DashboardRankingsList
+              rankedItems={rankedItems}
+              savedCuratedSlugs={savedCuratedSlugs}
+              selectedSlug={selectedSlug}
+              unit={unit}
+              onToggleSaveMountain={onToggleSaveMountain}
+            />
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+}
 
 export function DashboardView({
   resorts,
@@ -166,123 +346,25 @@ export function DashboardView({
       {/* Main High-Density Grid */}
       <div className="grid items-start gap-6 lg:grid-cols-12">
         {/* Left: Live Featured Resort Snowfall Rankings */}
-        <div className="min-w-0 lg:col-span-7">
-          {isError ? (
-            <Card className="border-rose/30">
-              <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
-                <div className="flex items-start gap-3">
-                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose" aria-hidden="true" />
-                  <div>
-                    <p className="text-sm font-semibold text-ink">
-                      Unable to load live snowfall rankings
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      {errorMessage || "Unexpected API error"}
-                    </p>
-                  </div>
-                </div>
-                {onRetry && (
-                  <Button variant="outline" size="sm" onClick={onRetry}>
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Retry
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          ) : (
-            <Card>
-              <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <CardTitle>Live Resort Snowfall Rankings</CardTitle>
-                  <CardDescription>
-                    Mid-mountain consensus snowfall and snow density. Select any resort for hourly bands.
-                  </CardDescription>
-                </div>
-
-                <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end">
-                  <fieldset
-                    aria-label="Resort ranking scope"
-                    className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
-                  >
-                    {(
-                      [
-                        { key: "featured", label: `Featured (${featuredSlugs.size})` },
-                        { key: "all", label: `All (${effectiveCompareItems.length})` },
-                        { key: "saved", label: `Saved (${savedCuratedSlugs.size})` },
-                      ] as const
-                    ).map((opt) => {
-                      const active = scope === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => setScope(opt.key)}
-                          aria-pressed={active}
-                          className={cn(
-                            "rounded-full px-2.5 py-1 text-xs font-medium tabular-nums transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                            active
-                              ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
-                              : "text-ink-muted hover:text-ink",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </fieldset>
-
-                  <fieldset
-                    aria-label="Sort rankings by"
-                    className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
-                  >
-                    {SORT_OPTIONS.map((opt) => {
-                      const active = sortBy === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => setSortBy(opt.key)}
-                          aria-pressed={active}
-                          className={cn(
-                            "rounded-full px-2 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                            active
-                              ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
-                              : "text-ink-muted hover:text-ink",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </fieldset>
-                </div>
-              </CardHeader>
-
-              <CardContent className="px-0 pb-2">
-                {isLoading ? (
-                  <div className="space-y-2.5 px-6 py-3">
-                    {[0, 1, 2, 3, 4, 5].map((idx) => (
-                      <Skeleton key={idx} className="h-12 w-full" />
-                    ))}
-                  </div>
-                ) : rankedItems.length === 0 ? (
-                  <div className="px-6 py-10 text-center text-sm text-ink-muted">
-                    {scope === "saved"
-                      ? "No curated resorts saved on this device yet. Click the bookmark icon on any row to save it."
-                      : "No resorts match this filter."}
-                  </div>
-                ) : (
-                  <DashboardRankingsList
-                    rankedItems={rankedItems}
-                    savedCuratedSlugs={savedCuratedSlugs}
-                    selectedSlug={selectedSlug}
-                    unit={unit}
-                    onToggleSaveMountain={onToggleSaveMountain}
-                  />
-                )}
-              </CardContent>
-            </Card>
-          )}
+        <div className="min-w-0 space-y-3 lg:col-span-7">
+          <DashboardRankingsPanel
+            isError={isError}
+            errorMessage={errorMessage}
+            onRetry={onRetry}
+            isLoading={isLoading}
+            scope={scope}
+            onScopeChange={setScope}
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            featuredCount={featuredSlugs.size}
+            allCount={effectiveCompareItems.length}
+            savedCount={savedCuratedSlugs.size}
+            rankedItems={rankedItems}
+            savedCuratedSlugs={savedCuratedSlugs}
+            selectedSlug={selectedSlug}
+            unit={unit}
+            onToggleSaveMountain={onToggleSaveMountain}
+          />
         </div>
 
         <DashboardTelemetrySidebar unit={unit} />
