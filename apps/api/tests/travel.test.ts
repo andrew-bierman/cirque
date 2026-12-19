@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/app";
+import {
+  FORECAST_REFRESH_CRON,
+  TRAVEL_REFRESH_CRON,
+  runScheduled,
+  type ScheduledDeps,
+} from "../src/index";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { CALTRANS_CHAIN_FEED, createCaltransProvider } from "../src/services/travel-caltrans";
 import { corridors, createUdotProvider, type TravelResult } from "../src/services/travel-status";
@@ -489,5 +495,60 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
     expect(outage.road.status).toBe("unknown");
     expect(outage.closure.status).toBe("unknown");
     expect(outage.traction.status).toBe("unknown");
+  });
+});
+
+describe("scheduled cron routing for travel snapshots", () => {
+  function makeDeps() {
+    const calls: string[] = [];
+    const deps: ScheduledDeps = {
+      async refreshFeaturedResorts() {
+        calls.push("featured");
+        return { refreshed: ["alta"], failed: [] };
+      },
+      async refreshSnotelResorts() {
+        calls.push("snotel");
+        return { refreshed: ["jackson-hole"], failed: [] };
+      },
+      async refreshInternationalResorts() {
+        calls.push("international");
+        return { refreshed: ["zermatt"], failed: [] };
+      },
+      async scoreClosedLedgerEntries() {
+        calls.push("score");
+        return { scored: 0, skipped: 0 };
+      },
+      async refreshCaltransChainSnapshot() {
+        calls.push("caltrans");
+        return null;
+      },
+      async refreshUdotTravelSnapshots() {
+        calls.push("udot");
+        return { rtr: null, events: null, nws: null };
+      },
+    };
+    return { calls, deps };
+  }
+
+  test("frequent travel cron only refreshes Caltrans and UDOT snapshots", async () => {
+    const { calls, deps } = makeDeps();
+    await runScheduled({ cron: TRAVEL_REFRESH_CRON }, {}, deps);
+    expect(calls).toEqual(["caltrans", "udot"]);
+  });
+
+  test("3-hour forecast cron runs resort refreshes and scoring without travel snapshots", async () => {
+    const { calls, deps } = makeDeps();
+    await runScheduled({ cron: FORECAST_REFRESH_CRON }, {}, deps);
+    expect(calls).toEqual(["featured", "snotel", "international", "score"]);
+  });
+
+  test("frequent travel cron isolates individual provider failures", async () => {
+    const { calls, deps } = makeDeps();
+    deps.refreshCaltransChainSnapshot = async () => {
+      calls.push("caltrans-fail");
+      throw new Error("Caltrans 503");
+    };
+    await runScheduled({ cron: TRAVEL_REFRESH_CRON }, {}, deps);
+    expect(calls).toEqual(["caltrans-fail", "udot"]);
   });
 });
