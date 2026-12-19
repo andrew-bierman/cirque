@@ -1,169 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
-import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
-import { type Page, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
-  getFixtureAccuracy,
-  getFixtureAlerts,
   getFixtureCompare,
   getFixtureDashboard,
   getFixtureForecast,
-  getFixtureObservations,
-  getFixturePointForecast,
-  getFixtureSearchLocations,
 } from "../src/lib/fixtures";
-
-const TRANSPARENT_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
-  "base64",
-);
+import { installCirqueApiMocks } from "./api-mocks";
 
 const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
-
-async function installDeterministicApiMocks(page: Page) {
-  await page.route("**/v1/**", async (route) => {
-    const url = new URL(route.request().url());
-    const pathname = url.pathname;
-
-    if (pathname === "/v1/resorts") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(RESORTS_CATALOG),
-      });
-    }
-
-    if (pathname === "/v1/resorts/search") {
-      const q = url.searchParams.get("q") ?? "";
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureSearchLocations(q)),
-      });
-    }
-
-    const forecastMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/forecast$/);
-    if (forecastMatch) {
-      const slug = decodeURIComponent(forecastMatch[1] ?? "alta");
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureForecast(slug)),
-      });
-    }
-
-    const observationsMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/observations$/);
-    if (observationsMatch) {
-      const slug = decodeURIComponent(observationsMatch[1] ?? "alta");
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureObservations(slug)),
-      });
-    }
-
-    const alertsMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/alerts$/);
-    if (alertsMatch) {
-      const slug = decodeURIComponent(alertsMatch[1] ?? "alta");
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureAlerts(slug)),
-      });
-    }
-
-    if (pathname === "/v1/compare") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureCompare()),
-      });
-    }
-
-    if (pathname === "/v1/dashboard") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureDashboard()),
-      });
-    }
-
-    if (pathname === "/v1/accuracy") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixtureAccuracy()),
-      });
-    }
-
-    if (pathname === "/v1/forecast/point") {
-      const loc: SearchLocationResult = {
-        name: url.searchParams.get("name") ?? "Custom Peak",
-        region: url.searchParams.get("region") ?? "Alpine",
-        country: url.searchParams.get("country") ?? "US",
-        latitude: Number(url.searchParams.get("lat") ?? "40.588"),
-        longitude: Number(url.searchParams.get("lon") ?? "-111.638"),
-        elevationM: Number(url.searchParams.get("elevationM") ?? "3000"),
-        timezone: url.searchParams.get("timezone") ?? "America/Denver",
-        isCurated: false,
-      };
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(getFixturePointForecast(loc)),
-      });
-    }
-
-    return route.abort();
-  });
-
-  await page.route("https://api.rainviewer.com/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: "{}",
-    }),
-  );
-
-  await page.route("https://s3.amazonaws.com/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: TRANSPARENT_PNG,
-    }),
-  );
-
-  await page.route("https://server.arcgisonline.com/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: TRANSPARENT_PNG,
-    }),
-  );
-
-  await page.route("https://a.basemaps.cartocdn.com/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: TRANSPARENT_PNG,
-    }),
-  );
-
-  await page.route("https://a.tile.opentopomap.org/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: TRANSPARENT_PNG,
-    }),
-  );
-
-  await page.route("https://tiles.opensnowmap.org/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: TRANSPARENT_PNG,
-    }),
-  );
-}
 
 test.describe("Cirque Web E2E", () => {
   let pageErrors: Error[] = [];
@@ -175,7 +19,7 @@ test.describe("Cirque Web E2E", () => {
     });
 
     if (!isExternalBaseUrl) {
-      await installDeterministicApiMocks(page);
+      await installCirqueApiMocks(page);
     }
   });
 

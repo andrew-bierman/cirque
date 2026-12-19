@@ -95,6 +95,23 @@ export function getEnvApiBaseUrl(options: ApiEnvOptions = {}): string {
   return "";
 }
 
+/** Returns true only during SSR when an upstream API base URL is configured. */
+export function shouldRunSsrLoader(): boolean {
+  return typeof window === "undefined" && Boolean(getEnvApiBaseUrl());
+}
+
+/** Bounded, no-fixture-fallback fetch options for SSR route loaders. */
+export function getSsrLoaderFetchOptions(timeoutMs = 2500): FetchClientOptions {
+  const signal =
+    typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  return {
+    signal,
+    allowFixtureFallback: false,
+  };
+}
+
 export function buildApiUrl(path: string, baseUrl = getEnvApiBaseUrl()): string {
   const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
@@ -278,8 +295,6 @@ export async function fetchPointForecast(
     lon: String(loc.longitude),
     elevationM: String(Math.round(loc.elevationM)),
     name: loc.name,
-    region: loc.region,
-    country: loc.country,
     timezone: loc.timezone,
   });
   const result = await requestJson<ForecastResponse>(`/v1/forecast/point?${params.toString()}`, {

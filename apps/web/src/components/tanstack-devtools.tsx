@@ -11,7 +11,7 @@ export default function TanStackDevtools() {
 
   return (
     <>
-      <TanStackRouterDevtools position="bottom-left" />
+      <TanStackRouterDevtools position="bottom-left" containerElement="div" />
       <ReactQueryDevtools buttonPosition="bottom-right" />
     </>
   );

@@ -33,6 +33,7 @@ export interface DashboardViewProps {
   compareItems: CompareResortItem[];
   isLoading: boolean;
   isError?: boolean;
+  isRefreshError?: boolean;
   errorMessage?: string;
   onRetry?: () => void;
   unit: UnitSystem;
@@ -82,6 +83,7 @@ function DashboardRankingsErrorCard({
 
 function DashboardRankingsPanel({
   isError,
+  isRefreshError,
   errorMessage,
   onRetry,
   isLoading,
@@ -99,6 +101,7 @@ function DashboardRankingsPanel({
   onToggleSaveMountain,
 }: {
   isError: boolean;
+  isRefreshError: boolean;
   errorMessage?: string;
   onRetry?: () => void;
   isLoading: boolean;
@@ -121,7 +124,7 @@ function DashboardRankingsPanel({
 
   return (
     <>
-      {isError && (
+      {isRefreshError && allCount > 0 && (
         <StaleDataRetryBanner
           message={
             errorMessage
@@ -200,7 +203,7 @@ function DashboardRankingsPanel({
         </CardHeader>
 
         <CardContent className="px-0 pb-2">
-          {isLoading ? (
+          {isLoading && allCount === 0 ? (
             <div className="space-y-2.5 px-6 py-3">
               {[0, 1, 2, 3, 4, 5].map((idx) => (
                 <Skeleton key={idx} className="h-12 w-full" />
@@ -233,6 +236,7 @@ export function DashboardView({
   compareItems,
   isLoading,
   isError = false,
+  isRefreshError,
   errorMessage,
   onRetry,
   unit,
@@ -256,15 +260,15 @@ export function DashboardView({
 
   const effectiveCompareItems = useMemo(() => {
     const leaderItems =
-      liveLeadersQuery.data && liveLeadersQuery.data.length > 0
+      isHydrated && liveLeadersQuery.data && liveLeadersQuery.data.length > 0
         ? liveLeadersQuery.data
         : (dashboard?.leaders ?? []);
     const compareSource =
-      liveCompareQuery.data && liveCompareQuery.data.length > 0
+      isHydrated && liveCompareQuery.data && liveCompareQuery.data.length > 0
         ? liveCompareQuery.data
         : compareItems;
     return mergeDashboardResorts(leaderItems, compareSource);
-  }, [compareItems, dashboard?.leaders, liveCompareQuery.data, liveLeadersQuery.data]);
+  }, [compareItems, dashboard?.leaders, isHydrated, liveCompareQuery.data, liveLeadersQuery.data]);
 
   const effectiveDefaultToDashboard = isHydrated ? defaultToDashboard : false;
 
@@ -302,6 +306,7 @@ export function DashboardView({
   const rankedItems = useMemo(() => {
     const sourceItems =
       scope === "featured" &&
+      isHydrated &&
       liveLeadersQuery.data &&
       liveLeadersQuery.data.length > 0 &&
       effectiveCompareItems.length === 0
@@ -320,6 +325,7 @@ export function DashboardView({
   }, [
     effectiveCompareItems,
     featuredSlugs,
+    isHydrated,
     liveLeadersQuery.data,
     savedCuratedSlugs,
     scope,
@@ -349,6 +355,7 @@ export function DashboardView({
         <div className="min-w-0 space-y-3 lg:col-span-7">
           <DashboardRankingsPanel
             isError={isError}
+            isRefreshError={isRefreshError ?? isError}
             errorMessage={errorMessage}
             onRetry={onRetry}
             isLoading={isLoading}

@@ -33,7 +33,6 @@ export interface ForecastViewProps {
   onSelectBand: (band: ElevationBandKey) => void;
   onReturnToResort: (slug: string) => void;
   onRetry: () => void;
-  isPending: boolean;
   isError: boolean;
   errorMessage?: string;
   pointLocation: SearchLocationResult | null;

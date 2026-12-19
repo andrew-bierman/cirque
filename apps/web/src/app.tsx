@@ -31,7 +31,6 @@ export function App({
     displayResort,
     forecast,
     activeBandForecast,
-    activePointId,
     activeSavedTarget,
     isCurrentSaved,
     effectiveOfflinePreview,
@@ -95,11 +94,9 @@ export function App({
           effectiveSavedMountains={effectiveSavedMountains}
           isCurrentSaved={isCurrentSaved}
           activeSavedTarget={activeSavedTarget}
-          activePointId={activePointId}
           onSelectBand={handleSelectBand}
           onSelectResort={handleSelectResort}
           onSelectLocation={handleSelectLocation}
-          onSelectSavedMountain={handleSelectSavedMountain}
           onToggleSaveMountain={toggleSavedMountain}
         />
       </main>

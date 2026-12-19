@@ -1,6 +1,10 @@
 import App from "@/app";
 import { EditorialChrome } from "@/components/editorial-chrome";
-import { fetchForecast, getEnvApiBaseUrl } from "@/lib/api";
+import {
+  fetchForecast,
+  getSsrLoaderFetchOptions,
+  shouldRunSsrLoader,
+} from "@/lib/api";
 import {
   pointLocationFromForecastSearch,
   validateForecastSearch,
@@ -52,24 +56,15 @@ export const Route = createFileRoute("/forecast/$slug")({
     if (params.slug === "point") {
       return { forecast: null, slug: params.slug };
     }
-    if (typeof window === "undefined" && !getEnvApiBaseUrl()) {
+    if (!shouldRunSsrLoader()) {
       return { forecast: null, slug: params.slug };
     }
     try {
-      const signal =
-        typeof window === "undefined" &&
-        typeof AbortSignal !== "undefined" &&
-        "timeout" in AbortSignal
-          ? AbortSignal.timeout(2500)
-          : undefined;
       const result = await context.queryClient.ensureQueryData({
         queryKey: ["forecast", params.slug],
-        queryFn: () =>
-          fetchForecast(params.slug, {
-            signal,
-            allowFixtureFallback: typeof window !== "undefined" ? undefined : false,
-          }),
+        queryFn: () => fetchForecast(params.slug, getSsrLoaderFetchOptions()),
         staleTime: 1000 * 60 * 10,
+        retry: false,
       });
       return { forecast: result.data, slug: params.slug };
     } catch {

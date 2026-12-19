@@ -706,6 +706,15 @@ describe("@cirque/api routes", () => {
     expect(defaultForecast.bands.summit.elevationM).toBe(2850);
     expect(defaultForecast.models.length).toBe(3);
 
+    // Optional region/country query params from legacy/Apple clients are accepted cleanly
+    const withRegionRes = await app.request(
+      "/v1/forecast/point?lat=40.588&lon=-111.638&elevationM=3000&name=Mount+Superior&region=Wasatch&country=US&timezone=America%2FDenver",
+    );
+    expect(withRegionRes.status).toBe(200);
+    const withRegionForecast = ForecastResponseSchema.parse(await withRegionRes.json());
+    expect(withRegionForecast.resortName).toBe("Mount Superior");
+    expect(withRegionForecast.region).toBe("Wasatch");
+
     // Invalid coordinates return 400
     const badLat = await app.request("/v1/forecast/point?lat=95&lon=-111");
     expect(badLat.status).toBe(400);

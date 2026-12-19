@@ -215,8 +215,6 @@ export function useAppHandlers({
     });
   };
 
-  const activePointId = pointLocation ? createSavedPointId(pointLocation) : undefined;
-
   const activeSavedTarget = useMemo(
     () => resolveActiveSavedTarget(pointLocation, activeResort),
     [activeResort, pointLocation],
@@ -246,7 +244,6 @@ export function useAppHandlers({
     displayResort,
     forecast,
     activeBandForecast,
-    activePointId,
     activeSavedTarget,
     isCurrentSaved,
     effectiveOfflinePreview,

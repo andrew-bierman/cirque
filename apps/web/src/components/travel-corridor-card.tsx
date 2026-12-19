@@ -7,6 +7,7 @@ import {
   deriveTravelCorridorViewModel,
   hasVerifiedTravelData,
 } from "@/lib/travel-corridor";
+import { useIsHydrated } from "@/lib/use-hydrated";
 import { useQuery } from "@tanstack/react-query";
 import { Car, ExternalLink } from "lucide-react";
 
@@ -59,6 +60,7 @@ function TravelCorridorAlerts({ alerts }: { alerts: TravelCorridorViewModel["ale
 }
 
 export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
+  const isHydrated = useIsHydrated();
   const corridorId = corridorIdForResort(resortSlug);
 
   const query = useQuery({
@@ -69,7 +71,7 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
     retry: 1,
   });
 
-  if (!corridorId || !query.data || !hasVerifiedTravelData(query.data)) {
+  if (!isHydrated || !corridorId || !query.data || !hasVerifiedTravelData(query.data)) {
     return null;
   }
 
