@@ -1,4 +1,5 @@
 import worker from "../src/worker";
+import { createMcpHandler } from "agents/mcp/server";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -241,4 +242,79 @@ test("worker enforces path, method, origin, and media type guards", async () => 
     env,
   );
   expect(badType.status).toBe(415);
+});
+
+async function callToolWithMockFetch(mockFetch: typeof fetch, name: string, args: Record<string, unknown>) {
+  const handler = createMcpHandler(() => createCirqueServer("https://api.cirque.ski", mockFetch), {
+    corsOptions: false,
+    allowedOriginHostnames: "*",
+  });
+  const res = await handler(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+    {},
+    {} as Parameters<typeof handler>[2],
+  );
+  const text = await res.text();
+  const dataLine = text.split("\n").find((line) => line.startsWith("data: "));
+  const payload = JSON.parse(dataLine ? dataLine.slice(6) : text) as {
+    result: { isError?: boolean; structuredContent: Record<string, unknown> };
+  };
+  return payload.result;
+}
+
+test("upstream fetch cancels body on non-2xx, enforces Content-Length pre-check, and guards reader.cancel()", async () => {
+  let non2xxCanceled = false;
+  const non2xxFetch = (async () => {
+    const body = new ReadableStream({
+      cancel() {
+        non2xxCanceled = true;
+      },
+    });
+    return new Response(body, { status: 503 });
+  }) as unknown as typeof fetch;
+
+  const non2xxRes = await callToolWithMockFetch(non2xxFetch, "get_resort_observations", { resort: "alta" });
+  expect(non2xxRes.isError).toBe(true);
+  expect(non2xxRes.structuredContent.reason).toBe("upstream_unavailable");
+  expect(non2xxCanceled).toBe(true);
+
+  let oversizedCanceled = false;
+  const oversizedHeaderFetch = (async () => {
+    const body = new ReadableStream({
+      cancel() {
+        oversizedCanceled = true;
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-length": String(600 * 1024) } });
+  }) as unknown as typeof fetch;
+
+  const oversizedHeaderRes = await callToolWithMockFetch(oversizedHeaderFetch, "get_resort_observations", { resort: "alta" });
+  expect(oversizedHeaderRes.isError).toBe(true);
+  expect(oversizedHeaderRes.structuredContent.reason).toBe("response_too_large");
+  expect(oversizedCanceled).toBe(true);
+
+  const throwingCancelFetch = (async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(600 * 1024));
+      },
+      cancel() {
+        throw new Error("cancel failed");
+      },
+    });
+    return new Response(body, { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const throwingCancelRes = await callToolWithMockFetch(throwingCancelFetch, "get_resort_observations", { resort: "alta" });
+  expect(throwingCancelRes.isError).toBe(true);
+  expect(throwingCancelRes.structuredContent.reason).toBe("response_too_large");
 });

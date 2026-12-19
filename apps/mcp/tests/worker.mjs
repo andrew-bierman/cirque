@@ -22,12 +22,36 @@ const api = createServer((req, res) => {
     res.end(JSON.stringify({ resortSlug: "alta", stations: [], updatedAt: checkedAt }));
   } else if (req.url === "/v1/resorts/search?q=Large") {
     res.end(JSON.stringify([{ name: "雪".repeat(12_000) }]));
-  } else if (req.url === "/v1/dashboard?slugs=alta%2Csnowbird&limit=2") {
+  } else if (req.url === "/v1/dashboard" || req.url === "/v1/dashboard?slugs=alta%2Csnowbird&limit=2") {
     res.end(JSON.stringify({
       generatedAt: checkedAt,
       leaders: [{ slug: "alta" }, { slug: "snowbird" }],
       totalResortsTracked: 2,
     }));
+  } else if (req.url === "/v1/forecast/point?lat=40.5885&lon=-111.637") {
+    res.end(JSON.stringify({
+      resortSlug: "point-40.59--111.64",
+      resortName: "Point Forecast",
+      briefing: { headline: "Point storm" },
+      provenance: { generatedAt: checkedAt },
+      bands: { mid: { elevationM: 2945, hourly: [1] } },
+    }));
+  } else if (req.url === "/v1/resorts/alta/alerts") {
+    res.end(JSON.stringify({
+      resortSlug: "alta",
+      alerts: [{ id: "nws-1", event: "Winter Storm Warning" }],
+      updatedAt: checkedAt,
+    }));
+  } else if (req.url === "/v1/compare?slugs=alta%2Csnowbird") {
+    res.end(JSON.stringify([{ slug: "alta" }, { slug: "snowbird" }]));
+  } else if (req.url === "/v1/travel/corridors") {
+    res.end(JSON.stringify({
+      corridors: [{ id: "little-cottonwood-canyon", name: "Little Cottonwood Canyon" }],
+    }));
+  } else if (req.url === "/v1/accuracy") {
+    res.end(JSON.stringify({ benchmarkName: "CirqueBench-CONUS-v3" }));
+  } else if (req.url === "/v1/accuracy/live-summary") {
+    res.end(JSON.stringify({ verified: 12 }));
   } else if (req.url === "/v1/travel/corridors/oversized") {
     res.write('{"padding":"');
     res.end("a".repeat(513 * 1024) + '"}');
@@ -94,6 +118,41 @@ test("real Worker: SDK lists and calls the ten read-only tools through the fixtu
       name: "get_snow_dashboard", arguments: { slugs: ["alta", "snowbird"], limit: 2 },
     });
     assert.equal(dashboard.structuredContent.data.totalResortsTracked, 2);
+    const point = await client.callTool({
+      name: "get_point_forecast", arguments: { lat: 40.5885, lon: -111.637 },
+    });
+    assert.equal(point.structuredContent.data.bands.mid.elevationM, 2945);
+    assert.equal(point.structuredContent.data.bands.mid.hourly, undefined);
+    const alerts = await client.callTool({
+      name: "get_resort_alerts", arguments: { resort: "alta" },
+    });
+    assert.equal(alerts.structuredContent.data.alerts[0].id, "nws-1");
+    const compare = await client.callTool({
+      name: "compare_resorts", arguments: { slugs: ["alta", "snowbird"] },
+    });
+    assert.equal(compare.structuredContent.data.results.length, 2);
+    const corridors = await client.callTool({ name: "list_travel_corridors", arguments: {} });
+    assert.equal(corridors.structuredContent.data.corridors[0].id, "little-cottonwood-canyon");
+    const accuracy = await client.callTool({ name: "get_accuracy_summary", arguments: {} });
+    assert.equal(accuracy.structuredContent.data.liveSummary.verified, 12);
+
+    const { resources } = await client.listResources();
+    assert.equal(resources.length, 5);
+    const { resourceTemplates } = await client.listResourceTemplates();
+    assert.equal(resourceTemplates.length, 3);
+    const resForecast = await client.readResource({ uri: "cirque://resorts/alta/forecast" });
+    const parsedForecast = JSON.parse(resForecast.contents[0].text);
+    assert.equal(parsedForecast.data.resortSlug, "alta");
+    assert.equal(parsedForecast.data.bands, undefined);
+    const resCorridor = await client.readResource({ uri: "cirque://corridors/unmapped" });
+    const parsedCorridor = JSON.parse(resCorridor.contents[0].text);
+    assert.equal(parsedCorridor.status, "unknown");
+    assert.deepEqual(parsedCorridor.road, { status: "unknown" });
+    const resCatalog = await client.readResource({ uri: "cirque://resorts/catalog" });
+    assert.equal(JSON.parse(resCatalog.contents[0].text).data.totalResortsTracked, 2);
+    const resPaper = await client.readResource({ uri: "cirque://research/paper" });
+    assert.match(resPaper.contents[0].text, /Cirque-3\.0-Edge-CONUS/);
+
     assert.deepEqual(requests, [
       "/v1/resorts/search?q=Alta",
       "/v1/resorts/alta/forecast",
@@ -101,6 +160,15 @@ test("real Worker: SDK lists and calls the ten read-only tools through the fixtu
       "/v1/travel/corridors/little-cottonwood-canyon",
       "/v1/travel/corridors/unmapped",
       "/v1/dashboard?slugs=alta%2Csnowbird&limit=2",
+      "/v1/forecast/point?lat=40.5885&lon=-111.637",
+      "/v1/resorts/alta/alerts",
+      "/v1/compare?slugs=alta%2Csnowbird",
+      "/v1/travel/corridors",
+      "/v1/accuracy",
+      "/v1/accuracy/live-summary",
+      "/v1/resorts/alta/forecast",
+      "/v1/travel/corridors/unmapped",
+      "/v1/dashboard",
     ].map((url) => ({ method: "GET", url, authorization: undefined })));
     const large = await client.callTool({ name: "search_resorts", arguments: { query: "Large" } });
     assert.equal(large.isError, true);
@@ -135,8 +203,14 @@ test("real Worker: legacy HTTP initialize negotiates without creating a session"
   assert.match(body, /"name":"cirque"/);
 });
 
-test("real Worker: browser origin, unsupported verbs and large or batched requests rejected", async () => {
+test("real Worker: same-origin Origin allowed without wildcard CORS; bad origin, verbs, and batched requests rejected", async () => {
   const post = (body, extra = {}) => fetch(endpoint, { method: "POST", headers: { ...headers, ...extra }, body });
+  const sameOriginRes = await post(
+    JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    { Origin: new URL(endpoint).origin, "Content-Type": "Application/JSON" },
+  );
+  assert.equal(sameOriginRes.status, 202);
+  assert.equal(sameOriginRes.headers.get("access-control-allow-origin"), null);
   assert.equal((await post("{}", { Origin: "https://elsewhere.example" })).status, 403);
   assert.equal((await fetch(endpoint)).status, 405);
   assert.equal((await post(JSON.stringify({ padding: "a".repeat(17_000) }))).status, 413);
