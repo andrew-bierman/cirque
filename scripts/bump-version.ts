@@ -153,6 +153,17 @@ function main(): void {
       );
     }
 
+    const mcpLockPath = path.join(repoRoot, "apps/mcp/package-lock.json");
+    const mcpLock = JSON.parse(readFileSync(mcpLockPath, "utf8")) as {
+      version?: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    mcpLock.version = nextVersion;
+    if (mcpLock.packages?.[""]) {
+      mcpLock.packages[""].version = nextVersion;
+    }
+    writeFileSync(mcpLockPath, `${JSON.stringify(mcpLock, null, 2)}\n`, "utf8");
+
     replaceInFile(
       path.join(repoRoot, "apps/engine/pyproject.toml"),
       /(\[project\][\s\S]*?^version\s*=\s*)"[^"]*"/m,
