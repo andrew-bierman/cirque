@@ -39,4 +39,19 @@ class CirqueUnitsTest {
         assertEquals("9,843 ft", CirqueUnits.formatElevation(3000.0, UnitSystem.IMPERIAL))
         assertEquals("3,000 m", CirqueUnits.formatElevation(3000.0, UnitSystem.METRIC))
     }
+
+    @Test
+    fun formatsPrecipShortHourAndUnitLabels() {
+        assertEquals("in", CirqueUnits.snowUnitLabel(UnitSystem.IMPERIAL))
+        assertEquals("cm", CirqueUnits.snowUnitLabel(UnitSystem.METRIC))
+
+        assertEquals("1.00 in", CirqueUnits.formatPrecip(25.4, UnitSystem.IMPERIAL))
+        assertEquals("25.4 mm", CirqueUnits.formatPrecip(25.4, UnitSystem.METRIC))
+
+        assertEquals("12a", CirqueUnits.formatShortHour("2026-12-19T00:00:00Z"))
+        assertEquals("9a", CirqueUnits.formatShortHour("2026-12-19T09:00:00Z"))
+        assertEquals("12p", CirqueUnits.formatShortHour("2026-12-19T12:00:00Z"))
+        assertEquals("3p", CirqueUnits.formatShortHour("2026-12-19T15:00:00Z"))
+        assertEquals("invalid", CirqueUnits.formatShortHour("invalid"))
+    }
 }
