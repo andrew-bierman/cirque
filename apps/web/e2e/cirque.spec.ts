@@ -1437,4 +1437,301 @@ test.describe("Cirque Web E2E", () => {
       .analyze();
     expect(notFoundAxe.violations).toEqual([]);
   });
+
+  test("Travel Corridor UI renders verified UDOT/Caltrans cards and hides unverified or unmapped corridors", async ({
+    page,
+  }) => {
+    await page.route("**/v1/travel/corridors/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/little-cottonwood-canyon")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            corridor: {
+              id: "little-cottonwood-canyon",
+              name: "Little Cottonwood Canyon",
+              provider: "udot",
+              roadway: "SR-210",
+            },
+            checkedAt: "2026-12-19T14:00:00.000Z",
+            road: {
+              status: "reported",
+              observations: [
+                {
+                  segment: "Mouth to Alta",
+                  condition: "Snow packed",
+                  weather: "Snowing",
+                  restriction: "Traction law",
+                  updatedAt: "2026-12-19T13:55:00.000Z",
+                },
+              ],
+              source: { url: "https://udottraffic.utah.gov", updatedAt: "2026-12-19T13:55:00.000Z" },
+            },
+            traction: {
+              status: "required",
+              publishedOrder: { devicesRequired: true, type: "4wd_or_snow_tires", direction: "both" },
+              source: { url: "https://udottraffic.utah.gov", updatedAt: "2026-12-19T13:55:00.000Z" },
+            },
+            closure: {
+              status: "directional",
+              events: [{ id: 1, scope: "lane", direction: "uphill", updatedAt: "2026-12-19T13:50:00.000Z" }],
+              source: { url: "https://udottraffic.utah.gov", updatedAt: "2026-12-19T13:50:00.000Z" },
+            },
+            alerts: {
+              status: "reported",
+              items: [
+                {
+                  id: 101,
+                  message: "Intermittent avalanche control delays expected.",
+                  updatedAt: "2026-12-19T13:45:00.000Z",
+                },
+              ],
+              source: { url: "https://udottraffic.utah.gov", updatedAt: "2026-12-19T13:45:00.000Z" },
+            },
+          }),
+        });
+      }
+
+      if (url.pathname.endsWith("/donner-pass-i80")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            corridor: {
+              id: "donner-pass-i80",
+              name: "Donner Pass",
+              provider: "caltrans",
+              roadway: "I-80",
+            },
+            checkedAt: "2026-12-19T14:00:00.000Z",
+            road: {
+              status: "unknown",
+              observations: [],
+              source: { url: "https://quickmap.dot.ca.gov", updatedAt: null },
+            },
+            traction: {
+              status: "not_required",
+              publishedOrder: null,
+              scope: "sampled_checkpoints_only",
+              source: { url: "https://quickmap.dot.ca.gov", updatedAt: "2026-12-19T13:58:00.000Z" },
+            },
+            closure: {
+              status: "unknown",
+              events: [],
+              source: { url: "https://quickmap.dot.ca.gov", updatedAt: null },
+            },
+            alerts: {
+              status: "unknown",
+              items: [],
+              source: { url: "https://quickmap.dot.ca.gov", updatedAt: null },
+            },
+          }),
+        });
+      }
+
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          corridor: {
+            id: "big-cottonwood-canyon",
+            name: "Big Cottonwood Canyon",
+            provider: "udot",
+            roadway: "SR-190",
+          },
+          checkedAt: "2026-12-19T14:00:00.000Z",
+          road: {
+            status: "unknown",
+            observations: [],
+            source: { url: "https://udottraffic.utah.gov", updatedAt: null },
+          },
+          traction: {
+            status: "unknown",
+            publishedOrder: null,
+            source: { url: "https://udottraffic.utah.gov", updatedAt: null },
+          },
+          closure: {
+            status: "unknown",
+            events: [],
+            source: { url: "https://udottraffic.utah.gov", updatedAt: null },
+          },
+          alerts: {
+            status: "unknown",
+            items: [],
+            source: { url: "https://udottraffic.utah.gov", updatedAt: null },
+          },
+        }),
+      });
+    });
+
+    await page.goto("/forecast/alta");
+    await expect(
+      page.getByText("Ski-Access Road Status — SR-210 Little Cottonwood Canyon"),
+    ).toBeVisible();
+    await expect(page.getByText("Traction Law Required")).toBeVisible();
+    await expect(page.getByText("Directional Hold / Closure")).toBeVisible();
+    await expect(page.getByText("Mouth to Alta:")).toBeVisible();
+    await expect(
+      page.getByText("Intermittent avalanche control delays expected."),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Official Agency Feed" })).toHaveAttribute(
+      "href",
+      "https://udottraffic.utah.gov",
+    );
+
+    await page.goto("/forecast/palisades-tahoe");
+    await expect(page.getByText("Ski-Access Road Status — I-80 Donner Pass")).toBeVisible();
+    await expect(page.getByText("No Active Traction Order")).toBeVisible();
+    await expect(page.getByText("Sampled checkpoints only")).toBeVisible();
+
+    await page.goto("/forecast/brighton");
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+
+    await page.goto("/forecast/jackson-hole");
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+  });
+
+  test("/forecast/point renders forecast with valid coords, toggles units, and rejects invalid coords", async ({
+    page,
+  }) => {
+    await page.goto(
+      "/forecast/point?lat=40.588&lon=-111.638&elevationM=3000&name=Mount+Superior&region=Wasatch&country=US&timezone=America%2FDenver",
+    );
+
+    await expect(page.getByRole("heading", { level: 1, name: "Mount Superior" })).toBeVisible();
+    await expect(page.getByText("Global Point Forecast")).toBeVisible();
+    await expect(page.getByText("40.588°, -111.638°")).toBeVisible();
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Return to /i })).toBeVisible();
+
+    const bandGroup = page.locator('fieldset[aria-label="Elevation band"]');
+    await expect(bandGroup).toContainText(/ft/);
+
+    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(async () => {
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(settingsDialog).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
+    await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
+    await page.keyboard.press("Escape");
+    await expect(settingsDialog).toBeHidden();
+
+    await expect(bandGroup).toContainText(/m/);
+
+    await page.goto("/forecast/point");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Coordinates required for point forecast" }),
+    ).toBeVisible();
+
+    await page.goto("/forecast/point?lat=abc&lon=def");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unable to load view" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
+
+    await page.route("**/v1/forecast/point*", async (route) => {
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Latitude must be between -90 and 90" }),
+      });
+    });
+    await page.goto("/forecast/point?lat=999&lon=-111.638");
+    await expect(page.getByText(/Unable to load forecast/)).toBeVisible();
+    await expect(page.getByText("Latitude must be between -90 and 90")).toBeVisible();
+  });
+
+  test("API 500 and network failures degrade gracefully and recover on Retry across /forecast, /dashboard, and /compare", async ({
+    page,
+  }) => {
+    let failForecast = true;
+    await page.route("**/v1/resorts/alta/forecast", async (route) => {
+      if (failForecast) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Upstream NWP unavailable" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureForecast("alta")),
+      });
+    });
+
+    await page.goto("/forecast/alta");
+    await expect(page.getByText("Unable to load forecast for Alta Ski Area")).toBeVisible();
+    await expect(page.getByText("Upstream NWP unavailable")).toBeVisible();
+
+    failForecast = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+
+    let failDashboard = true;
+    await page.route("**/v1/dashboard*", async (route) => {
+      if (failDashboard) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "Dashboard store offline" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureDashboard()),
+      });
+    });
+
+    let failCompare = true;
+    await page.route("**/v1/compare", async (route) => {
+      if (failCompare) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Compare store offline" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureCompare()),
+      });
+    });
+
+    await page.goto("/dashboard");
+    await expect(page.getByText("Unable to load live snowfall rankings")).toBeVisible();
+
+    failDashboard = false;
+    failCompare = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("button", { name: /^All \(\d+\)$/ })).toBeVisible();
+
+    failCompare = true;
+    await page.route("**/v1/compare", async (route) => {
+      if (failCompare) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "Compare feed down" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureCompare()),
+      });
+    });
+
+    await page.goto("/compare");
+    await expect(page.getByText("Compare feed down")).toBeVisible();
+
+    failCompare = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("table")).toBeVisible();
+  });
 });
