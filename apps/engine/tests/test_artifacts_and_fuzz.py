@@ -106,9 +106,21 @@ def test_extreme_meteorological_inputs_in_physics_and_slr() -> None:
     for ref_elev, target_elev in ((-500.0, 8848.0), (4000.0, 0.0), (2500.0, 2500.0)):
         for wind_kph in (0.0, 250.0):
             oro = orographic_precip_factor(
-                ref_elev, target_elev, wind_kph=wind_kph, wind_dir_deg=270.0, aspect_deg=270.0, slope_deg=90.0
+                ref_elev,
+                target_elev,
+                wind_kph=wind_kph,
+                wind_dir_deg=270.0,
+                aspect_deg=270.0,
+                slope_deg=90.0,
             )
-            w, g = scale_ridge_wind(wind_kph, wind_kph * 1.4, ref_elev, target_elev, slope_deg=90.0, band_key="summit")
+            w, g = scale_ridge_wind(
+                wind_kph,
+                wind_kph * 1.4,
+                ref_elev,
+                target_elev,
+                slope_deg=90.0,
+                band_key="summit",
+            )
             assert 0.75 <= oro <= 1.85
             assert math.isfinite(w) and math.isfinite(g) and w >= 0.0 and g >= w
 
@@ -116,7 +128,12 @@ def test_extreme_meteorological_inputs_in_physics_and_slr() -> None:
 def test_open_meteo_empty_and_malformed_payloads() -> None:
     spec = MODEL_CATALOG["ecmwf_ifs025"]
 
-    empty_run = _parse_hourly_payload(spec, {}, fallback_elevation_m=2600.0, initialized_at="2026-12-19T00:00:00Z")
+    empty_run = _parse_hourly_payload(
+        spec,
+        {},
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
     assert empty_run.elevation_m == 2600.0
     assert empty_run.hourly == []
 
@@ -136,7 +153,12 @@ def test_open_meteo_empty_and_malformed_payloads() -> None:
             "wind_direction_10m": [-90.0, 720.0],
         },
     }
-    parsed = _parse_hourly_payload(spec, malformed_payload, fallback_elevation_m=2600.0, initialized_at="2026-12-19T00:00:00Z")
+    parsed = _parse_hourly_payload(
+        spec,
+        malformed_payload,
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
     assert parsed.elevation_m == 2600.0
     assert len(parsed.hourly) == 2
     p0, p1 = parsed.hourly
@@ -172,15 +194,30 @@ def test_snotel_empty_and_malformed_payloads() -> None:
     ]
 
     assert client.parse_observations(stations, []) == []
-    assert client.parse_observations(stations, [{"stationTriplet": "999:XX:SNTL", "data": []}]) == []
+    assert (
+        client.parse_observations(stations, [{"stationTriplet": "999:XX:SNTL", "data": []}])
+        == []
+    )
 
     malformed = [
         {
             "stationTriplet": "301:UT:SNTL",
             "data": [
-                {"stationElement": {"elementCode": "SNWD"}, "values": [{"date": None, "value": 50}, {"date": "2026-12-19 00:00", "value": -4.0}]},
-                {"stationElement": {"elementCode": "WTEQ"}, "values": [{"date": "2026-12-19 00:00", "value": -1.5}]},
-                {"stationElement": {"elementCode": "TOBS"}, "values": [{"date": "2026-12-19 00:00", "value": 14.0}]},
+                {
+                    "stationElement": {"elementCode": "SNWD"},
+                    "values": [
+                        {"date": None, "value": 50},
+                        {"date": "2026-12-19 00:00", "value": -4.0},
+                    ],
+                },
+                {
+                    "stationElement": {"elementCode": "WTEQ"},
+                    "values": [{"date": "2026-12-19 00:00", "value": -1.5}],
+                },
+                {
+                    "stationElement": {"elementCode": "TOBS"},
+                    "values": [{"date": "2026-12-19 00:00", "value": 14.0}],
+                },
             ],
         }
     ]
@@ -189,3 +226,205 @@ def test_snotel_empty_and_malformed_payloads() -> None:
     assert obs[0].snow_depth_cm == 0.0
     assert obs[0].swe_mm == 0.0
     assert obs[0].temp_c == -10.0
+
+
+def test_open_meteo_preserves_zero_values_and_skips_null_post_horizon() -> None:
+    spec = MODEL_CATALOG["hrrr_conus"]
+    payload: dict[str, Any] = {
+        "elevation": 0.0,
+        "hourly": {
+            "time": ["2026-12-19T00:00", "2026-12-19T01:00"],
+            "temperature_2m": [0.0, None],
+            "relative_humidity_2m": [0.0, None],
+            "apparent_temperature": [0.0, None],
+            "precipitation": [0.0, None],
+            "snowfall": [0.0, None],
+            "precipitation_probability": [0.0, None],
+            "cloud_cover": [0.0, None],
+            "visibility": [0.0, None],
+            "wind_speed_10m": [0.0, None],
+            "wind_gusts_10m": [0.0, None],
+            "wind_direction_10m": [0.0, None],
+            "freezing_level_height": [None, None],
+            "temperature_500hPa": [None, None],
+        },
+    }
+    parsed = _parse_hourly_payload(
+        spec,
+        payload,
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
+    assert parsed.elevation_m == 0.0
+    assert len(parsed.hourly) == 1
+    pt = parsed.hourly[0]
+    assert pt.temp_c == 0.0
+    assert pt.rh_pct == 0.0
+    assert pt.cloud_cover_pct == 0.0
+    assert pt.visibility_m == 0.0
+    assert pt.wind_dir_deg == 0.0
+
+
+def test_build_band_forecast_preserves_full_horizon_and_circular_wind() -> None:
+    from cirque_engine.forecast import _build_band_forecast
+    from cirque_engine.ingest.open_meteo import OpenMeteoHourlyPoint, OpenMeteoModelRun
+    from cirque_engine.schemas import ElevationBand
+
+    band = ElevationBand(
+        key="mid",
+        label="Mid",
+        elevation_m=2500.0,
+        elevation_ft=8202,
+        aspect_deg=0.0,
+        slope_deg=0.0,
+    )
+    hrrr = OpenMeteoModelRun(
+        model_id="noaa_hrrr",
+        open_meteo_id="hrrr_conus",
+        display_name="NOAA HRRR",
+        provider="NOAA",
+        resolution_km=3.0,
+        elevation_m=2500.0,
+        initialized_at="2026-12-19T00:00:00Z",
+        hourly=[
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T00:00",
+                temp_c=-5.0,
+                rh_pct=80.0,
+                apparent_temp_c=-8.0,
+                precip_mm=1.0,
+                raw_snowfall_cm=1.0,
+                precip_prob_pct=50.0,
+                cloud_cover_pct=80.0,
+                visibility_m=5000.0,
+                wind_kph=15.0,
+                wind_gust_kph=25.0,
+                wind_dir_deg=350.0,
+                freezing_level_m=2000.0,
+                temp_500hpa_c=-25.0,
+            )
+        ],
+    )
+    ecmwf = OpenMeteoModelRun(
+        model_id="ecmwf_ifs",
+        open_meteo_id="ecmwf_ifs025",
+        display_name="ECMWF IFS",
+        provider="ECMWF",
+        resolution_km=9.0,
+        elevation_m=2500.0,
+        initialized_at="2026-12-19T00:00:00Z",
+        hourly=[
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T00:00",
+                temp_c=-5.0,
+                rh_pct=80.0,
+                apparent_temp_c=-8.0,
+                precip_mm=1.0,
+                raw_snowfall_cm=1.0,
+                precip_prob_pct=50.0,
+                cloud_cover_pct=80.0,
+                visibility_m=5000.0,
+                wind_kph=15.0,
+                wind_gust_kph=25.0,
+                wind_dir_deg=10.0,
+                freezing_level_m=2000.0,
+                temp_500hpa_c=-25.0,
+            ),
+            OpenMeteoHourlyPoint(
+                time="2026-12-19T01:00",
+                temp_c=-6.0,
+                rh_pct=82.0,
+                apparent_temp_c=-9.0,
+                precip_mm=0.5,
+                raw_snowfall_cm=0.5,
+                precip_prob_pct=40.0,
+                cloud_cover_pct=70.0,
+                visibility_m=8000.0,
+                wind_kph=12.0,
+                wind_gust_kph=20.0,
+                wind_dir_deg=270.0,
+                freezing_level_m=1900.0,
+                temp_500hpa_c=-26.0,
+            ),
+        ],
+    )
+    fc = _build_band_forecast(band, [hrrr, ecmwf], SlrEnsembleModel(), BiasBlendConfig(), 90.0)
+    assert len(fc.hourly) == 2
+    assert fc.hourly[0].wind_dir_deg == 0.0
+    assert fc.hourly[1].wind_dir_deg == 270.0
+
+
+def test_snotel_timestamp_deltas_and_negative_glitch_clamp() -> None:
+    client = SnotelClient()
+    stations = [
+        StationRef(
+            station_id="301:UT:SNTL",
+            name="Alta",
+            network="SNOTEL",
+            latitude=40.59,
+            longitude=-111.64,
+            elevation_m=2660.0,
+        ),
+    ]
+    # Sparse timestamps (72h ago = 10", 24h ago = -99.9" ultrasonic glitch, now = 20")
+    payload = [
+        {
+            "stationTriplet": "301:UT:SNTL",
+            "data": [
+                {
+                    "stationElement": {"elementCode": "SNWD"},
+                    "values": [
+                        {"date": "2026-12-16 00:00", "value": 10.0},
+                        {"date": "2026-12-18 00:00", "value": -99.9},
+                        {"date": "2026-12-19 00:00", "value": 20.0},
+                    ],
+                },
+                {
+                    "stationElement": {"elementCode": "WTEQ"},
+                    "values": [{"date": "2026-12-19 00:00", "value": 5.0}],
+                },
+            ],
+        }
+    ]
+    obs = client.parse_observations(stations, payload)
+    assert len(obs) == 1
+    # 24h delta clamps -99.9" glitch to 0", so 20" - 0" = 50.8 cm (not 304.5 cm)
+    assert obs[0].snow_24h_cm == 50.8
+    # 72h delta compares against 2026-12-16 00:00 (10"), so 20" - 10" = 25.4 cm
+    assert obs[0].snow_72h_cm == 25.4
+
+
+def test_nws_null_temperature_and_versioned_user_agent() -> None:
+    import asyncio
+
+    import httpx
+
+    from cirque_engine import __version__
+    from cirque_engine.ingest.nws import DEFAULT_USER_AGENT, NwsClient
+    from cirque_engine.resorts import get_resort
+
+    assert __version__ in DEFAULT_USER_AGENT
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "properties": {
+                    "periods": [
+                        {
+                            "startTime": "2026-12-19T00:00:00-07:00",
+                            "temperature": None,
+                            "temperatureUnit": "F",
+                            "windSpeed": "10 mph",
+                            "probabilityOfPrecipitation": {"value": None},
+                            "shortForecast": "Snow",
+                        }
+                    ]
+                }
+            },
+        )
+
+    client = NwsClient(client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)))
+    pts = asyncio.run(client.fetch_hourly_baseline(get_resort("alta")))
+    assert len(pts) == 1
+    assert pts[0].temp_c == 0.0

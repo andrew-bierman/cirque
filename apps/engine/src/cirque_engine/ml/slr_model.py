@@ -8,6 +8,7 @@ meteorological features and falling back to the Kuchera physics baseline.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,13 +73,33 @@ def _export_lgbm_node(node: dict[str, Any], out: list[dict[str, Any]]) -> int:
 
 def _eval_flat_tree(nodes: list[dict[str, Any]], x: np.ndarray) -> float:
     """Evaluate a serialized flat tree on a 1D feature vector."""
+    if not nodes:
+        raise ValueError("Cannot evaluate empty flat tree")
     idx = 0
+    visited: set[int] = set()
+    n_nodes = len(nodes)
+    n_features = len(x)
     while True:
+        if idx < 0 or idx >= n_nodes:
+            raise ValueError(f"Tree node index {idx} out of bounds [0, {n_nodes})")
+        if idx in visited:
+            raise ValueError(f"Cycle detected in flat tree at node {idx}")
+        visited.add(idx)
+
         node = nodes[idx]
-        feat = node["f"]
+        feat = int(node["f"])
         if feat == -1:
-            return float(node["v"])
-        idx = node["l"] if float(x[feat]) <= float(node["t"]) else node["r"]
+            val = float(node["v"])
+            if not math.isfinite(val):
+                raise ValueError(f"Non-finite leaf value {val} at node {idx}")
+            return val
+        if feat < 0 or feat >= n_features:
+            raise ValueError(f"Tree feature index {feat} out of bounds [0, {n_features})")
+        feat_val = float(x[feat])
+        thresh = float(node["t"])
+        if not (math.isfinite(feat_val) and math.isfinite(thresh)):
+            raise ValueError("Tree feature value and threshold must be finite")
+        idx = int(node["l"]) if feat_val <= thresh else int(node["r"])
 
 
 def _eval_forest(trees: list[list[dict[str, Any]]], x: np.ndarray, reduce: str) -> float:

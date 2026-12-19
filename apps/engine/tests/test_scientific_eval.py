@@ -177,3 +177,49 @@ def test_evaluate_exported_mlp_uses_mondrian_conformal_when_present() -> None:
     assert cal[1, 2] - uncal[1, 2] > cal[0, 2] - uncal[0, 2]
     assert np.all(cal[:, 0] <= cal[:, 1] + 1e-9)
     assert np.all(cal[:, 1] <= cal[:, 2] + 1e-9)
+
+
+def test_apply_mondrian_conformal_negative_lower_offset_preserves_p50() -> None:
+    from cirque_engine.ml.scientific_eval import apply_mondrian_conformal
+
+    q = np.array([[5.0, 10.0, 15.0]], dtype=np.float64)
+    mondrian = {
+        "binEdges": [10.0],
+        "lowerOffsetsCm": [-8.0, 0.0],
+        "upperOffsetsCm": [2.0, 2.0],
+    }
+    cal = apply_mondrian_conformal(q, np.array([5.0]), mondrian)
+    assert cal[0, 1] == 10.0
+    assert cal[0, 0] == 10.0
+    assert cal[0, 2] == 17.0
+
+
+def test_evaluate_swe_and_qc_and_metrics_edge_cases() -> None:
+    import warnings
+
+    import pytest
+
+    from cirque_engine.eval.metrics import mae, skill_score
+    from cirque_engine.ml.scientific_eval import evaluate_swe_and_qc
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        res = evaluate_swe_and_qc(
+            obs_swe_mm=np.array([0.0, 10.0]),
+            nwp_p10_swe_mm=np.array([0.0, 8.0]),
+            nwp_p50_swe_mm=np.array([0.0, 10.0]),
+            nwp_p90_swe_mm=np.array([1.0, 12.0]),
+            obs_snow_cm=np.array([0.0, 12.0]),
+            obs_slr=np.array([10.0, 12.0]),
+            pred_snow_p50_cm=np.array([0.0, 11.0]),
+        )
+    assert not any("divide by zero" in str(w.message) for w in caught)
+    assert res["swe_verification"]["n_storms"] == 2
+
+    empty = np.array([], dtype=np.float64)
+    with pytest.raises(ValueError, match="non-empty"):
+        evaluate_swe_and_qc(empty, empty, empty, empty, empty, empty, empty)
+    with pytest.raises(ValueError, match="non-empty"):
+        mae([], [])
+    with pytest.raises(ValueError, match="finite"):
+        skill_score(float("nan"), 1.0)

@@ -24,6 +24,38 @@ def _f_to_c(val: float) -> float:
     return (val - 32.0) * 5.0 / 9.0
 
 
+def _parse_snotel_ts(ts: str) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(ts.strip().replace(" ", "T"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _value_near_offset(
+    series: list[tuple[str, float]],
+    hours_back: int,
+) -> float | None:
+    if len(series) < 2:
+        return None
+    dated: list[tuple[datetime, float]] = []
+    for ts, val in series:
+        dt = _parse_snotel_ts(ts)
+        if dt is not None:
+            dated.append((dt, val))
+    if len(dated) >= 2:
+        dated.sort(key=lambda pair: pair[0])
+        target_dt = dated[-1][0] - timedelta(hours=hours_back)
+        closest_dt, closest_val = min(
+            dated[:-1],
+            key=lambda pair: abs((pair[0] - target_dt).total_seconds()),
+        )
+        _ = closest_dt
+        return closest_val
+    fallback_idx = max(0, len(series) - (hours_back + 1))
+    return series[fallback_idx][1]
+
+
 def _extract_element_series(
     station_payload: dict[str, Any], element_code: str
 ) -> list[tuple[str, float]]:
@@ -115,10 +147,12 @@ class SnotelClient:
             snow_24h_cm = 0.0
             snow_72h_cm = 0.0
             if len(snwd) >= 2:
-                idx_24 = max(0, len(snwd) - 25)
-                idx_72 = max(0, len(snwd) - 73)
-                snow_24h_cm = max(0.0, depth_cm - _inches_to_cm(snwd[idx_24][1]))
-                snow_72h_cm = max(0.0, depth_cm - _inches_to_cm(snwd[idx_72][1]))
+                val_24 = _value_near_offset(snwd, 24)
+                val_72 = _value_near_offset(snwd, 72)
+                if val_24 is not None:
+                    snow_24h_cm = max(0.0, depth_cm - max(0.0, _inches_to_cm(val_24)))
+                if val_72 is not None:
+                    snow_72h_cm = max(0.0, depth_cm - max(0.0, _inches_to_cm(val_72)))
 
             density_pct: float | None = None
             if depth_cm > 5.0 and swe_mm > 0.0:

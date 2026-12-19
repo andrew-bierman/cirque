@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from cirque_engine.physics.elevation import wet_bulb_temp_c
 from cirque_engine.schemas import SnowQuality, WindHoldRisk
 
@@ -18,6 +20,10 @@ def kuchera_slr(
     and high relative humidity, dropping near 0 above +1.8 °C wet-bulb and compacting
     under high winds (>35 kph).
     """
+    if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(wind_kph)):
+        raise ValueError("temp_c, rh_pct, and wind_kph must be finite")
+    if temp_500hpa_proxy_c is not None and not math.isfinite(temp_500hpa_proxy_c):
+        raise ValueError("temp_500hpa_proxy_c must be finite when provided")
     tw_c = wet_bulb_temp_c(temp_c, rh_pct)
     if tw_c >= 1.8:
         return 0.0
