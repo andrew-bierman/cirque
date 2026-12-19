@@ -374,4 +374,85 @@ describe("@cirque/weather-core pipeline", () => {
       }
     }
   });
+
+  it("anchors naive Open-Meteo local timestamps using utc_offset_seconds", async () => {
+    const alta = getResortBySlug("alta")!;
+    // 2026-12-14T20:00:00Z is 13:00 MST (utc_offset_seconds = -25200)
+    const now = new Date("2026-12-14T20:00:00Z");
+    const times = Array.from({ length: 48 }, (_, h) => {
+      const localMs = Date.parse("2026-12-14T00:00:00Z") + h * 3600_000;
+      return new Date(localMs).toISOString().slice(0, 16);
+    });
+    const mockFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify({
+          elevation: 2600,
+          utc_offset_seconds: -25200,
+          hourly: {
+            time: times,
+            temperature_2m_ecmwf_ifs025: times.map(() => -5),
+            relative_humidity_2m_ecmwf_ifs025: times.map(() => 80),
+            precipitation_ecmwf_ifs025: times.map(() => 0),
+            wind_speed_10m_ecmwf_ifs025: times.map(() => 15),
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const forecast = await generateResortForecast(alta, {}, { fetchFn: mockFetch, now });
+    expect(forecast.bands.mid.hourly[0]?.time).toBe("2026-12-14T13:00");
+
+    // Positive offset: Niseko JST (UTC+9, +32400s). 2026-12-14T15:00:00Z is 2026-12-15T00:00 JST.
+    const niseko = getResortBySlug("niseko")!;
+    const jstNow = new Date("2026-12-14T15:00:00Z");
+    const jstFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify({
+          elevation: 800,
+          utc_offset_seconds: 32400,
+          hourly: {
+            time: times,
+            temperature_2m_ecmwf_ifs025: times.map(() => -4),
+            relative_humidity_2m_ecmwf_ifs025: times.map(() => 85),
+            precipitation_ecmwf_ifs025: times.map(() => 0),
+            wind_speed_10m_ecmwf_ifs025: times.map(() => 12),
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const jstForecast = await generateResortForecast(niseko, {}, { fetchFn: jstFetch, now: jstNow });
+    expect(jstForecast.bands.mid.hourly[0]?.time).toBe("2026-12-15T00:00");
+  });
+
+  it("computes freezing-level fallback with gridElevM + rawTemp / 0.0065 clamped to >= 0", async () => {
+    const alta = getResortBySlug("alta")!;
+    const now = new Date("2026-12-14T00:00:00Z");
+    const times = Array.from({ length: 24 }, (_, h) =>
+      new Date(now.getTime() + h * 3600_000).toISOString().slice(0, 16),
+    );
+    // Warm grid (+10 C at 2000m -> freezing level ~3538m) on hour 0, very cold (-25 C -> 0m) on hour 1
+    const temps = times.map((_, h) => (h === 1 ? -25 : 10));
+    const mockFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify({
+          elevation: 2000,
+          utc_offset_seconds: 0,
+          hourly: {
+            time: times,
+            temperature_2m_ecmwf_ifs025: temps,
+            relative_humidity_2m_ecmwf_ifs025: times.map(() => 60),
+            precipitation_ecmwf_ifs025: times.map(() => 0),
+            wind_speed_10m_ecmwf_ifs025: times.map(() => 10),
+            freezing_level_height_ecmwf_ifs025: times.map(() => null),
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const forecast = await generateResortForecast(alta, {}, { fetchFn: mockFetch, now });
+    expect(forecast.bands.mid.hourly[0]?.freezingLevelM).toBe(Math.round(2000 + 10 / 0.0065));
+    expect(forecast.bands.summit.hourly[0]?.freezingLevelM).toBe(Math.round(2000 + 10 / 0.0065));
+    expect(forecast.bands.mid.hourly[1]?.freezingLevelM).toBe(0);
+  });
 });

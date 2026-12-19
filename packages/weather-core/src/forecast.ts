@@ -170,6 +170,7 @@ function getHorizonModelWeight(modelId: string, fallbackWeight: number, horizonH
 
 interface OpenMeteoPayload {
   elevation?: number;
+  utc_offset_seconds?: number;
   hourly?: Record<string, Array<number | null> | string[] | undefined>;
 }
 
@@ -313,10 +314,23 @@ function formatDayName(dateStr: string): string {
   return dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 }
 
-function findAnchorHourIndex(times: string[], now: Date): number {
+function parseOpenMeteoTimestampMs(timeStr: string, utcOffsetSeconds: number): number {
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timeStr);
+  if (hasExplicitZone) {
+    return Date.parse(timeStr);
+  }
+  const wallClockUtcMs = Date.parse(`${timeStr}Z`);
+  if (!Number.isFinite(wallClockUtcMs)) {
+    return Number.NaN;
+  }
+  const offsetSeconds = Number.isFinite(utcOffsetSeconds) ? utcOffsetSeconds : 0;
+  return wallClockUtcMs - offsetSeconds * 1000;
+}
+
+function findAnchorHourIndex(times: string[], now: Date, utcOffsetSeconds = 0): number {
   const nowMs = now.getTime();
   const idx = times.findIndex((t) => {
-    const parsed = Date.parse(t);
+    const parsed = parseOpenMeteoTimestampMs(t, utcOffsetSeconds);
     return Number.isFinite(parsed) && parsed >= nowMs - 30 * 60 * 1000;
   });
   if (idx <= 0) return 0;
@@ -338,7 +352,8 @@ function computeModelHourForBand(
   const gridWind = Math.max(0, series.windKph[hourIdx] ?? 15);
   const gridGust = Math.max(gridWind, series.windGustKph[hourIdx] ?? gridWind * 1.45);
   const windDirDeg = clamp(series.windDirDeg[hourIdx] ?? 290, 0, 360);
-  const freezingLevelM = series.freezingLevelM[hourIdx] ?? band.elevationM - rawTemp / 0.0065;
+  const freezingLevelM =
+    series.freezingLevelM[hourIdx] ?? Math.max(0, gridElevM + rawTemp / 0.0065);
 
   const temp850mbC = series.temp850mbC?.[hourIdx];
   const temp700mbC = series.temp700mbC?.[hourIdx];
@@ -1383,7 +1398,11 @@ export async function generateResortForecast(
     }
 
     const stringTimes = rawTimes.map((t) => String(t));
-    const anchorIdx = findAnchorHourIndex(stringTimes, now);
+    const utcOffsetSeconds =
+      typeof payload.utc_offset_seconds === "number" && Number.isFinite(payload.utc_offset_seconds)
+        ? payload.utc_offset_seconds
+        : 0;
+    const anchorIdx = findAnchorHourIndex(stringTimes, now, utcOffsetSeconds);
     const times = stringTimes.slice(anchorIdx, anchorIdx + 360);
 
     const parsedModels: RawModelSeries[] = [];
