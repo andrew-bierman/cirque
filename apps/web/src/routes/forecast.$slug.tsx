@@ -135,7 +135,7 @@ export const Route = createFileRoute("/forecast/$slug")({
 function ForecastNotFoundComponent() {
   return (
     <EditorialChrome>
-      <main className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <div className="space-y-4">
           <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
             404 — Unknown Resort
@@ -167,11 +167,45 @@ function ForecastNotFoundComponent() {
   );
 }
 
+function ForecastPointMissingComponent() {
+  return (
+    <EditorialChrome>
+      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+        <div className="space-y-4">
+          <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
+            Missing Coordinates
+          </p>
+          <h1 className="text-2xl font-semibold text-ink">
+            Coordinates required for point forecast
+          </h1>
+          <p className="text-sm text-ink-secondary">
+            Provide valid <code className="font-mono">lat</code> and{" "}
+            <code className="font-mono">lon</code> query parameters, or browse
+            our curated resort forecasts.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2 text-sm font-medium">
+            <Link
+              to="/dashboard"
+              className="rounded-lg bg-ink px-4 py-2 text-surface hover:opacity-90"
+            >
+              Browse All Resorts
+            </Link>
+          </div>
+        </div>
+      </main>
+    </EditorialChrome>
+  );
+}
+
 function ForecastSlugRouteComponent() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
   const pointLocation =
     slug === "point" ? pointLocationFromForecastSearch(search) : null;
+
+  if (slug === "point" && !pointLocation) {
+    return <ForecastPointMissingComponent />;
+  }
 
   return (
     <App

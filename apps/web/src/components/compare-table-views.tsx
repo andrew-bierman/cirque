@@ -214,16 +214,14 @@ export function CompareDesktopTable({
               return (
                 <tr
                   key={row.id}
-                  tabIndex={0}
-                  onClick={() => onSelectResort(item.slug)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectResort(item.slug);
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("a, button")) {
+                      return;
                     }
+                    onSelectResort(item.slug);
                   }}
                   className={cn(
-                    "cursor-pointer transition-colors hover:bg-surface-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-glacier",
+                    "cursor-pointer transition-colors hover:bg-surface-subtle/60",
                     isSelected && "bg-glacier-soft/35",
                   )}
                 >

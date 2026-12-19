@@ -77,7 +77,8 @@ function SnowfallChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <ResponsiveContainer width="100%" height={260}>
+    <div role="img" aria-label="Snowfall forecast chart" className="h-[260px] w-full">
+      <ResponsiveContainer width="100%" height={260}>
       <ComposedChart data={data} margin={{ top: 10, right: 4, left: -16, bottom: 0 }}>
         <defs>
           <linearGradient id="cirqueUncertainty" x1="0" y1="0" x2="0" y2="1">
@@ -198,7 +199,8 @@ function SnowfallChartCanvas({
           strokeOpacity={0.55}
         />
       </ComposedChart>
-    </ResponsiveContainer>
+      </ResponsiveContainer>
+    </div>
   );
 }
 

@@ -211,9 +211,10 @@ function BandAccumulationChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
-        <CartesianGrid
+    <div role="img" aria-label="Snowfall and snowpack by elevation band chart" className="h-full w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
+          <CartesianGrid
           stroke="var(--cirque-border)"
           strokeDasharray="3 3"
           vertical={false}
@@ -270,6 +271,7 @@ function BandAccumulationChartCanvas({
         />
       </BarChart>
     </ResponsiveContainer>
+    </div>
   );
 }
 
@@ -292,12 +294,13 @@ function DensitySlrChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      <ComposedChart
-        data={densityData}
-        margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
-      >
-        <CartesianGrid
+    <div role="img" aria-label="Snow-to-liquid ratio and temperature profile by elevation chart" className="h-full w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart
+          data={densityData}
+          margin={{ top: 10, right: 4, left: -12, bottom: 18 }}
+        >
+          <CartesianGrid
           stroke="var(--cirque-border)"
           strokeDasharray="3 3"
           vertical={false}
@@ -356,6 +359,7 @@ function DensitySlrChartCanvas({
         />
       </ComposedChart>
     </ResponsiveContainer>
+    </div>
   );
 }
 

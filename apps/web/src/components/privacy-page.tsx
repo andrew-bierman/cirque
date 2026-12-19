@@ -12,7 +12,7 @@ const PRIVACY_FACTS: ReadonlyArray<{ label: string; value: string }> = [
 export function PrivacyPage() {
   return (
     <EditorialChrome>
-      <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
+      <main id="main-content" className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
         <header className="space-y-4 pb-8">
           <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             Cirque Privacy Policy
