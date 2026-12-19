@@ -27,7 +27,7 @@ async function readBody(request: Request): Promise<unknown | Response> {
       const { done, value } = await reader.read();
       if (done) break;
       if (total + value.length > MAX_BODY_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         return error(413, "MCP request is too large");
       }
       bytes.set(value, total);
@@ -50,7 +50,7 @@ export default {
     if (origin && origin !== url.origin) return error(403, "Origin not allowed");
 
     if (request.method !== "POST") return error(405, "Use MCP Streamable HTTP POST", { Allow: "POST" });
-    if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
+    if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
       return error(415, "Use application/json");
     }
 
@@ -77,6 +77,11 @@ export default {
       return error(400, "Send one JSON-RPC message per request");
     }
 
-    return createMcpHandler(() => createCirqueServer(env.CIRQUE_API_ORIGIN)).fetch(request, { parsedBody });
+    return createMcpHandler(() => createCirqueServer(env.CIRQUE_API_ORIGIN), {
+      // worker.ts already enforces same-origin validation above; disable agents' default
+      // localhost/workers.dev Origin allowlist and wildcard Access-Control-Allow-Origin: *.
+      corsOptions: false,
+      allowedOriginHostnames: "*",
+    }).fetch(request, { parsedBody });
   },
 };

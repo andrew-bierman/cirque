@@ -1,4 +1,5 @@
 import worker from "../src/worker";
+import { createMcpHandler } from "agents/mcp/server";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -187,4 +188,133 @@ test("worker fails closed with 503 and logs warning when MCP_RATE_LIMITER throws
   } finally {
     console.warn = originalWarn;
   }
+});
+
+const okLimiter = { limit: async () => ({ success: true }) };
+
+test("worker allows same-origin custom domain without stamping wildcard CORS", async () => {
+  const req = new Request("https://mcp.cirque.ski/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "Application/JSON; charset=utf-8",
+      accept: "application/json, text/event-stream",
+      origin: "https://mcp.cirque.ski",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "unit-test", version: "0.1.0" },
+      },
+    }),
+  });
+  const res = await worker.fetch(req, { MCP_RATE_LIMITER: okLimiter });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("access-control-allow-origin")).toBeNull();
+});
+
+test("worker enforces path, method, origin, and media type guards", async () => {
+  const env = { MCP_RATE_LIMITER: okLimiter };
+  expect((await worker.fetch(new Request("https://mcp.cirque.ski/other"), env)).status).toBe(404);
+  const getRes = await worker.fetch(new Request("https://mcp.cirque.ski/mcp"), env);
+  expect(getRes.status).toBe(405);
+  expect(getRes.headers.get("allow")).toBe("POST");
+
+  const crossOrigin = await worker.fetch(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://evil.example" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    }),
+    env,
+  );
+  expect(crossOrigin.status).toBe(403);
+
+  const badType = await worker.fetch(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "{}",
+    }),
+    env,
+  );
+  expect(badType.status).toBe(415);
+});
+
+async function callToolWithMockFetch(mockFetch: typeof fetch, name: string, args: Record<string, unknown>) {
+  const handler = createMcpHandler(() => createCirqueServer("https://api.cirque.ski", mockFetch), {
+    corsOptions: false,
+    allowedOriginHostnames: "*",
+  });
+  const res = await handler(
+    new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+    {},
+    {} as Parameters<typeof handler>[2],
+  );
+  const text = await res.text();
+  const dataLine = text.split("\n").find((line) => line.startsWith("data: "));
+  const payload = JSON.parse(dataLine ? dataLine.slice(6) : text) as {
+    result: { isError?: boolean; structuredContent: Record<string, unknown> };
+  };
+  return payload.result;
+}
+
+test("upstream fetch cancels body on non-2xx, enforces Content-Length pre-check, and guards reader.cancel()", async () => {
+  let non2xxCanceled = false;
+  const non2xxFetch = (async () => {
+    const body = new ReadableStream({
+      cancel() {
+        non2xxCanceled = true;
+      },
+    });
+    return new Response(body, { status: 503 });
+  }) as unknown as typeof fetch;
+
+  const non2xxRes = await callToolWithMockFetch(non2xxFetch, "get_resort_observations", { resort: "alta" });
+  expect(non2xxRes.isError).toBe(true);
+  expect(non2xxRes.structuredContent.reason).toBe("upstream_unavailable");
+  expect(non2xxCanceled).toBe(true);
+
+  let oversizedCanceled = false;
+  const oversizedHeaderFetch = (async () => {
+    const body = new ReadableStream({
+      cancel() {
+        oversizedCanceled = true;
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-length": String(600 * 1024) } });
+  }) as unknown as typeof fetch;
+
+  const oversizedHeaderRes = await callToolWithMockFetch(oversizedHeaderFetch, "get_resort_observations", { resort: "alta" });
+  expect(oversizedHeaderRes.isError).toBe(true);
+  expect(oversizedHeaderRes.structuredContent.reason).toBe("response_too_large");
+  expect(oversizedCanceled).toBe(true);
+
+  const throwingCancelFetch = (async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(600 * 1024));
+      },
+      cancel() {
+        throw new Error("cancel failed");
+      },
+    });
+    return new Response(body, { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const throwingCancelRes = await callToolWithMockFetch(throwingCancelFetch, "get_resort_observations", { resort: "alta" });
+  expect(throwingCancelRes.isError).toBe(true);
+  expect(throwingCancelRes.structuredContent.reason).toBe("response_too_large");
 });

@@ -734,8 +734,8 @@ test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, 
   expect(pointRes.isError).toBeFalsy();
   const pointData = (pointRes.structuredContent as { data: Record<string, unknown> }).data;
   expect(pointData.resortSlug).toBe("point-40.58--111.64");
-  expect("bands" in pointData).toBe(false);
-  expect((pointRes._meta as { bands?: { mid?: { elevationM?: number } } })?.bands?.mid?.elevationM).toBe(2945);
+  expect((pointData.bands as { mid?: { elevationM?: number } })?.mid?.elevationM).toBe(2945);
+  expect(pointRes._meta).toBeUndefined();
 
   const alertsRes = await client.callTool({
     name: "get_resort_alerts",
@@ -872,3 +872,122 @@ test("parity tool get_point_forecast times out cleanly with upstream_unavailable
     routeOverrides.clear();
   }
 }, 15_000);
+
+test("MCP resources are bounded, include source/reason, and fail closed", async () => {
+  try {
+    const forecastRes = await client.readResource({ uri: "cirque://resorts/alta/forecast" });
+    const forecastText = forecastRes.contents[0] && "text" in forecastRes.contents[0] ? forecastRes.contents[0].text : "";
+    expect(new TextEncoder().encode(forecastText).byteLength).toBeLessThan(32 * 1024);
+    const forecastJson = JSON.parse(forecastText) as {
+      source?: { url?: string };
+      data?: { resortSlug?: string; bands?: { mid?: { hourly?: unknown; daily?: unknown; elevationM?: number } } };
+    };
+    expect(forecastJson.source?.url).toContain("/v1/resorts/alta/forecast");
+    expect(forecastJson.data?.resortSlug).toBe("alta");
+    expect(forecastJson.data?.bands?.mid?.elevationM).toBe(2945);
+    expect(forecastJson.data?.bands?.mid?.hourly).toBeUndefined();
+    expect(forecastJson.data?.bands?.mid?.daily).toBeUndefined();
+
+    const obsRes = await client.readResource({ uri: "cirque://resorts/alta/observations" });
+    const obsJson = JSON.parse(obsRes.contents[0] && "text" in obsRes.contents[0] ? obsRes.contents[0].text : "{}");
+    expect(obsJson.source?.url).toContain("/v1/resorts/alta/observations");
+    expect(obsJson.data?.updatedAt).toBe(checkedAt);
+
+    const catRes = await client.readResource({ uri: "cirque://resorts/catalog" });
+    const catJson = JSON.parse(catRes.contents[0] && "text" in catRes.contents[0] ? catRes.contents[0].text : "{}");
+    expect(catJson.source?.url).toContain("/v1/dashboard");
+    expect(catJson.data?.totalResortsTracked).toBe(42);
+
+    // Malformed & invalid corridor resources fail closed with 4-section status: "unknown".
+    for (const uri of [
+      "cirque://corridors/big-cottonwood-canyon",
+      "cirque://corridors/Bad_ID",
+      "cirque://corridors/no-such-corridor",
+    ]) {
+      const res = await client.readResource({ uri });
+      const parsed = JSON.parse(res.contents[0] && "text" in res.contents[0] ? res.contents[0].text : "{}");
+      expect(parsed.status).toBe("unknown");
+      for (const section of ["road", "traction", "closure", "alerts"]) {
+        expect(parsed[section]).toEqual({ status: "unknown" });
+      }
+    }
+
+    // Upstream 503 on catalog and accuracy summary preserves reason and status: "unknown".
+    routeOverrides.set("/v1/dashboard", () => new Response(null, { status: 503 }));
+    const catErr = await client.readResource({ uri: "cirque://resorts/catalog" });
+    expect(JSON.parse(catErr.contents[0] && "text" in catErr.contents[0] ? catErr.contents[0].text : "{}")).toMatchObject({
+      status: "unknown",
+      reason: "upstream_unavailable",
+    });
+
+    routeOverrides.set("/v1/accuracy/live-summary", () => new Response(null, { status: 429 }));
+    const accErr = await client.readResource({ uri: "cirque://accuracy/summary" });
+    expect(JSON.parse(accErr.contents[0] && "text" in accErr.contents[0] ? accErr.contents[0].text : "{}")).toMatchObject({
+      liveSummary: { status: "unknown", reason: "rate_limited" },
+    });
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
+test("429 rate limiting, Content-Length pre-check, completions, and tool error parity", async () => {
+  try {
+    routeOverrides.set("/v1/resorts/alta/alerts", () => new Response("slow down", { status: 429 }));
+    const rateLimited = await client.callTool({ name: "get_resort_alerts", arguments: { resort: "alta" } });
+    expect(rateLimited.isError).toBe(true);
+    expect(rateLimited.structuredContent).toMatchObject({
+      status: "unknown",
+      reason: "rate_limited",
+      message: expect.stringContaining("rate-limiting"),
+    });
+
+    // completeResortSlug skips null/undefined slugs and caps query length.
+    routeOverrides.set("/v1/resorts/search", () => Response.json([{ slug: null }, { slug: undefined }, { slug: "alta" }]));
+    const comp = await client.complete({
+      ref: { type: "ref/resource", uri: "cirque://resorts/{slug}/forecast" },
+      argument: { name: "slug", value: "al" },
+    });
+    expect(comp.completion.values).toEqual(["alta"]);
+
+    const longComp = await client.complete({
+      ref: { type: "ref/resource", uri: "cirque://resorts/{slug}/forecast" },
+      argument: { name: "slug", value: "a".repeat(120) },
+    });
+    expect(longComp.completion.values).toEqual([]);
+
+    // get_travel_corridor sets isError: true on fail-closed unknown responses.
+    const missingCorridor = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: "no-such-corridor" } });
+    expect(missingCorridor.isError).toBe(true);
+
+    // get_accuracy_summary preserves partial and dual failure details.
+    routeOverrides.set("/v1/accuracy/live-summary", () => new Response(null, { status: 502 }));
+    const partialAcc = await client.callTool({ name: "get_accuracy_summary", arguments: {} });
+    expect((partialAcc.structuredContent as { data: { errors?: { liveSummary?: { reason: string } } } }).data.errors?.liveSummary?.reason).toBe(
+      "upstream_unavailable",
+    );
+
+    routeOverrides.set("/v1/accuracy", () => new Response(null, { status: 429 }));
+    const dualAcc = await client.callTool({ name: "get_accuracy_summary", arguments: {} });
+    expect(dualAcc.isError).toBe(true);
+    expect(dualAcc.structuredContent).toMatchObject({
+      status: "unknown",
+      errors: {
+        scorecard: { reason: "rate_limited" },
+        liveSummary: { reason: "upstream_unavailable" },
+      },
+    });
+
+    // Widget HTML handles empty/error states safely.
+    const forecastWidget = await client.readResource({ uri: "ui://widget/forecast-card.html" });
+    const forecastHtml = forecastWidget.contents[0] && "text" in forecastWidget.contents[0] ? forecastWidget.contents[0].text : "";
+    expect(forecastHtml).toContain("out.message");
+    expect(forecastHtml).toContain('"https://cirque.ski"');
+
+    const dashWidget = await client.readResource({ uri: "ui://widget/snow-dashboard.html" });
+    const dashHtml = dashWidget.contents[0] && "text" in dashWidget.contents[0] ? dashWidget.contents[0].text : "";
+    expect(dashHtml).toContain("No snowfall leaders available.");
+    expect(dashHtml).toContain("out.message");
+  } finally {
+    routeOverrides.clear();
+  }
+});
