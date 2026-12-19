@@ -1,5 +1,5 @@
 import type { ForecastResponse, ObservationsResponse, Resort } from "@cirque/contracts";
-import type { RegionalEdgeModels } from "@cirque/weather-core";
+import { type RegionalEdgeModels, loadEdgeModelsForCountry } from "@cirque/weather-core";
 import {
   getCachedForecast,
   getCachedObservations,
@@ -20,24 +20,40 @@ export async function getOrFetchForecast(
     fetchFn?: FetcherLike;
     waitUntil?: (p: Promise<unknown>) => void;
     edgeModels?: RegionalEdgeModels;
+    edgeModelsByCountry?: Map<string, Promise<RegionalEdgeModels>>;
+    cacheKey?: string;
+    recordRun?: boolean;
   },
 ): Promise<ForecastResponse> {
+  const cacheKey = options?.cacheKey ?? resort.slug;
   if (!options?.refresh) {
-    const cached = await getCachedForecast(env, resort.slug);
+    const cached = await getCachedForecast(env, cacheKey);
     if (cached) {
       return cached;
     }
   }
 
+  let resolvedEdgeModels = options?.edgeModels;
+  if (!resolvedEdgeModels && env.FORECAST_BUCKET && options?.edgeModelsByCountry) {
+    const countryKey = resort.country.toUpperCase();
+    let pending = options.edgeModelsByCountry.get(countryKey);
+    if (!pending) {
+      pending = loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country);
+      options.edgeModelsByCountry.set(countryKey, pending);
+    }
+    resolvedEdgeModels = await pending;
+  }
+
   const forecast = await generateResortForecast(resort, env, {
     fetchFn: options?.fetchFn,
-    edgeModels: options?.edgeModels,
+    edgeModels: resolvedEdgeModels,
   });
 
-  const persistTask = Promise.all([
-    putCachedForecast(env, resort.slug, forecast),
-    recordForecastRun(env, forecast),
-  ]);
+  const persistTasks: Promise<unknown>[] = [putCachedForecast(env, cacheKey, forecast)];
+  if (options?.recordRun !== false) {
+    persistTasks.push(recordForecastRun(env, forecast));
+  }
+  const persistTask = Promise.all(persistTasks);
 
   if (options?.waitUntil) {
     options.waitUntil(persistTask);

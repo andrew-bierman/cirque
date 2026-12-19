@@ -24,6 +24,8 @@ class DownscaledBandState:
 
 def wet_bulb_temp_c(temp_c: float, rh_pct: float) -> float:
     """Compute wet-bulb temperature (°C) using Stull (2011) empirical formulation."""
+    if not (math.isfinite(temp_c) and math.isfinite(rh_pct)):
+        raise ValueError("temp_c and rh_pct must be finite")
     rh = max(5.0, min(100.0, rh_pct))
     return (
         temp_c * math.atan(0.151977 * math.sqrt(rh + 8.313659))
@@ -66,7 +68,17 @@ def freezing_and_snow_line_m(
     nwp_freezing_level_m: float | None = None,
 ) -> tuple[float, float]:
     """Estimate 0 °C freezing level and wet-bulb snow line elevation (meters MSL)."""
-    lapse = lapse_rate_c_per_km or effective_lapse_rate_c_per_km(rh_pct=rh_pct)
+    if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(ref_elevation_m)):
+        raise ValueError("temp_c, rh_pct, and ref_elevation_m must be finite")
+    if lapse_rate_c_per_km is not None and not math.isfinite(lapse_rate_c_per_km):
+        raise ValueError("lapse_rate_c_per_km must be finite when provided")
+    if nwp_freezing_level_m is not None and not math.isfinite(nwp_freezing_level_m):
+        raise ValueError("nwp_freezing_level_m must be finite when provided")
+    lapse = (
+        effective_lapse_rate_c_per_km(rh_pct=rh_pct)
+        if lapse_rate_c_per_km is None
+        else lapse_rate_c_per_km
+    )
     lapse = max(4.0, lapse)
 
     computed_freezing = ref_elevation_m + (temp_c / lapse) * 1000.0
@@ -101,7 +113,7 @@ def orographic_precip_factor(
     if aspect_deg is not None and wind_kph > 5.0:
         angle_rad = math.radians(wind_dir_deg - aspect_deg)
         upslope_align = math.cos(angle_rad)  # +1 on windward aspect, -1 on leeward
-        slope_norm = min(1.0, (slope_deg or 20.0) / 35.0)
+        slope_norm = min(1.0, (20.0 if slope_deg is None else slope_deg) / 35.0)
         wind_norm = min(1.0, wind_kph / 55.0)
         orographic_boost = 0.14 * upslope_align * slope_norm * wind_norm
     else:
@@ -122,7 +134,7 @@ def scale_ridge_wind(
     """Scale surface wind and gusts for elevation exposure and ridge acceleration."""
     dz_km = max(-1.0, (target_elevation_m - ref_elevation_m) / 1000.0)
     band_exposure = {"base": 0.94, "mid": 1.04, "summit": 1.24}[band_key]
-    slope_boost = 1.0 + 0.08 * min(1.0, (slope_deg or 20.0) / 35.0)
+    slope_boost = 1.0 + 0.08 * min(1.0, (20.0 if slope_deg is None else slope_deg) / 35.0)
     elev_factor = max(0.72, (1.0 + 0.28 * dz_km) * band_exposure * (0.95 + 0.05 * slope_boost))
 
     scaled_wind = max(0.0, wind_kph * elev_factor)

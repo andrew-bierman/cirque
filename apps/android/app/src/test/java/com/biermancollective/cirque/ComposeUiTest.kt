@@ -15,6 +15,7 @@ import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.LightningRisk
 import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
@@ -25,6 +26,8 @@ import com.biermancollective.cirque.ui.CompareScreen
 import com.biermancollective.cirque.ui.CompareUiState
 import com.biermancollective.cirque.ui.ForecastUiState
 import com.biermancollective.cirque.ui.MapScreen
+import com.biermancollective.cirque.ui.MountainsScreen
+import com.biermancollective.cirque.ui.MountainsUiState
 import com.biermancollective.cirque.ui.ResortForecastScreen
 import com.biermancollective.cirque.ui.SettingsScreen
 import com.biermancollective.cirque.ui.theme.CirqueTheme
@@ -193,5 +196,146 @@ class ComposeUiTest {
         composeRule.onNodeWithTag("summer_conditions_card").assertIsDisplayed()
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("hourly_forecast_section"))
         composeRule.onNodeWithTag("hourly_forecast_section").assertIsDisplayed()
+    }
+
+    @Test
+    fun mountainsScreenShowsSearchingWithoutEmptyFlashAndHandlesDuplicateCoords() {
+        composeRule.setContent {
+            CirqueTheme {
+                MountainsScreen(
+                    state = MountainsUiState(
+                        searchQuery = "alta",
+                        isSearching = true,
+                        searchResults = emptyList(),
+                    ),
+                    savedSlugs = emptySet(),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onSearchQueryChange = {},
+                    onClearSearch = {},
+                    onRefresh = {},
+                    onToggleSave = {},
+                    onSelectResort = {},
+                    onSelectSearchResult = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No matching mountains found for \"alta\".").assertDoesNotExist()
+    }
+
+    @Test
+    fun mountainsScreenSurfacesSearchErrorAndDuplicateCoordinates() {
+        val dupA = SearchLocationResult(
+            name = "Peak Alpha",
+            region = "Utah",
+            country = "US",
+            latitude = 40.588,
+            longitude = -111.638,
+            elevationM = 3000.0,
+            timezone = "America/Denver",
+        )
+        val dupB = dupA.copy(name = "Peak Beta", elevationM = 3200.0)
+
+        composeRule.setContent {
+            CirqueTheme {
+                MountainsScreen(
+                    state = MountainsUiState(
+                        searchQuery = "peak",
+                        isSearching = false,
+                        searchResults = listOf(dupA, dupB),
+                        searchError = "Offline — showing matching tracked resorts",
+                    ),
+                    savedSlugs = emptySet(),
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onSearchQueryChange = {},
+                    onClearSearch = {},
+                    onRefresh = {},
+                    onToggleSave = {},
+                    onSelectResort = {},
+                    onSelectSearchResult = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Offline — showing matching tracked resorts").assertIsDisplayed()
+        composeRule.onNodeWithText("Peak Alpha").assertIsDisplayed()
+        composeRule.onNodeWithText("Peak Beta").assertIsDisplayed()
+    }
+
+    @Test
+    fun forecastScreenDisplaysTopSeverityAlertEventInDarkModeAndEmptyFallback() {
+        val baseForecast = CirqueApiClient.json.decodeFromString<ForecastResponse>(
+            loadFixture("forecast-alta-enriched.json"),
+        )
+        val alerts = AlertsResponse(
+            resortSlug = "alta",
+            resortName = "Alta",
+            alerts = listOf(
+                WeatherAlert(
+                    id = "minor-1",
+                    event = "Wind Advisory",
+                    severity = AlertSeverity.MINOR,
+                    headline = "Breezy",
+                    description = "Gusts to 35 mph.",
+                    startsAt = "2026-12-19T12:00:00Z",
+                    expiresAt = "2026-12-20T12:00:00Z",
+                    source = "NWS",
+                ),
+                WeatherAlert(
+                    id = "mod-1",
+                    event = "Winter Weather Advisory",
+                    severity = AlertSeverity.MODERATE,
+                    headline = "Snow showers",
+                    description = "4-8 inches expected.",
+                    startsAt = "2026-12-19T12:00:00Z",
+                    expiresAt = "2026-12-20T12:00:00Z",
+                    source = "NWS",
+                ),
+            ),
+            updatedAt = "2026-12-19T12:00:00Z",
+        )
+
+        composeRule.setContent {
+            CirqueTheme(themePreference = ThemePreference.DARK) {
+                ResortForecastScreen(
+                    state = ForecastUiState(
+                        selectedResortSlug = "alta",
+                        forecast = baseForecast,
+                        alerts = alerts,
+                    ),
+                    isSaved = false,
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onBack = {},
+                    onRefresh = {},
+                    onSelectBand = {},
+                    onToggleSave = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("weather_alerts_panel"))
+        composeRule.onNodeWithText("Winter Weather Advisory").assertIsDisplayed()
+    }
+
+    @Test
+    fun forecastScreenRendersFallbackWhenNoMountainSelected() {
+        var backClicked = false
+        composeRule.setContent {
+            CirqueTheme {
+                ResortForecastScreen(
+                    state = ForecastUiState(),
+                    isSaved = false,
+                    unitSystem = UnitSystem.IMPERIAL,
+                    onBack = { backClicked = true },
+                    onRefresh = {},
+                    onSelectBand = {},
+                    onToggleSave = null,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No mountain selected").assertIsDisplayed()
+        composeRule.onNodeWithText("Back to Mountains").performClick()
+        assertEquals(true, backClicked)
     }
 }

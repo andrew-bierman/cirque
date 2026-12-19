@@ -36,6 +36,29 @@ function isWithinConus(lat: number, lon: number): boolean {
   return lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66;
 }
 
+function hashPointContext(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+export function buildPointForecastCacheKey(params: {
+  lat: number;
+  lon: number;
+  elevationM: number;
+  timezone: string;
+  name: string;
+}): string {
+  const snappedLat = Math.round(params.lat * 50) / 50 || 0;
+  const snappedLon = Math.round(params.lon * 50) / 50 || 0;
+  const midElevM = Math.max(0, Math.round(params.elevationM));
+  const contextHash = hashPointContext(`${params.timezone}\0${params.name}`);
+  return `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}-e${midElevM}-${contextHash}`;
+}
+
 /**
  * Creates the arbitrary point-forecast router (`GET /v1/forecast/point`).
  */
@@ -81,12 +104,19 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         });
       }
 
-      const baseElevM = Math.max(0, Math.round(elevationM - 400));
-      const midElevM = Math.round(elevationM);
-      const summitElevM = Math.round(elevationM + 450);
+      const midElevM = Math.max(0, Math.round(elevationM));
+      const baseElevM = Math.max(0, midElevM - 400);
+      const summitElevM = midElevM + 450;
 
-      const snappedLat = Math.round(lat * 50) / 50;
-      const snappedLon = Math.round(lon * 50) / 50;
+      const snappedLat = Math.round(lat * 50) / 50 || 0;
+      const snappedLon = Math.round(lon * 50) / 50 || 0;
+      const cacheKey = buildPointForecastCacheKey({
+        lat,
+        lon,
+        elevationM: midElevM,
+        timezone,
+        name,
+      });
 
       const syntheticResort = ResortSchema.parse({
         slug: `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}`,
@@ -128,6 +158,8 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         refresh,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
+        cacheKey,
+        recordRun: false,
       });
       set.headers["Cache-Control"] =
         forecast.provenance.cacheStatus === "fallback" ? "no-store" : EDGE_CACHE_CONTROL;

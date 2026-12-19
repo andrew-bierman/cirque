@@ -51,7 +51,7 @@ class ChronologicalSplit:
 
 @dataclass(frozen=True, slots=True)
 class TrainResult:
-    weights_path: Path
+    weights_path: Path | None
     slr_model: SlrEnsembleModel
     bias_config: BiasBlendConfig
     split: ChronologicalSplit
@@ -316,8 +316,9 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
             }
             for extra_mid in ("ecmwf_aifs", "dwd_icon"):
                 col = f"{extra_mid}_precip_mm"
-                if row.get(col):
-                    model_precips[extra_mid] = float(row[col])
+                raw_extra = row.get(col)
+                if raw_extra is not None and raw_extra.strip() != "":
+                    model_precips[extra_mid] = float(raw_extra)
             model_slrs = {
                 mid: float(row[f"{mid}_slr"]) if row.get(f"{mid}_slr") else 11.5
                 for mid in model_precips
@@ -394,9 +395,12 @@ def train_pipeline(
     slr_model.tune_blend_weights(val_features, val_slr_true)
 
     # Fit precip bias & horizon stacking on train, then calibrate snow & uncertainty on val
-    model_ids = sorted(split.train[0].model_precips_mm.keys())
+    model_ids = sorted({mid for r in split.train for mid in r.model_precips_mm})
     train_model_precips = {
-        mid: np.array([r.model_precips_mm[mid] for r in split.train], dtype=np.float64)
+        mid: np.array(
+            [r.model_precips_mm.get(mid, np.nan) for r in split.train],
+            dtype=np.float64,
+        )
         for mid in model_ids
     }
     train_obs_precip = np.array([r.observed_precip_mm for r in split.train], dtype=np.float64)
@@ -468,26 +472,27 @@ def train_pipeline(
     y_true_arr = np.array(test_snow_true, dtype=np.float64)
     y_pred_arr = np.array(test_snow_preds, dtype=np.float64)
 
-    out_path = Path(weights_out) if weights_out is not None else default_weights_path()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact: dict[str, Any] = {
-        "schemaVersion": 1,
-        "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "trainingRange": {
-            "trainStart": split.train[0].timestamp.isoformat(),
-            "trainEnd": split.train[-1].timestamp.isoformat(),
-            "valStart": split.val[0].timestamp.isoformat(),
-            "valEnd": split.val[-1].timestamp.isoformat(),
-            "testStart": split.test[0].timestamp.isoformat(),
-            "testEnd": split.test[-1].timestamp.isoformat(),
-            "trainCount": len(split.train),
-            "valCount": len(split.val),
-            "testCount": len(split.test),
-        },
-        "slrModel": slr_model.to_dict(),
-        "biasBlend": bias_config.to_dict(),
-    }
-    out_path.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
+    out_path = Path(weights_out) if weights_out is not None else None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact: dict[str, Any] = {
+            "schemaVersion": 1,
+            "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "trainingRange": {
+                "trainStart": split.train[0].timestamp.isoformat(),
+                "trainEnd": split.train[-1].timestamp.isoformat(),
+                "valStart": split.val[0].timestamp.isoformat(),
+                "valEnd": split.val[-1].timestamp.isoformat(),
+                "testStart": split.test[0].timestamp.isoformat(),
+                "testEnd": split.test[-1].timestamp.isoformat(),
+                "trainCount": len(split.train),
+                "valCount": len(split.val),
+                "testCount": len(split.test),
+            },
+            "slrModel": slr_model.to_dict(),
+            "biasBlend": bias_config.to_dict(),
+        }
+        out_path.write_text(json.dumps(artifact, indent=2, allow_nan=False), encoding="utf-8")
 
     # Sanity reference check on helper import
     _ = apply_precip_bias_correction("ecmwf_ifs", 10.0, bias_config)

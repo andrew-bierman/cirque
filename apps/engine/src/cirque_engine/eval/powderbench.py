@@ -134,8 +134,9 @@ def build_powderbench_scorecard(
             continue
         y_h = np.array([r.observed_snow_cm for r in subset], dtype=np.float64)
         cirque_h = np.array([r.model_snow_cm["cirque_ml_v1"] for r in subset], dtype=np.float64)
+        raw_keys = raw_nwp_ids or [baseline_model_id]
         raw_h = np.mean(
-            [[r.model_snow_cm[m] for m in raw_nwp_ids] for r in subset],
+            [[r.model_snow_cm[m] for m in raw_keys] for r in subset],
             axis=1,
         )
         nws_key = "noaa_nbm" if "noaa_nbm" in subset[0].model_snow_cm else "ecmwf_ifs"
@@ -205,6 +206,6 @@ def export_powderbench_jsonl(
                 "avg_slr": day.avg_slr,
                 "ml_model_version": fc.provenance.ml_model_version,
             }
-            lines.append(json.dumps(row))
+            lines.append(json.dumps(row, allow_nan=False))
     output_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return len(lines)

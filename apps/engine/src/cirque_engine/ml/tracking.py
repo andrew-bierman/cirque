@@ -65,7 +65,9 @@ def save_dataset_manifest(manifest: DatasetManifest, datasets_dir: Path | str) -
     out_dir = Path(datasets_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{manifest.dataset_id}.json"
-    out_path.write_text(json.dumps(manifest.to_dict(), indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(
+        json.dumps(manifest.to_dict(), indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     return out_path
 
 
@@ -74,7 +76,9 @@ def save_experiment_run(run: ExperimentRun, runs_dir: Path | str) -> Path:
     out_dir = Path(runs_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{run.run_id}.json"
-    out_path.write_text(json.dumps(run.to_dict(), indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(
+        json.dumps(run.to_dict(), indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     return out_path
 
 

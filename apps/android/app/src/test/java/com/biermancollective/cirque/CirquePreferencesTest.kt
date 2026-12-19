@@ -2,6 +2,7 @@ package com.biermancollective.cirque
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.biermancollective.cirque.data.CirquePreferences
+import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ class CirquePreferencesTest {
             assertEquals(emptySet<String>(), preferences.savedResortSlugs.first())
             assertEquals(UnitSystem.IMPERIAL, preferences.unitSystem.first())
             assertEquals(ThemePreference.SYSTEM, preferences.themePreference.first())
+            assertEquals(SeasonMode.WINTER, preferences.seasonMode.first())
 
             preferences.toggleSavedResort("alta")
             preferences.toggleSavedResort("jackson-hole")
@@ -65,6 +67,13 @@ class CirquePreferencesTest {
 
             preferences.setThemePreference(ThemePreference.DARK)
             assertEquals(ThemePreference.DARK, preferences.themePreference.first())
+
+            preferences.setSeasonMode(SeasonMode.SUMMER)
+            assertEquals(SeasonMode.SUMMER, preferences.seasonMode.first())
+
+            assertEquals(SeasonMode.WINTER, SeasonMode.fromKey("unknown"))
+            assertEquals(UnitSystem.IMPERIAL, UnitSystem.fromKey("unknown"))
+            assertEquals(ThemePreference.SYSTEM, ThemePreference.fromKey("unknown"))
         } finally {
             storeScope.cancel()
         }

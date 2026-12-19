@@ -201,6 +201,8 @@ def fit_conformal_quantile_offset(
         raise ValueError("Cannot fit conformal quantile offset on empty validation arrays")
     if len(lo) != n or len(hi) != n:
         raise ValueError("y_true, p10_pred, and p90_pred lengths must match")
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+        raise ValueError("y_true, p10_pred, and p90_pred must contain only finite values")
 
     lo_norm = np.minimum(lo, hi)
     hi_norm = np.maximum(lo, hi)
@@ -620,7 +622,9 @@ def export_edge_model_v3(
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     target = model if model is not None else EdgeModelV3()
-    payload = json.dumps(target.to_dict(), separators=(",", ":"), ensure_ascii=True)
+    payload = json.dumps(
+        target.to_dict(), separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
     size_bytes = len(payload.encode("utf-8"))
     if size_bytes > max_bytes:
         raise ValueError(

@@ -43,6 +43,30 @@ export const FORECAST_TTL_MS = 90 * 60 * 1000;
 export const FALLBACK_TTL_MS = 2 * 60 * 1000;
 const OBSERVATIONS_TTL_MS = 15 * 60 * 1000;
 const ALERTS_TTL_MS = 15 * 60 * 1000;
+export const MAX_MEMORY_CACHE_ENTRIES = 256;
+
+function setBoundedMemoryEntry<T>(
+  map: Map<string, MemoryEntry<T>>,
+  key: string,
+  entry: MemoryEntry<T>,
+  now: number,
+  maxEntries: number = MAX_MEMORY_CACHE_ENTRIES,
+): void {
+  map.delete(key);
+  if (map.size >= maxEntries) {
+    for (const [k, existing] of map) {
+      if (existing.expiresAt <= now) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= maxEntries) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, entry);
+}
 
 function resolveEnvelopeExpiresAt(envelope: StoredEnvelope<unknown>, defaultTtlMs: number): number {
   if (typeof envelope.expiresAt === "number" && Number.isFinite(envelope.expiresAt)) {
@@ -149,6 +173,8 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
 
   const mem = memoryForecastCache.get(slug);
   if (mem && mem.expiresAt > now) {
+    memoryForecastCache.delete(slug);
+    memoryForecastCache.set(slug, mem);
     return withCachedForecastProvenance(mem.value);
   }
   if (mem) {
@@ -167,10 +193,15 @@ export async function putCachedForecast(
   const ttlMs =
     forecast.provenance.cacheStatus === "fallback" ? FALLBACK_TTL_MS : FORECAST_TTL_MS;
 
-  memoryForecastCache.set(slug, {
-    value: forecast,
-    expiresAt: now + ttlMs,
-  });
+  setBoundedMemoryEntry(
+    memoryForecastCache,
+    slug,
+    {
+      value: forecast,
+      expiresAt: now + ttlMs,
+    },
+    now,
+  );
 
   if (env.FORECAST_BUCKET) {
     try {
@@ -295,6 +326,8 @@ async function getCachedResource<T>(params: {
 
   const mem = memoryMap.get(slug);
   if (mem && mem.expiresAt > now) {
+    memoryMap.delete(slug);
+    memoryMap.set(slug, mem);
     return mem.value;
   }
   if (mem) {
@@ -313,10 +346,15 @@ async function putCachedResource<T>(params: {
 }): Promise<void> {
   const { env, kind, slug, ttlMs, value, memoryMap } = params;
   const now = Date.now();
-  memoryMap.set(slug, {
-    value,
-    expiresAt: now + ttlMs,
-  });
+  setBoundedMemoryEntry(
+    memoryMap,
+    slug,
+    {
+      value,
+      expiresAt: now + ttlMs,
+    },
+    now,
+  );
 
   if (env.FORECAST_BUCKET) {
     try {

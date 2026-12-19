@@ -381,6 +381,74 @@ class ContractDecodingTest {
             loadSharedFixture("live-verification-summary.json"),
         )
         assertTrue(liveSummary.sampleCount >= 0)
+
+        val donner = json.decodeFromString<TravelCorridorResponse>(
+            loadSharedFixture("travel-corridor-donner.json"),
+        )
+        assertEquals("donner-pass-i80", donner.corridor.id)
+        assertTrue(donner.traction.checkpoints.isNotEmpty())
+
+        val lcc = json.decodeFromString<TravelCorridorResponse>(
+            loadSharedFixture("travel-corridor-lcc.json"),
+        )
+        assertEquals("little-cottonwood-canyon", lcc.corridor.id)
+    }
+
+    @Test
+    fun coercesUnknownEnumsToSafeDefaults() {
+        val bandJson = """
+            {
+              "band": "mid",
+              "elevationM": 2800.0,
+              "elevationFt": 9186.0,
+              "snowOvernightCm": 0.0,
+              "snow24h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "snow48h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "snow7d": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "currentTempC": 14.5,
+              "currentWindKph": 18.0,
+              "avgSlr24h": 0.0,
+              "snowQuality": "future_snow_type",
+              "powderScore": 0.0,
+              "hourly": [],
+              "daily": [],
+              "summerMetrics": {
+                "trailScore": 7.5,
+                "lightningRisk": "extreme_future",
+                "convectiveWindow": "13:00–17:00 MDT",
+                "trailCondition": "Future Glacier",
+                "precip24hMm": 1.0,
+                "peakGust24hKph": 25.0
+              }
+            }
+        """.trimIndent()
+        val band = json.decodeFromString<com.biermancollective.cirque.model.BandForecast>(bandJson)
+        assertEquals(SnowQuality.DRY, band.snowQuality)
+        assertNotNull(band.summerMetrics)
+        assertEquals(LightningRisk.LOW, band.summerMetrics!!.lightningRisk)
+        assertEquals(TrailCondition.DRY_ALPINE, band.summerMetrics!!.trailCondition)
+
+        val alertsJson = """
+            {
+              "resortSlug": "alta",
+              "resortName": "Alta",
+              "alerts": [
+                {
+                  "id": "a1",
+                  "event": "Future Advisory",
+                  "severity": "catastrophic_future",
+                  "headline": "Headline",
+                  "description": "Desc",
+                  "startsAt": "2026-12-19T12:00:00Z",
+                  "expiresAt": "2026-12-20T12:00:00Z",
+                  "source": "NWS"
+                }
+              ],
+              "updatedAt": "2026-12-19T12:00:00Z"
+            }
+        """.trimIndent()
+        val alerts = json.decodeFromString<AlertsResponse>(alertsJson)
+        assertEquals(AlertSeverity.UNKNOWN, alerts.alerts.single().severity)
     }
 
     @Test

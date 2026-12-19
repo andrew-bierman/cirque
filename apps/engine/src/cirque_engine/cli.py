@@ -145,6 +145,7 @@ def train(
                 "testSnowBiasCm": res.test_snow_bias_cm,
             },
             indent=2,
+            allow_nan=False,
         )
     )
 
@@ -212,7 +213,7 @@ def publish(
         return forecasts
 
     forecasts = asyncio.run(_run())
-    scorecard = run_chronological_backtest(weights_out=weights or default_weights_path())
+    scorecard = run_chronological_backtest()
     (out_dir / "accuracy-scorecard.json").write_text(
         scorecard.model_dump_json(by_alias=True, indent=2),
         encoding="utf-8",
