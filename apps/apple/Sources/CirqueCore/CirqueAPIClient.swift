@@ -140,6 +140,12 @@ public actor CirqueAPIClient {
         return try decoder.decode(AlertsResponse.self, from: data)
     }
 
+    public func fetchTravelCorridor(id: String) async throws -> TravelCorridorResponse {
+        let safeId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let data = try await getData(path: "v1/travel/corridors/\(safeId)")
+        return try decoder.decode(TravelCorridorResponse.self, from: data)
+    }
+
     private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
         guard let base = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw CirqueAPIError.invalidURL(path)

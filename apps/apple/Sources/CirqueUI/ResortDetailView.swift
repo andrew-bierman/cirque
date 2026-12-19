@@ -69,6 +69,9 @@ public struct ResortDetailView: View {
                         )
                         bentoMetricsGrid(forecast: forecast, band: band)
                         mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
+                        if let travelCorridor = store.currentTravelCorridor {
+                            TravelCorridorCard(data: travelCorridor)
+                        }
                         snowfallChartSection(band: band)
                             .id("charts")
                         atmosphericChartSection(band: band)
