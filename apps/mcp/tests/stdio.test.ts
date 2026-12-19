@@ -592,6 +592,7 @@ test("missing and malformed travel responses fail closed with alerts section", a
     ["service-unavailable", "upstream_unavailable"],
   ]) {
     const result = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: id } });
+    expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({
       status: "unknown", reason, corridor: { id }, road: { status: "unknown" },
       traction: { status: "unknown" }, closure: { status: "unknown" }, alerts: { status: "unknown" },
@@ -734,8 +735,15 @@ test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, 
   expect(pointRes.isError).toBeFalsy();
   const pointData = (pointRes.structuredContent as { data: Record<string, unknown> }).data;
   expect(pointData.resortSlug).toBe("point-40.58--111.64");
-  expect((pointData.bands as { mid?: { elevationM?: number } })?.mid?.elevationM).toBe(2945);
-  expect(pointRes._meta).toBeUndefined();
+  const pointBands = pointData.bands as Record<string, Record<string, unknown>>;
+  expect(pointBands.base?.elevationM).toBe(2545);
+  expect(pointBands.mid?.elevationM).toBe(2945);
+  expect(pointBands.summit?.elevationM).toBe(3395);
+  for (const bandKey of ["base", "mid", "summit"]) {
+    expect("hourly" in pointBands[bandKey]).toBe(false);
+    expect("daily" in pointBands[bandKey]).toBe(false);
+  }
+  expect((pointRes._meta as { bands?: { mid?: { elevationM?: number } } })?.bands?.mid?.elevationM).toBe(2945);
 
   const alertsRes = await client.callTool({
     name: "get_resort_alerts",
@@ -880,23 +888,24 @@ test("MCP resources are bounded, include source/reason, and fail closed", async 
     expect(new TextEncoder().encode(forecastText).byteLength).toBeLessThan(32 * 1024);
     const forecastJson = JSON.parse(forecastText) as {
       source?: { url?: string };
-      data?: { resortSlug?: string; bands?: { mid?: { hourly?: unknown; daily?: unknown; elevationM?: number } } };
+      resortSlug?: string;
+      bands?: { mid?: { hourly?: unknown; daily?: unknown; elevationM?: number } };
     };
     expect(forecastJson.source?.url).toContain("/v1/resorts/alta/forecast");
-    expect(forecastJson.data?.resortSlug).toBe("alta");
-    expect(forecastJson.data?.bands?.mid?.elevationM).toBe(2945);
-    expect(forecastJson.data?.bands?.mid?.hourly).toBeUndefined();
-    expect(forecastJson.data?.bands?.mid?.daily).toBeUndefined();
+    expect(forecastJson.resortSlug).toBe("alta");
+    expect(forecastJson.bands?.mid?.elevationM).toBe(2945);
+    expect(forecastJson.bands?.mid?.hourly).toBeUndefined();
+    expect(forecastJson.bands?.mid?.daily).toBeUndefined();
 
     const obsRes = await client.readResource({ uri: "cirque://resorts/alta/observations" });
     const obsJson = JSON.parse(obsRes.contents[0] && "text" in obsRes.contents[0] ? obsRes.contents[0].text : "{}");
     expect(obsJson.source?.url).toContain("/v1/resorts/alta/observations");
-    expect(obsJson.data?.updatedAt).toBe(checkedAt);
+    expect(obsJson.updatedAt).toBe(checkedAt);
 
     const catRes = await client.readResource({ uri: "cirque://resorts/catalog" });
     const catJson = JSON.parse(catRes.contents[0] && "text" in catRes.contents[0] ? catRes.contents[0].text : "{}");
     expect(catJson.source?.url).toContain("/v1/dashboard");
-    expect(catJson.data?.totalResortsTracked).toBe(42);
+    expect(catJson.totalResortsTracked).toBe(42);
 
     // Malformed & invalid corridor resources fail closed with 4-section status: "unknown".
     for (const uri of [
@@ -985,7 +994,8 @@ test("429 rate limiting, Content-Length pre-check, completions, and tool error p
 
     const dashWidget = await client.readResource({ uri: "ui://widget/snow-dashboard.html" });
     const dashHtml = dashWidget.contents[0] && "text" in dashWidget.contents[0] ? dashWidget.contents[0].text : "";
-    expect(dashHtml).toContain("No snowfall leaders available.");
+    expect(dashHtml).toContain("Loading snowfall leaderboard...");
+    expect(dashHtml).toContain("No resorts matched this snowfall leaderboard query.");
     expect(dashHtml).toContain("out.message");
   } finally {
     routeOverrides.clear();

@@ -196,6 +196,7 @@ test("worker allows same-origin custom domain without stamping wildcard CORS", a
   const req = new Request("https://mcp.cirque.ski/mcp", {
     method: "POST",
     headers: {
+      host: "mcp.cirque.ski",
       "content-type": "Application/JSON; charset=utf-8",
       accept: "application/json, text/event-stream",
       origin: "https://mcp.cirque.ski",
