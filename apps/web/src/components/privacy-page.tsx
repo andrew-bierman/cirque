@@ -5,14 +5,14 @@ import { Card } from "@/components/ui/card";
 const PRIVACY_FACTS: ReadonlyArray<{ label: string; value: string }> = [
   { label: "App Store Label", value: "Data Not Collected" },
   { label: "Cross-App Tracking", value: "NSPrivacyTracking = false" },
-  { label: "Preference Storage", value: "On-Device UserDefaults" },
+  { label: "Preference Storage", value: "On-Device (Local Only)" },
 ];
 
-/** Apple-style Privacy Policy page matching docs/app-store/privacy-policy.md. */
+/** Multi-surface Privacy Policy page matching docs/app-store/privacy-policy.md. */
 export function PrivacyPage() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
         <header className="space-y-4 pb-8">
           <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             Cirque Privacy Policy
@@ -21,8 +21,14 @@ export function PrivacyPage() {
             Effective Date: December 10, 2026
           </p>
           <p className="max-w-[65ch] text-base leading-relaxed text-ink-secondary">
-            Cirque provides mountain weather and ski forecasts without accounts,
-            tracking, or personal data collection.
+            Cirque respects your privacy across all Cirque surfaces—the web app (
+            <code className="font-mono text-sm text-ink">https://cirque.ski</code>), native Apple
+            apps (iOS, iPadOS, macOS, watchOS, tvOS), Android app, and remote MCP server (
+            <code className="font-mono text-sm break-all text-ink">
+              https://mcp.cirque.ski/mcp
+            </code>
+            ). Cirque delivers mountain weather and ski forecasts without accounts, tracking, or
+            personal data collection.
           </p>
         </header>
 
@@ -47,19 +53,19 @@ export function PrivacyPage() {
               1. Data We Do Not Collect
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              Cirque does not collect personal information or telemetry. The app and
-              website do not:
+              Cirque does not collect personal information or telemetry across its web, Apple,
+              Android, or MCP surfaces. Cirque does not:
             </p>
             <ul className="max-w-[68ch] list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary">
               <li>Require user accounts, logins, emails, or names.</li>
               <li>
-                Collect personal identifiers, device identifiers, advertising IDs (IDFA),
-                or usage analytics.
+                Collect personal identifiers, device identifiers, advertising IDs (IDFA/AAID), or
+                usage analytics.
               </li>
               <li>
                 Track you across apps or websites (
                 <code className="font-mono text-xs text-ink">NSPrivacyTracking</code> is{" "}
-                <code className="font-mono text-xs text-ink">false</code>).
+                <code className="font-mono text-xs text-ink">false</code> on Apple platforms).
               </li>
               <li>Share or sell any data with third-party advertisers or data brokers.</li>
             </ul>
@@ -70,14 +76,18 @@ export function PrivacyPage() {
               2. Anonymous Forecast Requests
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              When you view forecasts, station observations, resort comparisons, accuracy
-              scorecards, or search for a mountain location, Cirque sends anonymous HTTPS{" "}
-              <code className="font-mono text-xs text-ink">GET</code> requests to{" "}
+              When you view forecasts, station observations, canyon travel conditions, resort
+              comparisons, accuracy scorecards, or search for a mountain location—via the web app,
+              Apple or Android apps, or read-only MCP tool calls (
+              <code className="font-mono text-xs break-all text-ink">
+                https://mcp.cirque.ski/mcp
+              </code>
+              )—Cirque makes anonymous HTTPS requests to the Cirque forecast API (
               <code className="font-mono text-xs break-all text-ink">
                 https://api.cirque.ski
               </code>
-              . Requests include only the resort slug, public map coordinates, or search
-              query needed to return weather data, with no user accounts, device
+              ). These requests contain only the resort slug, travel corridor identifier, or public
+              map coordinates/query needed to return weather data—never user accounts, device
               identifiers, or personal information.
             </p>
           </section>
@@ -87,18 +97,39 @@ export function PrivacyPage() {
               3. On-Device Preferences
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              Your preferences (selected resort, elevation band, favorite resorts, unit
-              system, theme mode, and custom powder alert thresholds) are stored locally
-              on your device using Apple{" "}
-              <code className="font-mono text-xs text-ink">UserDefaults</code> (
-              <code className="font-mono text-xs break-all text-ink">
-                NSPrivacyAccessedAPICategoryUserDefaults
-              </code>
-              , reason <code className="font-mono text-xs text-ink">CA92.1</code>) on
-              Apple platforms and{" "}
-              <code className="font-mono text-xs text-ink">localStorage</code> in web
-              browsers. Delete the app or clear site storage at any time to remove this
-              data.
+              Your preferences—including your selected resort, elevation band, favorite resorts,
+              unit system (Imperial or Metric), theme, and custom powder alert thresholds—are
+              stored locally on your device:
+            </p>
+            <ul className="max-w-[68ch] list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary">
+              <li>
+                <strong className="font-medium text-ink">
+                  Apple (iOS, iPadOS, macOS, watchOS, tvOS):
+                </strong>{" "}
+                Standard Apple <code className="font-mono text-xs text-ink">UserDefaults</code> (
+                <code className="font-mono text-xs break-all text-ink">
+                  NSPrivacyAccessedAPICategoryUserDefaults
+                </code>
+                , reason <code className="font-mono text-xs text-ink">CA92.1</code>) and local app
+                forecast cache.
+              </li>
+              <li>
+                <strong className="font-medium text-ink">Android:</strong> Android Jetpack{" "}
+                <code className="font-mono text-xs text-ink">DataStore</code> preferences and local
+                app forecast cache.
+              </li>
+              <li>
+                <strong className="font-medium text-ink">Web:</strong> Browser{" "}
+                <code className="font-mono text-xs text-ink">localStorage</code> on your device.
+              </li>
+              <li>
+                <strong className="font-medium text-ink">MCP:</strong> Stateless—no user
+                preferences or session state are persisted by the MCP server.
+              </li>
+            </ul>
+            <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
+              You can clear this data at any time by clearing browser storage or deleting the native
+              app.
             </p>
           </section>
 
@@ -107,10 +138,10 @@ export function PrivacyPage() {
               4. Optional Location Access
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              If you grant optional &ldquo;While Using the App&rdquo; location permission,
-              Cirque uses your approximate position on-device to center the Snow Map and
-              highlight nearby ski resorts. Your location is never uploaded, stored, or
-              logged by Cirque servers.
+              If you grant optional &ldquo;While Using the App&rdquo; or browser location
+              permission, Cirque uses your approximate position strictly on-device to center or
+              highlight nearby ski resorts on the Snow Map. Your device location is never uploaded,
+              stored, or logged by Cirque servers.
             </p>
           </section>
 
@@ -119,10 +150,11 @@ export function PrivacyPage() {
               5. Local Notifications
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              If you enable local Powder Alerts on Apple platforms, notification
-              permissions and alert evaluations happen on your device via Apple&rsquo;s{" "}
-              <code className="font-mono text-xs text-ink">UserNotifications</code>{" "}
-              framework.
+              If you enable local Powder Alerts on native mobile/desktop apps, notification
+              permissions and alert evaluations happen on your device via platform notification APIs
+              (such as Apple&rsquo;s{" "}
+              <code className="font-mono text-xs text-ink">UserNotifications</code> framework on
+              Apple platforms and Android system notifications where enabled).
             </p>
           </section>
 
@@ -131,8 +163,7 @@ export function PrivacyPage() {
               6. Children&rsquo;s Privacy
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              Cirque does not collect personal information from anyone, including children
-              under 13.
+              Cirque does not collect personal information from anyone, including children under 13.
             </p>
           </section>
 

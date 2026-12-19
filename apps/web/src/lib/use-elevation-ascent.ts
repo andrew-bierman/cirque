@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { type UnitSystem, fToC, formatElevation } from "@/lib/units";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type ElevationStageKey = "base" | "mid" | "summit";
 
@@ -8,6 +9,7 @@ export interface ElevationStageChapter {
   bandTitle: string;
   elevationLabel: string;
   elevationFt: number;
+  elevationM: number;
   targetProgress: number;
   title: string;
   description: string;
@@ -15,63 +17,15 @@ export interface ElevationStageChapter {
   links?: ReadonlyArray<{ label: string; to: "/map" | "/accuracy" }>;
 }
 
-export const ELEVATION_CHAPTERS: ReadonlyArray<ElevationStageChapter> = [
-  {
-    key: "base",
-    pillLabel: "Base",
-    bandTitle: "Base",
-    elevationLabel: "8,530 ft",
-    elevationFt: 8530,
-    targetProgress: 0,
-    title: "Know the Rain–Snow Line Before Lifts Spin",
-    description:
-      "Valley temperatures often lie during wet storms. Cirque tracks humidity and cooling down to the base so you know whether it's snowing to the parking lot or turning to rain.",
-    specs: [
-      { label: "Phase boundary", value: "Wet-bulb 33.2 °F" },
-      { label: "Freezing level", value: "7,940 ft" },
-      { label: "Base crystal density", value: "11:1 SLR" },
-    ],
-  },
-  {
-    key: "mid",
-    pillLabel: "Mid",
-    bandTitle: "Mid-Mountain",
-    elevationLabel: "9,662 ft",
-    elevationFt: 9662,
-    targetProgress: 0.446,
-    title: "Honest Ranges & Real Snow Quality",
-    description:
-      "Instead of one brittle guess, Cirque blends 5 weather models to show the likely snow range and whether the storm will fall as light blower powder or heavy coastal snow.",
-    specs: [
-      { label: "NWP ensemble", value: "5 global & mesoscale feeds" },
-      { label: "Spread calibration", value: "p10 / p50 / p90" },
-      { label: "Learned SLR", value: "14:1 – 18:1" },
-    ],
-  },
-  {
-    key: "summit",
-    pillLabel: "Summit",
-    bandTitle: "Summit",
-    elevationLabel: "11,068 ft",
-    elevationFt: 11068,
-    targetProgress: 1,
-    title: "Ridge Winds, 3D Terrain & Live Proof",
-    description:
-      "Check upper-mountain wind-hold risk, slope steepness, and aspect on a 3D winter map—scored every day against real mountain snow stakes.",
-    specs: [
-      { label: "3D winter terrain", value: "Slope angle & aspect" },
-      { label: "Live contour overlay", value: "Dynamic snow line" },
-      { label: "Verification", value: "Continuous SNOTEL MAE" },
-    ],
-    links: [
-      { label: "Explore 3D Map", to: "/map" },
-      { label: "Accuracy Scorecard", to: "/accuracy" },
-    ],
-  },
-];
-
-const BASE_ELEVATION_FT = 8530;
-const SUMMIT_ELEVATION_FT = 11068;
+export const BASE_ELEVATION_FT = 8530;
+export const BASE_ELEVATION_M = 2600;
+export const MID_ELEVATION_FT = 9662;
+export const MID_ELEVATION_M = 2945;
+export const SUMMIT_ELEVATION_FT = 11068;
+export const SUMMIT_ELEVATION_M = 3374;
+const FREEZING_LEVEL_FT = 7940;
+const FREEZING_LEVEL_M = 2420;
+const WET_BULB_F = 33.2;
 const STICKY_TOP_OFFSET_PX = 64;
 
 function clamp01(value: number): number {
@@ -84,8 +38,93 @@ function getActiveStageKey(progress: number): ElevationStageKey {
   return "base";
 }
 
+function formatWetBulbBoundary(unit: UnitSystem): string {
+  if (unit === "imperial") {
+    return `Wet-bulb ${WET_BULB_F.toFixed(1)} °F`;
+  }
+  return `Wet-bulb ${fToC(WET_BULB_F).toFixed(1)} °C`;
+}
+
+export function getElevationChapters(unit: UnitSystem): ReadonlyArray<ElevationStageChapter> {
+  return [
+    {
+      key: "base",
+      pillLabel: "Base",
+      bandTitle: "Base",
+      elevationLabel: formatElevation(BASE_ELEVATION_M, unit, BASE_ELEVATION_FT),
+      elevationFt: BASE_ELEVATION_FT,
+      elevationM: BASE_ELEVATION_M,
+      targetProgress: 0,
+      title: "Know the Rain–Snow Line Before Lifts Spin",
+      description:
+        "Valley temperatures often lie during wet storms. Cirque tracks humidity and cooling down to the base so you know whether it's snowing to the parking lot or turning to rain.",
+      specs: [
+        { label: "Phase boundary", value: formatWetBulbBoundary(unit) },
+        {
+          label: "Freezing level",
+          value: formatElevation(FREEZING_LEVEL_M, unit, FREEZING_LEVEL_FT),
+        },
+        { label: "Base crystal density", value: "11:1 SLR" },
+      ],
+    },
+    {
+      key: "mid",
+      pillLabel: "Mid",
+      bandTitle: "Mid-Mountain",
+      elevationLabel: formatElevation(MID_ELEVATION_M, unit, MID_ELEVATION_FT),
+      elevationFt: MID_ELEVATION_FT,
+      elevationM: MID_ELEVATION_M,
+      targetProgress: 0.446,
+      title: "Honest Ranges & Real Snow Quality",
+      description:
+        "Instead of one brittle guess, Cirque blends 5 weather models to show the likely snow range and whether the storm will fall as light blower powder or heavy coastal snow.",
+      specs: [
+        { label: "NWP ensemble", value: "5 global & mesoscale feeds" },
+        { label: "Spread calibration", value: "p10 / p50 / p90" },
+        { label: "Learned SLR", value: "14:1 – 18:1" },
+      ],
+    },
+    {
+      key: "summit",
+      pillLabel: "Summit",
+      bandTitle: "Summit",
+      elevationLabel: formatElevation(SUMMIT_ELEVATION_M, unit, SUMMIT_ELEVATION_FT),
+      elevationFt: SUMMIT_ELEVATION_FT,
+      elevationM: SUMMIT_ELEVATION_M,
+      targetProgress: 1,
+      title: "Ridge Winds, 3D Terrain & Live Proof",
+      description:
+        "Check upper-mountain wind-hold risk, slope steepness, and aspect on a 3D winter map—scored every day against real mountain snow stakes.",
+      specs: [
+        { label: "3D winter terrain", value: "Slope angle & aspect" },
+        { label: "Live contour overlay", value: "Dynamic snow line" },
+        { label: "Verification", value: "Continuous SNOTEL MAE" },
+      ],
+      links: [
+        { label: "Explore 3D Map", to: "/map" },
+        { label: "Accuracy Scorecard", to: "/accuracy" },
+      ],
+    },
+  ];
+}
+
+export function formatAscentElevation(progress: number, unit: UnitSystem): string {
+  const clamped = clamp01(progress);
+  const elevationFt = Math.round(
+    BASE_ELEVATION_FT + clamped * (SUMMIT_ELEVATION_FT - BASE_ELEVATION_FT),
+  );
+  const elevationM = Math.round(
+    BASE_ELEVATION_M + clamped * (SUMMIT_ELEVATION_M - BASE_ELEVATION_M),
+  );
+  return formatElevation(elevationM, unit, elevationFt);
+}
+
+export function formatAscentElevationRange(unit: UnitSystem): string {
+  return `${formatElevation(BASE_ELEVATION_M, unit, BASE_ELEVATION_FT)} → ${formatElevation(SUMMIT_ELEVATION_M, unit, SUMMIT_ELEVATION_FT)}`;
+}
+
 /** Tracks scroll-driven elevation ascent progress, reduced-motion state, and parallax offsets. */
-export function useElevationAscent() {
+export function useElevationAscent(unit: UnitSystem = "imperial") {
   const [stageProgress, setStageProgress] = useState(0);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(true);
@@ -135,19 +174,20 @@ export function useElevationAscent() {
     };
   }, []);
 
+  const chapters = useMemo(() => getElevationChapters(unit), [unit]);
+
   const useScrollStage = isDesktopViewport && !prefersReducedMotion;
   const activeStageKey = useScrollStage
     ? getActiveStageKey(stageProgress)
     : manualStageKey;
 
   const activeChapter =
-    ELEVATION_CHAPTERS.find((c) => c.key === activeStageKey) ?? ELEVATION_CHAPTERS[0];
+    chapters.find((c) => c.key === activeStageKey) ?? chapters[0];
 
   const effectiveProgress = useScrollStage ? stageProgress : activeChapter.targetProgress;
 
-  const currentElevationFt = Math.round(
-    BASE_ELEVATION_FT + effectiveProgress * (SUMMIT_ELEVATION_FT - BASE_ELEVATION_FT),
-  );
+  const currentElevationLabel = formatAscentElevation(effectiveProgress, unit);
+  const elevationRangeLabel = formatAscentElevationRange(unit);
 
   const handleSelectStage = (stage: ElevationStageChapter) => {
     setManualStageKey(stage.key);
@@ -181,8 +221,10 @@ export function useElevationAscent() {
 
   return {
     stageSectionRef,
+    chapters,
     activeStageKey,
-    currentElevationFt,
+    currentElevationLabel,
+    elevationRangeLabel,
     handleSelectStage,
     summitParallaxY,
     midParallaxY,

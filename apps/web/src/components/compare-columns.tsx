@@ -40,21 +40,15 @@ export function buildCompareColumns({
               aria-label={`Save ${item.name} locally`}
               aria-pressed={isSaved}
               title="Save locally on this device"
-              onClick={(e) => {
-                e.stopPropagation();
+              onClick={() =>
                 onToggleSaveMountain({
                   kind: "curated",
                   slug: item.slug,
                   name: item.name,
                   region: item.region,
                   country: item.country,
-                });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.stopPropagation();
-                }
-              }}
+                })
+              }
               className={cn(
                 "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
                 isSaved

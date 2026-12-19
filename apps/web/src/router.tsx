@@ -1,6 +1,7 @@
+import { DefaultNotFoundComponent } from "@/components/not-found-page";
 import { DefaultRouterErrorComponent } from "@/components/router-error-boundary";
 import { tryChunkReload } from "@/lib/chunk-reload";
-import { Navigate, createRouter } from "@tanstack/react-router";
+import { createRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { createCirqueQueryClient } from "./lib/query-persistence";
 import { routeTree } from "./routeTree.gen";
@@ -23,7 +24,7 @@ export function getRouter() {
     context: { queryClient },
     defaultPreload: "intent",
     scrollRestoration: true,
-    defaultNotFoundComponent: () => <Navigate to="/" replace />,
+    defaultNotFoundComponent: DefaultNotFoundComponent,
     defaultErrorComponent: DefaultRouterErrorComponent,
   });
 

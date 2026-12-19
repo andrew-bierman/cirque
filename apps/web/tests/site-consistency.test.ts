@@ -143,6 +143,8 @@ describe("site and model consistency", () => {
       "apps/web/src/components/about-page.tsx",
       "apps/web/src/components/dashboard-rankings-list.tsx",
       "apps/web/src/components/landing-sections.tsx",
+      "apps/web/src/components/not-found-page.tsx",
+      "apps/web/src/components/privacy-page.tsx",
       "apps/web/src/routes/forecast.$slug.tsx",
       "apps/web/src/routes/map_.$slug.tsx",
     ];
@@ -155,5 +157,33 @@ describe("site and model consistency", () => {
       );
       expect(content, `${rel} should not use invalid outline-inset`).not.toContain("outline-inset");
     }
+  });
+
+  test("web PrivacyPage stays synced with multi-surface docs/app-store/privacy-policy.md", () => {
+    const privacyDoc = readFileSync(
+      path.join(REPO_ROOT, "docs/app-store/privacy-policy.md"),
+      "utf8",
+    );
+    const privacyPage = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/privacy-page.tsx"),
+      "utf8",
+    );
+
+    const requiredTerms = [
+      "IDFA/AAID",
+      "https://mcp.cirque.ski/mcp",
+      "https://api.cirque.ski",
+      "canyon travel",
+      "UserDefaults",
+      "DataStore",
+      "localStorage",
+      "Stateless",
+    ];
+    for (const term of requiredTerms) {
+      expect(privacyDoc, `privacy-policy.md should mention ${term}`).toContain(term);
+      expect(privacyPage, `privacy-page.tsx should mention ${term}`).toContain(term);
+    }
+    expect(privacyPage).toContain('id="main-content"');
+    expect(privacyPage).toContain("tabIndex={-1}");
   });
 });

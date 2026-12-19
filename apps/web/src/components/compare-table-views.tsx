@@ -159,7 +159,6 @@ export function CompareDesktopTable({
   powderThreshold,
   savedCount,
   selectedSlug,
-  onSelectResort,
 }: {
   table: LegacyTable<CompareResortItem>;
   rows: LegacyRow<CompareResortItem>[];
@@ -171,7 +170,6 @@ export function CompareDesktopTable({
   powderThreshold: PowderThreshold;
   savedCount: number;
   selectedSlug: string;
-  onSelectResort: (slug: string) => void;
 }) {
   return (
     <div className="hidden overflow-x-auto lg:block">
@@ -214,14 +212,8 @@ export function CompareDesktopTable({
               return (
                 <tr
                   key={row.id}
-                  onClick={(e) => {
-                    if ((e.target as HTMLElement).closest("a, button")) {
-                      return;
-                    }
-                    onSelectResort(item.slug);
-                  }}
                   className={cn(
-                    "cursor-pointer transition-colors hover:bg-surface-subtle/60",
+                    "transition-colors hover:bg-surface-subtle/60",
                     isSelected && "bg-glacier-soft/35",
                   )}
                 >

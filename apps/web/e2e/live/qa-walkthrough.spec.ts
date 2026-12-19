@@ -209,7 +209,12 @@ test.describe("Live QA Walkthrough (non-mocked)", () => {
 
     const allTab = page.getByRole("button", { name: /^All \(\d+\)$/ });
     await expect(allTab).toHaveText("All (40)");
-    await allTab.click();
+    await expect(async () => {
+      await allTab.click();
+      await expect(allTab).toHaveAttribute("aria-pressed", "true", {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 10_000 });
 
     const rankingsCard = page.locator(".cirque-liquid-card").filter({ has: allTab });
     const visibleResortLinks = rankingsCard.locator('a[href^="/forecast/"]:visible');

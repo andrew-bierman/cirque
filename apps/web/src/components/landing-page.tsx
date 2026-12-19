@@ -21,7 +21,7 @@ import { useAtomValue } from "jotai";
 import { ArrowRight } from "lucide-react";
 import { useMemo, useRef } from "react";
 
-function LandingVerificationSection() {
+function LandingVerificationSection({ isHydrated }: { isHydrated: boolean }) {
   const liveSummaryQuery = useQuery({
     queryKey: ["live-verification-summary"],
     queryFn: ({ signal }) => fetchLiveVerificationSummary({ signal }),
@@ -30,6 +30,9 @@ function LandingVerificationSection() {
   });
 
   const metrics = useMemo(() => {
+    if (!isHydrated) {
+      return HOLDOUT_METRICS;
+    }
     const live = liveSummaryQuery.data?.data;
     const cirque = live?.models.find((model) => model.modelId === "cirque");
     if (!live || live.source !== "d1" || live.sampleCount <= 0 || !cirque || cirque.coverage80pct === null) {
@@ -48,7 +51,7 @@ function LandingVerificationSection() {
           }
         : metric,
     );
-  }, [liveSummaryQuery.data]);
+  }, [isHydrated, liveSummaryQuery.data]);
 
   return (
     <section
@@ -129,11 +132,11 @@ function LandingVerificationSection() {
 export function LandingPage() {
   const storedUnit = useAtomValue(unitAtom);
   const isHydrated = useIsHydrated();
-  const unit = isHydrated ? storedUnit : "imperial";
+  const effectiveUnit = isHydrated ? storedUnit : "imperial";
   const parallaxRootRef = useRef<HTMLDivElement | null>(null);
 
   useAlpineParallax(parallaxRootRef);
-  const ascent = useElevationAscent();
+  const ascent = useElevationAscent(effectiveUnit);
 
   const compareQuery = useQuery({
     queryKey: ["compare"],
@@ -158,8 +161,11 @@ export function LandingPage() {
 
           <LandingAscentStage
             stageSectionRef={ascent.stageSectionRef}
+            chapters={ascent.chapters}
             activeStageKey={ascent.activeStageKey}
-            currentElevationFt={ascent.currentElevationFt}
+            currentElevationLabel={ascent.currentElevationLabel}
+            elevationRangeLabel={ascent.elevationRangeLabel}
+            unit={effectiveUnit}
             onSelectStage={ascent.handleSelectStage}
             summitParallaxY={ascent.summitParallaxY}
             midParallaxY={ascent.midParallaxY}
@@ -172,14 +178,14 @@ export function LandingPage() {
           <TopographicSectionDivider variant="ridge" />
 
           <LandingStormLeadersSection
-            isPending={compareQuery.isPending}
-            stormLeaders={stormLeaders}
-            unit={unit}
+            isPending={!isHydrated || compareQuery.isPending}
+            stormLeaders={isHydrated ? stormLeaders : []}
+            unit={effectiveUnit}
           />
 
           <TopographicSectionDivider variant="contour" />
 
-          <LandingVerificationSection />
+          <LandingVerificationSection isHydrated={isHydrated} />
 
           <TopographicSectionDivider variant="contour" />
 
