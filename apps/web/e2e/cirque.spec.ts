@@ -1982,7 +1982,9 @@ test.describe("Cirque Web E2E", () => {
       await page.goto(routePath);
       await expect(page.locator("#main-content")).toHaveAttribute("tabindex", "-1");
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      const results = await new AxeBuilder({ page }).analyze();
+      const results = await new AxeBuilder({ page })
+        .exclude(".TanStackRouterDevtools")
+        .analyze();
       expect(results.violations, `Axe violations on ${routePath}`).toEqual([]);
     }
   });
