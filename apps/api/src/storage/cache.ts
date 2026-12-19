@@ -72,11 +72,24 @@ const memoryForecastCache = new Map<string, MemoryEntry<ForecastResponse>>();
 const memoryObservationsCache = new Map<string, MemoryEntry<ObservationsResponse>>();
 const memoryAlertsCache = new Map<string, MemoryEntry<AlertsResponse>>();
 
+function warnStorageFailure(
+  operation: string,
+  error: unknown,
+  context?: Record<string, unknown>,
+): void {
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn(`[cirque:storage] ${operation} failed`, {
+    ...context,
+    error: message,
+  });
+}
+
 function getDefaultCacheApi(): Cache | null {
   try {
     const maybeCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
     return maybeCaches?.default ?? null;
-  } catch {
+  } catch (error) {
+    warnStorageFailure("cache_api.access", error);
     return null;
   }
 }
@@ -113,8 +126,8 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
           }
         }
       }
-    } catch {
-      // Fall through to Cache API / memory fallback
+    } catch (error) {
+      warnStorageFailure("r2.get", error, { kind: "forecast", slug, key: r2Key });
     }
   }
 
@@ -129,8 +142,8 @@ export async function getCachedForecast(env: Env, slug: string): Promise<Forecas
           return withCachedForecastProvenance(parsed.data);
         }
       }
-    } catch {
-      // Fall through to in-memory cache
+    } catch (error) {
+      warnStorageFailure("cache_api.match", error, { kind: "forecast", slug });
     }
   }
 
@@ -170,8 +183,8 @@ export async function putCachedForecast(
       await env.FORECAST_BUCKET.put(`forecasts/${slug}.json`, JSON.stringify(envelope), {
         httpMetadata: { contentType: "application/json" },
       });
-    } catch {
-      // Best-effort storage
+    } catch (error) {
+      warnStorageFailure("r2.put", error, { kind: "forecast", slug, key: `forecasts/${slug}.json` });
     }
   }
 
@@ -188,8 +201,8 @@ export async function putCachedForecast(
           },
         }),
       );
-    } catch {
-      // Best-effort Cache API write
+    } catch (error) {
+      warnStorageFailure("cache_api.put", error, { kind: "forecast", slug });
     }
   }
 }
@@ -232,8 +245,11 @@ export async function recordForecastRun(env: Env, forecast: ForecastResponse): P
           payloadJson: values.payloadJson,
         },
       });
-  } catch {
-    // Do not fail forecast responses if D1 is not migrated or unavailable
+  } catch (error) {
+    warnStorageFailure("d1.record_forecast_run", error, {
+      resortSlug: forecast.resortSlug,
+      id: `${forecast.resortSlug}:${forecast.provenance.generatedAt}`,
+    });
   }
 }
 
@@ -259,8 +275,8 @@ async function getCachedResource<T>(params: {
           if (parsed.success) return parsed.data;
         }
       }
-    } catch {
-      // Fall through
+    } catch (error) {
+      warnStorageFailure("r2.get", error, { kind, slug, key: r2Key });
     }
   }
 
@@ -272,8 +288,8 @@ async function getCachedResource<T>(params: {
         const parsed = schema.safeParse(await match.json());
         if (parsed.success) return parsed.data;
       }
-    } catch {
-      // Fall through
+    } catch (error) {
+      warnStorageFailure("cache_api.match", error, { kind, slug });
     }
   }
 
@@ -311,8 +327,8 @@ async function putCachedResource<T>(params: {
           httpMetadata: { contentType: "application/json" },
         },
       );
-    } catch {
-      // Best-effort
+    } catch (error) {
+      warnStorageFailure("r2.put", error, { kind, slug, key: `${kind}/${slug}.json` });
     }
   }
 
@@ -328,8 +344,8 @@ async function putCachedResource<T>(params: {
           },
         }),
       );
-    } catch {
-      // Best-effort
+    } catch (error) {
+      warnStorageFailure("cache_api.put", error, { kind, slug });
     }
   }
 }
@@ -405,8 +421,8 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
           return parsed.data;
         }
       }
-    } catch {
-      // Fall back to fixture when D1 snapshot table is empty or unprovisioned
+    } catch (error) {
+      warnStorageFailure("d1.get_latest_scorecard", error);
     }
   }
 
@@ -464,7 +480,8 @@ export function parseNumericRecord(raw: unknown): Record<string, number> {
       }
     }
     return result;
-  } catch {
+  } catch (error) {
+    warnStorageFailure("d1.parse_numeric_record", error);
     return {};
   }
 }
@@ -536,8 +553,8 @@ export async function archiveForecastLedger(
           },
         });
     }
-  } catch {
-    // Best-effort archiving: never fail scheduled refreshes if D1 is unavailable
+  } catch (error) {
+    warnStorageFailure("d1.archive_forecast_ledger", error, { resortSlug: forecast.resortSlug });
   }
 }
 
@@ -618,7 +635,8 @@ export async function getVerificationLedger(
           scoredAt: row.scoredAt,
         }),
       );
-    } catch {
+    } catch (error) {
+      warnStorageFailure("d1.get_verification_scores", error, { resort });
       scores = [];
     }
 
@@ -632,7 +650,8 @@ export async function getVerificationLedger(
       if (typeof total === "number" && Number.isFinite(total)) {
         totalArchived = total;
       }
-    } catch {
+    } catch (error) {
+      warnStorageFailure("d1.count_forecast_ledger", error, { resort });
       totalArchived = entries.length;
     }
 
@@ -642,7 +661,8 @@ export async function getVerificationLedger(
       totalArchived,
       source: "d1",
     });
-  } catch {
+  } catch (error) {
+    warnStorageFailure("d1.get_verification_ledger", error, { resort });
     return {
       entries: [],
       scores: [],
@@ -900,7 +920,8 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       regions: finalizeBreakdowns(regionAgg),
       edgeModels: finalizeBreakdowns(edgeModelAgg),
     });
-  } catch {
+  } catch (error) {
+    warnStorageFailure("d1.get_live_verification_summary", error);
     return {
       sampleCount: 0,
       lastVerifiedAt: null,

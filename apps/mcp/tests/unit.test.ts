@@ -1,3 +1,4 @@
+import worker from "../src/worker";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -156,4 +157,34 @@ test("platform manifests and docs all point at the same remote MCP endpoint", ()
   expect((json("apps/mcp/server.json").remotes as Array<{ url: string }>)[0].url).toBe(url);
   expect((json("integrations/gemini-cli/gemini-extension.json").mcpServers as { cirque: { httpUrl: string } }).cirque.httpUrl).toBe(url);
   expect(readFileSync(root("docs/integrations/ai-platforms-and-stores.md"), "utf8")).toContain(url);
+});
+
+test("worker fails closed with 503 and logs warning when MCP_RATE_LIMITER throws", async () => {
+  const warnings: Array<{ message: unknown; meta: unknown }> = [];
+  const originalWarn = console.warn;
+  console.warn = (message?: unknown, meta?: unknown) => {
+    warnings.push({ message, meta });
+  };
+
+  try {
+    const req = new Request("https://mcp.cirque.ski/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.10" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    });
+    const res = await worker.fetch(req, {
+      MCP_RATE_LIMITER: {
+        limit: async () => {
+          throw new Error("rate limiter binding unavailable");
+        },
+      },
+    });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Rate limiter unavailable" });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toBe("[cirque:mcp] rate limiter failed");
+    expect((warnings[0]?.meta as { error?: string })?.error).toContain("rate limiter binding unavailable");
+  } finally {
+    console.warn = originalWarn;
+  }
 });

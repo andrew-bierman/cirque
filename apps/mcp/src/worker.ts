@@ -57,7 +57,16 @@ export default {
     // Only trust Cloudflare's edge-populated client address. The local shared key keeps
     // emulator runs bounded too. This quota is approximate and per Cloudflare location.
     const key = request.headers.get("cf-connecting-ip") ?? "unknown";
-    if (!(await env.MCP_RATE_LIMITER.limit({ key })).success) {
+    let rateLimitResult: { success: boolean };
+    try {
+      rateLimitResult = await env.MCP_RATE_LIMITER.limit({ key });
+    } catch (err) {
+      console.warn("[cirque:mcp] rate limiter failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return error(503, "Rate limiter unavailable");
+    }
+    if (!rateLimitResult.success) {
       return error(429, "Rate limit exceeded", { "Retry-After": "60" });
     }
 

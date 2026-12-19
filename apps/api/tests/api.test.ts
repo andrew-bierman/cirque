@@ -54,9 +54,19 @@ import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/
 import {
   FALLBACK_TTL_MS,
   VerificationLedgerResponseSchema,
+  archiveForecastLedger,
   clearInMemoryCaches,
+  getCachedAlerts,
   getCachedForecast,
+  getCachedObservations,
+  getLatestScorecard,
+  getLiveVerificationSummary,
+  getVerificationLedger,
+  parseNumericRecord,
+  putCachedAlerts,
   putCachedForecast,
+  putCachedObservations,
+  recordForecastRun,
 } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
@@ -2573,5 +2583,130 @@ describe("@cirque/api routes", () => {
     expect(Object.keys(mod)).toEqual(["default"]);
     expect(typeof mod.default.fetch).toBe("function");
     expect(typeof mod.default.scheduled).toBe("function");
+  });
+});
+
+describe("D1/R2 storage failure isolation and observability", () => {
+  it("logs structured warnings and falls back gracefully when R2 reads or writes fail", async () => {
+    clearInMemoryCaches();
+    const warnings: Array<{ message: unknown; meta: unknown }> = [];
+    const originalWarn = console.warn;
+    console.warn = (message?: unknown, meta?: unknown) => {
+      warnings.push({ message, meta });
+    };
+
+    try {
+      const failingBucket = {
+        get: async () => {
+          throw new Error("R2 read timeout");
+        },
+        put: async () => {
+          throw new Error("R2 write quota exceeded");
+        },
+      } as unknown as R2Bucket;
+      const env: Env = { FORECAST_BUCKET: failingBucket };
+
+      const app = createApp({ fetchFn: createMockFetcher().fetchFn });
+      const res = await app.request("/v1/resorts/alta/forecast");
+      expect(res.status).toBe(200);
+      const forecast = ForecastResponseSchema.parse(await res.json());
+
+      // R2 put failure must not throw and must still populate the in-memory cache.
+      await putCachedForecast(env, "alta", forecast);
+      const cachedForecast = await getCachedForecast(env, "alta");
+      expect(cachedForecast?.resortSlug).toBe("alta");
+      expect(cachedForecast?.provenance.cacheStatus).toBe("hit");
+
+      const obs = {
+        resortSlug: "alta",
+        resortName: "Alta Ski Area",
+        updatedAt: new Date().toISOString(),
+        stations: [],
+      };
+      await putCachedObservations(env, "alta", obs);
+      const cachedObs = await getCachedObservations(env, "alta");
+      expect(cachedObs?.resortSlug).toBe("alta");
+
+      const alerts = {
+        resortSlug: "alta",
+        resortName: "Alta Ski Area",
+        alerts: [],
+        updatedAt: new Date().toISOString(),
+      };
+      await putCachedAlerts(env, "alta", alerts);
+      const cachedAlerts = await getCachedAlerts(env, "alta");
+      expect(cachedAlerts?.resortSlug).toBe("alta");
+
+      expect(warnings.some((w) => w.message === "[cirque:storage] r2.put failed")).toBe(true);
+      expect(warnings.some((w) => w.message === "[cirque:storage] r2.get failed")).toBe(true);
+      expect(
+        warnings.every((w) => typeof (w.meta as { error?: unknown })?.error === "string"),
+      ).toBe(true);
+    } finally {
+      console.warn = originalWarn;
+      clearInMemoryCaches();
+    }
+  });
+
+  it("logs structured warnings and isolates D1 failures across ledger, scorecard, and run recording", async () => {
+    const warnings: Array<{ message: unknown; meta: unknown }> = [];
+    const originalWarn = console.warn;
+    console.warn = (message?: unknown, meta?: unknown) => {
+      warnings.push({ message, meta });
+    };
+
+    try {
+      const brokenDb = {
+        prepare: () => {
+          throw new Error("D1_ERROR: no such table");
+        },
+        batch: async () => {
+          throw new Error("D1_ERROR: batch failed");
+        },
+        exec: async () => {
+          throw new Error("D1_ERROR: exec failed");
+        },
+      } as unknown as D1Database;
+      const env: Env = { DB: brokenDb };
+
+      const app = createApp({ fetchFn: createMockFetcher().fetchFn });
+      const res = await app.request("/v1/resorts/alta/forecast");
+      expect(res.status).toBe(200);
+      const forecast = ForecastResponseSchema.parse(await res.json());
+
+      await recordForecastRun(env, forecast);
+      await archiveForecastLedger(env, forecast, "cirque-3.0-conus");
+
+      const scorecard = await getLatestScorecard(env);
+      expect(scorecard.models.length).toBeGreaterThan(0);
+
+      const ledger = await getVerificationLedger(env, { resort: "alta" });
+      expect(ledger).toEqual({
+        entries: [],
+        scores: [],
+        totalArchived: 0,
+        source: "empty",
+      });
+
+      const liveSummary = await getLiveVerificationSummary(env);
+      expect(liveSummary).toEqual({
+        sampleCount: 0,
+        lastVerifiedAt: null,
+        source: "empty",
+        models: [],
+      });
+
+      expect(parseNumericRecord("{invalid-json")).toEqual({});
+
+      const messages = warnings.map((w) => w.message);
+      expect(messages).toContain("[cirque:storage] d1.record_forecast_run failed");
+      expect(messages).toContain("[cirque:storage] d1.archive_forecast_ledger failed");
+      expect(messages).toContain("[cirque:storage] d1.get_latest_scorecard failed");
+      expect(messages).toContain("[cirque:storage] d1.get_verification_ledger failed");
+      expect(messages).toContain("[cirque:storage] d1.get_live_verification_summary failed");
+      expect(messages).toContain("[cirque:storage] d1.parse_numeric_record failed");
+    } finally {
+      console.warn = originalWarn;
+    }
   });
 });
