@@ -223,4 +223,52 @@ test.describe("Live QA Walkthrough (non-mocked)", () => {
       rankingsCard.locator('a[href="/forecast/jackson-hole"]:visible'),
     ).toBeVisible();
   });
+
+  test("H3: /forecast/alta renders live Travel Corridor UI when UDOT data is verified", async ({
+    page,
+  }) => {
+    const { status, data } = await fetchApiJson<{
+      corridor: { name: string; roadway: string };
+      road: { status: string; observations: unknown[] };
+      traction: { status: string };
+      closure: { status: string };
+      alerts: { status: string; items: unknown[] };
+    }>("/v1/travel/corridors/little-cottonwood-canyon");
+    expect(status).toBe(200);
+
+    const hasVerified =
+      (data.road.status === "reported" && data.road.observations.length > 0) ||
+      data.traction.status !== "unknown" ||
+      data.closure.status !== "unknown" ||
+      (data.alerts.status === "reported" && data.alerts.items.length > 0);
+    test.skip(!hasVerified, "No verified live UDOT travel data at runtime");
+
+    await page.goto("/forecast/alta");
+    await expect(
+      page.getByText(
+        `Ski-Access Road Status — ${data.corridor.roadway} ${data.corridor.name}`,
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Official Agency Feed" })).toBeVisible();
+  });
+
+  test("H4: /forecast/point with real coordinates renders live point forecast", async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = [];
+    page.on("pageerror", (err) => {
+      pageErrors.push(err);
+    });
+
+    const res = await page.goto(
+      "/forecast/point?lat=40.588&lon=-111.638&elevationM=3000&name=Mount+Superior&region=Wasatch&country=US&timezone=America%2FDenver",
+    );
+    expect(res?.status()).toBe(200);
+
+    await expect(page.getByRole("heading", { level: 1, name: "Mount Superior" })).toBeVisible();
+    await expect(page.getByText("Global Point Forecast")).toBeVisible();
+    await expect(page.getByText("40.588°, -111.638°")).toBeVisible();
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
 });
