@@ -19,6 +19,7 @@ export const CIRQUE_MODELS = {
 /** Plain-language messages. Raw internal reason codes are never shown to the model or the user. */
 const MESSAGES: Record<string, string> = {
   not_found: "Cirque has no record for that identifier.",
+  rate_limited: "The Cirque API is temporarily rate-limiting requests. Try again shortly.",
   upstream_unavailable: "The Cirque API did not answer in time. Try again shortly.",
   invalid_response: "The Cirque API returned data in an unexpected shape, so nothing is reported.",
   response_too_large: "The Cirque API response was too large to return safely.",
@@ -210,14 +211,14 @@ async function readApiBody(body: ReadableStream<Uint8Array>): Promise<ReadApiBod
       }
       bytes += value.byteLength;
       if (bytes > MAX_API_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         return { ok: false, reason: "response_too_large" };
       }
       try {
         text += decoder.decode(value, { stream: true });
       } catch (error) {
         if (error instanceof TypeError) {
-          await reader.cancel();
+          await reader.cancel().catch(() => {});
           return { ok: false, reason: "invalid_response" };
         }
         throw error;
@@ -239,18 +240,37 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     icons: [{ src: "https://cirque.ski/cirque-icon.png", mimeType: "image/png" }],
   });
 
-  async function get(path: string, query?: Record<string, string>, collection = false) {
+  async function get(path: string, query?: Record<string, string>, collection = false, signal?: AbortSignal) {
     const url = new URL(path, base);
     for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
     const source = { url: url.href, retrievedAt: new Date().toISOString() };
+    const timeoutSignal = AbortSignal.timeout(7_000);
+    const combinedSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
     try {
       const res = await fetchFn(url, {
-        signal: AbortSignal.timeout(7_000),
+        signal: combinedSignal,
         redirect: "manual",
         headers: { accept: "application/json" },
       });
       source.retrievedAt = new Date().toISOString();
-      if (!res.ok) return { source, reason: res.status === 404 ? "not_found" : "upstream_unavailable" } as const;
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        const reason =
+          res.status === 404
+            ? "not_found"
+            : res.status === 429
+              ? "rate_limited"
+              : "upstream_unavailable";
+        return { source, reason } as const;
+      }
+      const contentLength = res.headers.get("content-length");
+      if (contentLength !== null) {
+        const parsedLength = Number(contentLength);
+        if (Number.isFinite(parsedLength) && parsedLength > MAX_API_BYTES) {
+          await res.body?.cancel().catch(() => {});
+          return { source, reason: "response_too_large" } as const;
+        }
+      }
       if (!res.body) return { source, reason: "invalid_response" } as const;
       const bodyResult = await readApiBody(res.body);
       if (!bodyResult.ok) return { source, reason: bodyResult.reason } as const;
@@ -309,7 +329,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({ query: z.string().trim().min(1).max(100) }),
       annotations: readOnly,
     },
-    async ({ query }) => result(await get("/v1/resorts/search", { q: query }, true)),
+    async ({ query }, ctx) => result(await get("/v1/resorts/search", { q: query }, true, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -328,8 +348,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         ui: { resourceUri: "ui://widget/forecast-card.html" },
       },
     },
-    async ({ resort }) => {
-      const res = await get(`/v1/resorts/${resort}/forecast`);
+    async ({ resort }, ctx) => {
+      const res = await get(`/v1/resorts/${resort}/forecast`, undefined, false, ctx.mcpReq.signal);
       if (!res.data) return result(res);
       const { resortSlug, resortName, region, timezone, briefing, provenance, bands } = res.data;
       if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
@@ -352,8 +372,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({ resort: identifier }),
       annotations: readOnly,
     },
-    async ({ resort }) => {
-      const res = await get(`/v1/resorts/${resort}/observations`);
+    async ({ resort }, ctx) => {
+      const res = await get(`/v1/resorts/${resort}/observations`, undefined, false, ctx.mcpReq.signal);
       if (res.data && (!Array.isArray(res.data.stations) || typeof res.data.updatedAt !== "string")) {
         return result({ source: res.source, reason: "invalid_response" });
       }
@@ -369,8 +389,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({ corridor: identifier }),
       annotations: readOnly,
     },
-    async ({ corridor }) => {
-      const res = await get(`/v1/travel/corridors/${corridor}`);
+    async ({ corridor }, ctx) => {
+      const res = await get(`/v1/travel/corridors/${corridor}`, undefined, false, ctx.mcpReq.signal);
       const data = res.data;
       const hasStatus = (v: unknown) => {
         const parsed = obj.safeParse(v);
@@ -443,7 +463,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         ui: { resourceUri: "ui://widget/snow-dashboard.html" },
       },
     },
-    async ({ slugs, limit }) => {
+    async ({ slugs, limit }, ctx) => {
       const query: Record<string, string> = {};
       if (slugs !== undefined) {
         query.slugs = formatSlugsQuery(slugs);
@@ -451,7 +471,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (limit !== undefined) {
         query.limit = String(limit);
       }
-      const res = await get("/v1/dashboard", query);
+      const res = await get("/v1/dashboard", query, false, ctx.mcpReq.signal);
       if (res.data && (!Array.isArray(res.data.leaders) || typeof res.data.generatedAt !== "string")) {
         return result({ source: res.source, reason: "invalid_response" });
       }
@@ -473,12 +493,12 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       }),
       annotations: readOnly,
     },
-    async ({ lat, lon, elevationM, name, timezone }) => {
+    async ({ lat, lon, elevationM, name, timezone }, ctx) => {
       const query: Record<string, string> = { lat: String(lat), lon: String(lon) };
       if (elevationM !== undefined) query.elevationM = String(elevationM);
       if (name !== undefined) query.name = name;
       if (timezone !== undefined) query.timezone = timezone;
-      const res = await get("/v1/forecast/point", query);
+      const res = await get("/v1/forecast/point", query, false, ctx.mcpReq.signal);
       if (!res.data) return result(res);
       const { resortSlug, resortName, region, timezone: tz, briefing, provenance, bands } = res.data;
       if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
@@ -500,8 +520,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({ resort: identifier }),
       annotations: readOnly,
     },
-    async ({ resort }) => {
-      const res = await get(`/v1/resorts/${resort}/alerts`);
+    async ({ resort }, ctx) => {
+      const res = await get(`/v1/resorts/${resort}/alerts`, undefined, false, ctx.mcpReq.signal);
       if (res.data && (typeof res.data.resortSlug !== "string" || !Array.isArray(res.data.alerts) || typeof res.data.updatedAt !== "string")) {
         return result({ source: res.source, reason: "invalid_response" });
       }
@@ -519,12 +539,12 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       }),
       annotations: readOnly,
     },
-    async ({ slugs }) => {
+    async ({ slugs }, ctx) => {
       const query: Record<string, string> = {};
       if (slugs !== undefined) {
         query.slugs = formatSlugsQuery(slugs);
       }
-      const res = await get("/v1/compare", query, true);
+      const res = await get("/v1/compare", query, true, ctx.mcpReq.signal);
       if (res.data && !Array.isArray(res.data.results)) {
         return result({ source: res.source, reason: "invalid_response" });
       }
@@ -540,8 +560,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({}),
       annotations: readOnly,
     },
-    async () => {
-      const res = await get("/v1/travel/corridors");
+    async (_args, ctx) => {
+      const res = await get("/v1/travel/corridors", undefined, false, ctx.mcpReq.signal);
       if (res.data && !Array.isArray(res.data.corridors)) {
         return result({ source: res.source, reason: "invalid_response" });
       }
@@ -557,10 +577,10 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       inputSchema: z.object({}),
       annotations: readOnly,
     },
-    async () => {
+    async (_args, ctx) => {
       const [scorecardRes, liveRes] = await Promise.all([
-        get("/v1/accuracy"),
-        get("/v1/accuracy/live-summary"),
+        get("/v1/accuracy", undefined, false, ctx.mcpReq.signal),
+        get("/v1/accuracy/live-summary", undefined, false, ctx.mcpReq.signal),
       ]);
       if (!scorecardRes.data && !liveRes.data) {
         return result({
@@ -589,8 +609,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Live operational verification ledger plus holdout benchmarks for the production models cirque-3.0-conus and cirque-3.0-global.",
       mimeType: "application/json",
     },
-    async (uri) => {
-      const res = await get("/v1/accuracy/live-summary");
+    async (uri, ctx) => {
+      const res = await get("/v1/accuracy/live-summary", undefined, false, ctx.mcpReq.signal);
       return {
         contents: [
           {
@@ -621,8 +641,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Ranked resort dashboard summary with slugs, regions, and 7-day snow totals.",
       mimeType: "application/json",
     },
-    async (uri) => {
-      const res = await get("/v1/dashboard");
+    async (uri, ctx) => {
+      const res = await get("/v1/dashboard", undefined, false, ctx.mcpReq.signal);
       return {
         contents: [
           {
@@ -667,6 +687,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     invalidReason: string,
     rawParam: string | string[],
     transform: (data: JsonObject) => JsonObject = (data) => data,
+    signal?: AbortSignal,
   ) {
     const param = Array.isArray(rawParam) ? rawParam[0] : rawParam;
     const valid = identifier.safeParse(param);
@@ -675,7 +696,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ source: { url: uri.href }, reason: invalidReason, message: explain(invalidReason) }, null, 2) }],
       };
     }
-    const payload = await get(path.replace("{id}", valid.data));
+    const payload = await get(path.replace("{id}", valid.data), undefined, false, signal);
     return {
       contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(payload.data ? transform(payload.data) : { source: payload.source, reason: payload.reason, message: explain(payload.reason) }, null, 2) }],
     };
@@ -692,7 +713,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Elevation-calibrated snowfall quantiles and storm briefing for any tracked resort slug.",
       mimeType: "application/json",
     },
-    async (uri, { slug }) => readJsonResource(uri, "/v1/resorts/{id}/forecast", "invalid_slug", slug),
+    async (uri, { slug }, ctx) => readJsonResource(uri, "/v1/resorts/{id}/forecast", "invalid_slug", slug, (data) => data, ctx.mcpReq.signal),
   );
 
   server.registerResource(
@@ -706,7 +727,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Nearby USDA SNOTEL / GHCN station observations for a tracked resort slug.",
       mimeType: "application/json",
     },
-    async (uri, { slug }) => readJsonResource(uri, "/v1/resorts/{id}/observations", "invalid_slug", slug),
+    async (uri, { slug }, ctx) => readJsonResource(uri, "/v1/resorts/{id}/observations", "invalid_slug", slug, (data) => data, ctx.mcpReq.signal),
   );
 
   server.registerResource(
@@ -720,7 +741,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       description: "Sourced road, traction, and closure status for canyon travel corridors.",
       mimeType: "application/json",
     },
-    async (uri, { corridor }) => readJsonResource(uri, "/v1/travel/corridors/{id}", "invalid_corridor", corridor, sanitizeTravelData),
+    async (uri, { corridor }, ctx) => readJsonResource(uri, "/v1/travel/corridors/{id}", "invalid_corridor", corridor, sanitizeTravelData, ctx.mcpReq.signal),
   );
 
   server.registerPrompt(
