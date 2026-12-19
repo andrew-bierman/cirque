@@ -11,6 +11,7 @@ import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.TravelCorridorResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -248,5 +249,91 @@ class ContractDecodingTest {
 
         val travel = json.decodeFromString<TravelCorridorResponse>(travelJson)
         assertEquals("no_qualified_keyless_feed", travel.road.reason)
+        assertTrue(travel.traction.checkpoints.isEmpty())
+    }
+
+    @Test
+    fun decodesCaltransTravelCorridorWithCheckpoints() {
+        val travelJson = """
+            {
+              "corridor": {
+                "id": "donner-pass-i80",
+                "name": "I-80 Donner Summit (Kingvale–Donner Lake)",
+                "provider": "caltrans",
+                "roadway": "I-80"
+              },
+              "checkedAt": "2026-12-11T21:00:00.000Z",
+              "road": {
+                "status": "unknown",
+                "observations": [],
+                "source": { "url": "https://quickmap.dot.ca.gov/", "updatedAt": null },
+                "reason": "not_covered_by_chain_control_feed"
+              },
+              "traction": {
+                "status": "required",
+                "publishedOrder": null,
+                "scope": "sampled_checkpoints_only",
+                "checkpoints": [
+                  {
+                    "id": "3-PLA-80-69.22-E-190",
+                    "name": "Kingvale",
+                    "direction": "East",
+                    "milepost": 170.57,
+                    "code": "R-2",
+                    "updatedAt": "2026-12-11T20:59:00.000Z",
+                    "statusChangedAt": "2026-12-10T18:00:00.000Z",
+                    "fresh": true
+                  },
+                  {
+                    "id": "3-PLA-80-69.01-W-202",
+                    "name": "Kingvale",
+                    "direction": "West",
+                    "milepost": 170.37,
+                    "code": "R-0",
+                    "updatedAt": "2026-12-11T20:54:00.000Z",
+                    "statusChangedAt": null,
+                    "fresh": false
+                  }
+                ],
+                "source": {
+                  "url": "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json",
+                  "updatedAt": "2026-12-11T20:59:00.000Z"
+                }
+              },
+              "closure": {
+                "status": "unknown",
+                "events": [],
+                "source": { "url": "https://quickmap.dot.ca.gov/", "updatedAt": null },
+                "reason": "not_covered_by_chain_control_feed"
+              },
+              "alerts": {
+                "status": "unknown",
+                "items": [],
+                "source": { "url": "https://quickmap.dot.ca.gov/", "updatedAt": null },
+                "reason": "not_covered_by_chain_control_feed"
+              }
+            }
+        """.trimIndent()
+
+        val travel = json.decodeFromString<TravelCorridorResponse>(travelJson)
+        assertEquals("required", travel.traction.status)
+        assertEquals("sampled_checkpoints_only", travel.traction.scope)
+        assertEquals(2, travel.traction.checkpoints.size)
+
+        val east = travel.traction.checkpoints[0]
+        assertEquals("3-PLA-80-69.22-E-190", east.id)
+        assertEquals("Kingvale", east.name)
+        assertEquals("East", east.direction)
+        assertEquals(170.57, east.milepost, 0.001)
+        assertEquals("R-2", east.code)
+        assertEquals("2026-12-11T20:59:00.000Z", east.updatedAt)
+        assertEquals("2026-12-10T18:00:00.000Z", east.statusChangedAt)
+        assertTrue(east.fresh)
+
+        val west = travel.traction.checkpoints[1]
+        assertEquals("West", west.direction)
+        assertEquals("R-0", west.code)
+        assertNull(west.statusChangedAt)
+        assertFalse(west.fresh)
     }
 }

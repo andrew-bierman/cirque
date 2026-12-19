@@ -439,13 +439,18 @@ fun TravelCorridorCard(data: TravelCorridorResponse) {
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                IconButton(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(data.road.source.url))
-                        context.startActivity(intent)
-                    },
-                ) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = "Official Agency Feed")
+                val agencyUrl = TravelVisibility.agencyUrl(data)
+                if (agencyUrl != null) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(agencyUrl))
+                                context.startActivity(intent)
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = "Official Agency Feed")
+                    }
                 }
             }
 
@@ -457,6 +462,32 @@ fun TravelCorridorCard(data: TravelCorridorResponse) {
                 when (data.closure.status) {
                     "closed" -> AssistChip(onClick = {}, label = { Text("Road Closed") })
                     "directional" -> AssistChip(onClick = {}, label = { Text("Directional Hold / Closure") })
+                }
+            }
+
+            val verifiedCheckpoints = TravelVisibility.verifiedCheckpoints(data)
+            if (
+                data.traction.scope == "sampled_checkpoints_only" &&
+                (
+                    data.traction.status == "required" ||
+                    data.traction.status == "not_required" ||
+                    verifiedCheckpoints.isNotEmpty()
+                )
+            ) {
+                Text(
+                    text = "Sampled checkpoints only",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (verifiedCheckpoints.isNotEmpty()) {
+                verifiedCheckpoints.forEach { checkpoint ->
+                    Text(
+                        text = "${checkpoint.name} (${checkpoint.direction}, MP ${String.format(Locale.US, "%.1f", checkpoint.milepost)}): ${checkpoint.code}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 

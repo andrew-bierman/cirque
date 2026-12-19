@@ -1,6 +1,7 @@
 package com.biermancollective.cirque
 
 import com.biermancollective.cirque.model.TravelAlertItem
+import com.biermancollective.cirque.model.TravelCheckpoint
 import com.biermancollective.cirque.model.TravelCorridorAlerts
 import com.biermancollective.cirque.model.TravelCorridorClosure
 import com.biermancollective.cirque.model.TravelCorridorInfo
@@ -56,12 +57,17 @@ class TravelVisibilityTest {
     @Test
     fun mapsSupportedResortsToCorridors() {
         assertEquals("little-cottonwood-canyon", TravelVisibility.corridorIdForResort("alta"))
+        assertEquals("little-cottonwood-canyon", TravelVisibility.corridorIdForResort("snowbird"))
+        assertEquals("big-cottonwood-canyon", TravelVisibility.corridorIdForResort("brighton"))
+        assertEquals("big-cottonwood-canyon", TravelVisibility.corridorIdForResort("solitude"))
         assertEquals("donner-pass-i80", TravelVisibility.corridorIdForResort("palisades-tahoe"))
+        assertNull(TravelVisibility.corridorIdForResort("park-city"))
+        assertNull(TravelVisibility.corridorIdForResort("jackson-hole"))
         assertNull(TravelVisibility.corridorIdForResort("stowe"))
     }
 
     @Test
-    fun hidesUnknownOnlyAndEmptyReportedFeeds() {
+    fun hidesUnknownOnlyEmptyReportedAndUnrecognizedFeeds() {
         val unknown = baseUnknownResponse()
         assertFalse(TravelVisibility.hasVerifiedTravelData(unknown))
 
@@ -70,6 +76,72 @@ class TravelVisibilityTest {
             alerts = unknown.alerts.copy(status = "reported", items = emptyList()),
         )
         assertFalse(TravelVisibility.hasVerifiedTravelData(emptyReported))
+
+        val unrecognizedStatuses = unknown.copy(
+            traction = unknown.traction.copy(status = "unavailable"),
+            closure = unknown.closure.copy(status = "restricted"),
+        )
+        assertFalse(TravelVisibility.hasVerifiedTravelData(unrecognizedStatuses))
+
+        val staleCheckpointsOnly = unknown.copy(
+            traction = unknown.traction.copy(
+                status = "unknown",
+                scope = "sampled_checkpoints_only",
+                checkpoints = listOf(
+                    TravelCheckpoint(
+                        id = "3-PLA-80-69.22-E-190",
+                        name = "Kingvale",
+                        direction = "East",
+                        milepost = 170.57,
+                        code = "R-2",
+                        updatedAt = "2026-12-11T20:54:59.000Z",
+                        fresh = false,
+                    ),
+                ),
+            ),
+        )
+        assertFalse(TravelVisibility.hasVerifiedTravelData(staleCheckpointsOnly))
+    }
+
+    @Test
+    fun filtersVerifiedCheckpointsAndValidatesAgencyUrls() {
+        val freshCheckpoint = TravelCheckpoint(
+            id = "3-PLA-80-69.22-E-190",
+            name = "Kingvale",
+            direction = "East",
+            milepost = 170.57,
+            code = "R-2",
+            updatedAt = "2026-12-11T20:59:00.000Z",
+            fresh = true,
+        )
+        val staleCheckpoint = TravelCheckpoint(
+            id = "3-PLA-80-69.01-W-202",
+            name = "Kingvale",
+            direction = "West",
+            milepost = 170.37,
+            code = "R-0",
+            updatedAt = "2026-12-11T20:40:00.000Z",
+            fresh = false,
+        )
+        val response = baseUnknownResponse().copy(
+            traction = baseUnknownResponse().traction.copy(
+                status = "required",
+                scope = "sampled_checkpoints_only",
+                checkpoints = listOf(freshCheckpoint, staleCheckpoint),
+            ),
+        )
+
+        val verified = TravelVisibility.verifiedCheckpoints(response)
+        assertEquals(listOf(freshCheckpoint), verified)
+        assertEquals("https://roads.example", TravelVisibility.agencyUrl(response))
+
+        val invalidSources = response.copy(
+            road = response.road.copy(source = TravelCorridorSource(url = "")),
+            closure = response.closure.copy(source = TravelCorridorSource(url = "javascript:alert(1)")),
+            alerts = response.alerts.copy(source = TravelCorridorSource(url = "file:///etc/passwd")),
+            traction = response.traction.copy(source = TravelCorridorSource(url = "not-a-url")),
+        )
+        assertNull(TravelVisibility.agencyUrl(invalidSources))
     }
 
     @Test

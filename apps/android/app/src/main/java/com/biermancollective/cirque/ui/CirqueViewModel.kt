@@ -18,8 +18,10 @@ import com.biermancollective.cirque.model.TravelCorridorResponse
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.TravelVisibility
 import com.biermancollective.cirque.util.UnitSystem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -90,6 +92,7 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
     val accuracyState: StateFlow<AccuracyUiState> = _accuracyState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var forecastJob: Job? = null
 
     init {
         loadMountains(isRefresh = false)
@@ -106,10 +109,19 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             try {
-                val resortsDeferred = async { apiClient.fetchResorts() }
-                val dashboardDeferred = async { runCatching { apiClient.fetchDashboard() }.getOrNull() }
-                val resorts = resortsDeferred.await()
-                val dashboard = dashboardDeferred.await()
+                val (resorts, dashboard) = coroutineScope {
+                    val resortsDeferred = async { apiClient.fetchResorts() }
+                    val dashboardDeferred = async {
+                        try {
+                            apiClient.fetchDashboard()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    resortsDeferred.await() to dashboardDeferred.await()
+                }
                 diskCache.saveResorts(resorts)
                 if (dashboard != null) {
                     diskCache.saveDashboard(dashboard)
@@ -125,6 +137,8 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                         errorMessage = null,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 val cachedResorts = diskCache.loadResorts()
                 val cachedDashboard = diskCache.loadDashboard()
@@ -163,7 +177,13 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
         searchJob = viewModelScope.launch {
             delay(250)
             _mountainsState.update { it.copy(isSearching = true) }
-            val results = runCatching { apiClient.searchLocations(trimmed) }.getOrDefault(emptyList())
+            val results = try {
+                apiClient.searchLocations(trimmed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
             _mountainsState.update { it.copy(isSearching = false, searchResults = results) }
         }
     }
@@ -176,6 +196,7 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openResortForecast(slug: String) {
+        forecastJob?.cancel()
         _forecastState.value = ForecastUiState(
             isLoading = true,
             selectedResortSlug = slug,
@@ -190,12 +211,18 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
             openResortForecast(curatedSlug)
             return
         }
+        forecastJob?.cancel()
         _forecastState.value = ForecastUiState(
             isLoading = true,
             selectedPointLocation = location,
             selectedBand = ElevationBandKey.MID,
         )
         loadForecastInternal(slug = null, pointLocation = location, isRefresh = false)
+    }
+
+    fun cancelForecastLoad() {
+        forecastJob?.cancel()
+        forecastJob = null
     }
 
     fun refreshForecast() {
@@ -216,7 +243,11 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
         pointLocation: SearchLocationResult?,
         isRefresh: Boolean,
     ) {
-        viewModelScope.launch {
+        forecastJob?.cancel()
+        if (slug == null && pointLocation == null) {
+            return
+        }
+        forecastJob = viewModelScope.launch {
             _forecastState.update {
                 it.copy(
                     isLoading = !isRefresh && it.forecast == null,
@@ -226,15 +257,35 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
             }
             try {
                 if (slug != null) {
-                    val forecastDeferred = async { apiClient.fetchForecast(slug) }
-                    val obsDeferred = async { runCatching { apiClient.fetchObservations(slug) }.getOrNull() }
-                    val corridorId = TravelVisibility.corridorIdForResort(slug)
-                    val travelDeferred = async {
-                        corridorId?.let { id -> runCatching { apiClient.fetchTravelCorridor(id) }.getOrNull() }
+                    val (forecast, obs, travel) = coroutineScope {
+                        val forecastDeferred = async { apiClient.fetchForecast(slug) }
+                        val obsDeferred = async {
+                            try {
+                                apiClient.fetchObservations(slug)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                        val corridorId = TravelVisibility.corridorIdForResort(slug)
+                        val travelDeferred = async {
+                            corridorId?.let { id ->
+                                try {
+                                    apiClient.fetchTravelCorridor(id)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
+                        }
+                        Triple(
+                            forecastDeferred.await(),
+                            obsDeferred.await(),
+                            travelDeferred.await(),
+                        )
                     }
-                    val forecast = forecastDeferred.await()
-                    val obs = obsDeferred.await()
-                    val travel = travelDeferred.await()
                     diskCache.saveForecast(slug, forecast)
                     _forecastState.update {
                         it.copy(
@@ -263,6 +314,8 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 val cachedForecast = slug?.let { diskCache.loadForecast(it) }
                 _forecastState.update { current ->
@@ -295,10 +348,27 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             try {
-                val liveDeferred = async { runCatching { apiClient.fetchLiveVerificationSummary() }.getOrNull() }
-                val scorecardDeferred = async { runCatching { apiClient.fetchAccuracy() }.getOrNull() }
-                val live = liveDeferred.await()
-                val scorecard = scorecardDeferred.await()
+                val (live, scorecard) = coroutineScope {
+                    val liveDeferred = async {
+                        try {
+                            apiClient.fetchLiveVerificationSummary()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    val scorecardDeferred = async {
+                        try {
+                            apiClient.fetchAccuracy()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    liveDeferred.await() to scorecardDeferred.await()
+                }
                 if (live != null) {
                     diskCache.saveLiveVerificationSummary(live)
                 }
@@ -316,6 +386,8 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                         errorMessage = null,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 val cachedLive = diskCache.loadLiveVerificationSummary()
                 _accuracyState.update { current ->

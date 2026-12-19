@@ -14,41 +14,45 @@ import kotlinx.coroutines.flow.map
 
 private val Context.cirqueDataStore: DataStore<Preferences> by preferencesDataStore(name = "cirque_prefs")
 
-class CirquePreferences(private val context: Context) {
+class CirquePreferences internal constructor(
+    private val dataStore: DataStore<Preferences>,
+) {
+    constructor(context: Context) : this(context.cirqueDataStore)
+
     companion object {
         private val SAVED_RESORTS = stringSetPreferencesKey("saved_resort_slugs")
         private val UNIT_SYSTEM = stringPreferencesKey("unit_system")
         private val THEME_PREFERENCE = stringPreferencesKey("theme_preference")
-        val DEFAULT_SAVED_RESORTS = setOf("alta", "jackson-hole", "stowe")
+        val DEFAULT_SAVED_RESORTS: Set<String> = emptySet()
     }
 
-    val savedResortSlugs: Flow<Set<String>> = context.cirqueDataStore.data.map { prefs ->
+    val savedResortSlugs: Flow<Set<String>> = dataStore.data.map { prefs ->
         prefs[SAVED_RESORTS] ?: DEFAULT_SAVED_RESORTS
     }
 
-    val unitSystem: Flow<UnitSystem> = context.cirqueDataStore.data.map { prefs ->
+    val unitSystem: Flow<UnitSystem> = dataStore.data.map { prefs ->
         UnitSystem.fromKey(prefs[UNIT_SYSTEM])
     }
 
-    val themePreference: Flow<ThemePreference> = context.cirqueDataStore.data.map { prefs ->
+    val themePreference: Flow<ThemePreference> = dataStore.data.map { prefs ->
         ThemePreference.fromKey(prefs[THEME_PREFERENCE])
     }
 
     suspend fun toggleSavedResort(slug: String) {
-        context.cirqueDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs[SAVED_RESORTS] ?: DEFAULT_SAVED_RESORTS
             prefs[SAVED_RESORTS] = if (slug in current) current - slug else current + slug
         }
     }
 
     suspend fun setUnitSystem(unitSystem: UnitSystem) {
-        context.cirqueDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[UNIT_SYSTEM] = unitSystem.key
         }
     }
 
     suspend fun setThemePreference(themePreference: ThemePreference) {
-        context.cirqueDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[THEME_PREFERENCE] = themePreference.key
         }
     }

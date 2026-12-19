@@ -1,5 +1,6 @@
 package com.biermancollective.cirque.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,11 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
     var selectedTab by rememberSaveable { mutableStateOf(CirqueTab.MOUNTAINS) }
     var showingForecast by rememberSaveable { mutableStateOf(false) }
 
+    BackHandler(enabled = showingForecast) {
+        viewModel.cancelForecastLoad()
+        showingForecast = false
+    }
+
     CirqueTheme(themePreference = themePreference) {
         if (showingForecast) {
             val activeSlug = forecastState.selectedResortSlug
@@ -51,7 +57,10 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                 state = forecastState,
                 isSaved = activeSlug != null && activeSlug in savedSlugs,
                 unitSystem = unitSystem,
-                onBack = { showingForecast = false },
+                onBack = {
+                    viewModel.cancelForecastLoad()
+                    showingForecast = false
+                },
                 onRefresh = { viewModel.refreshForecast() },
                 onSelectBand = { viewModel.selectElevationBand(it) },
                 onToggleSave = activeSlug?.let { slug -> { viewModel.toggleSavedResort(slug) } },
