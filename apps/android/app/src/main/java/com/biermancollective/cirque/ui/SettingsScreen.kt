@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.BuildConfig
+import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 
@@ -26,14 +27,51 @@ import com.biermancollective.cirque.util.UnitSystem
 fun SettingsScreen(
     unitSystem: UnitSystem,
     themePreference: ThemePreference,
+    seasonMode: SeasonMode,
     onSelectUnitSystem: (UnitSystem) -> Unit,
     onSelectThemePreference: (ThemePreference) -> Unit,
+    onSelectSeasonMode: (SeasonMode) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Season Mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    SeasonMode.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectSeasonMode(option) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = seasonMode == option,
+                                onClick = { onSelectSeasonMode(option) },
+                            )
+                            Text(
+                                text = when (option) {
+                                    SeasonMode.WINTER -> "Winter (Snow & Powder)"
+                                    SeasonMode.SUMMER -> "Summer (Alpine Trails & Lightning)"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {

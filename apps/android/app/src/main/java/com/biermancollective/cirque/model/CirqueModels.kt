@@ -193,7 +193,9 @@ data class BandForecast(
     val powderScore: Double,
     val hourly: List<HourlyPoint> = emptyList(),
     val daily: List<DailySummary> = emptyList(),
+    val hourlyHighlights: HourlyHighlights? = null,
     val microclimateNote: String? = null,
+    val summerMetrics: SummerMetrics? = null,
 )
 
 @Serializable
@@ -442,4 +444,120 @@ data class TravelCorridorResponse(
     val traction: TravelCorridorTraction,
     val closure: TravelCorridorClosure,
     val alerts: TravelCorridorAlerts,
+)
+
+@Serializable
+enum class SeasonMode(val key: String, val label: String) {
+    @SerialName("winter")
+    WINTER("winter", "Winter"),
+
+    @SerialName("summer")
+    SUMMER("summer", "Summer");
+
+    companion object {
+        fun fromKey(key: String?): SeasonMode =
+            entries.firstOrNull { it.key == key } ?: WINTER
+    }
+}
+
+@Serializable
+enum class LightningRisk(val label: String) {
+    @SerialName("low")
+    LOW("Low"),
+
+    @SerialName("moderate")
+    MODERATE("Moderate"),
+
+    @SerialName("high")
+    HIGH("High"),
+}
+
+@Serializable
+enum class TrailCondition(val label: String) {
+    @SerialName("Dry Alpine")
+    DRY_ALPINE("Dry Alpine"),
+
+    @SerialName("Wet / Muddy")
+    WET_MUDDY("Wet / Muddy"),
+
+    @SerialName("High-Alpine Snowpack")
+    HIGH_ALPINE_SNOWPACK("High-Alpine Snowpack"),
+
+    @SerialName("Stormy")
+    STORMY("Stormy"),
+}
+
+@Serializable
+data class SummerMetrics(
+    val trailScore: Double,
+    val lightningRisk: LightningRisk,
+    val convectiveWindow: String,
+    val trailCondition: TrailCondition,
+    val precip24hMm: Double,
+    val peakGust24hKph: Double,
+)
+
+@Serializable
+data class PeakSnowHour(
+    val time: String,
+    val snowfallCm: Double,
+    val slr: Double,
+)
+
+@Serializable
+data class PeakGustHour(
+    val time: String,
+    val windGustKph: Double,
+    val windKph: Double,
+)
+
+@Serializable
+data class HourlyHighlights(
+    val peakSnowHour: PeakSnowHour? = null,
+    val peakGustHour: PeakGustHour? = null,
+    val minTempC: Double,
+    val maxTempC: Double,
+    val minSnowLineM: Double? = null,
+    val maxSnowLineM: Double? = null,
+    val total24hSnowCm: Double,
+    val total72hSnowCm: Double,
+    val total7dSnowCm: Double,
+)
+
+@Serializable
+enum class AlertSeverity(val label: String) {
+    @SerialName("extreme")
+    EXTREME("Extreme"),
+
+    @SerialName("severe")
+    SEVERE("Severe"),
+
+    @SerialName("moderate")
+    MODERATE("Moderate"),
+
+    @SerialName("minor")
+    MINOR("Minor"),
+
+    @SerialName("unknown")
+    UNKNOWN("Advisory"),
+}
+
+@Serializable
+data class WeatherAlert(
+    val id: String,
+    val event: String,
+    val severity: AlertSeverity = AlertSeverity.UNKNOWN,
+    val headline: String,
+    val description: String,
+    val startsAt: String,
+    val expiresAt: String,
+    val source: String,
+)
+
+@Serializable
+data class AlertsResponse(
+    val resortSlug: String,
+    val resortName: String,
+    val alerts: List<WeatherAlert> = emptyList(),
+    val updatedAt: String,
 )

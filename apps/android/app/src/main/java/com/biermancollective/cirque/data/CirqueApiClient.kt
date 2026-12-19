@@ -1,6 +1,7 @@
 package com.biermancollective.cirque.data
 
 import com.biermancollective.cirque.model.AccuracyScorecard
+import com.biermancollective.cirque.model.AlertsResponse
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ForecastResponse
@@ -54,6 +55,9 @@ class CirqueApiClient(
     @Serializable
     private data class SearchItemsEnvelope(val items: List<SearchLocationResult>)
 
+    @Serializable
+    private data class CompareItemsEnvelope(val items: List<CompareResortItem>)
+
     suspend fun fetchResorts(): List<Resort> {
         val body = get("resorts")
         return runCatching { json.decodeFromString<List<Resort>>(body) }
@@ -106,6 +110,20 @@ class CirqueApiClient(
 
     suspend fun fetchLiveVerificationSummary(): LiveVerificationSummary =
         json.decodeFromString(get("accuracy/live-summary"))
+
+    suspend fun fetchAlerts(slug: String): AlertsResponse =
+        json.decodeFromString(get("resorts/$slug/alerts"))
+
+    suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> {
+        val params = buildMap {
+            if (!slugs.isNullOrEmpty()) {
+                put("slugs", slugs.joinToString(","))
+            }
+        }
+        val body = get("compare", params)
+        return runCatching { json.decodeFromString<List<CompareResortItem>>(body) }
+            .getOrElse { json.decodeFromString<CompareItemsEnvelope>(body).items }
+    }
 
     private suspend fun get(path: String, queryParams: Map<String, String> = emptyMap()): String =
         withContext(Dispatchers.IO) {

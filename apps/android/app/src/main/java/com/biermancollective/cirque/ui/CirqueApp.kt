@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +31,8 @@ import com.biermancollective.cirque.ui.theme.CirqueTheme
 
 enum class CirqueTab(val label: String, val icon: ImageVector) {
     MOUNTAINS("Mountains", Icons.Default.Terrain),
+    COMPARE("Compare", Icons.Default.CompareArrows),
+    MAP("Map", Icons.Default.Map),
     ACCURACY("Accuracy", Icons.Default.Analytics),
     SETTINGS("Settings", Icons.Default.Settings),
 }
@@ -37,13 +42,21 @@ enum class CirqueTab(val label: String, val icon: ImageVector) {
 fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
     val unitSystem by viewModel.unitSystem.collectAsState()
     val themePreference by viewModel.themePreference.collectAsState()
+    val seasonMode by viewModel.seasonMode.collectAsState()
     val savedSlugs by viewModel.savedResortSlugs.collectAsState()
     val mountainsState by viewModel.mountainsState.collectAsState()
     val forecastState by viewModel.forecastState.collectAsState()
+    val compareState by viewModel.compareState.collectAsState()
     val accuracyState by viewModel.accuracyState.collectAsState()
 
     var selectedTab by rememberSaveable { mutableStateOf(CirqueTab.MOUNTAINS) }
     var showingForecast by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == CirqueTab.COMPARE && compareState.items.isEmpty() && !compareState.isLoading) {
+            viewModel.loadCompare(isRefresh = false)
+        }
+    }
 
     BackHandler(enabled = showingForecast) {
         viewModel.cancelForecastLoad()
@@ -57,6 +70,7 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                 state = forecastState,
                 isSaved = activeSlug != null && activeSlug in savedSlugs,
                 unitSystem = unitSystem,
+                seasonMode = seasonMode,
                 onBack = {
                     viewModel.cancelForecastLoad()
                     showingForecast = false
@@ -109,6 +123,31 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                             },
                         )
 
+                        CirqueTab.COMPARE -> CompareScreen(
+                            state = compareState,
+                            savedSlugs = savedSlugs,
+                            unitSystem = unitSystem,
+                            onRefresh = { viewModel.loadCompare(isRefresh = true) },
+                            onSelectSort = viewModel::setCompareSort,
+                            onToggleSavedOnly = viewModel::setCompareSavedOnly,
+                            onSelectResort = { slug ->
+                                viewModel.openResortForecast(slug)
+                                showingForecast = true
+                            },
+                        )
+
+                        CirqueTab.MAP -> MapScreen(
+                            resorts = mountainsState.resorts,
+                            leaders = compareState.items.ifEmpty {
+                                mountainsState.dashboard?.leaders.orEmpty()
+                            },
+                            unitSystem = unitSystem,
+                            onSelectResort = { slug ->
+                                viewModel.openResortForecast(slug)
+                                showingForecast = true
+                            },
+                        )
+
                         CirqueTab.ACCURACY -> AccuracyScreen(
                             state = accuracyState,
                             unitSystem = unitSystem,
@@ -118,8 +157,10 @@ fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
                         CirqueTab.SETTINGS -> SettingsScreen(
                             unitSystem = unitSystem,
                             themePreference = themePreference,
+                            seasonMode = seasonMode,
                             onSelectUnitSystem = viewModel::setUnitSystem,
                             onSelectThemePreference = viewModel::setThemePreference,
+                            onSelectSeasonMode = viewModel::setSeasonMode,
                         )
                     }
                 }

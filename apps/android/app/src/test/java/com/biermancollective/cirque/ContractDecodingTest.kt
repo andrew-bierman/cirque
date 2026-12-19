@@ -9,8 +9,15 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.SnowQuality
+import com.biermancollective.cirque.model.AlertSeverity
+import com.biermancollective.cirque.model.AlertsResponse
+import com.biermancollective.cirque.model.DashboardResponse
+import com.biermancollective.cirque.model.LightningRisk
+import com.biermancollective.cirque.model.TrailCondition
 import com.biermancollective.cirque.model.TravelCorridorResponse
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -335,5 +342,103 @@ class ContractDecodingTest {
         assertEquals("R-0", west.code)
         assertNull(west.statusChangedAt)
         assertFalse(west.fresh)
+    }
+
+    private fun loadSharedFixture(name: String): String {
+        val candidates = listOf(
+            File("../../packages/contracts/fixtures/$name"),
+            File("../../../packages/contracts/fixtures/$name"),
+            File("packages/contracts/fixtures/$name"),
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate shared contract fixture $name from ${File(".").absolutePath}")
+        return file.readText()
+    }
+
+    @Test
+    fun decodesSharedContractFixtures() {
+        val resorts = json.decodeFromString<List<Resort>>(loadSharedFixture("resorts.json"))
+        assertTrue(resorts.isNotEmpty())
+        assertTrue(resorts.any { it.slug == "alta" })
+
+        val dashboard = json.decodeFromString<DashboardResponse>(loadSharedFixture("dashboard.json"))
+        assertTrue(dashboard.totalResortsTracked > 0)
+
+        val forecast = json.decodeFromString<ForecastResponse>(loadSharedFixture("forecast-alta.json"))
+        assertEquals("alta", forecast.resortSlug)
+        assertTrue(forecast.bands.mid.hourly.isNotEmpty())
+        assertTrue(forecast.bands.mid.daily.isNotEmpty())
+
+        val enriched = json.decodeFromString<ForecastResponse>(loadSharedFixture("forecast-alta-enriched.json"))
+        assertEquals("alta", enriched.resortSlug)
+        assertNotNull(enriched.bands.mid.hourlyHighlights)
+        assertTrue((enriched.bands.mid.hourlyHighlights?.total7dSnowCm ?: -1.0) >= 0.0)
+
+        val scorecard = json.decodeFromString<AccuracyScorecard>(loadSharedFixture("accuracy-scorecard.json"))
+        assertTrue(scorecard.models.isNotEmpty())
+
+        val liveSummary = json.decodeFromString<LiveVerificationSummary>(
+            loadSharedFixture("live-verification-summary.json"),
+        )
+        assertTrue(liveSummary.sampleCount >= 0)
+    }
+
+    @Test
+    fun decodesAlertsResponseAndSummerMetrics() {
+        val alertsJson = """
+            {
+              "resortSlug": "alta",
+              "resortName": "Alta",
+              "alerts": [
+                {
+                  "id": "urn:oid:2.49.0.1.840.0.123",
+                  "event": "Winter Storm Warning",
+                  "severity": "severe",
+                  "headline": "Heavy snow expected above 7000 ft",
+                  "description": "Total snow accumulations of 14 to 22 inches.",
+                  "startsAt": "2026-12-19T12:00:00Z",
+                  "expiresAt": "2026-12-20T18:00:00Z",
+                  "source": "NWS Salt Lake City"
+                }
+              ],
+              "updatedAt": "2026-12-19T12:05:00Z"
+            }
+        """.trimIndent()
+        val alerts = json.decodeFromString<AlertsResponse>(alertsJson)
+        assertEquals("alta", alerts.resortSlug)
+        assertEquals(1, alerts.alerts.size)
+        assertEquals(AlertSeverity.SEVERE, alerts.alerts[0].severity)
+
+        val summerBandJson = """
+            {
+              "band": "mid",
+              "elevationM": 2800.0,
+              "elevationFt": 9186.0,
+              "snowOvernightCm": 0.0,
+              "snow24h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "snow48h": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "snow7d": { "p10Cm": 0.0, "p50Cm": 0.0, "p90Cm": 0.0 },
+              "currentTempC": 14.5,
+              "currentWindKph": 18.0,
+              "avgSlr24h": 0.0,
+              "snowQuality": "dry",
+              "powderScore": 0.0,
+              "hourly": [],
+              "daily": [],
+              "summerMetrics": {
+                "trailScore": 8.4,
+                "lightningRisk": "moderate",
+                "convectiveWindow": "13:00–17:00 MDT",
+                "trailCondition": "Dry Alpine",
+                "precip24hMm": 2.4,
+                "peakGust24hKph": 34.0
+              }
+            }
+        """.trimIndent()
+        val band = json.decodeFromString<com.biermancollective.cirque.model.BandForecast>(summerBandJson)
+        assertNotNull(band.summerMetrics)
+        assertEquals(8.4, band.summerMetrics!!.trailScore, 0.001)
+        assertEquals(LightningRisk.MODERATE, band.summerMetrics!!.lightningRisk)
+        assertEquals(TrailCondition.DRY_ALPINE, band.summerMetrics!!.trailCondition)
     }
 }
