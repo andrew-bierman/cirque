@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 
 def to_cirque_camel(snake: str) -> str:
@@ -24,7 +24,27 @@ class CamelModel(BaseModel):
         extra="forbid",
     )
 
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset()
 
+    @model_serializer(mode="wrap")
+    def _serialize_model(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = handler(self)
+        if self._omit_none_fields and isinstance(data, dict):
+            for snake_name in self._omit_none_fields:
+                camel_name = to_cirque_camel(snake_name)
+                if data.get(snake_name) is None:
+                    data.pop(snake_name, None)
+                if data.get(camel_name) is None:
+                    data.pop(camel_name, None)
+        return data
+
+
+SeasonMode = Literal["winter", "summer"]
+LightningRisk = Literal["low", "moderate", "high"]
+TrailCondition = Literal["Dry Alpine", "Wet / Muddy", "High-Alpine Snowpack", "Stormy"]
 ElevationBandKey = Literal["base", "mid", "summit"]
 StationNetwork = Literal["SNOTEL", "MESOWEST", "GHCN", "SLF", "OTHER"]
 SnowQuality = Literal[
@@ -39,9 +59,13 @@ SnowQuality = Literal[
 WindHoldRisk = Literal["low", "moderate", "high"]
 CacheStatus = Literal["live", "hit", "stale", "fallback"]
 ModelCategory = Literal["cirque_ml", "nwp_global", "nwp_regional", "nws_blend", "baseline"]
+LiveVerificationSource = Literal["d1", "empty"]
+AlertSeverity = Literal["extreme", "severe", "moderate", "minor", "unknown"]
 
 
 class ElevationBand(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"aspect_deg", "slope_deg"})
+
     key: ElevationBandKey
     label: str
     elevation_m: float
@@ -66,6 +90,8 @@ class ResortBands(CamelModel):
 
 
 class Resort(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"nws_grid_id"})
+
     slug: str
     name: str
     region: str
@@ -156,7 +182,44 @@ class Provenance(CamelModel):
     cache_status: CacheStatus
 
 
+class SummerMetrics(CamelModel):
+    trail_score: float = Field(ge=0, le=10)
+    lightning_risk: LightningRisk
+    convective_window: str
+    trail_condition: TrailCondition
+    precip_24h_mm: float = Field(ge=0)
+    peak_gust_24h_kph: float = Field(ge=0)
+
+
+class PeakSnowHour(CamelModel):
+    time: str
+    snowfall_cm: float = Field(ge=0)
+    slr: float = Field(ge=0)
+
+
+class PeakGustHour(CamelModel):
+    time: str
+    wind_gust_kph: float = Field(ge=0)
+    wind_kph: float = Field(ge=0)
+
+
+class HourlyHighlights(CamelModel):
+    peak_snow_hour: PeakSnowHour | None
+    peak_gust_hour: PeakGustHour | None
+    min_temp_c: float
+    max_temp_c: float
+    min_snow_line_m: float | None
+    max_snow_line_m: float | None
+    total_24h_snow_cm: float = Field(ge=0)
+    total_72h_snow_cm: float = Field(ge=0)
+    total_7d_snow_cm: float = Field(ge=0)
+
+
 class BandForecast(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset(
+        {"hourly_highlights", "microclimate_note", "summer_metrics"}
+    )
+
     band: ElevationBandKey
     elevation_m: float
     elevation_ft: float
@@ -171,6 +234,9 @@ class BandForecast(CamelModel):
     powder_score: float = Field(ge=0, le=10)
     hourly: list[HourlyPoint]
     daily: list[DailySummary]
+    hourly_highlights: HourlyHighlights | None = None
+    microclimate_note: str | None = None
+    summer_metrics: SummerMetrics | None = None
 
 
 class ForecastBands(CamelModel):
@@ -207,7 +273,21 @@ class CompareResortItem(CamelModel):
     wind_hold_risk: WindHoldRisk
 
 
+class DashboardResponse(CamelModel):
+    generated_at: str
+    engine_version: str
+    ml_model_version: str
+    leaders: list[CompareResortItem]
+    total_resorts_tracked: int = Field(ge=0)
+    active_storm_count: int = Field(ge=0)
+    max_snow_7d_cm: float = Field(ge=0)
+    top_resort_slug: str | None
+    summary_headline: str
+
+
 class SnotelObservation(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"density_pct"})
+
     station_id: str
     station_name: str
     network: str
@@ -259,3 +339,66 @@ class AccuracyScorecard(CamelModel):
     models: list[ModelMetric]
     horizons: list[HorizonAccuracy]
     notes: list[str]
+
+
+class LiveModelVerification(CamelModel):
+    model_id: str
+    display_name: str
+    sample_count: int = Field(ge=0)
+    mae_cm: float = Field(ge=0)
+    crps_cm: float = Field(ge=0)
+    coverage_80pct: float | None = Field(ge=0, le=1)
+    brier_12in: float = Field(ge=0, le=1)
+
+
+class LiveVerificationBreakdown(CamelModel):
+    key: str
+    label: str
+    sample_count: int = Field(ge=0)
+    mae_cm: float = Field(ge=0)
+    crps_cm: float = Field(ge=0)
+    coverage_80pct: float | None = Field(ge=0, le=1)
+    brier_12in: float = Field(ge=0, le=1)
+
+
+class LiveVerificationSummary(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"regions", "edge_models"})
+
+    sample_count: int = Field(ge=0)
+    last_verified_at: str | None
+    source: LiveVerificationSource
+    models: list[LiveModelVerification]
+    regions: list[LiveVerificationBreakdown] | None = None
+    edge_models: list[LiveVerificationBreakdown] | None = None
+
+
+class WeatherAlert(CamelModel):
+    id: str
+    event: str
+    severity: AlertSeverity
+    headline: str
+    description: str
+    starts_at: str
+    expires_at: str
+    source: str
+
+
+class AlertsResponse(CamelModel):
+    resort_slug: str
+    resort_name: str
+    alerts: list[WeatherAlert]
+    updated_at: str
+
+
+class SearchLocationResult(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"slug"})
+
+    slug: str | None = None
+    name: str
+    region: str
+    country: str
+    latitude: float
+    longitude: float
+    elevation_m: float
+    timezone: str
+    is_curated: bool

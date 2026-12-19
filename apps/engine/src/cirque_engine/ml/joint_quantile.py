@@ -26,7 +26,7 @@ from cirque_engine.physics.snow_quality import kuchera_slr
 THRESHOLD_6IN_CM = 15.24
 THRESHOLD_12IN_CM = 30.48
 DEFAULT_EDGE_R2_KEY = "models/edge_model_v3.json"
-MAX_EDGE_MODEL_BYTES = 200 * 1024
+MAX_EDGE_MODEL_BYTES = 400 * 1024
 
 SWE_FEATURE_NAMES: tuple[str, ...] = (
     "nwp_p10_swe_mm",
@@ -616,7 +616,7 @@ def export_edge_model_v3(
     *,
     max_bytes: int = MAX_EDGE_MODEL_BYTES,
 ) -> Path:
-    """Serialize EdgeModelV3 to compact JSON (< 200 KB) for Cloudflare R2 edge deployment."""
+    """Serialize EdgeModelV3 to compact JSON (< 400 KB) for Cloudflare R2 edge deployment."""
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     target = model if model is not None else EdgeModelV3()
