@@ -57,7 +57,9 @@ export const Route = createFileRoute("/forecast/$slug")({
     }
     try {
       const signal =
-        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+        typeof window === "undefined" &&
+        typeof AbortSignal !== "undefined" &&
+        "timeout" in AbortSignal
           ? AbortSignal.timeout(2500)
           : undefined;
       const result = await context.queryClient.ensureQueryData({
@@ -65,7 +67,7 @@ export const Route = createFileRoute("/forecast/$slug")({
         queryFn: () =>
           fetchForecast(params.slug, {
             signal,
-            allowFixtureFallback: false,
+            allowFixtureFallback: typeof window !== "undefined" ? undefined : false,
           }),
         staleTime: 1000 * 60 * 10,
       });

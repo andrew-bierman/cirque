@@ -4,6 +4,7 @@ import {
   DashboardRankingsList,
   DashboardTelemetrySidebar,
 } from "@/components/dashboard-rankings-list";
+import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -166,8 +167,8 @@ export function DashboardView({
       {/* Main High-Density Grid */}
       <div className="grid items-start gap-6 lg:grid-cols-12">
         {/* Left: Live Featured Resort Snowfall Rankings */}
-        <div className="min-w-0 lg:col-span-7">
-          {isError ? (
+        <div className="min-w-0 space-y-3 lg:col-span-7">
+          {isError && effectiveCompareItems.length === 0 ? (
             <Card className="border-rose/30">
               <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
                 <div className="flex items-start gap-3">
@@ -190,7 +191,18 @@ export function DashboardView({
               </CardContent>
             </Card>
           ) : (
-            <Card>
+            <>
+              {isError && (
+                <StaleDataRetryBanner
+                  message={
+                    errorMessage
+                      ? `Showing cached rankings — ${errorMessage}`
+                      : "Showing cached rankings — live refresh failed."
+                  }
+                  onRetry={onRetry ?? (() => {})}
+                />
+              )}
+              <Card>
               <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
                   <CardTitle>Live Resort Snowfall Rankings</CardTitle>
@@ -282,6 +294,7 @@ export function DashboardView({
                 )}
               </CardContent>
             </Card>
+            </>
           )}
         </div>
 

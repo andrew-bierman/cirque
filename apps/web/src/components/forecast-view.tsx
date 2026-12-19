@@ -2,6 +2,7 @@ import { AlertsBanner } from "@/components/alerts-banner";
 import { DailyForecastList } from "@/components/daily-forecast-list";
 import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
+import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { ResortHeader } from "@/components/resort-header";
 import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
@@ -123,7 +124,7 @@ export function ForecastView({
       hourlySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   };
-  if (isError) {
+  if (isError && (!forecast || !activeBandForecast)) {
     return (
       <Card className="border-rose/30">
         <CardContent className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
@@ -159,12 +160,24 @@ export function ForecastView({
     );
   }
 
-  if (isPending || !forecast || !activeBandForecast) {
-    return <ForecastSkeleton />;
+  if (!forecast || !activeBandForecast || isPending) {
+    if (!forecast || !activeBandForecast) {
+      return <ForecastSkeleton />;
+    }
   }
 
   return (
     <div className="space-y-8">
+      {isError && (
+        <StaleDataRetryBanner
+          message={
+            errorMessage
+              ? `Showing cached forecast — ${errorMessage}`
+              : "Showing cached forecast — live refresh failed."
+          }
+          onRetry={onRetry}
+        />
+      )}
       {/* 1. Top Hero: Resort, Current Conditions, 48h Snow, Powder Score, Elevation Switcher */}
       <div className="space-y-4">
         {pointLocation ? (
