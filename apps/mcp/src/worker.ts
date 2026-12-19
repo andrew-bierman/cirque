@@ -7,6 +7,7 @@ type Env = {
 };
 
 const MAX_BODY_BYTES = 16 * 1024;
+const ALLOWED_HOSTNAMES = ["mcp.cirque.ski", "localhost", "127.0.0.1", "[::1]"];
 
 function error(status: number, message: string, headers?: HeadersInit): Response {
   return Response.json({ error: message }, { status, headers });
@@ -14,7 +15,8 @@ function error(status: number, message: string, headers?: HeadersInit): Response
 
 async function readBody(request: Request): Promise<unknown | Response> {
   const length = request.headers.get("content-length");
-  if ((length !== null && Number(length) > MAX_BODY_BYTES)) {
+  if (length !== null && Number(length) > MAX_BODY_BYTES) {
+    await request.body?.cancel().catch(() => {});
     return error(413, "MCP request is too large");
   }
   const reader = request.body?.getReader();
@@ -77,11 +79,13 @@ export default {
       return error(400, "Send one JSON-RPC message per request");
     }
 
+    const allowedHostnames = url.hostname.endsWith(".workers.dev")
+      ? [...ALLOWED_HOSTNAMES, url.hostname]
+      : ALLOWED_HOSTNAMES;
     return createMcpHandler(() => createCirqueServer(env.CIRQUE_API_ORIGIN), {
-      // worker.ts already enforces same-origin validation above; disable agents' default
-      // localhost/workers.dev Origin allowlist and wildcard Access-Control-Allow-Origin: *.
       corsOptions: false,
-      allowedOriginHostnames: "*",
+      allowedHostnames,
+      allowedOriginHostnames: allowedHostnames,
     }).fetch(request, { parsedBody });
   },
 };
