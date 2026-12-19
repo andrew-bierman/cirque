@@ -1648,6 +1648,7 @@ test.describe("Cirque Web E2E", () => {
 
   test("API 500 and network failures degrade gracefully and recover on Retry across /forecast, /dashboard, and /compare", async ({
     page,
+    isMobile,
   }) => {
     let failForecast = true;
     await page.route("**/v1/resorts/alta/forecast", async (route) => {
@@ -1734,7 +1735,9 @@ test.describe("Cirque Web E2E", () => {
 
     failCompare = false;
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("table")).toBeVisible();
+    await expect(
+      isMobile ? page.getByText("Alta Ski Area").first() : page.getByRole("table"),
+    ).toBeVisible();
   });
 
   test("TravelCorridorCard renders verified road status and hides when all fields are unknown", async ({
