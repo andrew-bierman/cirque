@@ -56,10 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +140,7 @@ fun ResortForecastScreen(
                 .padding(innerPadding),
         ) {
             when {
-                state.isLoading && state.forecast == null -> {
+                (state.isLoading || state.isRefreshing) && state.forecast == null -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -172,26 +170,7 @@ fun ResortForecastScreen(
                         }
                     }
                 }
-                state.forecast == null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "No mountain selected",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            TextButton(onClick = onBack) {
-                                Text("Back to Mountains")
-                            }
-                        }
-                    }
-                }
-                else -> {
+                state.forecast != null -> {
                     val forecast = state.forecast
                     val bandForecast = forecast.bands.forKey(state.selectedBand)
                     var modelsExpanded by remember { mutableStateOf(false) }
@@ -287,6 +266,42 @@ fun ResortForecastScreen(
                                 expanded = modelsExpanded,
                                 onToggleExpand = { modelsExpanded = !modelsExpanded },
                             )
+                        }
+                    }
+                }
+                else -> {
+                    val hasTarget = state.selectedResortSlug != null || state.selectedPointLocation != null
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .testTag("forecast_empty_fallback"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (hasTarget) "Forecast not loaded" else "No forecast selected",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (hasTarget) {
+                                    "Pull down or tap retry to reload this mountain forecast."
+                                } else {
+                                    "Return to Mountains to select a resort or peak."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            if (hasTarget) {
+                                TextButton(onClick = onRefresh) {
+                                    Text("Retry")
+                                }
+                            }
+                            TextButton(onClick = onBack) {
+                                Text("Back to Mountains")
+                            }
                         }
                     }
                 }
@@ -707,15 +722,14 @@ private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
     var expanded by remember(alertsResponse.resortSlug) { mutableStateOf(false) }
     val topAlert = alertsResponse.alerts.minByOrNull { it.severity.ordinal }
     val topSeverity = topAlert?.severity ?: AlertSeverity.UNKNOWN
-    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val containerColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.errorContainer
-        AlertSeverity.MODERATE -> if (isDarkTheme) Color(0xFF4A3800) else Color(0xFFFFF3CD)
+        AlertSeverity.MODERATE -> MaterialTheme.colorScheme.tertiaryContainer
         AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.onErrorContainer
-        AlertSeverity.MODERATE -> if (isDarkTheme) Color(0xFFFFE082) else Color(0xFF664D03)
+        AlertSeverity.MODERATE -> MaterialTheme.colorScheme.onTertiaryContainer
         AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.onSecondaryContainer
     }
 
@@ -750,10 +764,12 @@ private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = topAlert?.event ?: alertsResponse.alerts.first().event,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        topAlert?.let { alert ->
+                            Text(
+                                text = alert.event,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                 }
                 Icon(

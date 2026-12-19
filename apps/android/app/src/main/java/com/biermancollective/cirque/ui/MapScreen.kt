@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -131,6 +132,7 @@ fun MapScreen(
             val stormColor = Color(0xFF00B4D8)
             val moderateColor = Color(0xFF38A169)
             val quietColor = MaterialTheme.colorScheme.secondary
+            val tapHitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
 
             Canvas(
                 modifier = Modifier
@@ -141,12 +143,12 @@ fun MapScreen(
                             panOffset += pan
                         }
                     }
-                    .pointerInput(filteredResorts, bounds, scale, panOffset) {
+                    .pointerInput(filteredResorts, bounds, scale, panOffset, tapHitRadiusPx) {
                         detectTapGestures { tap ->
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
                             var bestSlug: String? = null
-                            var bestDist = 28.dp.toPx()
+                            var bestDist = tapHitRadiusPx
                             filteredResorts.forEach { resort ->
                                 val pos = projectToCanvas(resort, bounds, w, h, scale, panOffset)
                                 val d = hypot(pos.x - tap.x, pos.y - tap.y)
