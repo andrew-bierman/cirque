@@ -1,4 +1,4 @@
-import { ResortSchema } from "@cirque/contracts";
+import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
@@ -6,6 +6,7 @@ import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const METERS_TO_FEET = 3.28084;
 const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
+const CANONICAL_POINT_NAME = "Custom Peak";
 const MAX_POINT_NAME_LENGTH = 100;
 const MAX_TIMEZONE_LENGTH = 100;
 
@@ -13,7 +14,7 @@ function isValidTimezone(tz: string): boolean {
   if (tz === "auto") return true;
   if (tz.length === 0 || tz.length > MAX_TIMEZONE_LENGTH) return false;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
     return true;
   } catch {
     return false;
@@ -36,27 +37,42 @@ function isWithinConus(lat: number, lon: number): boolean {
   return lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66;
 }
 
-function hashPointContext(input: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
-
 export function buildPointForecastCacheKey(params: {
   lat: number;
   lon: number;
   elevationM: number;
   timezone: string;
-  name: string;
+  name?: string;
 }): string {
   const snappedLat = Math.round(params.lat * 50) / 50 || 0;
   const snappedLon = Math.round(params.lon * 50) / 50 || 0;
-  const midElevM = Math.max(0, Math.round(params.elevationM));
-  const contextHash = hashPointContext(`${params.timezone}\0${params.name}`);
-  return `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}-e${midElevM}-${contextHash}`;
+  const snappedElevM = Math.round(Math.max(0, Math.round(params.elevationM)) / 50) * 50 || 0;
+  return `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}:e${snappedElevM}:${encodeURIComponent(params.timezone)}`;
+}
+
+function applyRequestedPointMetadata(
+  forecast: ForecastResponse,
+  requestedName: string,
+  requestedRegion: string,
+): ForecastResponse {
+  if (forecast.resortName === requestedName && forecast.region === requestedRegion) {
+    return forecast;
+  }
+  const cachedMidLabel = `${forecast.resortName} Mid`;
+  const requestedMidLabel = `${requestedName} Mid`;
+  const headline =
+    forecast.resortName !== requestedName && forecast.briefing.headline.includes(cachedMidLabel)
+      ? forecast.briefing.headline.replaceAll(cachedMidLabel, () => requestedMidLabel)
+      : forecast.briefing.headline;
+  return {
+    ...forecast,
+    resortName: requestedName,
+    region: requestedRegion,
+    briefing: {
+      ...forecast.briefing,
+      headline,
+    },
+  };
 }
 
 /**
@@ -95,7 +111,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
           error: `Invalid 'name' parameter (max ${MAX_POINT_NAME_LENGTH} characters)`,
         });
       }
-      const name = rawName || "Custom Peak";
+      const name = rawName || CANONICAL_POINT_NAME;
 
       const timezone = query.timezone?.trim() || "auto";
       if (!isValidTimezone(timezone)) {
@@ -115,17 +131,15 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         lon,
         elevationM: midElevM,
         timezone,
-        name,
       });
 
       const region = query.region?.trim() || "Custom Point";
-      const country = query.country?.trim() || (isWithinConus(lat, lon) ? "US" : "INTL");
 
       const syntheticResort = ResortSchema.parse({
         slug: `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}`,
-        name,
-        region,
-        country,
+        name: CANONICAL_POINT_NAME,
+        region: "Custom Point",
+        country: isWithinConus(lat, lon) ? "US" : "INTL",
         timezone,
         latitude: lat,
         longitude: lon,
@@ -134,19 +148,19 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         bands: {
           base: {
             key: "base",
-            label: `${name} Base`,
+            label: `${CANONICAL_POINT_NAME} Base`,
             elevationM: baseElevM,
             elevationFt: Math.round(baseElevM * METERS_TO_FEET),
           },
           mid: {
             key: "mid",
-            label: `${name} Mid`,
+            label: `${CANONICAL_POINT_NAME} Mid`,
             elevationM: midElevM,
             elevationFt: Math.round(midElevM * METERS_TO_FEET),
           },
           summit: {
             key: "summit",
-            label: `${name} Summit`,
+            label: `${CANONICAL_POINT_NAME} Summit`,
             elevationM: summitElevM,
             elevationFt: Math.round(summitElevM * METERS_TO_FEET),
           },
@@ -157,13 +171,15 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
       const { env } = getRequestRuntime();
       const refresh = query.refresh === "true" || query.refresh === true;
 
-      const forecast = await getOrFetchForecast(syntheticResort, env, {
+      const rawForecast = await getOrFetchForecast(syntheticResort, env, {
         refresh,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
         cacheKey,
         recordRun: false,
+        persistToR2: false,
       });
+      const forecast = applyRequestedPointMetadata(rawForecast, name, region);
       set.headers["Cache-Control"] =
         forecast.provenance.cacheStatus === "fallback" ? "no-store" : EDGE_CACHE_CONTROL;
 

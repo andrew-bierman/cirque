@@ -43,6 +43,7 @@ export const FORECAST_TTL_MS = 90 * 60 * 1000;
 export const FALLBACK_TTL_MS = 2 * 60 * 1000;
 const OBSERVATIONS_TTL_MS = 15 * 60 * 1000;
 const ALERTS_TTL_MS = 15 * 60 * 1000;
+export const MAX_MEMORY_FORECAST_ENTRIES = 64;
 export const MAX_MEMORY_CACHE_ENTRIES = 256;
 
 function setBoundedMemoryEntry<T>(
@@ -128,11 +129,15 @@ export function clearInMemoryCaches(): void {
   memoryAlertsCache.clear();
 }
 
-export async function getCachedForecast(env: Env, slug: string): Promise<ForecastResponse | null> {
+export async function getCachedForecast(
+  env: Env,
+  slug: string,
+  options?: { readFromR2?: boolean },
+): Promise<ForecastResponse | null> {
   const now = Date.now();
   const r2Key = `forecasts/${slug}.json`;
 
-  if (env.FORECAST_BUCKET) {
+  if (options?.readFromR2 !== false && env.FORECAST_BUCKET) {
     try {
       const obj = await env.FORECAST_BUCKET.get(r2Key);
       if (obj) {
@@ -188,6 +193,7 @@ export async function putCachedForecast(
   env: Env,
   slug: string,
   forecast: ForecastResponse,
+  options?: { writeToR2?: boolean },
 ): Promise<void> {
   const now = Date.now();
   const ttlMs =
@@ -201,9 +207,10 @@ export async function putCachedForecast(
       expiresAt: now + ttlMs,
     },
     now,
+    MAX_MEMORY_FORECAST_ENTRIES,
   );
 
-  if (env.FORECAST_BUCKET) {
+  if (options?.writeToR2 !== false && env.FORECAST_BUCKET) {
     try {
       const envelope: StoredEnvelope<ForecastResponse> = {
         storedAt: now,
