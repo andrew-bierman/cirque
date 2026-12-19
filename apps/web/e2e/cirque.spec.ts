@@ -1913,6 +1913,22 @@ test.describe("Cirque Web E2E", () => {
       })
       .toBe(true);
 
+    // Age persisted queries past the 10m staleTime so reload triggers a background refetch.
+    await page.evaluate(() => {
+      const raw = window.localStorage.getItem("cirque.query-cache.v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        clientState?: { queries?: Array<{ state?: { dataUpdatedAt?: number } }> };
+      };
+      const staleTs = Date.now() - 15 * 60 * 1000;
+      for (const q of parsed.clientState?.queries ?? []) {
+        if (q.state && typeof q.state.dataUpdatedAt === "number") {
+          q.state.dataUpdatedAt = staleTs;
+        }
+      }
+      window.localStorage.setItem("cirque.query-cache.v1", JSON.stringify(parsed));
+    });
+
     let failRefetch = true;
     await page.route("**/v1/resorts/alta/forecast", async (route) => {
       if (failRefetch) {
