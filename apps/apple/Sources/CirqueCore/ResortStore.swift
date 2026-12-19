@@ -148,6 +148,7 @@ public final class ResortStore {
     public var compareItems: [CompareResortItem] = []
     public var dashboard: DashboardResponse?
     public var accuracyScorecard: AccuracyScorecard?
+    public var liveVerificationSummary: LiveVerificationSummary?
     public var alerts: [WeatherAlert] = []
     public var forecastCachedAt: [String: Date] = [:]
     public var dashboardCachedAt: Date?
@@ -310,64 +311,108 @@ public final class ResortStore {
         lastError = nil
         defer { isLoading = false }
 
-        do {
-            async let fetchedResorts = apiClient.fetchResorts()
-            async let fetchedCompare = apiClient.fetchCompare()
-            async let fetchedAccuracy = apiClient.fetchAccuracy()
-            async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
-            async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
-            async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
-            async let fetchedTravel = fetchTravelCorridorSafely(forResort: selectedResortSlug)
-            async let fetchedDashboard = fetchDashboardSafely()
+        async let fetchedResorts = fetchResult { try await self.apiClient.fetchResorts() }
+        async let fetchedCompare = fetchResult { try await self.apiClient.fetchCompare() }
+        async let fetchedAccuracy = fetchResult { try await self.apiClient.fetchAccuracy() }
+        async let fetchedLiveVerification = fetchResult { try await self.apiClient.fetchLiveVerificationSummary() }
+        async let fetchedForecast = fetchResult { try await self.apiClient.fetchForecast(slug: self.selectedResortSlug) }
+        async let fetchedObservations = fetchResult { try await self.apiClient.fetchObservations(slug: self.selectedResortSlug) }
+        async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
+        async let fetchedTravel = fetchTravelCorridorSafely(forResort: selectedResortSlug)
+        async let fetchedDashboard = fetchDashboardSafely()
 
-            let (liveResorts, liveCompare, liveAccuracy, liveForecast, liveObservations, liveAlerts, liveTravel, liveDashboard) = try await (
-                fetchedResorts,
-                fetchedCompare,
-                fetchedAccuracy,
-                fetchedForecast,
-                fetchedObservations,
-                fetchedAlerts,
-                fetchedTravel,
-                fetchedDashboard
-            )
+        let (
+            resortsResult,
+            compareResult,
+            accuracyResult,
+            liveVerificationResult,
+            forecastResult,
+            observationsResult,
+            liveAlerts,
+            liveTravel,
+            liveDashboard
+        ) = await (
+            fetchedResorts,
+            fetchedCompare,
+            fetchedAccuracy,
+            fetchedLiveVerification,
+            fetchedForecast,
+            fetchedObservations,
+            fetchedAlerts,
+            fetchedTravel,
+            fetchedDashboard
+        )
+
+        var anyCoreSucceeded = false
+        var firstError: Error?
+
+        switch resortsResult {
+        case .success(let liveResorts):
             self.resorts = liveResorts
+            anyCoreSucceeded = true
+        case .failure(let error):
+            firstError = firstError ?? error
+            if resorts.isEmpty {
+                seedBundledFixtures()
+            }
+        }
+
+        switch compareResult {
+        case .success(let liveCompare):
             self.compareItems = liveCompare
+            anyCoreSucceeded = true
+        case .failure(let error):
+            firstError = firstError ?? error
+        }
+
+        if case .success(let liveAccuracy) = accuracyResult {
             self.accuracyScorecard = liveAccuracy
+        }
+
+        if case .success(let liveSummary) = liveVerificationResult {
+            self.liveVerificationSummary = liveSummary
+        }
+
+        switch forecastResult {
+        case .success(let liveForecast):
             self.forecasts[selectedResortSlug] = liveForecast
             self.forecastCachedAt[selectedResortSlug] = nil
-            self.observations[selectedResortSlug] = liveObservations
-            self.alerts = liveAlerts
-            if let (corridorId, travel) = liveTravel {
-                self.travelCorridors[corridorId] = travel
-            }
-            self.usingOfflineFallback = false
-
+            anyCoreSucceeded = true
             try? await diskCache.saveForecast(liveForecast, for: selectedResortSlug)
-            if let liveDashboard {
-                self.dashboard = liveDashboard
-                self.dashboardCachedAt = nil
-                try? await diskCache.saveDashboard(liveDashboard)
-            } else if let cachedDashboard = await diskCache.loadDashboard() {
-                self.dashboard = cachedDashboard.dashboard
-                self.dashboardCachedAt = cachedDashboard.cachedAt
-            } else if self.dashboard == nil, !liveCompare.isEmpty {
-                self.dashboard = CirqueFixtures.sampleDashboard(from: liveCompare)
-            }
-        } catch {
-            self.usingOfflineFallback = true
-            self.lastError = error.localizedDescription
-            self.alerts = []
+        case .failure(let error):
+            firstError = firstError ?? error
             if let cachedForecast = await diskCache.loadForecast(for: selectedResortSlug) {
                 self.forecasts[selectedResortSlug] = cachedForecast.forecast
                 self.forecastCachedAt[selectedResortSlug] = cachedForecast.cachedAt
             }
-            if let cachedDashboard = await diskCache.loadDashboard() {
-                self.dashboard = cachedDashboard.dashboard
-                self.dashboardCachedAt = cachedDashboard.cachedAt
-            }
-            if resorts.isEmpty {
-                seedBundledFixtures()
-            }
+        }
+
+        if case .success(let liveObservations) = observationsResult {
+            self.observations[selectedResortSlug] = liveObservations
+        }
+
+        self.alerts = liveAlerts
+        if let (corridorId, travel) = liveTravel {
+            self.travelCorridors[corridorId] = travel
+        }
+
+        if let liveDashboard {
+            self.dashboard = liveDashboard
+            self.dashboardCachedAt = nil
+            anyCoreSucceeded = true
+            try? await diskCache.saveDashboard(liveDashboard)
+        } else if let cachedDashboard = await diskCache.loadDashboard() {
+            self.dashboard = cachedDashboard.dashboard
+            self.dashboardCachedAt = cachedDashboard.cachedAt
+        } else if self.dashboard == nil, !self.compareItems.isEmpty {
+            self.dashboard = CirqueFixtures.sampleDashboard(from: self.compareItems)
+        }
+
+        if anyCoreSucceeded {
+            self.usingOfflineFallback = false
+        } else {
+            self.usingOfflineFallback = true
+            self.lastError = firstError?.localizedDescription
         }
     }
 
@@ -397,15 +442,21 @@ public final class ResortStore {
         }
 
         let slug = selectedResortSlug
-        do {
-            async let forecastTask = apiClient.fetchForecast(slug: slug)
-            async let obsTask = apiClient.fetchObservations(slug: slug)
-            async let alertsTask = fetchAlertsSafely(slug: slug)
-            async let travelTask = fetchTravelCorridorSafely(forResort: slug)
-            let (liveForecast, liveObs, liveAlerts, liveTravel) = try await (forecastTask, obsTask, alertsTask, travelTask)
+        async let forecastTask = fetchResult { try await self.apiClient.fetchForecast(slug: slug) }
+        async let obsTask = fetchResult { try await self.apiClient.fetchObservations(slug: slug) }
+        async let alertsTask = fetchAlertsSafely(slug: slug)
+        async let travelTask = fetchTravelCorridorSafely(forResort: slug)
+        let (forecastResult, obsResult, liveAlerts, liveTravel) = await (forecastTask, obsTask, alertsTask, travelTask)
+
+        switch forecastResult {
+        case .success(let liveForecast):
             forecasts[slug] = liveForecast
             forecastCachedAt[slug] = nil
-            observations[slug] = liveObs
+            if case .success(let liveObs) = obsResult {
+                observations[slug] = liveObs
+            } else if observations[slug] == nil, let resort = resorts.first(where: { $0.slug == slug }) {
+                observations[slug] = CirqueFixtures.sampleObservations(for: resort)
+            }
             alerts = liveAlerts
             if let (corridorId, travel) = liveTravel {
                 travelCorridors[corridorId] = travel
@@ -414,7 +465,7 @@ public final class ResortStore {
             }
             usingOfflineFallback = false
             try? await diskCache.saveForecast(liveForecast, for: slug)
-        } catch {
+        case .failure(let error):
             usingOfflineFallback = true
             lastError = error.localizedDescription
             alerts = []
@@ -515,6 +566,14 @@ public final class ResortStore {
         }
     }
 
+    private func fetchResult<T: Sendable>(_ operation: () async throws -> T) async -> Result<T, Error> {
+        do {
+            return .success(try await operation())
+        } catch {
+            return .failure(error)
+        }
+    }
+
     private func fetchAlertsSafely(slug: String) async -> [WeatherAlert] {
         do {
             return try await apiClient.fetchAlerts(slug: slug).alerts
@@ -588,6 +647,9 @@ public final class ResortStore {
         }
         if let scorecard = try? CirqueFixtures.loadAccuracyScorecard() {
             self.accuracyScorecard = scorecard
+        }
+        if liveVerificationSummary == nil, let liveSummary = try? CirqueFixtures.loadLiveVerificationSummary() {
+            self.liveVerificationSummary = liveSummary
         }
         if let alta = resorts.first(where: { $0.slug == "alta" }), observations["alta"] == nil {
             self.observations["alta"] = CirqueFixtures.sampleObservations(for: alta)

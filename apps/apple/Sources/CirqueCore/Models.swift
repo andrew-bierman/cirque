@@ -222,7 +222,26 @@ public struct HourlyPoint: Codable, Sendable, Equatable, Hashable, Identifiable 
     public var id: String { time }
 
     public var parsedDate: Date? {
-        try? Date.ISO8601FormatStyle().parse(time)
+        if let iso = try? Date.ISO8601FormatStyle().parse(time) {
+            return iso
+        }
+        if let isoFractional = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) {
+            return isoFractional
+        }
+        let openMeteoMinute = Date.ParseStrategy(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .current
+        )
+        if let parsed = try? Date(time, strategy: openMeteoMinute) {
+            return parsed
+        }
+        let openMeteoSecond = Date.ParseStrategy(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .current
+        )
+        return try? Date(time, strategy: openMeteoSecond)
     }
 
     public init(
@@ -938,22 +957,58 @@ public struct LiveModelVerification: Codable, Sendable, Equatable, Hashable, Ide
     }
 }
 
+public struct LiveVerificationBreakdown: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let key: String
+    public let label: String
+    public let sampleCount: Int
+    public let maeCm: Double
+    public let crpsCm: Double
+    public let coverage80pct: Double?
+    public let brier12in: Double
+
+    public var id: String { key }
+
+    public init(
+        key: String,
+        label: String,
+        sampleCount: Int,
+        maeCm: Double,
+        crpsCm: Double,
+        coverage80pct: Double?,
+        brier12in: Double
+    ) {
+        self.key = key
+        self.label = label
+        self.sampleCount = sampleCount
+        self.maeCm = maeCm
+        self.crpsCm = crpsCm
+        self.coverage80pct = coverage80pct
+        self.brier12in = brier12in
+    }
+}
+
 public struct LiveVerificationSummary: Codable, Sendable, Equatable, Hashable {
     public let sampleCount: Int
     public let lastVerifiedAt: String?
     public let source: LiveVerificationSource
     public let models: [LiveModelVerification]
+    public let regions: [LiveVerificationBreakdown]?
+    public let edgeModels: [LiveVerificationBreakdown]?
 
     public init(
         sampleCount: Int,
         lastVerifiedAt: String?,
         source: LiveVerificationSource,
-        models: [LiveModelVerification]
+        models: [LiveModelVerification],
+        regions: [LiveVerificationBreakdown]? = nil,
+        edgeModels: [LiveVerificationBreakdown]? = nil
     ) {
         self.sampleCount = sampleCount
         self.lastVerifiedAt = lastVerifiedAt
         self.source = source
         self.models = models
+        self.regions = regions
+        self.edgeModels = edgeModels
     }
 }
 
