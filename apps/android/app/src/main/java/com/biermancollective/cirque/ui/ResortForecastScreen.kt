@@ -3,6 +3,7 @@ package com.biermancollective.cirque.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,14 +15,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AssistChip
@@ -49,10 +53,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.biermancollective.cirque.model.AlertSeverity
+import com.biermancollective.cirque.model.AlertsResponse
 import com.biermancollective.cirque.model.BandForecast
+import com.biermancollective.cirque.model.HourlyHighlights
+import com.biermancollective.cirque.model.HourlyPoint
+import com.biermancollective.cirque.model.SeasonMode
+import com.biermancollective.cirque.model.SummerMetrics
+import com.biermancollective.cirque.model.WeatherAlert
 import com.biermancollective.cirque.model.DailySummary
 import com.biermancollective.cirque.model.ElevationBandKey
 import com.biermancollective.cirque.model.ForecastResponse
@@ -70,6 +88,7 @@ fun ResortForecastScreen(
     state: ForecastUiState,
     isSaved: Boolean,
     unitSystem: UnitSystem,
+    seasonMode: SeasonMode = SeasonMode.WINTER,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSelectBand: (ElevationBandKey) -> Unit,
@@ -181,6 +200,30 @@ fun ResortForecastScreen(
                                 band = bandForecast,
                                 unitSystem = unitSystem,
                             )
+                        }
+
+                        state.alerts?.takeIf { it.alerts.isNotEmpty() }?.let { alertsResponse ->
+                            item {
+                                WeatherAlertsPanel(alertsResponse = alertsResponse)
+                            }
+                        }
+
+                        if (seasonMode == SeasonMode.SUMMER || bandForecast.summerMetrics != null) {
+                            item {
+                                SummerConditionsCard(
+                                    band = bandForecast,
+                                    unitSystem = unitSystem,
+                                )
+                            }
+                        }
+
+                        if (bandForecast.hourly.isNotEmpty() || bandForecast.hourlyHighlights != null) {
+                            item {
+                                HourlyForecastSection(
+                                    band = bandForecast,
+                                    unitSystem = unitSystem,
+                                )
+                            }
                         }
 
                         state.observations?.takeIf { it.stations.isNotEmpty() }?.let { obs ->
@@ -449,7 +492,7 @@ fun TravelCorridorCard(data: TravelCorridorResponse) {
                             }
                         },
                     ) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = "Official Agency Feed")
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Official Agency Feed")
                     }
                 }
             }
@@ -635,6 +678,422 @@ private fun ModelsAndPhysicsCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
+    var expanded by remember(alertsResponse.resortSlug) { mutableStateOf(false) }
+    val topSeverity = alertsResponse.alerts.minByOrNull { it.severity.ordinal }?.severity ?: AlertSeverity.UNKNOWN
+    val containerColor = when (topSeverity) {
+        AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.errorContainer
+        AlertSeverity.MODERATE -> Color(0xFFFFF3CD)
+        AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = when (topSeverity) {
+        AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.onErrorContainer
+        AlertSeverity.MODERATE -> Color(0xFF664D03)
+        AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("weather_alerts_panel")
+            .clickable { expanded = !expanded },
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Default.Warning, contentDescription = "Weather Alert")
+                    Column {
+                        Text(
+                            text = "${alertsResponse.alerts.size} Active Weather Alert${if (alertsResponse.alerts.size == 1) "" else "s"}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = alertsResponse.alerts.first().event,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse alerts" else "Expand alerts",
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    alertsResponse.alerts.forEach { alert ->
+                        HorizontalDivider(color = contentColor.copy(alpha = 0.25f))
+                        AlertItemRow(alert = alert)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlertItemRow(alert: WeatherAlert) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = alert.event,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = alert.severity.label,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Text(
+            text = alert.headline,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = alert.description.take(280),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            text = "Source: ${alert.source} · Expires ${alert.expiresAt.take(16).replace("T", " ")}",
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun SummerConditionsCard(
+    band: BandForecast,
+    unitSystem: UnitSystem,
+) {
+    val metrics: SummerMetrics? = band.summerMetrics
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("summer_conditions_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Summer Alpine & Trail Mode",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (metrics != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                    ) {
+                        Text(
+                            text = "Trail ${String.format(Locale.US, "%.1f", metrics.trailScore)}/10",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            if (metrics != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("Trail Condition", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(metrics.trailCondition.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                    Column {
+                        Text("Lightning Risk", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(metrics.lightningRisk.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                    Column {
+                        Text("24h Precip", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(CirqueUnits.formatPrecip(metrics.precip24hMm, unitSystem), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Text(
+                    text = "Convective window: ${metrics.convectiveWindow} · Peak gust ${CirqueUnits.formatWind(metrics.peakGust24hKph, unitSystem)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val next24 = band.hourly.take(24)
+                val precipMm = next24.sumOf { it.precipMm }
+                val peakGust = next24.maxOfOrNull { it.windGustKph } ?: band.currentWindKph
+                Text(
+                    text = "Alpine temp ${CirqueUnits.formatTemp(band.currentTempC, unitSystem)} · 24h precip ${CirqueUnits.formatPrecip(precipMm, unitSystem)} · Peak gust ${CirqueUnits.formatWind(peakGust, unitSystem)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourlyForecastSection(
+    band: BandForecast,
+    unitSystem: UnitSystem,
+) {
+    val points = remember(band.hourly) { band.hourly.take(24) }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("hourly_forecast_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Hourly Snow & Temp (Next 24h)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            band.hourlyHighlights?.let { highlights ->
+                HourlyHighlightsRow(highlights = highlights, unitSystem = unitSystem)
+            }
+
+            if (points.size >= 2) {
+                HourlySnowTempChart(points = points, unitSystem = unitSystem)
+            }
+
+            if (points.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(points, key = { it.time }) { hour ->
+                        HourlyStripCard(hour = hour, unitSystem = unitSystem)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourlyHighlightsRow(
+    highlights: HourlyHighlights,
+    unitSystem: UnitSystem,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        highlights.peakSnowHour?.let { peak ->
+            item {
+                HighlightPill(
+                    title = "Peak Snow",
+                    value = CirqueUnits.formatSnow(peak.snowfallCm, unitSystem),
+                    detail = CirqueUnits.formatShortHour(peak.time),
+                )
+            }
+        }
+        highlights.peakGustHour?.let { gust ->
+            item {
+                HighlightPill(
+                    title = "Peak Gust",
+                    value = CirqueUnits.formatWind(gust.windGustKph, unitSystem),
+                    detail = CirqueUnits.formatShortHour(gust.time),
+                )
+            }
+        }
+        item {
+            HighlightPill(
+                title = "Temp Range",
+                value = "${CirqueUnits.formatTemp(highlights.minTempC, unitSystem)}–${CirqueUnits.formatTemp(highlights.maxTempC, unitSystem)}",
+                detail = "24h band",
+            )
+        }
+        item {
+            HighlightPill(
+                title = "72h Total",
+                value = CirqueUnits.formatSnow(highlights.total72hSnowCm, unitSystem),
+                detail = "7d ${CirqueUnits.formatSnow(highlights.total7dSnowCm, unitSystem)}",
+            )
+        }
+    }
+}
+
+@Composable
+private fun HighlightPill(
+    title: String,
+    value: String,
+    detail: String,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HourlySnowTempChart(
+    points: List<HourlyPoint>,
+    unitSystem: UnitSystem,
+) {
+    val barColor = MaterialTheme.colorScheme.primary
+    val tempColor = MaterialTheme.colorScheme.tertiary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            val maxSnow = points.maxOf { it.snowfallCm }.coerceAtLeast(1.0)
+            val minTemp = points.minOf { it.tempC }
+            val maxTemp = points.maxOf { it.tempC }
+            val tempSpan = (maxTemp - minTemp).coerceAtLeast(1.0)
+
+            drawLine(gridColor, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1.dp.toPx())
+
+            val stepX = w / points.size.toFloat()
+            val barW = (stepX * 0.55f).coerceAtLeast(2.dp.toPx())
+            val tempPath = Path()
+
+            points.forEachIndexed { idx, pt ->
+                val xCenter = idx * stepX + stepX * 0.5f
+                val snowFrac = (pt.snowfallCm / maxSnow).toFloat().coerceIn(0f, 1f)
+                val barH = snowFrac * (h * 0.78f)
+                if (barH > 0.5f) {
+                    drawRoundRect(
+                        color = barColor.copy(alpha = 0.75f),
+                        topLeft = Offset(xCenter - barW / 2f, h - barH),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
+
+                val tempNorm = ((pt.tempC - minTemp) / tempSpan).toFloat().coerceIn(0f, 1f)
+                val yTemp = h * 0.85f - tempNorm * (h * 0.70f)
+                if (idx == 0) {
+                    tempPath.moveTo(xCenter, yTemp)
+                } else {
+                    tempPath.lineTo(xCenter, yTemp)
+                }
+            }
+
+            drawPath(
+                path = tempPath,
+                color = tempColor,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Bars: Snowfall (${CirqueUnits.snowUnitLabel(unitSystem)}/hr)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "Line: Temp (${CirqueUnits.formatTemp(points.minOf { it.tempC }, unitSystem)}..${CirqueUnits.formatTemp(points.maxOf { it.tempC }, unitSystem)})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HourlyStripCard(
+    hour: HourlyPoint,
+    unitSystem: UnitSystem,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(74.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = CirqueUnits.formatShortHour(hour.time),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = CirqueUnits.formatTemp(hour.tempC, unitSystem),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = CirqueUnits.formatSnow(hour.snowfallCm, unitSystem),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = CirqueUnits.formatWind(hour.windGustKph, unitSystem),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${hour.precipProbPct.roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

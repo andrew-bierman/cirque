@@ -7,6 +7,9 @@ import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.data.CirquePreferences
 import com.biermancollective.cirque.data.ForecastDiskCache
 import com.biermancollective.cirque.model.AccuracyScorecard
+import com.biermancollective.cirque.model.AlertsResponse
+import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ElevationBandKey
 import com.biermancollective.cirque.model.ForecastResponse
@@ -53,8 +56,26 @@ data class ForecastUiState(
     val forecast: ForecastResponse? = null,
     val observations: ObservationsResponse? = null,
     val travelCorridor: TravelCorridorResponse? = null,
+    val alerts: AlertsResponse? = null,
     val isShowingCachedData: Boolean = false,
     val cachedAtEpochMs: Long? = null,
+    val errorMessage: String? = null,
+)
+
+enum class CompareSort(val label: String) {
+    SNOW_24H("24h Snow"),
+    SNOW_48H("48h Snow"),
+    SNOW_7D("7d Snow"),
+    POWDER_SCORE("Powder Score"),
+    TEMPERATURE("Coldest"),
+}
+
+data class CompareUiState(
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val items: List<CompareResortItem> = emptyList(),
+    val sortBy: CompareSort = CompareSort.SNOW_24H,
+    val savedOnly: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -68,10 +89,20 @@ data class AccuracyUiState(
     val errorMessage: String? = null,
 )
 
-class CirqueViewModel(application: Application) : AndroidViewModel(application) {
-    private val apiClient = CirqueApiClient()
-    private val preferences = CirquePreferences(application.applicationContext)
-    private val diskCache = ForecastDiskCache(application.applicationContext)
+class CirqueViewModel internal constructor(
+    application: Application,
+    private val apiClient: CirqueApiClient,
+    private val preferences: CirquePreferences,
+    private val diskCache: ForecastDiskCache,
+    autoLoad: Boolean = true,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application = application,
+        apiClient = CirqueApiClient(),
+        preferences = CirquePreferences(application.applicationContext),
+        diskCache = ForecastDiskCache(application.applicationContext),
+        autoLoad = true,
+    )
 
     val savedResortSlugs: StateFlow<Set<String>> = preferences.savedResortSlugs
         .stateIn(viewModelScope, SharingStarted.Eagerly, CirquePreferences.DEFAULT_SAVED_RESORTS)
@@ -82,6 +113,9 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
     val themePreference: StateFlow<ThemePreference> = preferences.themePreference
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemePreference.SYSTEM)
 
+    val seasonMode: StateFlow<SeasonMode> = preferences.seasonMode
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SeasonMode.WINTER)
+
     private val _mountainsState = MutableStateFlow(MountainsUiState(isLoading = true))
     val mountainsState: StateFlow<MountainsUiState> = _mountainsState.asStateFlow()
 
@@ -91,12 +125,17 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
     private val _accuracyState = MutableStateFlow(AccuracyUiState(isLoading = true))
     val accuracyState: StateFlow<AccuracyUiState> = _accuracyState.asStateFlow()
 
+    private val _compareState = MutableStateFlow(CompareUiState())
+    val compareState: StateFlow<CompareUiState> = _compareState.asStateFlow()
+
     private var searchJob: Job? = null
     private var forecastJob: Job? = null
 
     init {
-        loadMountains(isRefresh = false)
-        loadAccuracy(isRefresh = false)
+        if (autoLoad) {
+            loadMountains(isRefresh = false)
+            loadAccuracy(isRefresh = false)
+        }
     }
 
     fun loadMountains(isRefresh: Boolean = true) {
@@ -257,7 +296,11 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
             }
             try {
                 if (slug != null) {
-                    val (forecast, obs, travel) = coroutineScope {
+                    var forecast: ForecastResponse? = null
+                    var obs: ObservationsResponse? = null
+                    var travel: TravelCorridorResponse? = null
+                    var alerts: AlertsResponse? = null
+                    coroutineScope {
                         val forecastDeferred = async { apiClient.fetchForecast(slug) }
                         val obsDeferred = async {
                             try {
@@ -268,11 +311,13 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                                 null
                             }
                         }
-                        val corridorId = TravelVisibility.corridorIdForResort(slug)
                         val travelDeferred = async {
-                            corridorId?.let { id ->
+                            val corridorId = TravelVisibility.corridorIdForResort(slug)
+                            if (corridorId == null) {
+                                null
+                            } else {
                                 try {
-                                    apiClient.fetchTravelCorridor(id)
+                                    apiClient.fetchTravelCorridor(corridorId)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Throwable) {
@@ -280,20 +325,30 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             }
                         }
-                        Triple(
-                            forecastDeferred.await(),
-                            obsDeferred.await(),
-                            travelDeferred.await(),
-                        )
+                        val alertsDeferred = async {
+                            try {
+                                apiClient.fetchAlerts(slug)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                        forecast = forecastDeferred.await()
+                        obs = obsDeferred.await()
+                        travel = travelDeferred.await()
+                        alerts = alertsDeferred.await()
                     }
-                    diskCache.saveForecast(slug, forecast)
+                    val loadedForecast = requireNotNull(forecast)
+                    diskCache.saveForecast(slug, loadedForecast)
                     _forecastState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            forecast = forecast,
+                            forecast = loadedForecast,
                             observations = obs,
                             travelCorridor = travel,
+                            alerts = alerts,
                             isShowingCachedData = false,
                             cachedAtEpochMs = null,
                             errorMessage = null,
@@ -308,6 +363,7 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
                             forecast = forecast,
                             observations = null,
                             travelCorridor = null,
+                            alerts = null,
                             isShowingCachedData = false,
                             cachedAtEpochMs = null,
                             errorMessage = null,
@@ -425,6 +481,70 @@ class CirqueViewModel(application: Application) : AndroidViewModel(application) 
     fun setThemePreference(themePreference: ThemePreference) {
         viewModelScope.launch {
             preferences.setThemePreference(themePreference)
+        }
+    }
+
+    fun loadCompare(isRefresh: Boolean = false) {
+        viewModelScope.launch {
+            val savedOnly = _compareState.value.savedOnly
+            val slugs = if (savedOnly) savedResortSlugs.value.sorted() else null
+            if (savedOnly && slugs.isNullOrEmpty()) {
+                _compareState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        items = emptyList(),
+                        errorMessage = null,
+                    )
+                }
+                return@launch
+            }
+            _compareState.update {
+                it.copy(
+                    isLoading = !isRefresh && it.items.isEmpty(),
+                    isRefreshing = isRefresh,
+                    errorMessage = null,
+                )
+            }
+            try {
+                val items = apiClient.fetchCompare(slugs)
+                _compareState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        items = items,
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val fallback = _mountainsState.value.dashboard?.leaders.orEmpty()
+                _compareState.update { current ->
+                    val kept = current.items.ifEmpty { fallback }
+                    current.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        items = kept,
+                        errorMessage = if (kept.isEmpty()) (t.message ?: "Unable to load comparison") else null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun setCompareSort(sort: CompareSort) {
+        _compareState.update { it.copy(sortBy = sort) }
+    }
+
+    fun setCompareSavedOnly(savedOnly: Boolean) {
+        _compareState.update { it.copy(savedOnly = savedOnly) }
+        loadCompare(isRefresh = true)
+    }
+
+    fun setSeasonMode(seasonMode: SeasonMode) {
+        viewModelScope.launch {
+            preferences.setSeasonMode(seasonMode)
         }
     }
 }

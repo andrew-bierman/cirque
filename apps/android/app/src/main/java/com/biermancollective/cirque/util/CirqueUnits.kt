@@ -82,4 +82,21 @@ object CirqueUnits {
             UnitSystem.METRIC -> "${formatter.format(meters.roundToInt())} m"
         }
     }
+
+    fun formatPrecip(mm: Double, unit: UnitSystem): String = when (unit) {
+        UnitSystem.IMPERIAL -> String.format(Locale.US, "%.2f in", mm / 25.4)
+        UnitSystem.METRIC -> String.format(Locale.US, "%.1f mm", mm)
+    }
+
+    fun formatShortHour(isoTime: String): String {
+        val timePart = isoTime.substringAfter("T", "")
+        if (timePart.length < 5) return isoTime
+        val hh = timePart.substring(0, 2).toIntOrNull() ?: return timePart.take(5)
+        return when {
+            hh == 0 -> "12a"
+            hh < 12 -> "${hh}a"
+            hh == 12 -> "12p"
+            else -> "${hh - 12}p"
+        }
+    }
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,7 @@ class CirquePreferences internal constructor(
         private val SAVED_RESORTS = stringSetPreferencesKey("saved_resort_slugs")
         private val UNIT_SYSTEM = stringPreferencesKey("unit_system")
         private val THEME_PREFERENCE = stringPreferencesKey("theme_preference")
+        private val SEASON_MODE = stringPreferencesKey("season_mode")
         val DEFAULT_SAVED_RESORTS: Set<String> = emptySet()
     }
 
@@ -36,6 +38,10 @@ class CirquePreferences internal constructor(
 
     val themePreference: Flow<ThemePreference> = dataStore.data.map { prefs ->
         ThemePreference.fromKey(prefs[THEME_PREFERENCE])
+    }
+
+    val seasonMode: Flow<SeasonMode> = dataStore.data.map { prefs ->
+        SeasonMode.fromKey(prefs[SEASON_MODE])
     }
 
     suspend fun toggleSavedResort(slug: String) {
@@ -54,6 +60,12 @@ class CirquePreferences internal constructor(
     suspend fun setThemePreference(themePreference: ThemePreference) {
         dataStore.edit { prefs ->
             prefs[THEME_PREFERENCE] = themePreference.key
+        }
+    }
+
+    suspend fun setSeasonMode(seasonMode: SeasonMode) {
+        dataStore.edit { prefs ->
+            prefs[SEASON_MODE] = seasonMode.key
         }
     }
 }
