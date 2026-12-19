@@ -176,8 +176,8 @@ def apply_mondrian_conformal(
     hi_offs = np.asarray(mondrian["upperOffsetsCm"], dtype=np.float64)
 
     bin_idx = np.clip(np.digitize(cond, edges, right=False), 0, len(lo_offs) - 1)
-    p10 = np.maximum(0.0, q[:, 0] - lo_offs[bin_idx])
-    p50 = np.maximum(p10, q[:, 1])
+    p50 = np.maximum(0.0, q[:, 1])
+    p10 = np.minimum(p50, np.maximum(0.0, q[:, 0] - lo_offs[bin_idx]))
     p90 = np.maximum(p50, q[:, 2] + hi_offs[bin_idx])
     return np.column_stack([p10, p50, p90])
 
@@ -400,8 +400,6 @@ def _censored_normal_crps_mean(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray)
     z_y = (y - mu) / s
     z_0 = -mu / s
     phi_0 = norm.cdf(z_0)
-    term1 = z_y * (2.0 * norm.cdf(z_y) - 1.0)
-    term2 = (phi_0**2) * (z_0 + 2.0 * norm.pdf(z_0) / np.maximum(1e-12, phi_0))
     # Standard Gneiting-Thorarinsdottir left-censored at 0 CRPS:
     val = s * (
         z_y * (2.0 * norm.cdf(z_y) - 1.0)
@@ -410,8 +408,6 @@ def _censored_normal_crps_mean(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray)
         - 2.0 * phi_0 * norm.pdf(z_0)
         - (1.0 - norm.cdf(math.sqrt(2.0) * z_0)) / math.sqrt(math.pi)
     )
-    # Fallback safeguard if numerical edge occurs
-    _ = (term1, term2)
     return float(np.mean(np.maximum(0.0, val)))
 
 
@@ -542,19 +538,42 @@ def evaluate_swe_and_qc(
     pred_snow_p50_cm: np.ndarray,
 ) -> dict[str, Any]:
     """Separate SWE (WTEQ) verification from ultrasonic snow-depth (SNWD) and SLR QC."""
-    swe_obs = np.maximum(0.0, np.asarray(obs_swe_mm, dtype=np.float64))
-    swe_p10 = np.maximum(0.0, np.asarray(nwp_p10_swe_mm, dtype=np.float64))
-    swe_p50 = np.maximum(0.0, np.asarray(nwp_p50_swe_mm, dtype=np.float64))
-    swe_p90 = np.maximum(0.0, np.asarray(nwp_p90_swe_mm, dtype=np.float64))
-    slr = np.asarray(obs_slr, dtype=np.float64)
-    snow_obs = np.maximum(0.0, np.asarray(obs_snow_cm, dtype=np.float64))
-    snow_pred = np.maximum(0.0, np.asarray(pred_snow_p50_cm, dtype=np.float64))
+    raw_arrays = (
+        ("obs_swe_mm", np.asarray(obs_swe_mm, dtype=np.float64)),
+        ("nwp_p10_swe_mm", np.asarray(nwp_p10_swe_mm, dtype=np.float64)),
+        ("nwp_p50_swe_mm", np.asarray(nwp_p50_swe_mm, dtype=np.float64)),
+        ("nwp_p90_swe_mm", np.asarray(nwp_p90_swe_mm, dtype=np.float64)),
+        ("obs_snow_cm", np.asarray(obs_snow_cm, dtype=np.float64)),
+        ("obs_slr", np.asarray(obs_slr, dtype=np.float64)),
+        ("pred_snow_p50_cm", np.asarray(pred_snow_p50_cm, dtype=np.float64)),
+    )
+    expected_shape = raw_arrays[0][1].shape
+    if raw_arrays[0][1].ndim != 1 or raw_arrays[0][1].size == 0:
+        raise ValueError("evaluate_swe_and_qc inputs must be non-empty 1D arrays")
+    for name, arr in raw_arrays:
+        if arr.shape != expected_shape:
+            raise ValueError(f"{name} shape {arr.shape} does not match {expected_shape}")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{name} must contain only finite values")
+
+    swe_obs = np.maximum(0.0, raw_arrays[0][1])
+    swe_p10 = np.maximum(0.0, raw_arrays[1][1])
+    swe_p50 = np.maximum(0.0, raw_arrays[2][1])
+    swe_p90 = np.maximum(0.0, raw_arrays[3][1])
+    snow_obs = np.maximum(0.0, raw_arrays[4][1])
+    slr = raw_arrays[5][1]
+    snow_pred = np.maximum(0.0, raw_arrays[6][1])
 
     swe_cov = float(np.mean((swe_obs >= swe_p10 - 1e-9) & (swe_obs <= swe_p90 + 1e-9)))
     slr_quantiles = np.percentile(slr, [10, 25, 50, 75, 90])
 
     # Decompose raw HRRR snow error into SWE vs SLR effects on holdout storms.
-    implied_slr_pred = np.where(swe_p50 > 0.5, (snow_pred * 10.0) / swe_p50, slr_quantiles[2])
+    safe_swe_p50 = np.where(swe_p50 > 0.5, swe_p50, 1.0)
+    implied_slr_pred = np.where(
+        swe_p50 > 0.5,
+        (snow_pred * 10.0) / safe_swe_p50,
+        slr_quantiles[2],
+    )
     return {
         "qc_bounds": SNOTEL_QC_BOUNDS,
         "swe_verification": {
