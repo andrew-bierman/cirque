@@ -1,15 +1,17 @@
-# Cirque-1: Physics-Informed Conformal Distillation for Sub-200 KB Mountain Snowfall Post-Processing
+# Cirque-3: Physics-Informed Conformal Distillation for Edge Mountain Snowfall Post-Processing
 
 **Authors:** Andrew Bierman (Bierman Collective / Cirque)  
 **Release:** `2026-12` · **License:** Code & weights `GPL-3.0-or-later`; benchmark datasets (`CirqueBench`) `CC-BY-SA-4.0`  
-**Model Family:** `Cirque-2.0-Edge-CONUS` (`models/cirque-2.0-conus.json`), `Cirque-2.1-Edge-Global` (`models/cirque-2.1-global.json`)  
-**Benchmark Datasets:** `CirqueBench-CONUS-v3` (`snotel_hrrr_3km_v3`), `CirqueBench-Global-v4` (`global_mountain_era5_v4`)
+**Current Production Model Family (`Cirque-3.x`):** `Cirque-3.0-Edge-CONUS` (`models/cirque-3.0-conus.json`, US `< 48h`), `Cirque-3.1-Edge-CONUS-MH` (`models/cirque-3.1-conus-mh.json`, US `>= 48h`), `Cirque-3.2-Edge-Global-Residual` (`models/cirque-3.2-global-residual.json`, non-US global; `models/cirque-3.0-global.json` fallback)  
+**Benchmark Datasets:** `CirqueBench-CONUS-v3` (`snotel_hrrr_3km_v3`), Unseen `2025–26` Backfill (`snotel_hrrr_3km_2026_backfill`), `CirqueBench-Global-v5` (`global_mountain_era5_v5`), and `global_mountain_era5_v6_10yr`
+
+> **Scope & Status Note:** Sections 1–6.7 preserve the foundational `Cirque-1` and `Cirque-2` conformal distillation methodology and historical chronological holdout series as originally evaluated, while Section 6.8 documents the current production `Cirque-3.x` model family (`Cirque-3.0-Edge-CONUS`, `Cirque-3.1-Edge-CONUS-MH`, and `Cirque-3.2-Edge-Global-Residual`). All benchmark tables in this paper report **offline chronological holdout evaluations**, not live production forecast accuracy; live operational verification is tracked separately at [`/accuracy`](https://cirque.ski/accuracy).
 
 ---
 
 ## Abstract
 
-Operational numerical weather prediction (NWP) models struggle over complex mountain terrain because grid-cell elevations smooth out narrow ridges, windward slopes, and local snow-density physics. Post-processing neural networks can correct these systematic biases, but large gradient-boosted ensembles or deep transformers typically require GPU servers or tens of megabytes of memory, preventing zero-cost deployment on serverless edge workers and mobile devices. We introduce **Cirque-1**, a family of sub-200 KB monotonic Quantile Multilayer Perceptrons (`Cirque-1.4-Edge-CONUS`, `171.14 KB`; `Cirque-1.6-Edge-Global`, `122.14 KB`) trained via out-of-fold knowledge distillation from an 18-feature CatBoost and LightGBM teacher ensemble and calibrated with split-conformal prediction. Evaluated on a strict chronological holdout (`2024–25` winter, `15,933` storms across `486` Western US SNOTEL stations in `CirqueBench-CONUS-v3`), `Cirque-1.4-Edge-CONUS` achieves **2.61 cm** 24-hour Continuous Ranked Probability Score (CRPS, 95% CI `[2.46, 2.75]`), **4.13 cm** MAE, and **80.8%** empirical 80% interval coverage. Date-clustered Harvey–Leybourne–Newbold Diebold–Mariano tests confirm statistically significant CRPS gains over Raw 3 km NOAA HRRR 10:1 (`5.63 cm`, `p = 5.58e-43`), HRRR Kuchera (`5.47 cm`, `p = 3.57e-45`), Climatology (`3.38 cm`, `p = 6.03e-25`), Censored-Normal EMOS (`2.79 cm`, `p = 2.20e-21`), and Linear Quantile Regression (`2.66 cm`, `p = 2.06e-09`). Across `65` global mountain stations in `CirqueBench-Global-v3` (`24h/48h/72h`), `Cirque-1.6-Edge-Global` achieves **4.18 cm** CRPS and **80.7%** coverage versus Raw ERA5 (`7.16 cm`, `p = 3.48e-22`) and EMOS (`4.85 cm`, `p = 2.08e-07`). All benchmark datasets, training scripts, exported weights, and live verification logs are released openly.
+Operational numerical weather prediction (NWP) models struggle over complex mountain terrain because grid-cell elevations smooth out narrow ridges, windward slopes, and local snow-density physics. Post-processing neural networks can correct these systematic biases, but large gradient-boosted ensembles or deep transformers typically require GPU servers or tens of megabytes of memory, preventing zero-cost deployment on serverless edge workers and mobile devices. We introduce **Cirque**, a family of compact monotonic Quantile Multilayer Perceptrons—originating with sub-200 KB **Cirque-1** baselines (`Cirque-1.4-Edge-CONUS`, `171.14 KB`; `Cirque-1.6-Edge-Global`, `122.14 KB`) and extending to the current production **Cirque-3.x** architecture (`Cirque-3.0-Edge-CONUS`, `Cirque-3.1-Edge-CONUS-MH`, and `Cirque-3.2-Edge-Global-Residual`)—trained via out-of-fold knowledge distillation from multi-family gradient-boosted teacher ensembles and calibrated with split-conformal / Mondrian conformal prediction. On the foundational `2024–25` chronological holdout (`15,933` storms across `486` Western US SNOTEL stations in `CirqueBench-CONUS-v3`), `Cirque-1.4-Edge-CONUS` achieves **2.61 cm** 24-hour Continuous Ranked Probability Score (CRPS, 95% CI `[2.46, 2.75]`), **4.13 cm** MAE, and **80.8%** empirical 80% interval coverage. Date-clustered Harvey–Leybourne–Newbold Diebold–Mariano tests confirm statistically significant CRPS gains over Raw 3 km NOAA HRRR 10:1 (`5.63 cm`, `p = 5.58e-43`), HRRR Kuchera (`5.47 cm`, `p = 3.57e-45`), Climatology (`3.38 cm`, `p = 6.03e-25`), Censored-Normal EMOS (`2.79 cm`, `p = 2.20e-21`), and Linear Quantile Regression (`2.66 cm`, `p = 2.06e-09`). Across `65` global mountain stations in `CirqueBench-Global-v3` (`24h/48h/72h`), `Cirque-1.6-Edge-Global` achieves **4.18 cm** CRPS and **80.7%** coverage versus Raw ERA5 (`7.16 cm`, `p = 3.48e-22`) and EMOS (`4.85 cm`, `p = 2.08e-07`). Scaling to 5-fold `CatBoost + LightGBM + XGBoost` teachers, multi-horizon CONUS training, and a 7-season (`2019–2025`) `292`-station ARCO-ERA5 Kuchera-residual formulation yields the current production `Cirque-3.x` suite: `Cirque-3.0-Edge-CONUS` reaches **2.70 cm** CRPS (`4.29 cm` MAE, `80.4%` coverage) on `11,654` unseen `2025–26` storms versus operational NOAA NBM `2.5 km` (`6.26 cm`), `Cirque-3.1-Edge-CONUS-MH` reaches **3.44 cm** multi-horizon CRPS (`5.42 cm` MAE, `79.8%` coverage across `16,278` `24–72h` storms), and `Cirque-3.2-Edge-Global-Residual` reaches **3.12 cm** CRPS (`4.71 cm` MAE, `81.3%` coverage) on `15,074` global `2024–25` holdout storms. All benchmark datasets, training scripts, exported weights, and live verification logs are released openly.
 
 ---
 
@@ -95,7 +97,9 @@ Because co-occurring storms across 486 stations are spatially correlated, naive 
 
 ## 6. Results
 
-### 6.1 CONUS Chronological Holdout & Statistical Significance
+> **Historical vs. Production Series Note:** Sections 6.1–6.4 (`Cirque-1`) and 6.6–6.7 (`Cirque-2`) document the historical offline chronological benchmark series that established the statistical baselines and conformal calibration design. Section 6.8 reports the current production `Cirque-3.x` model receipts. None of the offline tables represent live production forecast accuracy.
+
+### 6.1 CONUS Chronological Holdout & Statistical Significance (Historical `Cirque-1` Series)
 
 ![CONUS Model Comparison with 95% CIs](figures/fig1_model_comparison_ci.png)
 
@@ -139,31 +143,45 @@ On `CirqueBench-Global-v3` (`24h/48h/72h`, `65` stations), `Cirque-1.6-Edge-Glob
 
 `Cirque-1.4-Edge-CONUS` beats EMOS and Raw HRRR across every storm-size bucket (`< 5 cm`: `1.59 vs 1.83 cm`; `5–15 cm`: `1.93 vs 2.03 cm`; `15–30 cm`: `5.04 vs 5.40 cm`; `>= 30 cm`: `12.39 vs 12.74 cm`), while clearly exposing tail under-prediction on `>= 30 cm` events (`n = 422`, `bias = -18.02 cm`, `coverage = 31.5%`).
 
-### 6.5 Live Operational Verification Ledger
+### 6.5 Live Operational Verification Ledger (Early-Season Snapshot)
 
-In live production (`api.cirque.ski/v1/accuracy/live-summary`, `176` verified operational forecasts as of `2026-12-13`), Cirque records **2.761 cm** CRPS versus `ECMWF IFS`, `NOAA GFS`, `NOAA NBM`, and `NOAA HRRR`.
+In an early-season live production snapshot (`api.cirque.ski/v1/accuracy/live-summary`, `176` verified operational forecasts as of `2026-12-13`), Cirque recorded **2.761 cm** CRPS versus `ECMWF IFS`, `NOAA GFS`, `NOAA NBM`, and `NOAA HRRR`. For current live operational verification totals, consult [`/accuracy`](https://cirque.ski/accuracy) or [`api.cirque.ski/v1/accuracy/live-summary`](https://api.cirque.ski/v1/accuracy/live-summary).
 
-### 6.6 Cirque-2.0: Mondrian Conformal, Unseen 2025–26 Winter Backfill & NOAA NBM 2.5 km
+### 6.6 Historical `Cirque-2.0` Series: Mondrian Conformal, Unseen 2025–26 Winter Backfill & NOAA NBM 2.5 km
 
-Calibrating regime-conditional asymmetric **Mondrian conformal offsets** (5 `nwp_p90_swe_mm` bins: `<8`, `8–20`, `20–40`, `40–65`, `>=65 mm`) strictly on `season == 2024` yields `Cirque-2.0-Edge-CONUS` (`edge_model_v5.json`, `202.09 KB`) and `Cirque-2.0-Edge-Global` (`edge_model_global_v7.json`, `132.14 KB`):
+*(Offline historical benchmark checkpoint, superseded in production by `Cirque-3.x` in Section 6.8.)* Calibrating regime-conditional asymmetric **Mondrian conformal offsets** (5 `nwp_p90_swe_mm` bins: `<8`, `8–20`, `20–40`, `40–65`, `>=65 mm`) strictly on `season == 2024` yields `Cirque-2.0-Edge-CONUS` (`edge_model_v5.json`, `202.09 KB`) and `Cirque-2.0-Edge-Global` (`edge_model_global_v7.json`, `132.14 KB`):
 
 - **Heavy-Storm Tail Coverage (`>= 30 cm`):** Improves from `31.5% -> 41.0%` on `2024–25` CONUS (`2.61 cm` CRPS), `31.1% -> 38.4%` on `2024–25` Global (`4.15 cm` CRPS, down from `4.18 cm`), and **`29.8% -> 41.7%`** on the unseen `2025–26` winter.
 - **Unseen Winter `2025–26` Backfill (`11,654` storms, `506` SNOTEL stations, `169` days):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`[2.51, 2.90]`), **4.31 cm** MAE, and **80.6%** 80% coverage, beating `Raw HRRR 10:1` (`6.06 cm`, `p = 5.42e-19`), `HRRR Kuchera` (`5.61 cm`, `p = 2.64e-41`), `HRRR ASNOW` (`5.45 cm`, `p = 2.13e-36`), `Climatology` (`3.62 cm`, `p = 3.29e-16`), `EMOS` (`3.00 cm`, `p = 6.91e-14`), and `LQR` (`2.85 cm`, `p = 7.45e-05`).
 - **Operational NOAA NBM `2.5 km` Full-Season Head-to-Head (`11,654` storms across all `169` days of `2025–26`):** `Cirque-2.0-Edge-CONUS` achieves **2.71 cm** CRPS (`4.31 cm` MAE, `80.6%` coverage) versus `NOAA NBM 2.5 km` (`6.26 cm` CRPS, `7.49 cm` MAE, `35.2%` coverage; `DM = -15.59, p = 1.78e-34`) and `Raw HRRR 10:1` (`6.06 cm` CRPS, `19.4%` coverage).
 
-### 6.7 Cirque-2.1-Edge-Global via Google Cloud ARCO-ERA5 (`227` Stations, `84,986` Storms)
+### 6.7 Historical `Cirque-2.1` Series: Global ARCO-ERA5 (`227` Stations, `84,986` Storms)
 
-Scaling global training to Google Cloud's public **ARCO-ERA5** Zarr archive (`CirqueBench-Global-v4`, `84,986` rows across **`227` GHCN-Daily mountain stations** in 5 macro-regions, `2021–2025`) with Mondrian conformal calibration produces **`Cirque-2.1-Edge-Global`** (`models/cirque-2.1-global.json`):
+*(Offline historical benchmark checkpoint, superseded in production by `Cirque-3.2-Edge-Global-Residual` in Section 6.8.)* Scaling global training to Google Cloud's public **ARCO-ERA5** Zarr archive (`CirqueBench-Global-v4`, `84,986` rows across **`227` GHCN-Daily mountain stations** in 5 macro-regions, `2021–2025`) with Mondrian conformal calibration produces **`Cirque-2.1-Edge-Global`** (`models/cirque-2.1-global.json`):
 
 - **Untouched `2024–25` Holdout (`11,886` storms):** Achieves **3.36 cm** CRPS (`[3.15, 3.58]` 95% CI), **5.05 cm** MAE, and **81.7%** 80% coverage, outperforming `Cirque-2.0 Global` (`3.77 cm`, `p = 3.11e-06`), `Raw ERA5` (`5.75 cm`), `EMOS` (`3.69 cm`), and `Linear Quantile Regression` (`3.53 cm`).
+
+### 6.8 Current Production Architecture (`Cirque-3.0`, `Cirque-3.1-MH`, and `Cirque-3.2-Global-Residual`)
+
+Upgrading teachers to 5-fold 3-family ensembles (`CatBoost + LightGBM + XGBoost`), adding multi-horizon CONUS distillation for `>= 48h` horizons, and training a Kuchera-residual global teacher over a 7-season (`2019–2025`) `292`-station ARCO-ERA5 archive (`global_mountain_era5_v6_10yr`, `151,976` rows) yields the current production `Cirque-3.x` routing in `@cirque/weather-core` (offline chronological holdout receipts, not live accuracy):
+
+| Production Model (R2 Artifact) | Routing Scope | Offline Holdout Split | CRPS (cm) | MAE (cm) | 80% Cov |
+| --- | --- | --- | ---: | ---: | ---: |
+| **`Cirque-3.0-Edge-CONUS`** (`models/cirque-3.0-conus.json`) | US `< 48h` | Unseen `2025–26` `24h` (`n=11,654`, `506` stns) | **2.70** | **4.29** | **80.4%** |
+| **`Cirque-3.1-Edge-CONUS-MH`** (`models/cirque-3.1-conus-mh.json`, `365.96 KB`) | US `>= 48h` | Unseen `2025–26` `24–72h` MH (`n=16,278`) | **3.44** | **5.42** | **79.8%** |
+| **`Cirque-3.2-Edge-Global-Residual`** (`models/cirque-3.2-global-residual.json`, `270.06 KB`) | Non-US global | `global_mountain_era5_v6_10yr` `2024–25` (`n=15,074`, `292` stns) | **3.12** | **4.71** | **81.3%** |
+| `Cirque-3.0-Edge-Global` (`models/cirque-3.0-global.json`) | Non-US fallback | `CirqueBench-Global-v5` `2024–25` (`n=15,074`, `286` stns) | 3.15 | 4.75 | 81.6% |
+
+- **CONUS Short vs. Multi-Horizon Split (`Cirque-3.0` + `Cirque-3.1-MH`):** On the unseen `2025–26` multi-horizon holdout (`n=16,278`), `Cirque-3.1-Edge-CONUS-MH` cuts `48h` CRPS from `5.54 -> 4.73 cm` (`84.3%` cov) and `72h` CRPS from `9.42 -> 6.46 cm` (`82.7%` cov), lifting `>= 30 cm` heavy-storm coverage from `43.4% -> 64.4%` (`3.44 vs. 3.74 cm` overall MH CRPS). Because `24h` CRPS is slightly better on `Cirque-3.0-Edge-CONUS` (`2.70 vs. 2.78 cm`), production routes US `< 48h` forecasts to `cirque-3.0-conus.json` and US `>= 48h` forecasts to `cirque-3.1-conus-mh.json`.
+- **Global Residual Distillation (`Cirque-3.2-Edge-Global-Residual`):** Predicting residual snowfall over the ERA5 Kuchera physics baseline (`3.10 cm` teacher OOF CRPS) improves holdout CRPS over `Cirque-3.0-Edge-Global` on both `v4` (`3.29 vs. 3.31 cm`, `n=11,886`) and `v5`/`v6` (`3.12 vs. 3.15 cm`, `n=15,074`), with regional gains across North America (`3.16 vs. 3.21 cm`), Europe (`3.60 vs. 3.61 cm`), and Nordics (`2.85 vs. 2.86 cm`), while small-sample Japan (`n=99`) remains an open high-relief challenge (`9.18 vs. 8.87 cm`).
 
 ---
 
 ## 7. Limitations and Threats to Validity
 
-1. **Residual Extreme-Storm Tail Compression (`>= 30 cm`):** Mondrian conformal calibration (`alpha=0.20`) lifts `>= 30 cm` coverage by `+9.5–11.9 pp` (`29.8% -> 41.7%` in `2025–26`) at `2.71 cm` CRPS. Tightening upper calibration to `alpha=0.10` raises `>= 30 cm` coverage to `54.1%` (`2025–26`) / `59.0%` (`2024–25`) at the cost of `90.2%` overall coverage and `+0.09 cm` CRPS (`2.80 cm`), confirming `alpha=0.20` as the balanced operating point until multi-model NWP spread is included.
-3. **Single-Season Live Sample Size:** The live D1 verification ledger (`n = 176`) continues accumulating toward a full `2026–27` winter (`> 1,000` live storms).
-4. **Coarse Reanalysis Outside CONUS:** International stations in `CirqueBench-Global-v3` pair point GHCN-Daily gauges with 9 km ERA5-Land rather than convection-allowing regional NWP, explaining the higher global CRPS floor (`7.05 cm` in Japan's steep coastal mountains vs. `2.28 cm` in the Nordics).
+1. **Residual Extreme-Storm Tail Compression (`>= 30 cm`):** Mondrian conformal calibration (`alpha=0.20`) lifts `>= 30 cm` coverage by `+9.5–11.9 pp` (`29.8% -> 41.7%` in `2025–26` on `Cirque-2.0`; `40.4%` on `Cirque-3.0-Edge-CONUS` `24h` and `64.4%` on `Cirque-3.1-Edge-CONUS-MH` multi-horizon). Tightening upper calibration to `alpha=0.10` raises `24h` `>= 30 cm` coverage to `54.1%` (`2025–26`) / `59.0%` (`2024–25`) at the cost of `90.2%` overall coverage and `+0.09 cm` CRPS (`2.80 cm`), confirming `alpha=0.20` as the balanced operating point until multi-model NWP spread is included.
+2. **Single-Season Live Sample Size:** The live D1 verification ledger continues accumulating toward a full `2026–27` winter (`> 1,000` live storms).
+3. **Coarse Reanalysis Outside CONUS:** International stations in `CirqueBench-Global` pair point GHCN-Daily gauges with ERA5 / ARCO-ERA5 reanalysis rather than convection-allowing regional NWP, explaining the higher global CRPS floor (especially in Japan's steep coastal mountains vs. the Nordics).
 
 ---
 

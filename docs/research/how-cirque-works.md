@@ -26,21 +26,21 @@ Before any machine learning runs, Cirque computes four physical adjustments from
 
 ---
 
-## 3. From 18-Feature Teacher to Sub-200 KB Edge Models (`Cirque-2`)
+## 3. From Multi-Family Teachers to Compact Edge Models (`Cirque-3.x`)
 
-Large tree ensembles are accurate over complex terrain, but they are too heavy to run inside serverless edge workers in under 5 milliseconds. Cirque uses **teacher–student distillation**:
+Large gradient-boosted tree ensembles are accurate over complex terrain, but they are too heavy to run inside serverless edge workers in under 5 milliseconds. Cirque uses **teacher–student conformal distillation** to compress 5-fold `CatBoost + LightGBM + XGBoost` teachers into compact monotonic Quantile Multilayer Perceptrons (`~270–366 KB` JSON weights) running in pure TypeScript on Cloudflare Workers. Because the output layers use cumulative `softplus` steps, the low (`p10`), median (`p50`), and high (`p90`) estimates can never cross:
 
-1. **Teacher Ensemble (`Cirque-1.4-Teacher-CONUS`):** An 18-feature CatBoost + LightGBM ensemble trained on **79,421 storms** across **487 Western US SNOTEL stations** (`CirqueBench-CONUS-v3`, `2021–2025`) learns non-linear terrain and upper-air interactions.
-2. **CONUS Edge Student (`Cirque-2.0-Edge-CONUS`, `202 KB`):** A compact monotonic Quantile Multilayer Perceptron (`14 -> 128 -> 64 -> 32 -> 3`) distills the teacher's `p10`, `p50`, and `p90` snowfall quantiles into pure TypeScript math with Mondrian conformal calibration. Because the output layers use cumulative `softplus` steps, the low (`p10`), median (`p50`), and high (`p90`) estimates can never cross.
-3. **Global Counterpart (`Cirque-2.1-Edge-Global`):** Trained on **84,986 rows** across **227 mountain stations** in Europe, Japan, North America, Nordics, and the Southern Hemisphere via Google Cloud **ARCO-ERA5** (`CirqueBench-Global-v4`), reaching **3.36 cm** CRPS (`81.7%` coverage) on `11,886` `2024–25` holdout storms.
+1. **CONUS Short-Horizon (`Cirque-3.0-Edge-CONUS`, `models/cirque-3.0-conus.json`, US `< 48h`):** Distilled from a 5-fold 18-feature `CatBoost + LightGBM + XGBoost` teacher trained on **79,421 storms** across **487 Western US SNOTEL stations** (`CirqueBench-CONUS-v3`) with Mondrian split-conformal calibration. On the unseen `2025–26` winter (`11,654` storms across `506` SNOTEL stations), it reaches **2.70 cm** CRPS (**4.29 cm** MAE, **80.4%** empirical 80% coverage).
+2. **CONUS Multi-Horizon (`Cirque-3.1-Edge-CONUS-MH`, `models/cirque-3.1-conus-mh.json`, US `>= 48h`, `365.96 KB`):** Trained on multi-horizon `24h/48h/72h` storm accumulations (`90,595` training rows). On the unseen `2025–26` multi-horizon holdout (`16,278` storms), it reaches **3.44 cm** MH CRPS (**5.42 cm** MAE, **79.8%** coverage; `4.73 cm` at `48h`, `6.46 cm` at `72h`) versus `3.74 cm` for `Cirque-3.0-Edge-CONUS`, while `24h` (`2.78 cm` vs `2.70 cm`) stays on `Cirque-3.0-Edge-CONUS`.
+3. **Global Residual Model (`Cirque-3.2-Edge-Global-Residual`, `models/cirque-3.2-global-residual.json`, non-US resorts, `270.06 KB`):** Trained on **151,976 rows** across **292 mountain stations** in Europe, Japan, North America, Nordics, and the Southern Hemisphere via Google Cloud **ARCO-ERA5** (`global_mountain_era5_v6_10yr`) using a 5-fold `CatBoost + LightGBM + XGBoost` residual-over-Kuchera teacher (`3.10 cm` OOF CRPS) distilled into a 5-seed Quantile MLP. On `15,074` `2024–25` holdout storms, it reaches **3.12 cm** CRPS (**4.71 cm** MAE, **81.3%** coverage), improving on `Cirque-3.0-Edge-Global` (`3.15 cm` CRPS / `4.75 cm` MAE / `81.6%` coverage, retained as fallback).
 
 ---
 
 ## 4. Calibrated Ranges Instead of False Precision
 
-A single number like `"8 inches"` hides forecast uncertainty. Cirque uses **Mondrian split-conformal calibration** on a held-out winter (`2023–24`) to widen or tighten the predicted `[p10, p90]` range so that real storm totals land inside the shaded range **~80% of the time** (`80.6%` on unseen `2025–26` CONUS, `81.7%` on `CirqueBench-Global-v4`).
+A single number like `"8 inches"` hides forecast uncertainty. Cirque uses **Mondrian split-conformal calibration** on a held-out winter to widen or tighten the predicted `[p10, p90]` range toward a nominal **80%** empirical interval target (`80.4%` on unseen `2025–26` CONUS `24h`, `79.8%` on unseen `2025–26` CONUS `24–72h` multi-horizon, and `81.3%` on `global_mountain_era5_v6_10yr` holdout).
 
-On the full-season unseen `2025–26` winter (`11,654` storms across `506` SNOTEL stations and `169` days), **Cirque-2.0-Edge-CONUS** reaches **2.71 cm** CRPS (`4.31 cm` MAE, `80.6%` coverage) versus **6.26 cm** CRPS for operational **NOAA NBM 2.5 km** (`DM = -15.59, p = 1.78e-34`) and **5.61 cm** for **HRRR Kuchera**.
+On the full-season unseen `2025–26` winter (`11,654` storms across `506` SNOTEL stations and `169` days), **Cirque-3.0-Edge-CONUS** reaches **2.70 cm** CRPS (**4.29 cm** MAE, **80.4%** coverage) versus **6.26 cm** CRPS for operational **NOAA NBM 2.5 km** (`7.49 cm` MAE, `35.2%` coverage) and **5.61 cm** for **HRRR Kuchera**. These figures are offline chronological holdout benchmarks, not live production forecast accuracy.
 
 ---
 

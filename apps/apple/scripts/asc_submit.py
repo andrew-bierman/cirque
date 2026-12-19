@@ -21,18 +21,45 @@ import jwt
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
 WHATS_NEW = (
-    "Updated Cirque-3.0 snow forecasts, Past 24h observed snowfall on Apple Watch "
+    "Updated Cirque-3.x snow forecasts, Past 24h observed snowfall on Apple Watch "
     "and Apple TV, and cleaner SwiftUI polish."
 )
 
 
 def read_marketing_version() -> str:
-    project_yml = Path(__file__).resolve().parents[1] / "project.yml"
+    """Resolve the release version from apps/apple/project.yml, falling back to root package.json."""
+    script_path = Path(__file__).resolve()
+    project_yml = script_path.parents[1] / "project.yml"
     if project_yml.exists():
-        m = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', project_yml.read_text(encoding="utf-8"))
-        if m:
-            return m.group(1).strip()
-    return "1.0.32"
+        try:
+            match = re.search(
+                r"""^\s*MARKETING_VERSION:\s*["']?([^"'\s#]+)["']?""",
+                project_yml.read_text(encoding="utf-8"),
+                flags=re.MULTILINE,
+            )
+            if match:
+                return match.group(1).strip()
+        except OSError:
+            pass
+
+    root_package_json = script_path.parents[3] / "package.json"
+    if root_package_json.exists():
+        try:
+            payload = json.loads(root_package_json.read_text(encoding="utf-8"))
+            raw_version = payload.get("version") if isinstance(payload, dict) else None
+            if isinstance(raw_version, str) and raw_version.strip():
+                return raw_version.strip()
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    env_version = os.environ.get("ASC_MARKETING_VERSION", "").strip()
+    if env_version:
+        return env_version
+
+    raise RuntimeError(
+        "Unable to determine MARKETING_VERSION from apps/apple/project.yml, "
+        "root package.json, or ASC_MARKETING_VERSION."
+    )
 
 CONTENT_RIGHTS_DECLARATION = "DOES_NOT_USE_THIRD_PARTY_CONTENT"
 FREE_PRICE_TERRITORY = "USA"
@@ -128,7 +155,8 @@ PRIVATE & OPEN SOURCE
 
 REVIEW_NOTES = """Thank you for reviewing Cirque.
 
-- Purpose & audience: Cirque is a free, open-source mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, 7-day hourly snow and wind telemetry, freezing levels, resort comparisons, and historical forecast verification.
+- Physical device testing & video note: Cirque is built and tested natively on physical iPhone, iPad, and Mac hardware with no simulator-only behavior. If App Review needs a screen recording captured on a physical device showing forecast loading, elevation-band switching, map browsing, or local alerts, please reply in Resolution Center and we will upload one.
+- Purpose & audience: Cirque is a free, open-source mountain weather and snow forecasting app for skiers, snowboarders, and backcountry travelers. It shows Base, Mid, and Summit elevation-band forecasts, 7-day hourly snow and wind telemetry, freezing levels, wind hold risk, resort comparisons, and historical forecast verification.
 - No login required: No account, sign-in, or demo credentials are needed. Launch the app to access Dashboard, Forecast, Map, Compare, Accuracy, and Alerts immediately, select any resort or backcountry peak, or search any mountain coordinate.
 - External services & data sources: Forecast and verification data is fetched anonymously over HTTPS from Cirque's API (https://api.cirque.ski), which aggregates public numerical weather prediction and station observations from NOAA (HRRR, GFS, NBM), USDA NRCS SNOTEL, and Open-Meteo (ECMWF IFS, ICON, GEM). Bundled offline forecast data and local caching keep screens and widgets readable offline.
 - Regional NWP coverage differences: Core app features work consistently worldwide across North America, Europe, Japan, and the Southern Hemisphere. High-resolution USDA SNOTEL ground-station overlays and NWS alerts appear specifically for US mountain stations where those public networks operate.
