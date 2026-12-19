@@ -10,15 +10,24 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.TravelCorridorResponse
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 class CirqueApiException(
@@ -43,6 +52,8 @@ class CirqueApiClient(
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
@@ -60,17 +71,32 @@ class CirqueApiClient(
 
     suspend fun fetchResorts(): List<Resort> {
         val body = get("resorts")
-        return runCatching { json.decodeFromString<List<Resort>>(body) }
-            .getOrElse { json.decodeFromString<ResortsEnvelope>(body).resorts }
+        return decodeArrayOrObject(
+            body = body,
+            context = "resorts",
+            decodeObject = { obj ->
+                json.decodeFromJsonElement<ResortsEnvelope>(obj).resorts
+            },
+        )
     }
 
     suspend fun searchLocations(query: String): List<SearchLocationResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val body = get("resorts/search", mapOf("q" to trimmed))
-        return runCatching { json.decodeFromString<List<SearchLocationResult>>(body) }
-            .recoverCatching { json.decodeFromString<SearchResultsEnvelope>(body).results }
-            .getOrElse { json.decodeFromString<SearchItemsEnvelope>(body).items }
+        val body = get("resorts", "search", queryParams = mapOf("q" to trimmed))
+        return decodeArrayOrObject(
+            body = body,
+            context = "search results",
+            decodeObject = { obj ->
+                when {
+                    "results" in obj -> json.decodeFromJsonElement<SearchResultsEnvelope>(obj).results
+                    "items" in obj -> json.decodeFromJsonElement<SearchItemsEnvelope>(obj).items
+                    else -> throw CirqueApiException(
+                        message = "Unexpected search response shape: missing results/items key",
+                    )
+                }
+            },
+        )
     }
 
     suspend fun fetchDashboard(slugs: List<String>? = null, limit: Int = 100): DashboardResponse {
@@ -80,11 +106,11 @@ class CirqueApiClient(
                 put("slugs", slugs.joinToString(","))
             }
         }
-        return json.decodeFromString(get("dashboard", params))
+        return decodeJson(get("dashboard", queryParams = params), context = "dashboard")
     }
 
     suspend fun fetchForecast(slug: String): ForecastResponse =
-        json.decodeFromString(get("resorts/$slug/forecast"))
+        decodeJson(get("resorts", slug, "forecast"), context = "forecast")
 
     suspend fun fetchPointForecast(location: SearchLocationResult): ForecastResponse {
         val params = mapOf(
@@ -96,23 +122,23 @@ class CirqueApiClient(
             "country" to location.country,
             "timezone" to location.timezone,
         )
-        return json.decodeFromString(get("forecast/point", params))
+        return decodeJson(get("forecast", "point", queryParams = params), context = "point forecast")
     }
 
     suspend fun fetchObservations(slug: String): ObservationsResponse =
-        json.decodeFromString(get("resorts/$slug/observations"))
+        decodeJson(get("resorts", slug, "observations"), context = "observations")
 
     suspend fun fetchTravelCorridor(corridorId: String): TravelCorridorResponse =
-        json.decodeFromString(get("travel/corridors/$corridorId"))
+        decodeJson(get("travel", "corridors", corridorId), context = "travel corridor")
 
     suspend fun fetchAccuracy(): AccuracyScorecard =
-        json.decodeFromString(get("accuracy"))
+        decodeJson(get("accuracy"), context = "accuracy")
 
     suspend fun fetchLiveVerificationSummary(): LiveVerificationSummary =
-        json.decodeFromString(get("accuracy/live-summary"))
+        decodeJson(get("accuracy", "live-summary"), context = "live verification summary")
 
     suspend fun fetchAlerts(slug: String): AlertsResponse =
-        json.decodeFromString(get("resorts/$slug/alerts"))
+        decodeJson(get("resorts", slug, "alerts"), context = "alerts")
 
     suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> {
         val params = buildMap {
@@ -120,32 +146,115 @@ class CirqueApiClient(
                 put("slugs", slugs.joinToString(","))
             }
         }
-        val body = get("compare", params)
-        return runCatching { json.decodeFromString<List<CompareResortItem>>(body) }
-            .getOrElse { json.decodeFromString<CompareItemsEnvelope>(body).items }
+        val body = get("compare", queryParams = params)
+        return decodeArrayOrObject(
+            body = body,
+            context = "compare",
+            decodeObject = { obj ->
+                json.decodeFromJsonElement<CompareItemsEnvelope>(obj).items
+            },
+        )
     }
 
-    private suspend fun get(path: String, queryParams: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
-            val urlBuilder = "${baseUrl.trimEnd('/')}/$path".toHttpUrl().newBuilder()
-            queryParams.forEach { (key, value) ->
-                urlBuilder.addQueryParameter(key, value)
-            }
-            val request = Request.Builder()
-                .url(urlBuilder.build())
-                .header("Accept", "application/json")
-                .get()
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw CirqueApiException(
-                        statusCode = response.code,
-                        message = "Cirque API HTTP ${response.code}: ${body.take(256)}",
-                    )
-                }
-                body
-            }
+    private inline fun <reified T> decodeJson(body: String, context: String): T =
+        try {
+            json.decodeFromString<T>(body)
+        } catch (e: SerializationException) {
+            throw CirqueApiException(
+                message = "Invalid Cirque API $context payload: ${e.message}",
+                cause = e,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw CirqueApiException(
+                message = "Invalid Cirque API $context payload: ${e.message}",
+                cause = e,
+            )
         }
+
+    private inline fun <reified T> decodeArrayOrObject(
+        body: String,
+        context: String,
+        decodeObject: (JsonObject) -> List<T>,
+    ): List<T> =
+        try {
+            when (val element: JsonElement = json.parseToJsonElement(body)) {
+                is JsonArray -> json.decodeFromJsonElement<List<T>>(element)
+                is JsonObject -> decodeObject(element)
+                else -> throw CirqueApiException(
+                    message = "Unexpected JSON root for $context",
+                )
+            }
+        } catch (e: CirqueApiException) {
+            throw e
+        } catch (e: SerializationException) {
+            throw CirqueApiException(
+                message = "Invalid Cirque API $context payload: ${e.message}",
+                cause = e,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw CirqueApiException(
+                message = "Invalid Cirque API $context payload: ${e.message}",
+                cause = e,
+            )
+        }
+
+    private suspend fun get(
+        vararg pathSegments: String,
+        queryParams: Map<String, String> = emptyMap(),
+    ): String {
+        val urlBuilder = baseUrl.trimEnd('/').toHttpUrl().newBuilder()
+        pathSegments.forEach { segment ->
+            urlBuilder.addPathSegment(segment)
+        }
+        queryParams.forEach { (key, value) ->
+            urlBuilder.addQueryParameter(key, value)
+        }
+        val request = Request.Builder()
+            .url(urlBuilder.build())
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation {
+                call.cancel()
+            }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(e)
+                        }
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use { res ->
+                                val body = res.body?.string().orEmpty()
+                                if (!res.isSuccessful) {
+                                    if (continuation.isActive) {
+                                        continuation.resumeWithException(
+                                            CirqueApiException(
+                                                statusCode = res.code,
+                                                message = "Cirque API HTTP ${res.code}: ${body.take(256)}",
+                                            ),
+                                        )
+                                    }
+                                    return
+                                }
+                                if (continuation.isActive) {
+                                    continuation.resume(body)
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(t)
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
 }
