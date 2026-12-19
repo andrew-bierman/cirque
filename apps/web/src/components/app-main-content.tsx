@@ -69,11 +69,9 @@ type AppMainContentProps = {
   effectiveSavedMountains: SavedMountain[];
   isCurrentSaved: boolean;
   activeSavedTarget: SavedMountain;
-  activePointId: string | undefined;
   onSelectBand: (band: ElevationBandKey) => void;
   onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
-  onSelectSavedMountain: (mountain: SavedMountain) => void;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 };
 
@@ -87,6 +85,10 @@ function AppDashboardTab({
 }: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
   const allowPreHydrationData = isHydrated || ssrHasData;
+  const isFatalError =
+    allowPreHydrationData && dashboardQuery.isError && compareQuery.isError;
+  const isRefreshError =
+    allowPreHydrationData && (dashboardQuery.isError || compareQuery.isError);
   return (
     <DashboardView
       resorts={resorts}
@@ -95,7 +97,8 @@ function AppDashboardTab({
       isLoading={
         !allowPreHydrationData || (dashboardQuery.isPending && compareQuery.isPending)
       }
-      isError={allowPreHydrationData && dashboardQuery.isError && compareQuery.isError}
+      isError={isFatalError}
+      isRefreshError={isRefreshError}
       errorMessage={
         dashboardQuery.error instanceof Error
           ? dashboardQuery.error.message
@@ -139,9 +142,6 @@ function AppForecastTab(props: AppMainContentProps) {
   } = queries;
   const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  const forecastIsPending = pointLocation
-    ? pointForecastQuery.isPending
-    : curatedForecastQuery.isPending;
 
   return (
     <ForecastView
@@ -156,7 +156,6 @@ function AppForecastTab(props: AppMainContentProps) {
       onRetry={() =>
         void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
       }
-      isPending={forecastIsPending}
       isError={forecastIsError}
       errorMessage={forecastError instanceof Error ? forecastError.message : undefined}
       pointLocation={pointLocation}
@@ -222,6 +221,8 @@ function AppMapTab({
 }
 
 function AppCompareTab({
+  isHydrated,
+  ssrHasData = true,
   queries,
   effectiveUnit,
   effectiveSavedMountains,
@@ -229,8 +230,11 @@ function AppCompareTab({
   onToggleSaveMountain,
 }: AppMainContentProps) {
   const { activeResort, compareQuery } = queries;
-  const hasCachedCompare = Boolean(compareQuery.data?.data);
-  if (compareQuery.isError && !hasCachedCompare) {
+  const allowPreHydrationData = isHydrated || ssrHasData;
+  const effectiveItems = allowPreHydrationData ? (compareQuery.data?.data ?? []) : [];
+  const hasCachedCompare = effectiveItems.length > 0;
+  const effectiveIsError = allowPreHydrationData && compareQuery.isError;
+  if (effectiveIsError && !hasCachedCompare) {
     return (
       <QueryErrorCard
         error={compareQuery.error}
@@ -241,15 +245,15 @@ function AppCompareTab({
   }
   return (
     <div className="space-y-4">
-      {compareQuery.isError && (
+      {effectiveIsError && (
         <StaleDataRetryBanner
           message="Showing cached comparison — live refresh failed."
           onRetry={() => compareQuery.refetch()}
         />
       )}
       <CompareView
-        items={compareQuery.data?.data ?? []}
-        isLoading={compareQuery.isPending}
+        items={effectiveItems}
+        isLoading={(!allowPreHydrationData || compareQuery.isPending) && !hasCachedCompare}
         unit={effectiveUnit}
         selectedSlug={activeResort.slug}
         onSelectResort={onSelectResort}
@@ -260,10 +264,12 @@ function AppCompareTab({
   );
 }
 
-function AppAccuracyTab({ queries, effectiveUnit }: AppMainContentProps) {
+function AppAccuracyTab({ isHydrated, queries, effectiveUnit }: AppMainContentProps) {
   const { accuracyQuery } = queries;
-  const hasCachedAccuracy = Boolean(accuracyQuery.data?.data);
-  if (accuracyQuery.isError && !hasCachedAccuracy) {
+  const effectiveScorecard = isHydrated ? accuracyQuery.data?.data : undefined;
+  const hasCachedAccuracy = Boolean(effectiveScorecard);
+  const effectiveIsError = isHydrated && accuracyQuery.isError;
+  if (effectiveIsError && !hasCachedAccuracy) {
     return (
       <QueryErrorCard
         error={accuracyQuery.error}
@@ -274,15 +280,15 @@ function AppAccuracyTab({ queries, effectiveUnit }: AppMainContentProps) {
   }
   return (
     <div className="space-y-4">
-      {accuracyQuery.isError && (
+      {effectiveIsError && (
         <StaleDataRetryBanner
           message="Showing cached accuracy scorecard — live refresh failed."
           onRetry={() => accuracyQuery.refetch()}
         />
       )}
       <AccuracyDashboard
-        scorecard={accuracyQuery.data?.data}
-        isLoading={accuracyQuery.isPending}
+        scorecard={effectiveScorecard}
+        isLoading={(!isHydrated || accuracyQuery.isPending) && !hasCachedAccuracy}
         unit={effectiveUnit}
       />
     </div>

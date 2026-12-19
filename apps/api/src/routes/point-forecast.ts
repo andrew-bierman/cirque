@@ -118,11 +118,14 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         name,
       });
 
+      const region = query.region?.trim() || "Custom Point";
+      const country = query.country?.trim() || (isWithinConus(lat, lon) ? "US" : "INTL");
+
       const syntheticResort = ResortSchema.parse({
         slug: `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}`,
         name,
-        region: "Custom Point",
-        country: isWithinConus(lat, lon) ? "US" : "INTL",
+        region,
+        country,
         timezone,
         latitude: lat,
         longitude: lon,
@@ -172,6 +175,8 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         lon: t.Optional(t.Union([t.String(), t.Number()])),
         elevationM: t.Optional(t.Union([t.String(), t.Number()])),
         name: t.Optional(t.String({ maxLength: 128 })),
+        region: t.Optional(t.String({ maxLength: 128 })),
+        country: t.Optional(t.String({ maxLength: 64 })),
         timezone: t.Optional(t.String({ maxLength: 128 })),
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),

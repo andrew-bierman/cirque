@@ -5,12 +5,161 @@ import { CIRQUE_BENCHMARK_SUMMARY, CIRQUE_MODEL_DISPLAY_NAME } from "@cirque/con
 import { createFileRoute } from "@tanstack/react-router";
 import { BookOpen, ExternalLink, FileCode2, FileText } from "lucide-react";
 import { useState } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import whitePaperMarkdown from "../../../../docs/research/cirque-mountain-snowfall-paper.md?raw";
 import engineeringOverviewMarkdown from "../../../../docs/research/how-cirque-works.md?raw";
 
 type ReadingTab = "paper" | "overview";
+
+type HastNodeLike = {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNodeLike[];
+  position?: { start?: { line?: number } };
+};
+
+function containsImageElement(node: HastNodeLike | undefined): boolean {
+  if (!node?.children) {
+    return false;
+  }
+  return node.children.some(
+    (child) =>
+      (child.type === "element" && child.tagName === "img") || containsImageElement(child),
+  );
+}
+
+function extractNodeText(node: HastNodeLike | undefined): string {
+  if (!node) return "";
+  if (node.type === "text" && typeof node.value === "string") {
+    return node.value;
+  }
+  return (node.children ?? []).map(extractNodeText).join("");
+}
+
+function findFirstElementByTag(
+  node: HastNodeLike | undefined,
+  tagName: string,
+): HastNodeLike | undefined {
+  if (!node?.children) return undefined;
+  for (const child of node.children) {
+    if (child.type === "element" && child.tagName === tagName) {
+      return child;
+    }
+    const nested = findFirstElementByTag(child, tagName);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function getResearchTableLabel(node: HastNodeLike | undefined): string {
+  const firstHeader = findFirstElementByTag(node, "th");
+  const headerText = extractNodeText(firstHeader).replace(/\s+/g, " ").trim();
+  const line = node?.position?.start?.line;
+  if (headerText && line) {
+    return `Research data table: ${headerText} (line ${line})`;
+  }
+  if (headerText) {
+    return `Research data table: ${headerText}`;
+  }
+  return line ? `Research data table (line ${line})` : "Research data table";
+}
+
+const RESEARCH_MARKDOWN_COMPONENTS: Components = {
+  h1: ({ children }) => (
+    <h2 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">{children}</h2>
+  ),
+  h2: ({ children }) => (
+    <h3 className="mt-8 border-t border-border/60 pt-5 text-lg font-semibold tracking-tight text-ink">
+      {children}
+    </h3>
+  ),
+  h3: ({ children }) => <h4 className="mt-5 text-base font-semibold text-ink">{children}</h4>,
+  p: ({ node, children }) => {
+    const hastNode = node as HastNodeLike | undefined;
+    const onlyImage =
+      hastNode?.children?.length === 1 &&
+      hastNode.children[0]?.type === "element" &&
+      hastNode.children[0].tagName === "img";
+    if (onlyImage) {
+      return <>{children}</>;
+    }
+    if (containsImageElement(hastNode)) {
+      return (
+        <div className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+          {children}
+        </div>
+      );
+    }
+    return (
+      <p className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">{children}</p>
+    );
+  },
+  ul: ({ children }) => (
+    <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+      {children}
+    </ol>
+  ),
+  table: ({ node, children }) => {
+    const label = getResearchTableLabel(node as HastNodeLike | undefined);
+    return (
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label={label}
+        className="my-4 overflow-x-auto rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+      >
+        <table className="w-full border-collapse text-left text-xs sm:text-sm">{children}</table>
+      </div>
+    );
+  },
+  thead: ({ children }) => (
+    <thead className="border-b border-border bg-surface-subtle text-ink">{children}</thead>
+  ),
+  th: ({ children }) => <th className="px-3 py-2 font-semibold">{children}</th>,
+  td: ({ children }) => (
+    <td className="border-t border-border/60 px-3 py-2 text-ink-secondary tabular-nums">
+      {children}
+    </td>
+  ),
+  code: ({ children }) => (
+    <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
+      {children}
+    </code>
+  ),
+  pre: ({ children }) => (
+    <pre
+      tabIndex={0}
+      className="my-4 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+    >
+      {children}
+    </pre>
+  ),
+  img: ({ src, alt }) => {
+    const resolvedSrc = src?.startsWith("figures/") ? `/research/${src}` : src;
+    return (
+      <figure className="my-6 overflow-hidden rounded-xl border border-border bg-white p-2">
+        <img
+          src={resolvedSrc}
+          alt={alt ?? "Cirque research figure"}
+          className="h-auto w-full rounded-lg"
+          loading="lazy"
+        />
+        {alt && (
+          <figcaption className="mt-2 px-2 pb-1 text-center text-xs text-slate-600">
+            {alt}
+          </figcaption>
+        )}
+      </figure>
+    );
+  },
+};
 
 export const Route = createFileRoute("/research")({
   head: () => ({
@@ -135,108 +284,7 @@ function ResearchPage() {
         <article className="space-y-4 rounded-2xl border border-border bg-surface/80 p-5 shadow-xs sm:p-8">
           <Markdown
             remarkPlugins={[remarkGfm]}
-            components={{
-              h1: ({ children }) => (
-                <h2 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">{children}</h2>
-              ),
-              h2: ({ children }) => (
-                <h3 className="mt-8 border-t border-border/60 pt-5 text-lg font-semibold tracking-tight text-ink">
-                  {children}
-                </h3>
-              ),
-              h3: ({ children }) => (
-                <h4 className="mt-5 text-base font-semibold text-ink">{children}</h4>
-              ),
-              p: ({ node, children }) => {
-                const onlyImage =
-                  node?.children?.length === 1 &&
-                  node.children[0]?.type === "element" &&
-                  node.children[0].tagName === "img";
-                if (onlyImage) {
-                  return <>{children}</>;
-                }
-                const hasImage = node?.children?.some(
-                  (child) => child.type === "element" && child.tagName === "img",
-                );
-                if (hasImage) {
-                  return (
-                    <div className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
-                      {children}
-                    </div>
-                  );
-                }
-                return (
-                  <p className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
-                    {children}
-                  </p>
-                );
-              },
-              ul: ({ children }) => (
-                <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
-                  {children}
-                </ul>
-              ),
-              ol: ({ children }) => (
-                <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
-                  {children}
-                </ol>
-              ),
-              table: ({ node, children }) => {
-                const line = node?.position?.start?.line;
-                const label = line ? `Research data table (line ${line})` : "Research data table";
-                return (
-                  <div
-                    tabIndex={0}
-                    role="region"
-                    aria-label={label}
-                    className="my-4 overflow-x-auto rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-                  >
-                    <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                      {children}
-                    </table>
-                  </div>
-                );
-              },
-              thead: ({ children }) => (
-                <thead className="border-b border-border bg-surface-subtle text-ink">
-                  {children}
-                </thead>
-              ),
-              th: ({ children }) => <th className="px-3 py-2 font-semibold">{children}</th>,
-              td: ({ children }) => (
-                <td className="border-t border-border/60 px-3 py-2 text-ink-secondary tabular-nums">
-                  {children}
-                </td>
-              ),
-              code: ({ children }) => (
-                <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
-                  {children}
-                </code>
-              ),
-              pre: ({ children }) => (
-                <pre tabIndex={0} className="my-4 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
-                  {children}
-                </pre>
-              ),
-              img: ({ src, alt }) => {
-                const resolvedSrc = src?.startsWith("figures/") ? `/research/${src}` : src;
-                return (
-                  <figure className="my-6 overflow-hidden rounded-xl border border-border bg-white p-2">
-                    <img
-                      src={resolvedSrc}
-                      alt={alt ?? "Cirque research figure"}
-                      className="h-auto w-full rounded-lg"
-                      loading="lazy"
-                    />
-                    {alt && (
-                      <figcaption className="mt-2 px-2 pb-1 text-center text-xs text-slate-600">
-                        {alt}
-                      </figcaption>
-                    )}
-                  </figure>
-                );
-              },
-            }}
+            components={RESEARCH_MARKDOWN_COMPONENTS}
           >
             {sourceMarkdown}
           </Markdown>

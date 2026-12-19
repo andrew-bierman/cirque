@@ -279,6 +279,8 @@ describe("api client", () => {
     expect(requestedUrl).toContain("lat=46.0207");
     expect(requestedUrl).toContain("lon=7.7491");
     expect(requestedUrl).toContain("elevationM=2950");
+    expect(requestedUrl).not.toContain("region=");
+    expect(requestedUrl).not.toContain("country=");
     expect(liveForecast.resortName).toBe("Zermatt");
     expect(liveForecast.bands.mid.elevationM).toBe(2950);
   });

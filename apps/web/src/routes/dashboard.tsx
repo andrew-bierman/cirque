@@ -1,5 +1,9 @@
 import App from "@/app";
-import { fetchDashboard, getEnvApiBaseUrl } from "@/lib/api";
+import {
+  fetchDashboard,
+  getSsrLoaderFetchOptions,
+  shouldRunSsrLoader,
+} from "@/lib/api";
 import { validateResortContextSearch } from "@/lib/search-params";
 import {
   CIRQUE_BENCHMARK_SUMMARY,
@@ -15,24 +19,15 @@ export interface DashboardLoaderData {
 export const Route = createFileRoute("/dashboard")({
   validateSearch: validateResortContextSearch,
   loader: async ({ context }): Promise<DashboardLoaderData> => {
-    if (typeof window === "undefined" && !getEnvApiBaseUrl()) {
+    if (!shouldRunSsrLoader()) {
       return { dashboard: null };
     }
     try {
-      const signal =
-        typeof window === "undefined" &&
-        typeof AbortSignal !== "undefined" &&
-        "timeout" in AbortSignal
-          ? AbortSignal.timeout(2500)
-          : undefined;
       const result = await context.queryClient.ensureQueryData({
         queryKey: ["dashboard"],
-        queryFn: () =>
-          fetchDashboard({
-            signal,
-            allowFixtureFallback: typeof window !== "undefined" ? undefined : false,
-          }),
+        queryFn: () => fetchDashboard(getSsrLoaderFetchOptions()),
         staleTime: 1000 * 60 * 5,
+        retry: false,
       });
       return { dashboard: result.data };
     } catch {

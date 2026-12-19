@@ -15,6 +15,7 @@ import {
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import type { SavedMountain } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
+import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { useLiveQuery } from "@tanstack/react-db";
@@ -88,13 +89,14 @@ export function CompareView({
     return slugs;
   }, [savedMountains]);
 
+  const isHydrated = useIsHydrated();
   const queryClient = useQueryClient();
   const collections = useMemo(() => getCirqueCollections(queryClient), [queryClient]);
   const liveCompareQuery = useLiveQuery((q) =>
     q.from({ resort: collections.compareResorts }),
   );
   const sourceItems =
-    liveCompareQuery.data && liveCompareQuery.data.length > 0
+    isHydrated && liveCompareQuery.data && liveCompareQuery.data.length > 0
       ? liveCompareQuery.data
       : items;
 
