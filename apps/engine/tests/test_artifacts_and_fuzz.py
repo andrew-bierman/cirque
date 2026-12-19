@@ -106,9 +106,21 @@ def test_extreme_meteorological_inputs_in_physics_and_slr() -> None:
     for ref_elev, target_elev in ((-500.0, 8848.0), (4000.0, 0.0), (2500.0, 2500.0)):
         for wind_kph in (0.0, 250.0):
             oro = orographic_precip_factor(
-                ref_elev, target_elev, wind_kph=wind_kph, wind_dir_deg=270.0, aspect_deg=270.0, slope_deg=90.0
+                ref_elev,
+                target_elev,
+                wind_kph=wind_kph,
+                wind_dir_deg=270.0,
+                aspect_deg=270.0,
+                slope_deg=90.0,
             )
-            w, g = scale_ridge_wind(wind_kph, wind_kph * 1.4, ref_elev, target_elev, slope_deg=90.0, band_key="summit")
+            w, g = scale_ridge_wind(
+                wind_kph,
+                wind_kph * 1.4,
+                ref_elev,
+                target_elev,
+                slope_deg=90.0,
+                band_key="summit",
+            )
             assert 0.75 <= oro <= 1.85
             assert math.isfinite(w) and math.isfinite(g) and w >= 0.0 and g >= w
 
@@ -116,7 +128,12 @@ def test_extreme_meteorological_inputs_in_physics_and_slr() -> None:
 def test_open_meteo_empty_and_malformed_payloads() -> None:
     spec = MODEL_CATALOG["ecmwf_ifs025"]
 
-    empty_run = _parse_hourly_payload(spec, {}, fallback_elevation_m=2600.0, initialized_at="2026-12-19T00:00:00Z")
+    empty_run = _parse_hourly_payload(
+        spec,
+        {},
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
     assert empty_run.elevation_m == 2600.0
     assert empty_run.hourly == []
 
@@ -136,7 +153,12 @@ def test_open_meteo_empty_and_malformed_payloads() -> None:
             "wind_direction_10m": [-90.0, 720.0],
         },
     }
-    parsed = _parse_hourly_payload(spec, malformed_payload, fallback_elevation_m=2600.0, initialized_at="2026-12-19T00:00:00Z")
+    parsed = _parse_hourly_payload(
+        spec,
+        malformed_payload,
+        fallback_elevation_m=2600.0,
+        initialized_at="2026-12-19T00:00:00Z",
+    )
     assert parsed.elevation_m == 2600.0
     assert len(parsed.hourly) == 2
     p0, p1 = parsed.hourly
@@ -172,15 +194,30 @@ def test_snotel_empty_and_malformed_payloads() -> None:
     ]
 
     assert client.parse_observations(stations, []) == []
-    assert client.parse_observations(stations, [{"stationTriplet": "999:XX:SNTL", "data": []}]) == []
+    assert (
+        client.parse_observations(stations, [{"stationTriplet": "999:XX:SNTL", "data": []}])
+        == []
+    )
 
     malformed = [
         {
             "stationTriplet": "301:UT:SNTL",
             "data": [
-                {"stationElement": {"elementCode": "SNWD"}, "values": [{"date": None, "value": 50}, {"date": "2026-12-19 00:00", "value": -4.0}]},
-                {"stationElement": {"elementCode": "WTEQ"}, "values": [{"date": "2026-12-19 00:00", "value": -1.5}]},
-                {"stationElement": {"elementCode": "TOBS"}, "values": [{"date": "2026-12-19 00:00", "value": 14.0}]},
+                {
+                    "stationElement": {"elementCode": "SNWD"},
+                    "values": [
+                        {"date": None, "value": 50},
+                        {"date": "2026-12-19 00:00", "value": -4.0},
+                    ],
+                },
+                {
+                    "stationElement": {"elementCode": "WTEQ"},
+                    "values": [{"date": "2026-12-19 00:00", "value": -1.5}],
+                },
+                {
+                    "stationElement": {"elementCode": "TOBS"},
+                    "values": [{"date": "2026-12-19 00:00", "value": 14.0}],
+                },
             ],
         }
     ]
@@ -315,3 +352,79 @@ def test_build_band_forecast_preserves_full_horizon_and_circular_wind() -> None:
     assert len(fc.hourly) == 2
     assert fc.hourly[0].wind_dir_deg == 0.0
     assert fc.hourly[1].wind_dir_deg == 270.0
+
+
+def test_snotel_timestamp_deltas_and_negative_glitch_clamp() -> None:
+    client = SnotelClient()
+    stations = [
+        StationRef(
+            station_id="301:UT:SNTL",
+            name="Alta",
+            network="SNOTEL",
+            latitude=40.59,
+            longitude=-111.64,
+            elevation_m=2660.0,
+        ),
+    ]
+    # Sparse timestamps (72h ago = 10", 24h ago = -99.9" ultrasonic glitch, now = 20")
+    payload = [
+        {
+            "stationTriplet": "301:UT:SNTL",
+            "data": [
+                {
+                    "stationElement": {"elementCode": "SNWD"},
+                    "values": [
+                        {"date": "2026-12-16 00:00", "value": 10.0},
+                        {"date": "2026-12-18 00:00", "value": -99.9},
+                        {"date": "2026-12-19 00:00", "value": 20.0},
+                    ],
+                },
+                {
+                    "stationElement": {"elementCode": "WTEQ"},
+                    "values": [{"date": "2026-12-19 00:00", "value": 5.0}],
+                },
+            ],
+        }
+    ]
+    obs = client.parse_observations(stations, payload)
+    assert len(obs) == 1
+    # 24h delta clamps -99.9" glitch to 0", so 20" - 0" = 50.8 cm (not 304.5 cm)
+    assert obs[0].snow_24h_cm == 50.8
+    # 72h delta compares against 2026-12-16 00:00 (10"), so 20" - 10" = 25.4 cm
+    assert obs[0].snow_72h_cm == 25.4
+
+
+def test_nws_null_temperature_and_versioned_user_agent() -> None:
+    import asyncio
+
+    import httpx
+
+    from cirque_engine import __version__
+    from cirque_engine.ingest.nws import DEFAULT_USER_AGENT, NwsClient
+    from cirque_engine.resorts import get_resort
+
+    assert __version__ in DEFAULT_USER_AGENT
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "properties": {
+                    "periods": [
+                        {
+                            "startTime": "2026-12-19T00:00:00-07:00",
+                            "temperature": None,
+                            "temperatureUnit": "F",
+                            "windSpeed": "10 mph",
+                            "probabilityOfPrecipitation": {"value": None},
+                            "shortForecast": "Snow",
+                        }
+                    ]
+                }
+            },
+        )
+
+    client = NwsClient(client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)))
+    pts = asyncio.run(client.fetch_hourly_baseline(get_resort("alta")))
+    assert len(pts) == 1
+    assert pts[0].temp_c == 0.0

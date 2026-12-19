@@ -8,10 +8,11 @@ from typing import Any
 
 import httpx
 
+from cirque_engine import __version__
 from cirque_engine.schemas import Resort
 
 NWS_API_BASE = "https://api.weather.gov"
-DEFAULT_USER_AGENT = "(cirque-engine/0.1.0, weather@cirque.local)"
+DEFAULT_USER_AGENT = f"(cirque-engine/{__version__}, weather@cirque.local)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +96,9 @@ class NwsClient:
 
         points: list[NwsHourlyPoint] = []
         for p in periods:
-            raw_temp = float(p.get("temperature", 32.0))
-            unit = str(p.get("temperatureUnit", "F")).upper()
+            raw_temp_val = p.get("temperature")
+            raw_temp = 32.0 if raw_temp_val is None else float(raw_temp_val)
+            unit = str(p.get("temperatureUnit") or "F").upper()
             temp_c = _f_to_c(raw_temp) if unit == "F" else raw_temp
             prob_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
             prob_pct = float(prob_val) if prob_val is not None else 0.0

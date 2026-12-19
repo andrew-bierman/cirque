@@ -316,8 +316,9 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
             }
             for extra_mid in ("ecmwf_aifs", "dwd_icon"):
                 col = f"{extra_mid}_precip_mm"
-                if row.get(col):
-                    model_precips[extra_mid] = float(row[col])
+                raw_extra = row.get(col)
+                if raw_extra is not None and raw_extra.strip() != "":
+                    model_precips[extra_mid] = float(raw_extra)
             model_slrs = {
                 mid: float(row[f"{mid}_slr"]) if row.get(f"{mid}_slr") else 11.5
                 for mid in model_precips
@@ -394,9 +395,12 @@ def train_pipeline(
     slr_model.tune_blend_weights(val_features, val_slr_true)
 
     # Fit precip bias & horizon stacking on train, then calibrate snow & uncertainty on val
-    model_ids = sorted(split.train[0].model_precips_mm.keys())
+    model_ids = sorted({mid for r in split.train for mid in r.model_precips_mm})
     train_model_precips = {
-        mid: np.array([r.model_precips_mm[mid] for r in split.train], dtype=np.float64)
+        mid: np.array(
+            [r.model_precips_mm.get(mid, np.nan) for r in split.train],
+            dtype=np.float64,
+        )
         for mid in model_ids
     }
     train_obs_precip = np.array([r.observed_precip_mm for r in split.train], dtype=np.float64)

@@ -455,3 +455,14 @@ def test_cli_fetch_history_train_and_evaluate_real(
     )
     assert missing_csv_res.weights_path is not None
     assert missing_csv_res.weights_path.exists()
+
+    # Verify sparse optional NWP columns (e.g. ecmwf_aifs_precip_mm present on only some rows)
+    sparse_csv = tmp_path / "sparse_real_storms.csv"
+    lines = real_csv.read_text(encoding="utf-8").splitlines()
+    sparse_lines = [lines[0] + ",ecmwf_aifs_precip_mm"]
+    for idx, line in enumerate(lines[1:]):
+        sparse_lines.append(line + (",8.5" if idx == 0 else ","))
+    sparse_csv.write_text("\n".join(sparse_lines) + "\n", encoding="utf-8")
+    sparse_res = train_pipeline(real_csv=sparse_csv)
+    assert sparse_res.weights_path is None
+    assert sparse_res.test_snow_mae_cm >= 0.0
