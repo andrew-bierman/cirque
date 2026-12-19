@@ -6,14 +6,14 @@ import { isChunkLoadError } from "../src/lib/chunk-reload";
 import {
   corridorIdForResort,
   hasVerifiedTravelData,
-} from "../src/components/travel-corridor-card";
+} from "../src/lib/travel-corridor";
 import {
   POWDER_THRESHOLD_OPTIONS,
   filterCompareItems,
   getPowderThresholdLabel,
 } from "../src/lib/compare-utils";
 import { mergeDashboardResorts, sortDashboardResorts } from "../src/lib/dashboard-utils";
-import { isKnownForecastRouteSlug } from "../src/routes/forecast.$slug";
+import { isKnownForecastRouteSlug } from "../src/lib/forecast-route";
 import { ML_HOLDOUT_LEADERBOARD } from "../src/lib/ml-holdout-data";
 import {
   copyForecastUrl,
