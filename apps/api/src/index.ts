@@ -2,7 +2,7 @@ import { RESORTS_CATALOG, type Resort } from "@cirque/contracts";
 import { createApp } from "./app";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
-import { loadEdgeModelForCountry } from "./services/edge-ml";
+import { loadEdgeModelsForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
 import { refreshUdotTravelSnapshots } from "./services/travel-udot";
@@ -23,24 +23,25 @@ async function refreshResortBatch(
 }> {
   const refreshed: string[] = [];
   const failed: string[] = [];
-  const usEdgeModel = env.DB ? await loadEdgeModelForCountry(env.FORECAST_BUCKET, "US") : null;
-  const globalEdgeModel = env.DB
-    ? await loadEdgeModelForCountry(env.FORECAST_BUCKET, "CH")
-    : null;
+  const usEdgeModels =
+    env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "US") : null;
+  const globalEdgeModels =
+    env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "CH") : null;
   const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_REFRESH_BATCH_SIZE));
 
   for (let i = 0; i < resorts.length; i += batchSize) {
     const batch = resorts.slice(i, i + batchSize);
     const results = await Promise.allSettled(
       batch.map(async (resort) => {
+        const resortEdgeModels =
+          resort.country.trim().toUpperCase() === "US" ? usEdgeModels : globalEdgeModels;
         const forecast = await getOrFetchForecast(resort, env, {
           refresh: true,
           fetchFn: options?.fetchFn,
+          edgeModels: resortEdgeModels ?? undefined,
         });
-        const resortEdgeModel =
-          resort.country.trim().toUpperCase() === "US" ? usEdgeModel : globalEdgeModel;
-        if (env.DB && resortEdgeModel) {
-          await archiveForecastLedger(env, forecast, resortEdgeModel.version);
+        if (env.DB && resortEdgeModels) {
+          await archiveForecastLedger(env, forecast, resortEdgeModels.shortHorizon.version);
         }
         if (resort.stations.some((s) => s.network === "SNOTEL")) {
           await getOrFetchObservations(resort, env, {

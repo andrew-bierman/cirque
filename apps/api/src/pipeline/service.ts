@@ -1,4 +1,5 @@
 import type { ForecastResponse, ObservationsResponse, Resort } from "@cirque/contracts";
+import type { RegionalEdgeModels } from "@cirque/weather-core";
 import {
   getCachedForecast,
   getCachedObservations,
@@ -14,7 +15,12 @@ import { fetchResortObservations } from "./snotel";
 export async function getOrFetchForecast(
   resort: Resort,
   env: Env,
-  options?: { refresh?: boolean; fetchFn?: FetcherLike; waitUntil?: (p: Promise<unknown>) => void },
+  options?: {
+    refresh?: boolean;
+    fetchFn?: FetcherLike;
+    waitUntil?: (p: Promise<unknown>) => void;
+    edgeModels?: RegionalEdgeModels;
+  },
 ): Promise<ForecastResponse> {
   if (!options?.refresh) {
     const cached = await getCachedForecast(env, resort.slug);
@@ -25,6 +31,7 @@ export async function getOrFetchForecast(
 
   const forecast = await generateResortForecast(resort, env, {
     fetchFn: options?.fetchFn,
+    edgeModels: options?.edgeModels,
   });
 
   const persistTask = Promise.all([

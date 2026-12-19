@@ -223,6 +223,38 @@ export async function loadEdgeModelForCountry(
   return DEFAULT_CIRQUE_EDGE_MODEL;
 }
 
+export interface RegionalEdgeModels {
+  shortHorizon: CirqueEdgeModelWeights;
+  multiHorizon: CirqueEdgeModelWeights;
+}
+
+/**
+ * Loads both short-horizon (24h) and multi-horizon (48h+) Cirque Edge weights
+ * for a resort country, avoiding duplicate R2 lookups when both resolve to the same key.
+ */
+export async function loadEdgeModelsForCountry(
+  bucket: ObjectBucketLike | undefined,
+  country: string,
+): Promise<RegionalEdgeModels> {
+  if (!bucket) {
+    return {
+      shortHorizon: DEFAULT_CIRQUE_EDGE_MODEL,
+      multiHorizon: DEFAULT_CIRQUE_EDGE_MODEL,
+    };
+  }
+  const shortKey = selectEdgeModelKey(country, 24);
+  const mhKey = selectEdgeModelKey(country, 48);
+  if (shortKey === mhKey) {
+    const model = await loadEdgeModelForCountry(bucket, country, 24);
+    return { shortHorizon: model, multiHorizon: model };
+  }
+  const [shortHorizon, multiHorizon] = await Promise.all([
+    loadEdgeModelForCountry(bucket, country, 24),
+    loadEdgeModelForCountry(bucket, country, 48),
+  ]);
+  return { shortHorizon, multiHorizon };
+}
+
 function softplus(x: number): number {
   return x > 20 ? x : Math.log1p(Math.exp(x));
 }
