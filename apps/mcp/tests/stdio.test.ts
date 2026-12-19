@@ -734,8 +734,8 @@ test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, 
   expect(pointRes.isError).toBeFalsy();
   const pointData = (pointRes.structuredContent as { data: Record<string, unknown> }).data;
   expect(pointData.resortSlug).toBe("point-40.58--111.64");
-  expect("bands" in pointData).toBe(false);
-  expect((pointRes._meta as { bands?: { mid?: { elevationM?: number } } })?.bands?.mid?.elevationM).toBe(2945);
+  expect((pointData.bands as { mid?: { elevationM?: number } })?.mid?.elevationM).toBe(2945);
+  expect(pointRes._meta).toBeUndefined();
 
   const alertsRes = await client.callTool({
     name: "get_resort_alerts",

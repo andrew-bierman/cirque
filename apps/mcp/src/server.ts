@@ -368,12 +368,17 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   const REGIONS = ["Wasatch", "Colorado", "Tahoe", "Tetons", "Pacific Northwest", "Alps", "Japan", "British Columbia"];
 
   async function completeResortSlug(value: string): Promise<string[]> {
-    const q = value.trim();
+    const q = typeof value === "string" ? value.trim() : "";
     if (!q) return FALLBACK_RESORTS;
+    if (q.length > 100) return [];
     const res = await get("/v1/resorts/search", { q }, true);
     const results = Array.isArray(res.data?.results) ? res.data.results : [];
     const slugs = results
-      .map((item) => (typeof item === "object" && item && "slug" in item ? String((item as { slug: unknown }).slug) : ""))
+      .map((item) => {
+        if (typeof item !== "object" || !item || !("slug" in item)) return "";
+        const raw = (item as { slug: unknown }).slug;
+        return typeof raw === "string" ? raw.trim() : "";
+      })
       .filter(Boolean)
       .slice(0, 10);
     if (slugs.length > 0) return slugs;
@@ -381,12 +386,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   }
 
   function completeCorridor(value: string): string[] {
-    const q = value.trim().toLowerCase();
+    const q = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (q.length > 100) return [];
     return CORRIDORS.filter((c) => !q || c.includes(q));
   }
 
   function completeRegion(value: string): string[] {
-    const q = value.trim().toLowerCase();
+    const q = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (q.length > 100) return [];
     return REGIONS.filter((r) => !q || r.toLowerCase().includes(q));
   }
 
@@ -466,10 +473,10 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (data && isValidTravelData(data)) {
         return boundedOutput(
           { source: res.source, data: sanitizeTravelData(data) },
-          () => output(unknownTravelPayload(corridor, "response_too_large", res.source)),
+          () => output(unknownTravelPayload(corridor, "response_too_large", res.source), true),
         );
       }
-      return output(unknownTravelPayload(corridor, res.reason ?? "invalid_response", res.source));
+      return output(unknownTravelPayload(corridor, res.reason ?? "invalid_response", res.source), true);
     },
   );
 
@@ -479,7 +486,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         .string()
         .trim()
         .min(1)
-        .max(1000)
+        .max(maxItems * 101)
         .refine(
           (value) => {
             const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -491,7 +498,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           },
           { message: `slugs must be a comma-separated list of 1-${maxItems} valid resort identifiers` },
         ),
-      z.array(identifier).min(1).max(maxItems),
+      z.array(z.string().trim().pipe(identifier)).min(1).max(maxItems),
     ]);
   }
 
@@ -557,15 +564,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (timezone !== undefined) query.timezone = timezone;
       const res = await get("/v1/forecast/point", query, false, ctx.mcpReq.signal);
       if (!res.data) return result(res);
-      const { resortSlug, resortName, region, timezone: tz, briefing, provenance, bands } = res.data;
-      if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
+      const summary = extractForecastSummary(res.data);
+      if (!summary) {
         return result({ source: res.source, reason: "invalid_response" });
       }
-      const uiBands = summarizeBands(bands);
-      return result(
-        { source: res.source, data: { resortSlug, resortName, region, timezone: tz, briefing, provenance } },
-        uiBands ? { bands: uiBands } : undefined,
-      );
+      return result({
+        source: res.source,
+        data: summary.uiBands ? { ...summary.core, bands: summary.uiBands } : summary.core,
+      });
     },
   );
 
@@ -639,20 +645,38 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         get("/v1/accuracy", undefined, false, ctx.mcpReq.signal),
         get("/v1/accuracy/live-summary", undefined, false, ctx.mcpReq.signal),
       ]);
+      const errors: JsonObject = {};
+      if (!scorecardRes.data) {
+        const reason = scorecardRes.reason ?? "upstream_unavailable";
+        errors.scorecard = { reason, message: explain(reason) };
+      }
+      if (!liveRes.data) {
+        const reason = liveRes.reason ?? "upstream_unavailable";
+        errors.liveSummary = { reason, message: explain(reason) };
+      }
+      const combinedSource = { scorecard: scorecardRes.source, liveSummary: liveRes.source };
       if (!scorecardRes.data && !liveRes.data) {
-        return result({
-          source: liveRes.source,
-          reason: liveRes.reason ?? scorecardRes.reason ?? "upstream_unavailable",
-        });
+        const reason = liveRes.reason ?? scorecardRes.reason ?? "upstream_unavailable";
+        return output(
+          {
+            status: "unknown",
+            reason,
+            message: explain(reason),
+            source: combinedSource,
+            errors,
+          },
+          true,
+        );
       }
       return result({
-        source: { scorecard: scorecardRes.source, liveSummary: liveRes.source },
+        source: combinedSource,
         data: {
           models: `${CIRQUE_MODELS.conus.id} / ${CIRQUE_MODELS.global.id}`,
           holdoutConus: CIRQUE_MODELS.conus,
           holdoutGlobal: CIRQUE_MODELS.global,
           scorecard: scorecardRes.data ?? null,
           liveSummary: liveRes.data ?? null,
+          ...(Object.keys(errors).length > 0 ? { errors } : {}),
         },
       });
     },
@@ -872,8 +896,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Plan a Powder Trip",
       description: "Find the best upcoming storm window and canyon road status for a ski region.",
       argsSchema: {
-        region: completable(z.string().min(1).describe("Mountain region or state (e.g. Wasatch, Colorado, Japan, Alps)"), completeRegion),
-        days: z.string().optional().describe("Trip horizon in days (default 3-5)"),
+        region: completable(z.string().trim().min(1).max(100).describe("Mountain region or state (e.g. Wasatch, Colorado, Japan, Alps)"), completeRegion),
+        days: z.string().trim().min(1).max(32).optional().describe("Trip horizon in days (default 3-5)"),
       },
     },
     ({ region, days }) => ({
@@ -895,7 +919,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Compare Resorts Side by Side",
       description: "Compare snowfall, snow quality, wind scour, and elevation bands across resorts.",
       argsSchema: {
-        resorts: z.string().min(1).describe("Comma-separated resort names or slugs (e.g. alta,snowbird,jackson-hole)"),
+        resorts: z.string().trim().min(1).max(1000).describe("Comma-separated resort names or slugs (e.g. alta,snowbird,jackson-hole)"),
       },
     },
     ({ resorts }) => ({
@@ -917,7 +941,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Explain Resort Forecast Physics",
       description: "Break down NWP model spread, 700 hPa DGZ, SLR, and SNOTEL observations for a resort.",
       argsSchema: {
-        resort: completable(z.string().min(1).describe("Resort slug (e.g. alta)"), completeResortSlug),
+        resort: completable(z.string().trim().min(1).max(100).describe("Resort slug (e.g. alta)"), completeResortSlug),
       },
     },
     ({ resort }) => ({
@@ -990,8 +1014,9 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     const meta = oa.toolResponseMetadata || {};
     const data = out.data || out;
     const slug = typeof data.resortSlug === "string" ? data.resortSlug : "";
+    const errMsg = typeof out.message === "string" && out.message ? out.message : "";
     document.getElementById("name").textContent = data.resortName || slug || "Cirque Forecast";
-    document.getElementById("summary").textContent = (data.briefing && data.briefing.headline) || "Elevation-calibrated snowfall quantiles (p10-p90).";
+    document.getElementById("summary").textContent = errMsg || (data.briefing && data.briefing.headline) || "Elevation-calibrated snowfall quantiles (p10-p90).";
     const bands = meta.bands || data.bands || {};
     const el = document.getElementById("bands");
     el.replaceChildren();
@@ -1014,9 +1039,11 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     document.getElementById("btn-obs").onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Check SNOTEL observations and travel corridor for " + (data.resortName || slug || "this resort") });
     document.getElementById("btn-open").onclick = () => {
       if (!oa.openExternal) return;
-      const href = typeof meta.resortUrl === "string" && meta.resortUrl.startsWith("https://cirque.ski/")
+      const prefix = "https://cirque.ski/forecast/";
+      const hasMetaUrl = typeof meta.resortUrl === "string" && meta.resortUrl.startsWith(prefix) && meta.resortUrl.length > prefix.length;
+      const href = hasMetaUrl
         ? meta.resortUrl
-        : "https://cirque.ski/forecast/" + encodeURIComponent(slug);
+        : (slug ? prefix + encodeURIComponent(slug) : "https://cirque.ski");
       oa.openExternal({ href });
     };
   }
@@ -1078,6 +1105,20 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     const leaders = Array.isArray(data.leaders) ? data.leaders.slice(0, 8) : [];
     const el = document.getElementById("rows");
     el.replaceChildren();
+    if (typeof out.message === "string" && out.message) {
+      const msg = document.createElement("div");
+      msg.className = "muted";
+      msg.textContent = out.message;
+      el.appendChild(msg);
+      return;
+    }
+    if (leaders.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "No snowfall leaders available.";
+      el.appendChild(empty);
+      return;
+    }
     leaders.forEach((r) => {
       if (!r || typeof r !== "object") return;
       const div = document.createElement("div");
