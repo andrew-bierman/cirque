@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -704,15 +705,17 @@ private fun ModelsAndPhysicsCard(
 @Composable
 private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
     var expanded by remember(alertsResponse.resortSlug) { mutableStateOf(false) }
-    val topSeverity = alertsResponse.alerts.minByOrNull { it.severity.ordinal }?.severity ?: AlertSeverity.UNKNOWN
+    val topAlert = alertsResponse.alerts.minByOrNull { it.severity.ordinal }
+    val topSeverity = topAlert?.severity ?: AlertSeverity.UNKNOWN
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val containerColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.errorContainer
-        AlertSeverity.MODERATE -> Color(0xFFFFF3CD)
+        AlertSeverity.MODERATE -> if (isDarkTheme) Color(0xFF4A3800) else Color(0xFFFFF3CD)
         AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.onErrorContainer
-        AlertSeverity.MODERATE -> Color(0xFF664D03)
+        AlertSeverity.MODERATE -> if (isDarkTheme) Color(0xFFFFE082) else Color(0xFF664D03)
         AlertSeverity.MINOR, AlertSeverity.UNKNOWN -> MaterialTheme.colorScheme.onSecondaryContainer
     }
 
@@ -748,7 +751,7 @@ private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = alertsResponse.alerts.first().event,
+                            text = topAlert?.event ?: alertsResponse.alerts.first().event,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
