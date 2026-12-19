@@ -147,9 +147,30 @@ function ResearchPage() {
               h3: ({ children }) => (
                 <h4 className="mt-5 text-base font-semibold text-ink">{children}</h4>
               ),
-              p: ({ children }) => (
-                <p className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">{children}</p>
-              ),
+              p: ({ node, children }) => {
+                const onlyImage =
+                  node?.children?.length === 1 &&
+                  node.children[0]?.type === "element" &&
+                  node.children[0].tagName === "img";
+                if (onlyImage) {
+                  return <>{children}</>;
+                }
+                const hasImage = node?.children?.some(
+                  (child) => child.type === "element" && child.tagName === "img",
+                );
+                if (hasImage) {
+                  return (
+                    <div className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+                      {children}
+                    </div>
+                  );
+                }
+                return (
+                  <p className="text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+                    {children}
+                  </p>
+                );
+              },
               ul: ({ children }) => (
                 <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
                   {children}
@@ -160,13 +181,22 @@ function ResearchPage() {
                   {children}
                 </ol>
               ),
-              table: ({ children }) => (
-                <div tabIndex={0} role="region" aria-label="Research data table" className="my-4 overflow-x-auto rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier">
-                  <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                    {children}
-                  </table>
-                </div>
-              ),
+              table: ({ node, children }) => {
+                const line = node?.position?.start?.line;
+                const label = line ? `Research data table (line ${line})` : "Research data table";
+                return (
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label={label}
+                    className="my-4 overflow-x-auto rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+                  >
+                    <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                      {children}
+                    </table>
+                  </div>
+                );
+              },
               thead: ({ children }) => (
                 <thead className="border-b border-border bg-surface-subtle text-ink">
                   {children}
