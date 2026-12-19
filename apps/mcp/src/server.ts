@@ -27,14 +27,49 @@ const MESSAGES: Record<string, string> = {
 };
 const UNQUALIFIED_SOURCE =
   "No qualified public source is currently available for this signal, so its status is unknown, not clear or open.";
+const TRAVEL_REASON_MESSAGES: Record<string, string> = {
+  no_active_closure_reported:
+    "The live agency feed currently reports no active closure for this corridor; status remains unknown, not confirmed open. Follow posted signs and officers.",
+  no_active_alerts_reported:
+    "Available agency or weather feeds currently report no active alerts for this corridor; status remains unknown, not confirmed clear. Follow posted signs and officers.",
+  no_active_traction_order_reported:
+    "The live agency feed currently reports no active traction order for this corridor; status remains unknown, not confirmed unrestricted. Follow posted signs and officers.",
+  checkpoint_data_cannot_establish_corridor_clearance:
+    "Sampled chain-control checkpoints do not currently show an active chain requirement, but checkpoint data cannot establish that the entire corridor is clear; status remains unknown, not clear or open.",
+  not_covered_by_chain_control_feed:
+    "This signal is not covered by the available chain-control feed, so its status is unknown, not clear or open.",
+  stale_or_unverifiable_snapshot:
+    "The latest agency snapshot is stale or cannot be verified as current, so its status is unknown, not clear or open.",
+  no_qualified_snapshot_or_match:
+    "No current agency snapshot or matching corridor record is available for this signal, so its status is unknown, not clear or open.",
+  no_qualified_keyless_feed: UNQUALIFIED_SOURCE,
+  no_qualified_timestamped_bulletin:
+    "No timestamped agency traction bulletin is currently available for this signal, so its status is unknown, not clear or open.",
+  feed_unavailable:
+    "The upstream agency feed is temporarily unavailable for this signal, so its status is unknown, not clear or open.",
+  source_timestamp_not_published:
+    "The agency bulletin does not publish an update timestamp, so freshness cannot be verified and status remains unknown, not clear or open.",
+  no_unambiguous_match:
+    "The agency bulletin did not contain an unambiguous match for this corridor, so its status is unknown, not clear or open.",
+};
 const explain = (reason: string | undefined) =>
-  reason === undefined ? undefined : MESSAGES[reason] ?? MESSAGES.invalid_response;
+  reason === undefined
+    ? undefined
+    : Object.hasOwn(MESSAGES, reason)
+      ? MESSAGES[reason]
+      : MESSAGES.invalid_response;
+const explainTravelReason = (reason: string) =>
+  Object.hasOwn(TRAVEL_REASON_MESSAGES, reason)
+    ? TRAVEL_REASON_MESSAGES[reason]
+    : UNQUALIFIED_SOURCE;
 
 const TRAVEL_SECTIONS = ["road", "traction", "closure", "alerts"] as const;
+const BAND_KEYS = ["base", "mid", "summit"] as const;
 
 /**
- * Replaces the API's machine reason codes (for example `no_qualified_keyless_feed`)
- * inside each travel section with a plain-language sentence. Evidence is otherwise untouched.
+ * Replaces the API's machine reason codes (for example `no_qualified_keyless_feed`
+ * or `no_active_closure_reported`) inside each travel section with an accurate
+ * plain-language sentence. Evidence is otherwise untouched.
  */
 export function sanitizeTravelData(data: JsonObject): JsonObject {
   const clean: JsonObject = { ...data };
@@ -42,10 +77,66 @@ export function sanitizeTravelData(data: JsonObject): JsonObject {
     const section = clean[key];
     if (section && typeof section === "object" && !Array.isArray(section) && "reason" in section) {
       const { reason, ...rest } = section as JsonObject;
-      clean[key] = typeof reason === "string" ? { ...rest, reason: UNQUALIFIED_SOURCE } : rest;
+      clean[key] = typeof reason === "string" ? { ...rest, reason: explainTravelReason(reason) } : rest;
     }
   }
   return clean;
+}
+
+function pickSnowRange(value: unknown): JsonObject | undefined {
+  const parsed = obj.safeParse(value);
+  if (!parsed.success) return undefined;
+  const range: JsonObject = {};
+  for (const key of ["p10Cm", "p50Cm", "p90Cm"] as const) {
+    if (typeof parsed.data[key] === "number" && Number.isFinite(parsed.data[key])) {
+      range[key] = parsed.data[key];
+    }
+  }
+  return Object.keys(range).length > 0 ? range : undefined;
+}
+
+/**
+ * Projects compact per-band summary objects for widget `_meta.bands`,
+ * stripping bulky `hourly` and `daily` arrays so `_meta` stays bounded.
+ */
+export function summarizeBands(bands: unknown): JsonObject | undefined {
+  const parsed = obj.safeParse(bands);
+  if (!parsed.success) return undefined;
+  const summary: JsonObject = {};
+  for (const bandKey of BAND_KEYS) {
+    const bandParsed = obj.safeParse(parsed.data[bandKey]);
+    if (!bandParsed.success) continue;
+    const raw = bandParsed.data;
+    const compact: JsonObject = {};
+    if (typeof raw.band === "string") compact.band = raw.band;
+    if (typeof raw.elevationM === "number" && Number.isFinite(raw.elevationM)) compact.elevationM = raw.elevationM;
+    if (typeof raw.elevationFt === "number" && Number.isFinite(raw.elevationFt)) compact.elevationFt = raw.elevationFt;
+    if (typeof raw.snowOvernightCm === "number" && Number.isFinite(raw.snowOvernightCm)) {
+      compact.snowOvernightCm = raw.snowOvernightCm;
+    }
+    const snow24h = pickSnowRange(raw.snow24h);
+    if (snow24h) compact.snow24h = snow24h;
+    const snow48h = pickSnowRange(raw.snow48h);
+    if (snow48h) compact.snow48h = snow48h;
+    const snow7d = pickSnowRange(raw.snow7d);
+    if (snow7d) compact.snow7d = snow7d;
+    if (typeof raw.currentTempC === "number" && Number.isFinite(raw.currentTempC)) {
+      compact.currentTempC = raw.currentTempC;
+    }
+    if (typeof raw.temperatureC === "number" && Number.isFinite(raw.temperatureC)) {
+      compact.temperatureC = raw.temperatureC;
+    }
+    if (typeof raw.currentWindKph === "number" && Number.isFinite(raw.currentWindKph)) {
+      compact.currentWindKph = raw.currentWindKph;
+    }
+    if (typeof raw.avgSlr24h === "number" && Number.isFinite(raw.avgSlr24h)) compact.avgSlr24h = raw.avgSlr24h;
+    if (typeof raw.snowQuality === "string") compact.snowQuality = raw.snowQuality;
+    if (typeof raw.powderScore === "number" && Number.isFinite(raw.powderScore)) {
+      compact.powderScore = raw.powderScore;
+    }
+    if (Object.keys(compact).length > 0) summary[bandKey] = compact;
+  }
+  return Object.keys(summary).length > 0 ? summary : undefined;
 }
 
 function apiOrigin(value: string): URL {
@@ -80,18 +171,28 @@ function boundedOutput(
   meta?: JsonObject,
 ) {
   let serialized: string;
+  let metaSerialized = "";
   try {
     serialized = JSON.stringify(value);
+    if (meta) metaSerialized = JSON.stringify(meta);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return onOversized();
   }
-  return new TextEncoder().encode(serialized).byteLength > MAX_RESULT_BYTES
+  const encoder = new TextEncoder();
+  const totalBytes =
+    encoder.encode(serialized).byteLength +
+    (meta ? encoder.encode(metaSerialized).byteLength : 0);
+  return totalBytes > MAX_RESULT_BYTES
     ? onOversized()
     : output(value, false, serialized, meta);
 }
 
-async function readApiBody(body: ReadableStream<Uint8Array>) {
+type ReadApiBodyResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "response_too_large" | "invalid_response" };
+
+async function readApiBody(body: ReadableStream<Uint8Array>): Promise<ReadApiBodyResult> {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let bytes = 0;
@@ -99,13 +200,28 @@ async function readApiBody(body: ReadableStream<Uint8Array>) {
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) {
+        try {
+          return { ok: true, text: text + decoder.decode() };
+        } catch (error) {
+          if (error instanceof TypeError) return { ok: false, reason: "invalid_response" };
+          throw error;
+        }
+      }
       bytes += value.byteLength;
       if (bytes > MAX_API_BYTES) {
         await reader.cancel();
-        return null;
+        return { ok: false, reason: "response_too_large" };
       }
-      text += decoder.decode(value, { stream: true });
+      try {
+        text += decoder.decode(value, { stream: true });
+      } catch (error) {
+        if (error instanceof TypeError) {
+          await reader.cancel();
+          return { ok: false, reason: "invalid_response" };
+        }
+        throw error;
+      }
     }
   } finally {
     reader.releaseLock();
@@ -136,9 +252,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       source.retrievedAt = new Date().toISOString();
       if (!res.ok) return { source, reason: res.status === 404 ? "not_found" : "upstream_unavailable" } as const;
       if (!res.body) return { source, reason: "invalid_response" } as const;
-      const text = await readApiBody(res.body);
-      if (text === null) return { source, reason: "response_too_large" } as const;
-      const payload: unknown = JSON.parse(text);
+      const bodyResult = await readApiBody(res.body);
+      if (!bodyResult.ok) return { source, reason: bodyResult.reason } as const;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(bodyResult.text);
+      } catch {
+        return { source, reason: "invalid_response" } as const;
+      }
       const parsed = obj.safeParse(collection && Array.isArray(payload) ? { results: payload } : collection ? null : payload);
       if (!parsed.success) return { source, reason: "invalid_response" } as const;
       return { source, data: parsed.data } as const;
@@ -154,7 +275,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   }
 
   const FALLBACK_RESORTS = ["alta", "snowbird", "jackson-hole", "mammoth-mountain", "niseko"];
-  const CORRIDORS = ["little-cottonwood-canyon", "big-cottonwood-canyon", "donner-pass-i80"];
+  const CORRIDORS = ["donner-pass-i80", "little-cottonwood-canyon", "big-cottonwood-canyon", "i-70-vail-pass"];
   const REGIONS = ["Wasatch", "Colorado", "Tahoe", "Tetons", "Pacific Northwest", "Alps", "Japan", "British Columbia"];
 
   async function completeResortSlug(value: string): Promise<string[]> {
@@ -214,11 +335,11 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (typeof resortSlug !== "string" || !obj.safeParse(briefing).success || !obj.safeParse(provenance).success) {
         return result({ source: res.source, reason: "invalid_response" });
       }
-      // Keep structuredContent lean for LLM context; pass UI-only band summary in _meta (toolResponseMetadata).
-      const uiBands = obj.safeParse(bands).success ? bands : undefined;
+      // Keep structuredContent lean for LLM context; pass compact UI-only band summary in _meta (toolResponseMetadata).
+      const uiBands = summarizeBands(bands);
       return result(
         { source: res.source, data: { resortSlug, resortName, region, timezone, briefing, provenance } },
-        { resortUrl: `https://cirque.ski/forecast/${resortSlug}`, ...(uiBands ? { bands: uiBands } : {}) },
+        { resortUrl: `https://cirque.ski/forecast/${encodeURIComponent(resortSlug)}`, ...(uiBands ? { bands: uiBands } : {}) },
       );
     },
   );
@@ -244,7 +365,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "get_travel_corridor",
     {
       title: "Get Canyon Travel Corridor",
-      description: "Read sourced road observations, traction orders, and closures separately. Corridor IDs include little-cottonwood-canyon, big-cottonwood-canyon, and donner-pass-i80. Unknown is not clear or open; follow posted signs and officers.",
+      description: "Read sourced road observations, traction orders, closures, and alerts separately. Corridor IDs include donner-pass-i80, little-cottonwood-canyon, big-cottonwood-canyon, and i-70-vail-pass. Unknown is not clear or open; follow posted signs and officers.",
       inputSchema: z.object({ corridor: identifier }),
       annotations: readOnly,
     },
@@ -263,10 +384,12 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         road: { status: "unknown" },
         traction: { status: "unknown" },
         closure: { status: "unknown" },
+        alerts: { status: "unknown" },
         source: res.source,
       });
       if (data && obj.safeParse(data.corridor).success && typeof data.checkedAt === "string" &&
-        hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure)) {
+        hasStatus(data.road) && hasStatus(data.traction) && hasStatus(data.closure) &&
+        (data.alerts === undefined || hasStatus(data.alerts))) {
         return boundedOutput({ source: res.source, data: sanitizeTravelData(data) }, () => output(unknown("response_too_large")));
       }
       return output(unknown(res.reason ?? "invalid_response"));
@@ -591,23 +714,36 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     const out = oa.toolOutput || {};
     const meta = oa.toolResponseMetadata || {};
     const data = out.data || out;
-    const slug = data.resortSlug || "";
+    const slug = typeof data.resortSlug === "string" ? data.resortSlug : "";
     document.getElementById("name").textContent = data.resortName || slug || "Cirque Forecast";
-    document.getElementById("summary").textContent = (data.briefing && data.briefing.summary) || "Elevation-calibrated snowfall quantiles (p10-p90).";
+    document.getElementById("summary").textContent = (data.briefing && data.briefing.headline) || "Elevation-calibrated snowfall quantiles (p10-p90).";
     const bands = meta.bands || data.bands || {};
     const el = document.getElementById("bands");
-    el.innerHTML = "";
+    el.replaceChildren();
     ["base", "mid", "summit"].forEach((k) => {
       const b = bands[k];
-      if (!b) return;
+      if (!b || typeof b !== "object") return;
       const div = document.createElement("div");
       div.className = "band";
-      const snow = b.snow48hCm != null ? b.snow48hCm + " cm / 48h" : (b.snowQuality || "--");
-      div.innerHTML = '<div class="lbl">' + k + '</div><div class="val">' + snow + '</div>';
+      const lbl = document.createElement("div");
+      lbl.className = "lbl";
+      lbl.textContent = k;
+      const val = document.createElement("div");
+      val.className = "val";
+      const snow48h = b.snow48h && typeof b.snow48h.p50Cm === "number" ? b.snow48h.p50Cm : null;
+      const snow7d = b.snow7d && typeof b.snow7d.p50Cm === "number" ? b.snow7d.p50Cm : null;
+      val.textContent = snow48h !== null ? snow48h + " cm / 48h" : (snow7d !== null ? snow7d + " cm / 7d" : (b.snowQuality || "--"));
+      div.append(lbl, val);
       el.appendChild(div);
     });
     document.getElementById("btn-obs").onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Check SNOTEL observations and travel corridor for " + (data.resortName || slug || "this resort") });
-    document.getElementById("btn-open").onclick = () => oa.openExternal && oa.openExternal({ href: meta.resortUrl || ("https://cirque.ski/forecast/" + slug) });
+    document.getElementById("btn-open").onclick = () => {
+      if (!oa.openExternal) return;
+      const href = typeof meta.resortUrl === "string" && meta.resortUrl.startsWith("https://cirque.ski/")
+        ? meta.resortUrl
+        : "https://cirque.ski/forecast/" + encodeURIComponent(slug);
+      oa.openExternal({ href });
+    };
   }
   render();
   window.addEventListener("openai:set_globals", render, { passive: true });
@@ -666,13 +802,21 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     const data = out.data || out;
     const leaders = Array.isArray(data.leaders) ? data.leaders.slice(0, 8) : [];
     const el = document.getElementById("rows");
-    el.innerHTML = "";
+    el.replaceChildren();
     leaders.forEach((r) => {
+      if (!r || typeof r !== "object") return;
       const div = document.createElement("div");
       div.className = "row";
-      const snow = r.snow48hCm != null ? r.snow48hCm + " cm / 48h" : (r.snow7dCm != null ? r.snow7dCm + " cm / 7d" : "");
-      div.innerHTML = '<span>' + (r.name || r.slug) + '</span><span class="muted">' + snow + '</span>';
-      div.onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Show full Base/Mid/Summit forecast for " + (r.name || r.slug) });
+      const label = String(r.name || r.slug || "");
+      const nameEl = document.createElement("span");
+      nameEl.textContent = label;
+      const snowEl = document.createElement("span");
+      snowEl.className = "muted";
+      const snow48h = r.snow48h && typeof r.snow48h.p50Cm === "number" ? r.snow48h.p50Cm : null;
+      const snow7d = r.snow7d && typeof r.snow7d.p50Cm === "number" ? r.snow7d.p50Cm : null;
+      snowEl.textContent = snow48h !== null ? snow48h + " cm / 48h" : (snow7d !== null ? snow7d + " cm / 7d" : "");
+      div.append(nameEl, snowEl);
+      div.onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Show full Base/Mid/Summit forecast for " + label });
       el.appendChild(div);
     });
   }
