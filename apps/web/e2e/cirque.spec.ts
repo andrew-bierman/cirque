@@ -262,7 +262,8 @@ test.describe("Cirque Web E2E", () => {
 
     const navLabels = await page
       .getByRole("banner")
-      .getByRole("tab")
+      .getByRole("navigation", { name: "Cirque views" })
+      .getByRole("link")
       .allTextContents();
     expect(navLabels).toEqual(["Dashboard", "Forecast", "Map", "Compare"]);
 
@@ -349,9 +350,10 @@ test.describe("Cirque Web E2E", () => {
     await page.goto("/?resort=mt-superior&tab=compare");
 
     await expect(page).toHaveURL(/\/compare/);
-    const compareTab = page.getByRole("tab", { name: "Compare" });
-    const forecastTab = page.getByRole("tab", { name: "Forecast" });
-    await expect(compareTab).toHaveAttribute("aria-selected", "true");
+    const primaryNav = page.getByRole("navigation", { name: "Cirque views" });
+    const compareLink = primaryNav.getByRole("link", { name: "Compare" });
+    const forecastLink = primaryNav.getByRole("link", { name: "Forecast" });
+    await expect(compareLink).toHaveAttribute("aria-current", "page");
     await expect(
       page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
     ).toBeVisible();
@@ -359,7 +361,7 @@ test.describe("Cirque Web E2E", () => {
       page.getByRole("banner").locator("select"),
     ).toHaveCount(0);
 
-    await forecastTab.click();
+    await forecastLink.click();
     await expect(page).toHaveURL(/\/forecast\/mt-superior/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Mt. Superior / Cardiff Pass" }),
@@ -370,7 +372,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(
       page.getByRole("banner").locator("select"),
     ).toHaveCount(0);
-    await page.getByRole("tab", { name: "Forecast" }).click();
+    await primaryNav.getByRole("link", { name: "Forecast" }).click();
     await expect(page).toHaveURL(/\/forecast\/alta/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Alta Ski Area" }),
@@ -415,7 +417,7 @@ test.describe("Cirque Web E2E", () => {
     isMobile,
   }) => {
     await page.goto("/forecast/alta");
-    await page.getByRole("tab", { name: "Compare" }).click();
+    await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Compare" }).click();
     await expect(page).toHaveURL(/\/compare$/);
 
     await expect(
@@ -551,7 +553,7 @@ test.describe("Cirque Web E2E", () => {
   }) => {
     test.setTimeout(60_000);
     await page.goto("/forecast/alta");
-    await page.getByRole("tab", { name: "Map" }).click();
+    await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Map" }).click();
     await expect(page).toHaveURL(/\/map$/);
 
     await expect(page.getByRole("button", { name: /wasatch/i })).toHaveCount(0);
@@ -676,7 +678,7 @@ test.describe("Cirque Web E2E", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    await page.getByRole("tab", { name: "Compare" }).click();
+    await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Compare" }).click();
     const savedTab = page.getByRole("tab", { name: /^Saved \(1\)$/ });
     await expect(savedTab).toBeVisible();
     await savedTab.click();
@@ -1037,7 +1039,7 @@ test.describe("Cirque Web E2E", () => {
     await page.goto("/map/jackson-hole");
     await expect(page).toHaveTitle(/Jackson Hole 3D Snow Map — Cirque/);
     await expect(page.getByRole("banner").locator("select")).toHaveCount(0);
-    await page.getByRole("tab", { name: "Forecast" }).click();
+    await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Forecast" }).click();
     await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Jackson Hole" }),
@@ -1178,7 +1180,7 @@ test.describe("Cirque Web E2E", () => {
       await page.goto(routePath);
       const pill = page
         .getByRole("banner")
-        .locator('nav[aria-label="Page navigation"], div[role="tablist"][aria-label="Cirque views"]');
+        .locator('nav[aria-label="Page navigation"], nav[aria-label="Cirque views"]');
       await expect(pill).toBeVisible();
       const box = await pill.boundingBox();
       expect(box, `PrimaryNavPill boundingBox on ${routePath}`).not.toBeNull();
