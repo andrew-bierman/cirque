@@ -20,7 +20,7 @@ import { z } from "zod";
 import apiPackageJson from "../package.json";
 import { checkRateLimit, createApp } from "../src/app";
 import { ALERTS_CACHE_CONTROL, mapNwsFeatures } from "../src/routes/alerts";
-import { MAX_CONCURRENT_RESORT_FETCHES } from "../src/routes/compare";
+import { MAX_CONCURRENT_RESORT_FETCHES, fetchCompareForecasts } from "../src/routes/compare";
 import { FORECAST_CACHE_CONTROL } from "../src/routes/forecast";
 import { OBSERVATIONS_CACHE_CONTROL } from "../src/routes/observations";
 import {
@@ -2753,5 +2753,55 @@ describe("D1/R2 storage failure isolation and observability", () => {
     }
     expect(await getCachedForecast({}, "synthetic-cap-0")).toBeNull();
     expect(await getCachedForecast({}, "synthetic-cap-269")).not.toBeNull();
+  });
+
+  it("sets Cache-Control: no-store on /v1/compare and /v1/dashboard when any resort falls back, and deduplicates edge weight loads with waitUntil", async () => {
+    clearInMemoryCaches();
+    const failingFetch: FetcherLike = async () =>
+      new Response("upstream down", { status: 503 });
+    const app = createApp({ fetchFn: failingFetch });
+
+    const compareRes = await app.request("/v1/compare?slugs=alta,snowbird");
+    expect(compareRes.status).toBe(200);
+    expect(compareRes.headers.get("Cache-Control")).toBe("no-store");
+
+    clearInMemoryCaches();
+    const dashboardRes = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=2");
+    expect(dashboardRes.status).toBe(200);
+    expect(dashboardRes.headers.get("Cache-Control")).toBe("no-store");
+
+    // Verify fetchCompareForecasts deduplicates R2 edge-model loads per country and forwards waitUntil
+    clearInMemoryCaches();
+    let r2GetCount = 0;
+    const mockBucket = {
+      async get(key: string) {
+        if (key.startsWith("models/")) {
+          r2GetCount += 1;
+          return {
+            json: async () => DEFAULT_CIRQUE_EDGE_MODEL,
+          };
+        }
+        return null;
+      },
+      async put() {},
+    } as unknown as R2Bucket;
+
+    const waitUntilTasks: Array<Promise<unknown>> = [];
+    const mock = createMockFetcher();
+    const resorts = [getResortBySlug("alta")!, getResortBySlug("snowbird")!, getResortBySlug("jackson-hole")!];
+    const entries = await fetchCompareForecasts(
+      resorts,
+      { FORECAST_BUCKET: mockBucket },
+      {
+        fetchFn: mock.fetchFn,
+        waitUntil: (p) => waitUntilTasks.push(p),
+      },
+    );
+    expect(entries).toHaveLength(3);
+    expect(entries.every((e) => e.cacheStatus === "live")).toBe(true);
+    expect(waitUntilTasks).toHaveLength(3);
+    await Promise.all(waitUntilTasks);
+    // 3 US resorts share 1 country load (2 R2 keys: short + multi-horizon), not 3x
+    expect(r2GetCount).toBeLessThanOrEqual(2);
   });
 });

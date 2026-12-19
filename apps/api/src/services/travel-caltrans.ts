@@ -1,4 +1,5 @@
 import type { FetcherLike } from "../pipeline/fetch-types";
+import { getRequestScopeKey } from "../routes/runtime";
 import type { Env } from "../types";
 import type { TravelProvider, TravelResult } from "./travel-status";
 
@@ -101,20 +102,34 @@ export async function refreshCaltransChainSnapshot(
 }
 
 export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): TravelProvider {
-  let canary: { expires: number; promise: Promise<unknown> } | undefined;
-  let r2Refresh: { expires: number; promise: Promise<unknown> } | undefined;
+  let canary: { expires: number; value: unknown } | undefined;
+  let r2Refresh: { expires: number; value: unknown } | undefined;
+  const inFlightCanary = new WeakMap<object, Promise<unknown>>();
+  const inFlightR2Refresh = new WeakMap<object, Promise<unknown>>();
+  const nonRequestScope = {};
   return {
     async read(corridor, env) {
       const now = clock();
+      const scopeKey = getRequestScopeKey() ?? env.FORECAST_BUCKET ?? nonRequestScope;
       let payload: unknown = null;
       if (env.ENVIRONMENT === "development" && env.CALTRANS_CHAIN_CANARY === "true") {
         if (!canary || canary.expires <= now) {
+          let pending = inFlightCanary.get(scopeKey);
+          if (!pending) {
+            pending = fetchQualifiedCaltransPayload(fetcher)
+              .then((res) => res?.payload ?? null)
+              .finally(() => {
+                inFlightCanary.delete(scopeKey);
+              });
+            inFlightCanary.set(scopeKey, pending);
+          }
+          const value = await pending;
           canary = {
-            expires: now + 60_000,
-            promise: fetchQualifiedCaltransPayload(fetcher).then((res) => res?.payload ?? null),
+            expires: clock() + 60_000,
+            value,
           };
         }
-        payload = await canary.promise;
+        payload = canary.value;
       } else if (env.FORECAST_BUCKET) {
         try {
           const data = await env.FORECAST_BUCKET.get(CALTRANS_CHAIN_SNAPSHOT);
@@ -130,12 +145,20 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
         const hasFreshCheckpoint = initialCheckpoints.some((cp) => cp.fresh);
         if (!hasFreshCheckpoint && typeof env.FORECAST_BUCKET.put === "function") {
           if (!r2Refresh || r2Refresh.expires <= now) {
+            let pending = inFlightR2Refresh.get(scopeKey);
+            if (!pending) {
+              pending = refreshCaltransChainSnapshot(env, fetcher).finally(() => {
+                inFlightR2Refresh.delete(scopeKey);
+              });
+              inFlightR2Refresh.set(scopeKey, pending);
+            }
+            const value = await pending;
             r2Refresh = {
-              expires: now + 60_000,
-              promise: refreshCaltransChainSnapshot(env, fetcher),
+              expires: clock() + 60_000,
+              value,
             };
           }
-          const refreshedPayload = await r2Refresh.promise;
+          const refreshedPayload = r2Refresh.value;
           if (refreshedPayload !== null) {
             payload = refreshedPayload;
           }
