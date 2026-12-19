@@ -328,8 +328,8 @@ export function evaluateQuantileMlp(
     lowerOffset = mlp.mondrianConformal.lowerOffsetsCm[clampedBin] ?? lowerOffset;
     upperOffset = mlp.mondrianConformal.upperOffsetsCm[clampedBin] ?? upperOffset;
   }
-  const p10Cm = roundTo(Math.max(0, q10 - lowerOffset), 2);
-  const p50Cm = roundTo(Math.max(p10Cm, q50), 2);
+  const p50Cm = roundTo(Math.max(0, q50), 2);
+  const p10Cm = roundTo(clamp(q10 - lowerOffset, 0, p50Cm), 2);
   const p90Cm = roundTo(Math.max(p50Cm, q90 + upperOffset), 2);
   return { p10Cm, p50Cm, p90Cm };
 }

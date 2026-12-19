@@ -449,14 +449,18 @@ function evaluateMlWindow(params: {
     precipMm += pt.precipMm;
   }
 
-  const modelPrecips = models.map((m) => {
+  const modelPrecips = models.flatMap((m) => {
     let sum = 0;
+    let hasValidPrecip = false;
     const limit = Math.min(endIdx, m.precipMm.length);
     for (let h = startIdx; h < limit; h++) {
-      const p = Math.max(0, m.precipMm[h] ?? 0);
+      const raw = m.precipMm[h];
+      if (raw === null || raw === undefined || !Number.isFinite(raw)) continue;
+      hasValidPrecip = true;
+      const p = Math.max(0, raw);
       sum += computeOrographicPrecipMm(p, gridElevM, band.elevationM);
     }
-    return { value: sum, weight: m.spec.baseWeight };
+    return hasValidPrecip ? [{ value: sum, weight: m.spec.baseWeight }] : [];
   });
   const precipSpreadMm = weightedMeanAndStd(modelPrecips).std;
 
@@ -721,11 +725,11 @@ function buildBandForecast(params: {
   const hourlyRhPct: number[] = [];
   const perModelTotals = new Map<
     string,
-    { snow24hCm: number; snow48hCm: number; snow7dCm: number }
+    { snow24hCm: number; snow48hCm: number; snow7dCm: number; hours7d: number }
   >();
 
   for (const m of models) {
-    perModelTotals.set(m.spec.modelId, { snow24hCm: 0, snow48hCm: 0, snow7dCm: 0 });
+    perModelTotals.set(m.spec.modelId, { snow24hCm: 0, snow48hCm: 0, snow7dCm: 0, hours7d: 0 });
   }
 
   let hasScour24h = false;
@@ -749,7 +753,10 @@ function buildBandForecast(params: {
       if (totals) {
         if (i < 24) totals.snow24hCm += out.snowfallCm;
         if (i < 48) totals.snow48hCm += out.snowfallCm;
-        if (i < 168) totals.snow7dCm += out.snowfallCm;
+        if (i < 168) {
+          totals.snow7dCm += out.snowfallCm;
+          totals.hours7d += 1;
+        }
       }
     }
 
@@ -844,16 +851,41 @@ function buildBandForecast(params: {
   const slice48 = hourly.slice(0, 48);
   const slice7d = hourly.slice(0, 168);
 
+  const getModelSpreadItems = (horizonHours: number, windowLength: number) => {
+    const entries = models
+      .map((m) => ({
+        totals: perModelTotals.get(m.spec.modelId),
+        weight: m.spec.baseWeight,
+      }))
+      .filter(
+        (
+          entry,
+        ): entry is {
+          totals: { snow24hCm: number; snow48hCm: number; snow7dCm: number; hours7d: number };
+          weight: number;
+        } => Boolean(entry.totals),
+      );
+    const filterExtended =
+      horizonHours > 48 &&
+      windowLength > 48 &&
+      entries.some((entry) => entry.totals.hours7d > 48);
+    const activeEntries = filterExtended
+      ? entries.filter((entry) => entry.totals.hours7d > 48)
+      : entries;
+    return activeEntries.map((entry) => ({
+      value:
+        horizonHours <= 24
+          ? entry.totals.snow24hCm
+          : horizonHours <= 48
+            ? entry.totals.snow48hCm
+            : entry.totals.snow7dCm,
+      weight: entry.weight,
+    }));
+  };
+
   const computeHorizonRange = (hours: HourlyPoint[], horizonHours: number) => {
     const p50 = hours.reduce((s, p) => s + p.snowfallCm, 0);
-    const modelVals = models
-      .map((m) => perModelTotals.get(m.spec.modelId))
-      .filter((t): t is { snow24hCm: number; snow48hCm: number; snow7dCm: number } => Boolean(t))
-      .map((t, idx) => ({
-        value: horizonHours <= 24 ? t.snow24hCm : horizonHours <= 48 ? t.snow48hCm : t.snow7dCm,
-        weight: models[idx]?.spec.baseWeight ?? 0.25,
-      }));
-    const spread = weightedMeanAndStd(modelVals).std;
+    const spread = weightedMeanAndStd(getModelSpreadItems(horizonHours, hours.length)).std;
     return calibrateSnowRange(p50, spread, horizonHours);
   };
 
@@ -980,17 +1012,7 @@ function buildBandForecast(params: {
           1,
         );
         const p50Cm = roundTo(Math.max(snow48h.p50Cm, sum7dP50), 1);
-        const spread7d = weightedMeanAndStd(
-          models
-            .map((m) => perModelTotals.get(m.spec.modelId))
-            .filter((t): t is { snow24hCm: number; snow48hCm: number; snow7dCm: number } =>
-              Boolean(t),
-            )
-            .map((t, idx) => ({
-              value: t.snow7dCm,
-              weight: models[idx]?.spec.baseWeight ?? 0.25,
-            })),
-        ).std;
+        const spread7d = weightedMeanAndStd(getModelSpreadItems(168, slice7d.length)).std;
         const cal7d = calibrateSnowRange(p50Cm, spread7d, 168);
         return {
           p10Cm: roundTo(Math.min(p50Cm, Math.max(snow48h.p10Cm, cal7d.p10Cm)), 1),
