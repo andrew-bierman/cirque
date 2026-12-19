@@ -171,7 +171,26 @@ fun ResortForecastScreen(
                         }
                     }
                 }
-                state.forecast != null -> {
+                state.forecast == null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "No mountain selected",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            TextButton(onClick = onBack) {
+                                Text("Back to Mountains")
+                            }
+                        }
+                    }
+                }
+                else -> {
                     val forecast = state.forecast
                     val bandForecast = forecast.bands.forKey(state.selectedBand)
                     var modelsExpanded by remember { mutableStateOf(false) }
