@@ -137,7 +137,7 @@ export const Route = createFileRoute("/forecast/$slug")({
 function ForecastNotFoundComponent() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <div className="space-y-4">
           <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
             404 — Unknown Resort
@@ -172,7 +172,7 @@ function ForecastNotFoundComponent() {
 function ForecastPointMissingComponent() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <div className="space-y-4">
           <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">
             Missing Coordinates

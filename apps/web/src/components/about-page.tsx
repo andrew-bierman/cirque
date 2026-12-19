@@ -17,7 +17,7 @@ const ABOUT_FACTS: ReadonlyArray<{ label: string; value: string }> = [
 export function AboutPage() {
   return (
     <EditorialChrome>
-      <main id="main-content" className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
         <header className="space-y-4 pb-8">
           <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             About Cirque
