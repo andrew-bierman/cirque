@@ -4,14 +4,15 @@ Cirque is an open-source (`GPL-3.0-or-later` code & weights, `CC-BY-SA-4.0` data
 
 ## 1. Cross-Surface Parity (Mandatory)
 
-Cirque ships across four surfaces that share one contract:
+Cirque ships across five surfaces backed by shared monorepo packages (`packages/contracts`, `packages/weather-core`, `packages/ui-spec`):
 
-- **`packages/contracts` + `apps/api`** (`https://api.cirque.ski`)
+- **`packages/contracts` + `packages/weather-core` + `packages/ui-spec` + `apps/api`** (`https://api.cirque.ski`)
 - **`apps/web`** (`https://cirque.ski`)
-- **`apps/apple`** (iOS, iPadOS, macOS SwiftUI)
+- **`apps/apple`** (iOS, iPadOS, macOS, watchOS, tvOS SwiftUI)
+- **`apps/android`** (Jetpack Compose)
 - **`apps/mcp`** (`https://mcp.cirque.ski/mcp`)
 
-Any new endpoint, contract field, or core product screen/feature **must** keep all affected surfaces in sync in the same PR or an immediately chained follow-up PR. Never leave `apps/apple` or `apps/mcp` silently behind.
+Any new endpoint, contract field, or core product screen/feature **must** keep all affected surfaces in sync in the same PR or an immediately chained follow-up PR. Never leave `apps/apple`, `apps/android`, or `apps/mcp` silently behind.
 
 ## 2. API-First View Models (`apps/api` + `packages/*`)
 
@@ -46,10 +47,10 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 
 - Train and verify on real meteorological ground truth only (USDA SNOTEL + ERA5 / NOAA HRRR 3 km Zarr); never ship synthetic-only weights.
 - Use bulk-friendly public archives for multi-year ML training (`hrrrzarr` / `noaa-nbm-grib2-pds` on AWS S3 for CONUS, `gs://gcp-public-data-arco-era5` on GCS for Global) instead of repeatedly hitting `archive-api.open-meteo.com`, and cache per-station downloads under `~/.cache/cirque/` so stations are never re-fetched across phases.
-- Store Parquets and `< 200 KB` live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
+- Store Parquets and compact (`< 300 KB`; e.g., `Cirque-3.2-Edge-Global` is `270 KB`) live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
 - Always shut down Colab GPUs immediately after runs (`colab stop --all && colab sessions` → 0 active).
 
 ## 7. Versioning
 
-- **Monorepo (`1.x.y`)**: Keep all apps, packages, MCP, and AI platform manifests (`apps/api`, `apps/web`, `apps/apple`, `apps/mcp`, `apps/engine`, `packages/contracts`, `packages/weather-core`, `.claude-plugin`, `.cursor-plugin`, `.grok-plugin`, `integrations/*`) locked to the single root `package.json` version via `scripts/bump-version.ts` and `.github/workflows/semver-bump.yml`.
-- **ML Models & Benchmarks**: Models version independently like frontier labs (`Cirque-1.4`, `Cirque-2.0`, `Cirque-2.1`) and are paired with seasonal/dataset identifiers (`CirqueBench-CONUS-v3`, `CirqueBench-Global-v4`).
+- **Monorepo (`1.x.y`)**: Keep all apps, packages, MCP, and AI platform manifests (`apps/api`, `apps/web`, `apps/apple`, `apps/android`, `apps/mcp`, `apps/engine`, `packages/contracts`, `packages/weather-core`, `packages/ui-spec`, `.claude-plugin`, `.cursor-plugin`, `.grok-plugin`, `integrations/*`) locked to the single root `package.json` version via `scripts/bump-version.ts` and `.github/workflows/semver-bump.yml`.
+- **ML Models & Benchmarks**: Models version independently like frontier labs (`Cirque-3.0`, `Cirque-3.1`, `Cirque-3.2`) and are paired with seasonal/dataset identifiers (`CirqueBench-CONUS-v3`, `CirqueBench-Global-v6`).

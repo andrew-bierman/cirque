@@ -22,7 +22,7 @@ In [App Store Connect](https://appstoreconnect.apple.com/apps):
 
 1. Click **+** -> **New App**.
 2. Select **iOS** and **macOS** platforms.
-3. Enter **Name** (`Cirque: Ski & Snow Forecast`), **Primary Language**, **Bundle ID** (`com.biermancollective.cirque.app`), and **SKU** (e.g., `cirque-weather-app`).
+3. Enter **Name** (`Cirque`), **Primary Language**, **Bundle ID** (`com.biermancollective.cirque.app`), and **SKU** (e.g., `cirque-weather-app`).
 4. Paste the listing copy, privacy policy URL, and review notes from [asc-metadata.md](asc-metadata.md).
 
 ## 3. Generate an App Store Connect API Key

@@ -53,6 +53,25 @@ export function computeNextVersion(currentVersion: string, commitSubject: string
     : `${major}.${minor}.${patch + 1}`;
 }
 
+const MAX_ANDROID_VERSION_CODE = 2_100_000_000;
+
+/** Compute a monotonically increasing Android `versionCode` (`major * 1_000_000 + minor * 1_000 + patch`). */
+export function computeAndroidVersionCode(version: string): number {
+  const { major, minor, patch } = parseSemver(version);
+  if (minor >= 1000 || patch >= 1000) {
+    throw new RangeError(
+      `SemVer "${version}" exceeds Android versionCode component bounds (minor and patch must be < 1000)`,
+    );
+  }
+  const code = major * 1_000_000 + minor * 1_000 + patch;
+  if (code > MAX_ANDROID_VERSION_CODE) {
+    throw new RangeError(
+      `Android versionCode ${code} for "${version}" exceeds Play Store max (${MAX_ANDROID_VERSION_CODE})`,
+    );
+  }
+  return code;
+}
+
 /** @deprecated Use `computeNextVersion`. */
 export const computeNextPreV1Version = computeNextVersion;
 
@@ -124,6 +143,7 @@ function main(): void {
       "integrations/claude-desktop-extension/manifest.json",
       "integrations/vscode-extension/package.json",
       "integrations/gemini-cli/gemini-extension.json",
+      "integrations/openai/openapi-gpt-action.json",
     ];
     for (const relPath of jsonManifests) {
       replaceInFile(
@@ -157,6 +177,12 @@ function main(): void {
       `date-released: "${releaseDate}"`,
     );
 
+    const androidVersionCode = computeAndroidVersionCode(nextVersion);
+    replaceInFile(
+      path.join(repoRoot, "apps/android/app/build.gradle.kts"),
+      /^(\s*versionCode\s*=\s*)\d+/m,
+      `$1${androidVersionCode}`,
+    );
     replaceInFile(
       path.join(repoRoot, "apps/android/app/build.gradle.kts"),
       /^(\s*versionName\s*=\s*)"[^"]*"/m,

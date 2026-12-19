@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-19
+
+### Changed
+- Reworked TestFlight CI (`.github/workflows/testflight.yml`) to use App Store Connect API automatic signing only (`-allowProvisioningUpdates`, PR #343).
+
+## [1.1.1] - 2026-12-19
+
+### Changed
+- Streamlined `README.md` and moved detailed architecture, benchmark tables, and forecasting methodology into `docs/` (PR #340).
+
+## [1.1.0] - 2026-12-19
+
+### Added
+- Keyless UDOT ArcGIS & NWS feeds for Little Cottonwood Canyon (`SR-210`) and Big Cottonwood Canyon (`SR-190`) travel corridors (PR #339).
+
+## [1.0.40]–[1.0.57] - 2026-12-16 to 2026-12-19
+
+### Added
+- Trained and promoted `Cirque-3.2-Edge-Global-Residual` (`3.1218 cm` CRPS) on the 10-winter Global ARCO-ERA5 v6 dataset (PR #334), alongside ML research benchmarks for ACI regional recalibration, LCMQR global conformal, 3-family global teacher, multi-horizon global, 2D SWE × wet-bulb Mondrian conformal, pivotal-score Mondrian CQR / zero-inflated hurdle, and a Canada live D1 coverage audit (PRs #297, #299, #301, #318, #320, #323, #326, #329, #332).
+- Added non-mocked live Playwright QA walkthrough tests (`apps/web`) executed against a local Cloudflare Workers API instance (PR #336).
+- Added offline forecast disk caching and dashboard limit parity to the Android Jetpack Compose app (`apps/android`, PR #322).
+
+### Changed & Fixed
+- Bound global `fetch` in the travel router with a `User-Agent` header for Caltrans feeds and added a `workerd` travel corridor integration test (PR #293).
+- Reconciled MCP README (`https://mcp.cirque.ski/mcp`), App Store station/storm counts, and roadmap docs with regression tests (PR #295).
+- Pinned `react-doctor` in root `devDependencies` and skipped release-branch PR CI with `[skip ci]` while preserving main merge CI (PR #303).
+- Fixed the dedicated `/about` page route, NWS alert end-time handling, unknown resort forecast `404` responses, and dashboard All-tab filtering (PR #316).
+- Updated GitHub Actions (`actions/setup-java`, `actions/setup-node`, `astral-sh/setup-uv`, `gradle/actions`, `actions/upload-artifact`) and `ruff` in `apps/engine` (PRs #310–#315).
+
 ## [1.0.39] - 2026-12-16
 
 ### Added

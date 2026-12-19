@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { computeNextVersion, parseSemver } from "../../../scripts/bump-version";
+import {
+  computeAndroidVersionCode,
+  computeNextVersion,
+  parseSemver,
+} from "../../../scripts/bump-version";
 
 describe("SemVer version bumping", () => {
   it("parses valid major.minor.patch strings and rejects invalid versions", () => {
@@ -41,5 +45,18 @@ describe("SemVer version bumping", () => {
   it("preserves major version without rolling over automatically", () => {
     expect(computeNextVersion("0.99.5", "✨ Never roll over to 1.0.0")).toBe("0.100.0");
     expect(computeNextVersion("1.99.5", "✨ Never roll over to 2.0.0")).toBe("1.100.0");
+  });
+
+  it("computes monotonic Android versionCode from SemVer", () => {
+    expect(computeAndroidVersionCode("0.1.0")).toBe(1000);
+    expect(computeAndroidVersionCode("1.0.57")).toBe(1000057);
+    expect(computeAndroidVersionCode("1.1.4")).toBe(1001004);
+    expect(computeAndroidVersionCode("2.12.34")).toBe(2012034);
+    expect(computeAndroidVersionCode("1.0.100")).toBeLessThan(computeAndroidVersionCode("1.1.0"));
+    expect(computeAndroidVersionCode("1.100.0")).toBeLessThan(computeAndroidVersionCode("2.0.0"));
+    expect(() => computeAndroidVersionCode("1.1000.0")).toThrow(RangeError);
+    expect(() => computeAndroidVersionCode("1.0.1000")).toThrow(RangeError);
+    expect(() => computeAndroidVersionCode("2101.0.0")).toThrow(RangeError);
+    expect(() => computeAndroidVersionCode("v1.1.4")).toThrow();
   });
 });

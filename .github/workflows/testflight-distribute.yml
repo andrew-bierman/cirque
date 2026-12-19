@@ -27,9 +27,15 @@ jobs:
             fi
           done
 
+          umask 077
           KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
           printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEY_PATH"
           chmod 600 "$KEY_PATH"
           export ASC_KEY_PATH="$KEY_PATH"
 
           uv run --with pyjwt --with cryptography python apps/apple/scripts/testflight_distribute.py
+
+      - name: Clean up App Store Connect credentials
+        if: always()
+        run: rm -f "${ASC_KEY_PATH:-}"

@@ -1,5 +1,7 @@
 # Cirque Scientific Verification & Benchmarking Study
 
+> **Archived Proposal (Cirque ML v2):** This document is the original v2 verification study proposal preserved for historical context. For current `Cirque-3` benchmarks, datasets, and forecasting methodology, see [docs/research/benchmarks.md](research/benchmarks.md) and [docs/research/how-cirque-works.md](research/how-cirque-works.md).
+
 To rigorously establish whether Cirque's multi-model ML consensus outperforms raw NWP models (`ECMWF IFS`, `NOAA HRRR`, `NOAA NBM`, `NOAA GFS`) and commercial mountain weather baselines, Cirque uses a three-pillar verification methodology with strict zero-future-leakage controls.
 
 ## 1. Multi-Region Retrospective SNOTEL & Alta-Collins Benchmark
