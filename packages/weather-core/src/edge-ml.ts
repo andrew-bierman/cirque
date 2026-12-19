@@ -334,6 +334,10 @@ export function evaluateQuantileMlp(
   return { p10Cm, p50Cm, p90Cm };
 }
 
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
+}
+
 /**
  * Evaluates calibrated SWE quantiles, snow-to-liquid ratio, and monotonic snow quantiles
  * in pure TypeScript for sub-5ms Cloudflare Worker execution.
@@ -342,11 +346,13 @@ export function evaluateCirqueEdgeModel(
   input: CirqueEdgeModelInput,
   weights: CirqueEdgeModelWeights = DEFAULT_CIRQUE_EDGE_MODEL,
 ): CirqueEdgeModelOutput {
-  const rawPrecipMm = Number.isFinite(input.precipMm) ? Math.max(0, input.precipMm) : 0;
-  const rhPct = clamp(input.rhPct ?? 80, 10, 100);
-  const windKph = Math.max(0, input.windKph ?? 15);
-  const elevationM = input.elevationM ?? 2500;
-  const horizonHours = Math.max(1, input.horizonHours ?? 24);
+  const rawPrecipMm = Math.max(0, finiteOr(input.precipMm, 0));
+  const tempC = finiteOr(input.tempC, 0);
+  const rhPct = clamp(finiteOr(input.rhPct, 80), 10, 100);
+  const windKph = Math.max(0, finiteOr(input.windKph, 15));
+  const elevationM = finiteOr(input.elevationM, 2500);
+  const horizonHours = Math.max(1, finiteOr(input.horizonHours, 24));
+  const spreadMm = Math.max(0, finiteOr(input.precipSpreadMm, 0));
 
   let windwardFactor = 1.0;
   if (
@@ -366,8 +372,7 @@ export function evaluateCirqueEdgeModel(
   if (sweP50Mm > 0) {
     const horizonInflation = 1 + 0.1 * Math.min(5, Math.max(0, (horizonHours - 24) / 24));
     const minRelSigma = sweP50Mm * 0.18;
-    const modelSigma =
-      Math.max(0, input.precipSpreadMm ?? 0) * weights.sweSpreadScale * horizonInflation;
+    const modelSigma = spreadMm * weights.sweSpreadScale * horizonInflation;
     const sigmaMm = Math.max(minRelSigma, modelSigma);
 
     sweP10Mm = roundTo(Math.max(0, Math.min(sweP50Mm, sweP50Mm - QUANTILE_Z90 * sigmaMm)), 3);
@@ -375,9 +380,9 @@ export function evaluateCirqueEdgeModel(
   }
 
   const snowFraction =
-    input.snowFraction !== undefined
+    input.snowFraction !== undefined && Number.isFinite(input.snowFraction)
       ? clamp(input.snowFraction, 0, 1)
-      : computeSnowFraction(computeWetBulbTempC(input.tempC, rhPct));
+      : computeSnowFraction(computeWetBulbTempC(tempC, rhPct));
 
   if (sweP50Mm <= 0 || snowFraction <= 0.05) {
     return {
@@ -393,19 +398,19 @@ export function evaluateCirqueEdgeModel(
 
   const moistureFactor = clamp((rhPct - 55) / 35, 0.2, 1.0);
   const dgzProximity =
-    input.dgzProximity !== undefined
+    input.dgzProximity !== undefined && Number.isFinite(input.dgzProximity)
       ? clamp(input.dgzProximity, 0, 1)
-      : Math.exp(-(((input.tempC + 14.0) / 4.5) ** 2)) * moistureFactor;
+      : Math.exp(-(((tempC + 14.0) / 4.5) ** 2)) * moistureFactor;
 
   const lakeFactor =
     typeof input.lakeEffectIndex === "boolean"
       ? input.lakeEffectIndex
         ? 1
         : 0
-      : clamp(input.lakeEffectIndex ?? 0, 0, 1);
+      : clamp(finiteOr(input.lakeEffectIndex, 0), 0, 1);
 
-  const windCompaction = Math.max(0, windKph - 18.0) * (1 + Math.max(0, -input.tempC) / 20);
-  const coldAdj = -0.1 * Math.min(0, Math.max(-18, input.tempC));
+  const windCompaction = Math.max(0, windKph - 18.0) * (1 + Math.max(0, -tempC) / 20);
+  const coldAdj = -0.1 * Math.min(0, Math.max(-18, tempC));
   const elevAdj = 0.45 * (elevationM / 1000 - 2.0);
 
   const rawSlr =
@@ -419,15 +424,17 @@ export function evaluateCirqueEdgeModel(
   const slrP50 = roundTo(clamp(rawSlr * (0.45 + 0.55 * snowFraction), 4.0, 24.0), 2);
 
   if (weights.mlp) {
-    const spreadMm = Math.max(0, input.precipSpreadMm ?? 0);
     const p10Swe = Math.max(0, rawPrecipMm - 0.8 * spreadMm);
     const p90Swe = rawPrecipMm + 0.9 * spreadMm;
-    const aspectRad = (((input.aspectDeg ?? 330) % 360) * Math.PI) / 180;
+    const aspectRad = (((finiteOr(input.aspectDeg, 330)) % 360) * Math.PI) / 180;
     const align =
-      input.windDirDeg !== undefined && input.aspectDeg !== undefined
+      input.windDirDeg !== undefined &&
+      input.aspectDeg !== undefined &&
+      Number.isFinite(input.windDirDeg) &&
+      Number.isFinite(input.aspectDeg)
         ? Math.cos(((input.windDirDeg - input.aspectDeg) * Math.PI) / 180)
         : 0.25;
-    const temp700 = input.tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
+    const temp700 = tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
     const elevAnom = clamp(elevationM - 2500, -250, 600);
     const slopeDeg =
       input.slopeDeg !== undefined && Number.isFinite(input.slopeDeg)
@@ -438,7 +445,7 @@ export function evaluateCirqueEdgeModel(
       rawPrecipMm,
       p90Swe,
       spreadMm,
-      input.tempC,
+      tempC,
       temp700,
       dgzProximity,
       windKph,
