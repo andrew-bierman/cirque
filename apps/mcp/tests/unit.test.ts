@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CIRQUE_MODELS, createCirqueServer, sanitizeTravelData } from "../src/server";
+import { CIRQUE_MODELS, createCirqueServer, sanitizeTravelData, summarizeBands } from "../src/server";
 import pkg from "../package.json" with { type: "json" };
 
 const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -33,6 +33,77 @@ test("sanitizeTravelData replaces every section reason code and keeps evidence",
   expect(input.road.reason).toBe("no_qualified_keyless_feed"); // input is not mutated
 });
 
+test("sanitizeTravelData maps qualified API reason codes accurately without leaking snake_case", () => {
+  const source = { url: "https://roads.example", updatedAt: null };
+  const cases: Array<[string, RegExp, boolean]> = [
+    ["no_active_closure_reported", /no active closure/i, false],
+    ["no_active_alerts_reported", /no active alerts.*status remains unknown, not confirmed clear/i, false],
+    ["no_active_traction_order_reported", /no active traction order/i, false],
+    ["checkpoint_data_cannot_establish_corridor_clearance", /checkpoint/i, false],
+    ["not_covered_by_chain_control_feed", /not covered/i, false],
+    ["stale_or_unverifiable_snapshot", /stale/i, false],
+    ["no_qualified_snapshot_or_match", /matching corridor record/i, false],
+    ["no_qualified_keyless_feed", /No qualified public source/i, true],
+    ["no_qualified_timestamped_bulletin", /timestamped agency traction bulletin/i, false],
+    ["feed_unavailable", /temporarily unavailable/i, false],
+    ["source_timestamp_not_published", /update timestamp/i, false],
+    ["no_unambiguous_match", /unambiguous match/i, false],
+  ];
+  for (const [code, expectedPattern, expectsUnqualified] of cases) {
+    const out = sanitizeTravelData({
+      corridor: { id: "x" },
+      road: { status: "unknown", source, reason: code },
+    });
+    const reason = (out.road as Record<string, unknown>).reason as string;
+    expect(reason).not.toMatch(/[a-z]+_[a-z]+/);
+    expect(reason).toMatch(expectedPattern);
+    if (!expectsUnqualified) {
+      expect(reason).not.toContain("No qualified public source");
+    }
+  }
+});
+
+test("summarizeBands projects compact summaries and strips bulky hourly/daily arrays", () => {
+  const forecastFixture = json("packages/contracts/fixtures/forecast-alta.json");
+  const bands = forecastFixture.bands as Record<string, Record<string, unknown>>;
+  const bloated = {
+    base: { ...bands.base, hourly: Array.from({ length: 360 }, () => ({ time: "2026-12-10T00:00:00Z", snowfallCm: 1.2 })) },
+    mid: { ...bands.mid, hourly: Array.from({ length: 360 }, () => ({ time: "2026-12-10T00:00:00Z", snowfallCm: 2.0 })) },
+    summit: { ...bands.summit, hourly: Array.from({ length: 360 }, () => ({ time: "2026-12-10T00:00:00Z", snowfallCm: 2.5 })) },
+  };
+  const compact = summarizeBands(bloated) as Record<string, Record<string, unknown>>;
+  expect(Object.keys(compact).sort()).toEqual(["base", "mid", "summit"]);
+  expect(compact.mid).toMatchObject({
+    band: "mid",
+    elevationM: 2945,
+    elevationFt: 9662,
+    snow24h: { p10Cm: 12.4, p50Cm: 18.2, p90Cm: 25.4 },
+    snow48h: { p10Cm: 19.5, p50Cm: 28.4, p90Cm: 39.2 },
+    snow7d: { p10Cm: 35.0, p50Cm: 51.0, p90Cm: 70.0 },
+    currentTempC: -8.6,
+    snowQuality: "blower",
+  });
+  for (const key of ["base", "mid", "summit"]) {
+    expect("hourly" in compact[key]).toBe(false);
+    expect("daily" in compact[key]).toBe(false);
+  }
+  expect(new TextEncoder().encode(JSON.stringify(compact)).byteLength).toBeLessThan(2048);
+  expect(summarizeBands({ summit: { hourly: ["only-hourly"] } })).toBeUndefined();
+});
+
+test("sanitizeTravelData guards prototype keys and falls back to unqualified-source copy", () => {
+  const source = { url: "https://roads.example", updatedAt: null };
+  for (const key of ["constructor", "__proto__", "toString"]) {
+    const out = sanitizeTravelData({
+      corridor: { id: "x" },
+      road: { status: "unknown", source, reason: key },
+    });
+    const reason = (out.road as Record<string, unknown>).reason;
+    expect(typeof reason).toBe("string");
+    expect(reason).toContain("No qualified public source");
+  }
+});
+
 test("sanitizeTravelData tolerates missing or malformed sections", () => {
   expect(sanitizeTravelData({ corridor: { id: "x" }, road: null, traction: "oops", closure: [] })).toEqual({
     corridor: { id: "x" }, road: null, traction: "oops", closure: [],
@@ -53,6 +124,9 @@ test("server rejects unsafe API origins", () => {
 test("every platform manifest shares the MCP package version", () => {
   const version = pkg.version;
   expect(json("package.json").version).toBe(version);
+  const lockfile = json("apps/mcp/package-lock.json");
+  expect(lockfile.version).toBe(version);
+  expect(((lockfile.packages as Record<string, { version: string }>)[""]).version).toBe(version);
   expect(json("apps/mcp/server.json").version).toBe(version);
   expect(json("apps/mcp/server.json").packages).toBeUndefined();
   expect(json(".claude-plugin/plugin.json").version).toBe(version);

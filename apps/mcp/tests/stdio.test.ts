@@ -4,19 +4,85 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { fileURLToPath } from "node:url";
 
 const checkedAt = "2026-12-11T21:00:00Z";
+const hourlyPoints = Array.from({ length: 360 }, (_, i) => ({
+  time: `2026-12-10T${String(i % 24).padStart(2, "0")}:00:00-07:00`,
+  tempC: -8.5,
+  apparentTempC: -14.2,
+  precipMm: 1.8,
+  snowfallCm: 2.4,
+  snowP10Cm: 1.6,
+  snowP90Cm: 3.4,
+  slr: 14.0,
+  windKph: 20.0,
+  windGustKph: 34.0,
+  windDirDeg: 295,
+  freezingLevelM: 1750,
+  snowLineM: 1520,
+  precipProbPct: 90,
+  cloudCoverPct: 96,
+  visibilityM: 900,
+  snowQuality: "dry_powder",
+}));
+const dailySummaries = Array.from({ length: 14 }, (_, i) => ({
+  date: `2026-12-${String(10 + i).padStart(2, "0")}`,
+  dayName: "Thu",
+  snow: { p10Cm: 9.0, p50Cm: 13.5, p90Cm: 19.2 },
+  summary: "Steady NW orographic snow showers.",
+}));
+const makeBand = (
+  band: "base" | "mid" | "summit",
+  elevationM: number,
+  elevationFt: number,
+  p50_48h: number,
+  p50_7d: number,
+  currentTempC: number,
+  snowQuality: string,
+) => ({
+  band,
+  elevationM,
+  elevationFt,
+  snowOvernightCm: 10.2,
+  snow24h: { p10Cm: 9.0, p50Cm: 13.5, p90Cm: 19.2 },
+  snow48h: { p10Cm: p50_48h - 7, p50Cm: p50_48h, p90Cm: p50_48h + 9 },
+  snow7d: { p10Cm: p50_7d - 12, p50Cm: p50_7d, p90Cm: p50_7d + 16 },
+  currentTempC,
+  currentWindKph: 24.0,
+  avgSlr24h: 14.4,
+  snowQuality,
+  powderScore: 9.1,
+  hourly: hourlyPoints,
+  daily: dailySummaries,
+});
 const corridor = {
   corridor: { id: "little-cottonwood-canyon", roadway: "SR-210", provider: "udot" },
   checkedAt,
   road: { status: "unknown", observations: [], source: { url: "https://roads.example", updatedAt: null } },
   traction: { status: "unknown", source: { url: "https://orders.example", updatedAt: null } },
   closure: { status: "closed", events: [], source: { url: "https://incidents.example", updatedAt: checkedAt } },
+  alerts: { status: "unknown", items: [], source: { url: "https://incidents.example", updatedAt: null } },
 };
 const requests: string[] = [];
 const fixtures: Record<string, unknown> = {
   "/v1/resorts/search?q=Alta+%26+Snowbird": [{ slug: "alta" }],
   "/v1/resorts/alta/forecast": {
-    resortSlug: "alta", briefing: { summary: "Model forecast" },
-    provenance: { generatedAt: checkedAt }, bands: { summit: { hourly: ["omitted"] } },
+    resortSlug: "alta",
+    resortName: "Alta Ski Area",
+    region: "Utah Wasatch",
+    timezone: "America/Denver",
+    briefing: {
+      headline: "18 cm of cold-smoke Utah powder targeting Collins Mid through Thursday morning.",
+      powderDayAlert: true,
+      bestWindow: "Thu 05:00 – 11:00 MST",
+      snowQualityNote: "14:1 SLR blower powder above 2,700 m; light SW ridge gusts.",
+      windHoldRisk: "low",
+      modelAgreementPct: 86,
+    },
+    provenance: { generatedAt: checkedAt },
+    bands: {
+      base: makeBand("base", 2600, 8530, 21.0, 39.0, -6.2, "dry_powder"),
+      mid: makeBand("mid", 2945, 9662, 28.4, 51.0, -8.6, "blower"),
+      summit: makeBand("summit", 3374, 11068, 33.5, 60.5, -11.4, "blower"),
+    },
   },
   "/v1/resorts/alta/observations": { resortSlug: "alta", stations: [], updatedAt: checkedAt },
   "/v1/travel/corridors/little-cottonwood-canyon": corridor,
@@ -29,27 +95,95 @@ const fixtures: Record<string, unknown> = {
     closure: { status: "unknown", events: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "no_qualified_keyless_feed" },
     alerts: { status: "unknown", items: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "feed_unavailable" },
   },
+  "/v1/travel/corridors/i-70-vail-pass": {
+    corridor: { id: "i-70-vail-pass", roadway: "I-70", provider: "cdot" },
+    checkedAt,
+    road: { status: "reported", observations: [], source: { url: "https://roads.example", updatedAt: checkedAt } },
+    traction: { status: "unknown", publishedOrder: null, source: { url: "https://orders.example", updatedAt: checkedAt }, reason: "checkpoint_data_cannot_establish_corridor_clearance" },
+    closure: { status: "unknown", events: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "no_active_closure_reported" },
+    alerts: { status: "unknown", items: [], source: { url: "https://incidents.example", updatedAt: null }, reason: "no_active_alerts_reported" },
+  },
+  "/v1/travel/corridors/bad-alerts-null": { ...corridor, alerts: null },
+  "/v1/travel/corridors/bad-alerts-string": { ...corridor, alerts: "err" },
+  "/v1/travel/corridors/bad-alerts-no-status": { ...corridor, alerts: { items: [] } },
+  "/v1/resorts/near-limit-no-bands/forecast": {
+    resortSlug: "near-limit-no-bands",
+    briefing: { headline: "a".repeat(32_000) },
+    provenance: { generatedAt: checkedAt },
+  },
+  "/v1/resorts/near-limit-with-bands/forecast": {
+    resortSlug: "near-limit-with-bands",
+    briefing: { headline: "a".repeat(32_000) },
+    provenance: { generatedAt: checkedAt },
+    bands: {
+      base: makeBand("base", 2600, 8530, 21.0, 39.0, -6.2, "dry_powder"),
+      mid: makeBand("mid", 2945, 9662, 28.4, 51.0, -8.6, "blower"),
+      summit: makeBand("summit", 3374, 11068, 33.5, 60.5, -11.4, "blower"),
+    },
+  },
   "/v1/accuracy/live-summary": { verified: 12 },
   "/v1/resorts/broken/observations": "not a JSON object",
   "/v1/dashboard": {
     generatedAt: checkedAt,
-    engineVersion: "0.5.1",
-    leaders: [{ slug: "alta", name: "Alta" }, { slug: "snowbird", name: "Snowbird" }],
-    totalResortsTracked: 40,
-    activeStormCount: 2,
-    maxSnow7dCm: 42.5,
+    engineVersion: "0.10.4",
+    mlModelVersion: "cirque-3.0-conus",
+    leaders: [
+      {
+        slug: "alta",
+        name: "Alta Ski Area",
+        region: "Utah Wasatch",
+        country: "US",
+        midElevationM: 2945,
+        snow24h: { p10Cm: 12.4, p50Cm: 18.2, p90Cm: 25.4 },
+        snow48h: { p10Cm: 19.5, p50Cm: 28.4, p90Cm: 39.2 },
+        snow7d: { p10Cm: 35.0, p50Cm: 51.0, p90Cm: 70.0 },
+        avgSlr24h: 14.4,
+        snowQuality: "blower",
+        powderScore: 9.1,
+        confidencePct: 86,
+        currentTempC: -8.6,
+        windHoldRisk: "low",
+      },
+      {
+        slug: "snowbird",
+        name: "Snowbird",
+        region: "Utah Wasatch",
+        country: "US",
+        midElevationM: 2900,
+        snow24h: { p10Cm: 11.0, p50Cm: 16.0, p90Cm: 22.0 },
+        snow48h: { p10Cm: 17.0, p50Cm: 25.0, p90Cm: 34.0 },
+        snow7d: { p10Cm: 30.0, p50Cm: 44.0, p90Cm: 60.0 },
+        avgSlr24h: 14.0,
+        snowQuality: "blower",
+        powderScore: 8.8,
+        confidencePct: 85,
+        currentTempC: -8.0,
+        windHoldRisk: "low",
+      },
+    ],
+    totalResortsTracked: 42,
+    activeStormCount: 6,
+    maxSnow7dCm: 51.0,
     topResortSlug: "alta",
-    summaryHeadline: "2 active storms (>=15 cm 7d) across 40 tracked resorts; Alta leads with 42.5 cm.",
+    summaryHeadline: "6 active storms across 42 tracked resorts; Alta Ski Area leads with 51 cm 7d.",
   },
   "/v1/dashboard?slugs=alta%2Csnowbird&limit=1": {
     generatedAt: checkedAt,
-    engineVersion: "0.5.1",
-    leaders: [{ slug: "alta", name: "Alta" }],
+    engineVersion: "0.10.4",
+    mlModelVersion: "cirque-3.0-conus",
+    leaders: [
+      {
+        slug: "alta",
+        name: "Alta Ski Area",
+        snow48h: { p10Cm: 19.5, p50Cm: 28.4, p90Cm: 39.2 },
+        snow7d: { p10Cm: 35.0, p50Cm: 51.0, p90Cm: 70.0 },
+      },
+    ],
     totalResortsTracked: 2,
     activeStormCount: 1,
-    maxSnow7dCm: 42.5,
+    maxSnow7dCm: 51.0,
     topResortSlug: "alta",
-    summaryHeadline: "1 active storm (>=15 cm 7d) across 2 tracked resorts; Alta leads with 42.5 cm.",
+    summaryHeadline: "1 active storm across 2 tracked resorts; Alta Ski Area leads with 51 cm 7d.",
   },
   "/v1/dashboard?slugs=broken": { unexpected: true },
 };
@@ -65,6 +199,12 @@ beforeAll(async () => {
       const path = pathname + search;
       requests.push(path);
       if (path === "/v1/travel/corridors/service-unavailable") return new Response(null, { status: 503 });
+      if (path === "/v1/resorts/malformed-json/forecast") {
+        return new Response("{not valid json", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (path === "/v1/resorts/invalid-utf8/forecast") {
+        return new Response(new Uint8Array([0xff, 0xfe, 0xfd]), { status: 200, headers: { "content-type": "application/json" } });
+      }
       return path in fixtures ? Response.json(fixtures[path]) : Response.json({}, { status: 404 });
     },
   });
@@ -107,11 +247,165 @@ test("stdio exposes Cirque resources, templates, completions, and prompts", asyn
   expect(widget.contents[0]?.mimeType).toBe("text/html+skybridge");
   const widgetText = widget.contents[0] && "text" in widget.contents[0] ? widget.contents[0].text : "";
   expect(widgetText).toContain("openai:set_globals");
+  expect(widgetText).not.toContain("innerHTML");
+  expect(widgetText).toContain("briefing.headline");
+  expect(widgetText).toContain("snow48h.p50Cm");
+  expect(widgetText).not.toContain("briefing.summary");
+  expect(widgetText).not.toContain("snow48hCm");
 
   const dashWidget = await client.readResource({ uri: "ui://widget/snow-dashboard.html" });
   expect(dashWidget.contents[0]?.mimeType).toBe("text/html+skybridge");
   const dashText = dashWidget.contents[0] && "text" in dashWidget.contents[0] ? dashWidget.contents[0].text : "";
   expect(dashText).toContain("openai:set_globals");
+  expect(dashText).not.toContain("innerHTML");
+  expect(dashText).toContain("snow48h.p50Cm");
+  expect(dashText).toContain("snow7d.p50Cm");
+  expect(dashText).not.toContain("snow48hCm");
+  expect(dashText).not.toContain("snow7dCm");
+
+  // Execute both widget scripts in a minimal DOM stub to verify contract fields and XSS safety at runtime.
+  const runWidgetScript = (html: string, openai: Record<string, unknown>, rootIds: string[]) => {
+    const match = html.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const htmlWithoutScript = html.replace(/<script>[\s\S]*?<\/script>/g, "");
+    for (const id of rootIds) {
+      expect(htmlWithoutScript).toContain(`id="${id}"`);
+    }
+    type MockEl = {
+      tag: string;
+      className: string;
+      textContent: string;
+      children: MockEl[];
+      onclick: (() => void) | null;
+      appendChild(child: MockEl): MockEl;
+      append(...nodes: MockEl[]): void;
+      replaceChildren(...nodes: MockEl[]): void;
+      set innerHTML(_v: string);
+    };
+    const makeEl = (tag: string): MockEl => {
+      const node: MockEl = {
+        tag,
+        className: "",
+        textContent: "",
+        children: [],
+        onclick: null,
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+        append(...nodes) {
+          this.children.push(...nodes);
+        },
+        replaceChildren(...nodes) {
+          this.children = [...nodes];
+        },
+        set innerHTML(_v: string) {
+          throw new Error("Unsafe innerHTML write detected");
+        },
+      };
+      return node;
+    };
+    const elements = new Map<string, MockEl>(rootIds.map((id) => [id, makeEl("div")]));
+    const doc = {
+      documentElement: { dataset: {} as Record<string, string> },
+      getElementById: (id: string) => elements.get(id) ?? null,
+      createElement: (tag: string) => makeEl(tag),
+    };
+    const win = {
+      openai,
+      addEventListener: () => {},
+    };
+    new Function("window", "document", match![1])(win, doc);
+    return elements;
+  };
+
+  const xss = '<img src=x onerror="window.__xss=1">';
+  const followUps: Array<{ prompt: string }> = [];
+  const openedUrls: Array<{ href: string }> = [];
+  const forecastEls = runWidgetScript(
+    widgetText,
+    {
+      theme: "dark",
+      sendFollowUpMessage: (msg: { prompt: string }) => followUps.push(msg),
+      openExternal: (arg: { href: string }) => openedUrls.push(arg),
+      toolOutput: {
+        data: {
+          resortSlug: "alta",
+          resortName: xss,
+          briefing: { headline: "18 cm of cold-smoke Utah powder" },
+        },
+      },
+      toolResponseMetadata: {
+        resortUrl: "https://cirque.ski/forecast/alta",
+        bands: {
+          base: { snow48h: { p50Cm: 21.0 }, snowQuality: xss },
+          mid: { snow7d: { p50Cm: 51.0 } },
+          summit: { snowQuality: xss },
+        },
+      },
+    },
+    ["name", "summary", "bands", "btn-obs", "btn-open"],
+  );
+  expect(forecastEls.get("name")?.textContent).toBe(xss);
+  expect(forecastEls.get("summary")?.textContent).toBe("18 cm of cold-smoke Utah powder");
+  expect(forecastEls.get("bands")?.children.map((c) => c.children.map((n) => n.textContent))).toEqual([
+    ["base", "21 cm / 48h"],
+    ["mid", "51 cm / 7d"],
+    ["summit", xss],
+  ]);
+  forecastEls.get("btn-obs")?.onclick?.();
+  forecastEls.get("btn-open")?.onclick?.();
+  expect(followUps).toEqual([{ prompt: `Check SNOTEL observations and travel corridor for ${xss}` }]);
+  expect(openedUrls).toEqual([{ href: "https://cirque.ski/forecast/alta" }]);
+
+  // Unsafe meta.resortUrl (non-cirque.ski origin or javascript:) must fall back to encoded slug URL.
+  const fallbackUrls: Array<{ href: string }> = [];
+  for (const unsafeUrl of ["javascript:alert(1)", "https://evil.example/phish", undefined]) {
+    const els = runWidgetScript(
+      widgetText,
+      {
+        theme: "dark",
+        openExternal: (arg: { href: string }) => fallbackUrls.push(arg),
+        toolOutput: { data: { resortSlug: "alta/bad slug?x=1", briefing: { headline: "Test" } } },
+        toolResponseMetadata: unsafeUrl ? { resortUrl: unsafeUrl } : {},
+      },
+      ["name", "summary", "bands", "btn-obs", "btn-open"],
+    );
+    els.get("btn-open")?.onclick?.();
+  }
+  expect(fallbackUrls).toEqual([
+    { href: "https://cirque.ski/forecast/alta%2Fbad%20slug%3Fx%3D1" },
+    { href: "https://cirque.ski/forecast/alta%2Fbad%20slug%3Fx%3D1" },
+    { href: "https://cirque.ski/forecast/alta%2Fbad%20slug%3Fx%3D1" },
+  ]);
+
+  const dashFollowUps: Array<{ prompt: string }> = [];
+  const dashEls = runWidgetScript(
+    dashText,
+    {
+      theme: "light",
+      sendFollowUpMessage: (msg: { prompt: string }) => dashFollowUps.push(msg),
+      toolOutput: {
+        data: {
+          leaders: [
+            { slug: "alta", name: xss, snow48h: { p50Cm: 28.4 }, snow7d: { p50Cm: 51.0 } },
+            { slug: "snowbird", name: "Snowbird", snow7d: { p50Cm: 44.0 } },
+          ],
+        },
+      },
+    },
+    ["rows"],
+  );
+  expect(dashEls.get("rows")?.children.map((row) => row.children.map((n) => n.textContent))).toEqual([
+    [xss, "28.4 cm / 48h"],
+    ["Snowbird", "44 cm / 7d"],
+  ]);
+  dashEls.get("rows")?.children[0]?.onclick?.();
+  dashEls.get("rows")?.children[1]?.onclick?.();
+  expect(dashFollowUps).toEqual([
+    { prompt: `Show full Base/Mid/Summit forecast for ${xss}` },
+    { prompt: "Show full Base/Mid/Summit forecast for Snowbird" },
+  ]);
 
   const { resourceTemplates } = await client.listResourceTemplates();
   expect(resourceTemplates.map((t) => t.uriTemplate).sort()).toEqual([
@@ -146,11 +440,60 @@ test("search passes a single encoded query to the API", async () => {
   expect(requests).toContain("/v1/resorts/search?q=Alta+%26+Snowbird");
 });
 
-test("forecast returns the briefing and model provenance, not hourly arrays", async () => {
+test("forecast returns the briefing and model provenance, and bounds _meta.bands without hourly/daily arrays", async () => {
   const result = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "alta" } });
-  expect((result.structuredContent as Record<string, unknown> | undefined)?.data).toEqual({
-    resortSlug: "alta", briefing: { summary: "Model forecast" }, provenance: { generatedAt: checkedAt },
+  const data = (result.structuredContent as Record<string, unknown> | undefined)?.data as Record<string, unknown>;
+  expect(data).toMatchObject({
+    resortSlug: "alta",
+    resortName: "Alta Ski Area",
+    briefing: { headline: expect.stringContaining("18 cm of cold-smoke") },
+    provenance: { generatedAt: checkedAt },
   });
+  expect("bands" in data).toBe(false);
+
+  const meta = result._meta as Record<string, unknown> | undefined;
+  expect(meta?.resortUrl).toBe("https://cirque.ski/forecast/alta");
+  const metaBands = meta?.bands as Record<string, Record<string, unknown>>;
+  expect(metaBands.base).toMatchObject({
+    band: "base",
+    elevationM: 2600,
+    snow48h: { p50Cm: 21.0 },
+    snow7d: { p50Cm: 39.0 },
+    currentTempC: -6.2,
+  });
+  expect(metaBands.mid).toMatchObject({
+    band: "mid",
+    elevationM: 2945,
+    snow48h: { p50Cm: 28.4 },
+    snow7d: { p50Cm: 51.0 },
+    currentTempC: -8.6,
+  });
+  expect(metaBands.summit).toMatchObject({
+    band: "summit",
+    elevationM: 3374,
+    snow48h: { p50Cm: 33.5 },
+    snow7d: { p50Cm: 60.5 },
+    currentTempC: -11.4,
+  });
+  for (const bandKey of ["base", "mid", "summit"]) {
+    expect("hourly" in metaBands[bandKey]).toBe(false);
+    expect("daily" in metaBands[bandKey]).toBe(false);
+  }
+  const totalBytes = new TextEncoder().encode(
+    JSON.stringify(result.structuredContent) + JSON.stringify(result._meta),
+  ).byteLength;
+  expect(totalBytes).toBeLessThan(32 * 1024);
+
+  // Confirm boundedOutput includes _meta bytes: same structuredContent (<= 32 KiB) passes without bands,
+  // but exceeds 32 KiB when _meta.bands pushes structuredContent + _meta over MAX_RESULT_BYTES.
+  const withoutBands = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "near-limit-no-bands" } });
+  expect(withoutBands.isError).toBeFalsy();
+  const structuredBytes = new TextEncoder().encode(JSON.stringify(withoutBands.structuredContent)).byteLength;
+  expect(structuredBytes).toBeLessThanOrEqual(32 * 1024);
+
+  const withBandsOverLimit = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "near-limit-with-bands" } });
+  expect(withBandsOverLimit.isError).toBe(true);
+  expect(withBandsOverLimit.structuredContent).toMatchObject({ status: "unknown", reason: "response_too_large" });
 });
 
 test("station observations preserve their observation update timestamp", async () => {
@@ -167,24 +510,35 @@ test("a corridor result preserves upstream evidence and independent statuses wit
   });
 });
 
-test("missing and malformed travel responses fail closed", async () => {
+test("missing and malformed travel responses fail closed with alerts section", async () => {
   for (const [id, reason] of [
     ["unconfigured-corridor", "not_found"],
     ["big-cottonwood-canyon", "invalid_response"],
+    ["bad-alerts-null", "invalid_response"],
+    ["bad-alerts-string", "invalid_response"],
+    ["bad-alerts-no-status", "invalid_response"],
     ["service-unavailable", "upstream_unavailable"],
   ]) {
     const result = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: id } });
     expect(result.structuredContent).toMatchObject({
       status: "unknown", reason, corridor: { id }, road: { status: "unknown" },
-      traction: { status: "unknown" }, closure: { status: "unknown" },
+      traction: { status: "unknown" }, closure: { status: "unknown" }, alerts: { status: "unknown" },
     });
   }
 });
 
-test("malformed resort response reports unknown", async () => {
+test("malformed resort response, invalid JSON, and invalid UTF-8 on HTTP 200 report invalid_response", async () => {
   const result = await client.callTool({ name: "get_resort_observations", arguments: { resort: "broken" } });
   expect(result.isError).toBe(true);
   expect(result.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+
+  const malformedJson = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "malformed-json" } });
+  expect(malformedJson.isError).toBe(true);
+  expect(malformedJson.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+
+  const invalidUtf8 = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "invalid-utf8" } });
+  expect(invalidUtf8.isError).toBe(true);
+  expect(invalidUtf8.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
 });
 
 test("unsafe route identifiers never reach the backend", async () => {
@@ -202,7 +556,7 @@ test("get_snow_dashboard fetches /v1/dashboard with optional slugs (string or ar
   const defaultRes = await client.callTool({ name: "get_snow_dashboard", arguments: {} });
   expect((defaultRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
     topResortSlug: "alta",
-    totalResortsTracked: 40,
+    totalResortsTracked: 42,
   });
 
   const arrayRes = await client.callTool({
@@ -211,7 +565,7 @@ test("get_snow_dashboard fetches /v1/dashboard with optional slugs (string or ar
   });
   expect((arrayRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
     totalResortsTracked: 2,
-    leaders: [{ slug: "alta", name: "Alta" }],
+    leaders: [{ slug: "alta", name: "Alta Ski Area", snow48h: { p50Cm: 28.4 }, snow7d: { p50Cm: 51.0 } }],
   });
 
   const csvRes = await client.callTool({
@@ -220,7 +574,7 @@ test("get_snow_dashboard fetches /v1/dashboard with optional slugs (string or ar
   });
   expect((csvRes.structuredContent as Record<string, unknown> | undefined)?.data).toMatchObject({
     totalResortsTracked: 2,
-    leaders: [{ slug: "alta", name: "Alta" }],
+    leaders: [{ slug: "alta", name: "Alta Ski Area", snow48h: { p50Cm: 28.4 }, snow7d: { p50Cm: 51.0 } }],
   });
 
   const malformed = await client.callTool({
@@ -245,6 +599,17 @@ test("travel corridor never surfaces raw internal reason codes, tool or resource
   const resource = await client.readResource({ uri: "cirque://corridors/donner-pass-i80" });
   const first = resource.contents[0];
   expect(first && "text" in first ? first.text : "").not.toMatch(forbidden);
+
+  const liveQualified = await client.callTool({ name: "get_travel_corridor", arguments: { corridor: "i-70-vail-pass" } });
+  expect(JSON.stringify(liveQualified)).not.toMatch(/no_active_|checkpoint_data_/);
+  const liveData = (liveQualified.structuredContent as { data: Record<string, Record<string, unknown>> }).data;
+  expect(liveData.closure?.reason).toContain("no active closure");
+  expect(liveData.closure?.reason).not.toContain("No qualified public source");
+  expect(liveData.alerts?.reason).toContain("no active alerts");
+  expect(liveData.alerts?.reason).toContain("status remains unknown, not confirmed clear");
+  expect(liveData.alerts?.reason).not.toContain("No qualified public source");
+  expect(liveData.traction?.reason).toContain("checkpoints");
+  expect(liveData.traction?.reason).not.toContain("No qualified public source");
 });
 
 test("failure results carry a plain-language message beside the stable reason", async () => {
@@ -273,10 +638,18 @@ test("accuracy resource reports the live cirque-3.0-conus / cirque-3.0-global mo
 test("travel tool and corridor completion advertise every supported corridor", async () => {
   const { tools } = await client.listTools();
   const description = tools.find((tool) => tool.name === "get_travel_corridor")?.description ?? "";
-  for (const id of ["little-cottonwood-canyon", "big-cottonwood-canyon", "donner-pass-i80"]) expect(description).toContain(id);
+  for (const id of ["donner-pass-i80", "little-cottonwood-canyon", "big-cottonwood-canyon", "i-70-vail-pass"]) {
+    expect(description).toContain(id);
+  }
   const completion = await client.complete({
     ref: { type: "ref/resource", uri: "cirque://corridors/{corridor}" },
     argument: { name: "corridor", value: "donner" },
   });
   expect(completion.completion.values).toEqual(["donner-pass-i80"]);
+
+  const vailCompletion = await client.complete({
+    ref: { type: "ref/resource", uri: "cirque://corridors/{corridor}" },
+    argument: { name: "corridor", value: "vail" },
+  });
+  expect(vailCompletion.completion.values).toEqual(["i-70-vail-pass"]);
 });

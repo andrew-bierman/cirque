@@ -14,7 +14,7 @@ const api = createServer((req, res) => {
     res.end(JSON.stringify([{ slug: "alta" }]));
   } else if (req.url === "/v1/resorts/alta/forecast") {
     res.end(JSON.stringify({
-      resortSlug: "alta", briefing: { summary: "Model forecast" },
+      resortSlug: "alta", briefing: { headline: "Model forecast" },
       provenance: { generatedAt: checkedAt }, bands: { summit: { hourly: [1] } },
     }));
   } else if (req.url === "/v1/resorts/alta/observations") {
@@ -35,7 +35,7 @@ const api = createServer((req, res) => {
     res.end(JSON.stringify({
       corridor: { id: "little-cottonwood-canyon" }, checkedAt,
       road: { status: "unknown", source }, traction: { status: "unknown", source },
-      closure: { status: "unknown", source },
+      closure: { status: "unknown", source }, alerts: { status: "unknown", source },
     }));
   } else {
     res.statusCode = 404;
@@ -76,7 +76,7 @@ test("real Worker: SDK lists and calls the five read-only tools through the fixt
     assert.deepEqual(search.structuredContent.data.results, [{ slug: "alta" }]);
     const forecast = await client.callTool({ name: "get_resort_forecast", arguments: { resort: "alta" } });
     assert.deepEqual(forecast.structuredContent.data, {
-      resortSlug: "alta", briefing: { summary: "Model forecast" }, provenance: { generatedAt: checkedAt },
+      resortSlug: "alta", briefing: { headline: "Model forecast" }, provenance: { generatedAt: checkedAt },
     });
     const observations = await client.callTool({ name: "get_resort_observations", arguments: { resort: "alta" } });
     assert.equal(observations.structuredContent.data.updatedAt, checkedAt);
@@ -108,7 +108,7 @@ test("real Worker: SDK lists and calls the five read-only tools through the fixt
       name: "get_travel_corridor", arguments: { corridor: "oversized" },
     });
     assert.equal(oversized.structuredContent.reason, "response_too_large");
-    for (const field of ["road", "traction", "closure"]) {
+    for (const field of ["road", "traction", "closure", "alerts"]) {
       assert.deepEqual(oversized.structuredContent[field], { status: "unknown" });
     }
   } finally {

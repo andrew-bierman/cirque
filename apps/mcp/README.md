@@ -41,15 +41,44 @@ Use an absolute checkout path in an MCP client:
 
 By default the server reads `https://api.cirque.ski`. To exercise a development API, set the client's local `CIRQUE_API_ORIGIN` environment variable to an HTTPS origin or an HTTP loopback origin (for example, `http://127.0.0.1:8787`). Do not add a path or credentials.
 
+## Tools
+
 | Tool | Input | Evidence |
 | --- | --- | --- |
 | `search_resorts` | `query` | Cirque search results, including curated resort slugs |
-| `get_resort_forecast` | `resort` slug | Modeled storm briefing and forecast provenance; response source links the full forecast |
+| `get_resort_forecast` | `resort` slug | Modeled storm briefing and forecast provenance; compact elevation-band summary in `_meta.bands` for the forecast card widget |
 | `get_resort_observations` | `resort` slug | Nearby station measurements and timestamps, not necessarily a resort's published snowfall |
-| `get_travel_corridor` | `corridor` ID | The API's separate road, traction and closure evidence; initial targets include `little-cottonwood-canyon` and `big-cottonwood-canyon` |
+| `get_travel_corridor` | `corridor` ID | The API's separate road, traction, closure, and alert evidence for `donner-pass-i80`, `little-cottonwood-canyon`, `big-cottonwood-canyon`, and `i-70-vail-pass` |
+| `get_snow_dashboard` | optional `slugs` (CSV or array), `limit` (1–100) | Ranked snowfall forecast dashboard across tracked resorts |
+
+## Resources
+
+| Resource URI | MIME Type | Description |
+| --- | --- | --- |
+| `cirque://accuracy/summary` | `application/json` | Live operational verification ledger plus holdout benchmarks for `cirque-3.0-conus` and `cirque-3.0-global` |
+| `cirque://resorts/catalog` | `application/json` | Ranked resort dashboard summary with slugs, regions, and 7-day snow totals |
+| `cirque://research/paper` | `text/markdown` | Links and summary for the Cirque white paper, CirqueBench datasets, and `.md`/`.json` LLM endpoints |
+| `ui://widget/forecast-card.html` | `text/html+skybridge` | Interactive Base, Mid, and Summit snowfall card widget (ChatGPT Apps SDK) |
+| `ui://widget/snow-dashboard.html` | `text/html+skybridge` | Ranked storm snowfall leaderboard widget (ChatGPT Apps SDK) |
+
+## Resource Templates
+
+| URI Template | MIME Type | Description |
+| --- | --- | --- |
+| `cirque://resorts/{slug}/forecast` | `application/json` | Elevation-calibrated snowfall quantiles and storm briefing for any tracked resort slug (supports slug completion) |
+| `cirque://resorts/{slug}/observations` | `application/json` | Nearby USDA SNOTEL / GHCN station observations for a tracked resort slug (supports slug completion) |
+| `cirque://corridors/{corridor}` | `application/json` | Sourced road, traction, closure, and alert status for `donner-pass-i80`, `little-cottonwood-canyon`, `big-cottonwood-canyon`, and `i-70-vail-pass` (supports corridor completion) |
+
+## Prompts
+
+| Prompt | Arguments | Description |
+| --- | --- | --- |
+| `plan-powder-trip` | `region`, optional `days` | Find the best upcoming storm window and canyon road status for a ski region |
+| `compare-resorts` | `resorts` | Compare snowfall, snow quality, wind scour, and elevation bands across resorts |
+| `explain-forecast-physics` | `resort` | Break down NWP model spread, 700 hPa DGZ, SLR, and SNOTEL observations for a resort |
 
 Every result identifies the Cirque API URL and retrieval time; that timestamp does **not** refresh an upstream observation. Missing or invalid travel data means **unknown**, not open or unrestricted. Travel support appears only when the selected API has the corridor route and data configured. Follow official signs and directions in the canyon.
 
-Both transports cap the Cirque API response body at 512 KiB and the JSON tool payload at 32 KiB before MCP framing. A response that exceeds either bound yields `response_too_large`, with unknown evidence for a travel corridor.
+Both transports cap the Cirque API response body at 512 KiB and the JSON tool payload (including `_meta`) at 32 KiB before MCP framing. A response that exceeds either bound yields `response_too_large`, with unknown evidence for a travel corridor.
 
 From the repo root, run `npm --prefix apps/mcp run typecheck`, `npm --prefix apps/mcp test`, and `npm --prefix apps/mcp run test:worker`. The tests launch the real stdio server or a local workerd instance with a disposable fixture API. Local results do not establish deployed availability or account limits.
