@@ -1,12 +1,7 @@
+import type { Corridor, TravelResult } from "@cirque/contracts";
 import type { Env } from "../types";
 export { createUdotProvider } from "./travel-udot";
-
-export interface Corridor {
-  id: string;
-  name: string;
-  provider: string;
-  roadway: string;
-}
+export type { Corridor, TravelResult } from "@cirque/contracts";
 
 export const corridors: readonly Corridor[] = [
   {
@@ -34,28 +29,6 @@ export const corridors: readonly Corridor[] = [
     roadway: "I-70",
   },
 ];
-
-type Source = { url: string; updatedAt: string | null };
-type Observation = { segment: string; condition: string; weather: string | null; restriction: string | null; updatedAt: string | null };
-type ClosureEvent = { id: number; scope: "both_directions" | "directional" | "unknown"; direction: string | null; updatedAt: string | null };
-type PublishedOrder = { devicesRequired: boolean; type: string; direction: string | null };
-type Alert = { id: number; message: string; updatedAt: string };
-
-export interface TravelResult {
-  corridor: Corridor;
-  checkedAt: string;
-  road: { status: "reported" | "unknown"; observations: Observation[]; source: Source; reason?: string };
-  traction: {
-    status: "required" | "not_required" | "unknown";
-    publishedOrder: PublishedOrder | null;
-    scope?: "sampled_checkpoints_only";
-    checkpoints?: { id: string; name: string; direction: string; milepost: number; code: string; updatedAt: string | null; statusChangedAt: string | null; fresh: boolean }[];
-    source: Source;
-    reason?: string;
-  };
-  closure: { status: "closed" | "directional" | "unknown"; events: ClosureEvent[]; source: Source; reason?: string };
-  alerts: { status: "reported" | "unknown"; items: Alert[]; source: Source; reason?: string };
-}
 
 export interface TravelProvider {
   read(corridor: Corridor, env: Env): Promise<TravelResult>;

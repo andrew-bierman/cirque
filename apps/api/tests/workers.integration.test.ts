@@ -16,6 +16,7 @@ import {
   loadCirqueEdgeModel,
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
+import { CALTRANS_CHAIN_SNAPSHOT } from "../src/services/travel-caltrans";
 import {
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
@@ -331,7 +332,42 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     const vailRes = await SELF.fetch("https://cirque-api.local/v1/travel/corridors/i-70-vail-pass");
     expect(vailRes.status).toBe(200);
 
+    // Seed a fresh Caltrans snapshot in Miniflare R2 so the integration test never makes live Caltrans network calls.
+    const ptNow = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "America/Los_Angeles",
+      dateStyle: "short",
+      timeStyle: "medium",
+      hourCycle: "h23",
+    })
+      .format(new Date())
+      .replace(/[,\u00a0]/g, " ")
+      .replace(/ +/g, " ");
+    const [recordDate, recordTime] = ptNow.split(" ");
+    await workerEnv.FORECAST_BUCKET.put(
+      CALTRANS_CHAIN_SNAPSHOT,
+      JSON.stringify({
+        data: [
+          {
+            cc: {
+              index: "3-PLA-80-69.22-E-190",
+              location: { district: "3", route: "I-80", direction: "East", milepost: "170.57" },
+              inService: "true",
+              recordTimestamp: { recordDate, recordTime },
+              statusData: { status: "R-0", statusTimestamp: { statusDate: recordDate, statusTime: recordTime } },
+            },
+          },
+        ],
+      }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+
     const donnerRes = await SELF.fetch("https://cirque-api.local/v1/travel/corridors/donner-pass-i80");
     expect(donnerRes.status).toBe(200);
+    const donnerBody = (await donnerRes.json()) as {
+      traction: { status: string; checkpoints?: Array<{ fresh: boolean; code: string }> };
+    };
+    expect(donnerBody.traction.status).toBe("unknown");
+    expect(donnerBody.traction.checkpoints?.[0]?.fresh).toBe(true);
+    expect(donnerBody.traction.checkpoints?.[0]?.code).toBe("R-0");
   });
 });

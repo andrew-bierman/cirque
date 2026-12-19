@@ -1,0 +1,57 @@
+{
+  "corridor": {
+    "id": "little-cottonwood-canyon",
+    "name": "Little Cottonwood Canyon",
+    "provider": "udot",
+    "roadway": "SR-210"
+  },
+  "checkedAt": "2026-12-19T15:30:00.000Z",
+  "road": {
+    "status": "reported",
+    "observations": [
+      {
+        "segment": "SR-210 Up Canyon",
+        "condition": "18 min (free flow 14 min)",
+        "weather": null,
+        "restriction": null,
+        "updatedAt": "2026-12-19T15:15:00.000Z"
+      }
+    ],
+    "source": {
+      "url": "https://cottonwoodcanyons.udot.utah.gov/road-information/",
+      "updatedAt": "2026-12-19T15:15:00.000Z"
+    }
+  },
+  "traction": {
+    "status": "unknown",
+    "publishedOrder": null,
+    "source": {
+      "url": "https://cottonwoodcanyons.udot.utah.gov/road-information/",
+      "updatedAt": "2026-12-19T15:30:00.000Z"
+    },
+    "reason": "no_active_traction_order_reported"
+  },
+  "closure": {
+    "status": "unknown",
+    "events": [],
+    "source": {
+      "url": "https://cottonwoodcanyons.udot.utah.gov/road-information/",
+      "updatedAt": "2026-12-19T15:30:00.000Z"
+    },
+    "reason": "no_active_closure_reported"
+  },
+  "alerts": {
+    "status": "reported",
+    "items": [
+      {
+        "id": 1,
+        "message": "Winter Storm Warning: Heavy snow above 7,000 ft through Sunday morning.",
+        "updatedAt": "2026-12-19T15:00:00.000Z"
+      }
+    ],
+    "source": {
+      "url": "https://api.weather.gov/alerts/active?zone=UTZ111",
+      "updatedAt": "2026-12-19T15:00:00.000Z"
+    }
+  }
+}

@@ -7,6 +7,8 @@ import dashboardFixture from "../fixtures/dashboard.json";
 import forecastAltaEnrichedFixture from "../fixtures/forecast-alta-enriched.json";
 import forecastAltaFixture from "../fixtures/forecast-alta.json";
 import liveVerificationFixture from "../fixtures/live-verification-summary.json";
+import travelDonnerFixture from "../fixtures/travel-corridor-donner.json";
+import travelLccFixture from "../fixtures/travel-corridor-lcc.json";
 import {
   AccuracyScorecardSchema,
   AlertsResponseSchema,
@@ -19,6 +21,8 @@ import {
   SearchLocationResultSchema,
   SeasonModeSchema,
   SummerMetricsSchema,
+  TravelCorridorResultSchema,
+  TravelCorridorsListResponseSchema,
   USER_STATE_SCHEMA_VERSION,
   UserStateV1Schema,
   createDefaultUserState,
@@ -260,5 +264,24 @@ describe("@cirque/contracts", () => {
       },
     });
     expect(withSummer.success).toBe(true);
+  });
+
+  it("validates TravelCorridorResultSchema and TravelCorridorsListResponseSchema golden fixtures", () => {
+    const lcc = TravelCorridorResultSchema.safeParse(travelLccFixture);
+    expect(lcc.success).toBe(true);
+
+    const donner = TravelCorridorResultSchema.safeParse(travelDonnerFixture);
+    expect(donner.success).toBe(true);
+
+    const list = TravelCorridorsListResponseSchema.safeParse({
+      corridors: [travelLccFixture.corridor, travelDonnerFixture.corridor],
+    });
+    expect(list.success).toBe(true);
+
+    const invalid = TravelCorridorResultSchema.safeParse({
+      ...travelLccFixture,
+      road: { ...travelLccFixture.road, status: "open" },
+    });
+    expect(invalid.success).toBe(false);
   });
 });

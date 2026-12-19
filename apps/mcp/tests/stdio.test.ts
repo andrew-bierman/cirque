@@ -121,7 +121,67 @@ const fixtures: Record<string, unknown> = {
       summit: makeBand("summit", 3374, 11068, 33.5, 60.5, -11.4, "blower"),
     },
   },
+  "/v1/accuracy": {
+    benchmarkName: "CirqueBench-CONUS-v3",
+    powderBenchCompatible: true,
+    evaluationPeriod: "Winter 2025-26",
+    referenceStation: "SNOTEL",
+    region: "CONUS",
+    updatedAt: checkedAt,
+    models: [{ modelId: "cirque", displayName: "Cirque-3.0-Edge-CONUS", maeCm: 4.29 }],
+    horizons: [],
+    notes: [],
+  },
   "/v1/accuracy/live-summary": { verified: 12 },
+  "/v1/forecast/point?lat=40.5885&lon=-111.637&elevationM=2945&name=Twin+Peaks": {
+    resortSlug: "point-40.58--111.64",
+    resortName: "Twin Peaks",
+    region: "Custom Point",
+    timezone: "America/Denver",
+    briefing: {
+      headline: "14 cm expected at Twin Peaks.",
+      powderDayAlert: true,
+      bestWindow: "Thu 06:00 – 12:00 MST",
+      snowQualityNote: "13:1 SLR cold powder.",
+      windHoldRisk: "low",
+      modelAgreementPct: 84,
+    },
+    provenance: { generatedAt: checkedAt },
+    bands: {
+      base: makeBand("base", 2545, 8350, 18.0, 34.0, -6.0, "dry_powder"),
+      mid: makeBand("mid", 2945, 9662, 24.0, 44.0, -8.5, "blower"),
+      summit: makeBand("summit", 3395, 11138, 29.0, 52.0, -11.0, "blower"),
+    },
+  },
+  "/v1/resorts/alta/alerts": {
+    resortSlug: "alta",
+    resortName: "Alta Ski Area",
+    alerts: [
+      {
+        id: "nws-slc-1",
+        event: "Winter Storm Warning",
+        severity: "severe",
+        headline: "Heavy snow in the Wasatch",
+        description: "12-18 inches expected.",
+        startsAt: checkedAt,
+        expiresAt: checkedAt,
+        source: "NOAA NWS",
+      },
+    ],
+    updatedAt: checkedAt,
+  },
+  "/v1/compare?slugs=alta%2Csnowbird": [
+    { slug: "alta", name: "Alta Ski Area", snow48hCm: 28.4 },
+    { slug: "snowbird", name: "Snowbird", snow48hCm: 25.0 },
+  ],
+  "/v1/travel/corridors": {
+    corridors: [
+      { id: "donner-pass-i80", name: "I-80 Donner Summit (Kingvale–Donner Lake)", provider: "caltrans", roadway: "I-80" },
+      { id: "little-cottonwood-canyon", name: "Little Cottonwood Canyon", provider: "udot", roadway: "SR-210" },
+      { id: "big-cottonwood-canyon", name: "Big Cottonwood Canyon", provider: "udot", roadway: "SR-190" },
+      { id: "i-70-vail-pass", name: "I-70 Vail Pass & Eisenhower-Johnson Tunnel", provider: "cdot", roadway: "I-70" },
+    ],
+  },
   "/v1/resorts/broken/observations": "not a JSON object",
   "/v1/dashboard": {
     generatedAt: checkedAt,
@@ -221,10 +281,19 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists the five read-only tools", async () => {
+test("stdio negotiates and lists all ten read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
-    "get_resort_forecast", "get_resort_observations", "get_snow_dashboard", "get_travel_corridor", "search_resorts",
+    "compare_resorts",
+    "get_accuracy_summary",
+    "get_point_forecast",
+    "get_resort_alerts",
+    "get_resort_forecast",
+    "get_resort_observations",
+    "get_snow_dashboard",
+    "get_travel_corridor",
+    "list_travel_corridors",
+    "search_resorts",
   ]);
   expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
   expect(tools.every((tool) => typeof tool.title === "string" && tool.title.length > 0)).toBe(true);
@@ -652,4 +721,56 @@ test("travel tool and corridor completion advertise every supported corridor", a
     argument: { name: "corridor", value: "vail" },
   });
   expect(vailCompletion.completion.values).toEqual(["i-70-vail-pass"]);
+});
+
+test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, list_travel_corridors, get_accuracy_summary", async () => {
+  const pointRes = await client.callTool({
+    name: "get_point_forecast",
+    arguments: { lat: 40.5885, lon: -111.637, elevationM: 2945, name: "Twin Peaks" },
+  });
+  expect(pointRes.isError).toBeFalsy();
+  const pointData = (pointRes.structuredContent as { data: Record<string, unknown> }).data;
+  expect(pointData.resortSlug).toBe("point-40.58--111.64");
+  expect("bands" in pointData).toBe(false);
+  expect((pointRes._meta as { bands?: { mid?: { elevationM?: number } } })?.bands?.mid?.elevationM).toBe(2945);
+
+  const alertsRes = await client.callTool({
+    name: "get_resort_alerts",
+    arguments: { resort: "alta" },
+  });
+  expect(alertsRes.isError).toBeFalsy();
+  expect((alertsRes.structuredContent as { data: { alerts: Array<{ event: string }> } }).data.alerts[0]?.event).toBe(
+    "Winter Storm Warning",
+  );
+
+  const compareRes = await client.callTool({
+    name: "compare_resorts",
+    arguments: { slugs: ["alta", "snowbird"] },
+  });
+  expect(compareRes.isError).toBeFalsy();
+  expect((compareRes.structuredContent as { data: { results: Array<{ slug: string }> } }).data.results.map((r) => r.slug)).toEqual([
+    "alta",
+    "snowbird",
+  ]);
+
+  const corridorsRes = await client.callTool({
+    name: "list_travel_corridors",
+    arguments: {},
+  });
+  expect(corridorsRes.isError).toBeFalsy();
+  expect(
+    (corridorsRes.structuredContent as { data: { corridors: Array<{ id: string }> } }).data.corridors.map((c) => c.id),
+  ).toContain("i-70-vail-pass");
+
+  const accuracyRes = await client.callTool({
+    name: "get_accuracy_summary",
+    arguments: {},
+  });
+  expect(accuracyRes.isError).toBeFalsy();
+  const accData = (accuracyRes.structuredContent as {
+    data: { models: string; scorecard: { benchmarkName: string }; liveSummary: { verified: number } };
+  }).data;
+  expect(accData.models).toBe("cirque-3.0-conus / cirque-3.0-global");
+  expect(accData.scorecard.benchmarkName).toBe("CirqueBench-CONUS-v3");
+  expect(accData.liveSummary).toEqual({ verified: 12 });
 });
