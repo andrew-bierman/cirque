@@ -15,6 +15,11 @@ import com.biermancollective.cirque.model.ResortBands
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.StormBriefing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -40,7 +45,7 @@ class ForecastDiskCacheTest {
     }
 
     @Test
-    fun missingKeysReturnNull() {
+    fun missingKeysReturnNull() = runTest {
         val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
 
         assertNull(cache.loadForecast("alta"))
@@ -50,7 +55,7 @@ class ForecastDiskCacheTest {
     }
 
     @Test
-    fun savesReadsAndOverwritesForecastPerSlug() {
+    fun savesReadsAndOverwritesForecastPerSlug() = runTest {
         val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
         val initial = sampleForecast(slug = "alta", snow24hMidP50 = 18.0)
 
@@ -74,7 +79,7 @@ class ForecastDiskCacheTest {
     }
 
     @Test
-    fun savesAndReadsDashboardResortsAndLiveSummary() {
+    fun savesAndReadsDashboardResortsAndLiveSummary() = runTest {
         val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
         val dashboard = DashboardResponse(
             generatedAt = "2026-12-17T12:00:00Z",
@@ -116,7 +121,7 @@ class ForecastDiskCacheTest {
                     sampleCount = 412,
                     maeCm = 3.2,
                     crpsCm = 2.1,
-                    coverage80pct = 81.4,
+                    coverage80pct = 0.814,
                     brier12in = 0.02,
                 ),
             ),
@@ -140,10 +145,11 @@ class ForecastDiskCacheTest {
         assertNotNull(loadedSummary)
         assertEquals(412, loadedSummary!!.data.sampleCount)
         assertEquals("cirque-3.0", loadedSummary.data.models.first().modelId)
+        assertEquals(0.814, loadedSummary.data.models.first().coverage80pct!!, 0.0001)
     }
 
     @Test
-    fun recoversGracefullyFromCorruptedJsonFiles() {
+    fun recoversGracefullyFromCorruptedJsonFiles() = runTest {
         val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
         cache.saveForecast("alta", sampleForecast(slug = "alta", snow24hMidP50 = 20.0))
         val forecastFile = File(tempDir, "forecast_alta.json")
@@ -158,6 +164,33 @@ class ForecastDiskCacheTest {
         assertNull(cache.loadDashboard())
         assertNull(cache.loadLiveVerificationSummary())
         assertNull(cache.loadResorts())
+    }
+
+    @Test
+    fun handlesConcurrentWritesWithoutTempFileCollision() = runTest {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+        val writerCount = 16
+        val iterationsPerWriter = 10
+
+        withContext(Dispatchers.Default) {
+            (0 until writerCount).map { writerIndex ->
+                async {
+                    repeat(iterationsPerWriter) { step ->
+                        val snowP50 = (writerIndex * 100 + step).toDouble()
+                        cache.saveForecast("alta", sampleForecast(slug = "alta", snow24hMidP50 = snowP50))
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val loaded = cache.loadForecast("alta")
+        assertNotNull(loaded)
+        assertEquals("alta", loaded!!.data.resortSlug)
+        val leftoverTempFiles = tempDir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+        assertTrue(
+            "Expected no leftover .tmp files, found: $leftoverTempFiles",
+            leftoverTempFiles.isEmpty(),
+        )
     }
 
     private fun sampleForecast(slug: String, snow24hMidP50: Double): ForecastResponse {

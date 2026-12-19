@@ -374,10 +374,23 @@ data class TravelPublishedOrder(
 )
 
 @Serializable
+data class TravelCheckpoint(
+    val id: String,
+    val name: String,
+    val direction: String,
+    val milepost: Double,
+    val code: String,
+    val updatedAt: String? = null,
+    val statusChangedAt: String? = null,
+    val fresh: Boolean = false,
+)
+
+@Serializable
 data class TravelCorridorTraction(
     val status: String,
     val publishedOrder: TravelPublishedOrder? = null,
     val scope: String? = null,
+    val checkpoints: List<TravelCheckpoint> = emptyList(),
     val source: TravelCorridorSource,
     val reason: String? = null,
 )
