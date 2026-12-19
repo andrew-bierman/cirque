@@ -1736,4 +1736,253 @@ test.describe("Cirque Web E2E", () => {
     await page.getByRole("button", { name: "Retry" }).click();
     await expect(page.getByRole("table")).toBeVisible();
   });
+
+  test("TravelCorridorCard renders verified road status and hides when all fields are unknown", async ({
+    page,
+  }) => {
+    await page.route("**/v1/travel/corridors/little-cottonwood-canyon", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          corridor: {
+            id: "little-cottonwood-canyon",
+            name: "Little Cottonwood Canyon",
+            provider: "UDOT",
+            roadway: "SR-210",
+          },
+          checkedAt: "2026-12-19T14:00:00Z",
+          road: {
+            status: "reported",
+            observations: [
+              { segment: "Mouth to Alta", condition: "Snow packed", restriction: "4WD/Chains" },
+            ],
+            source: { url: "https://udottraffic.utah.gov/", updatedAt: "2026-12-19T13:50:00Z" },
+          },
+          traction: {
+            status: "required",
+            publishedOrder: { devicesRequired: true, type: "Traction Law", direction: "Both" },
+            scope: "sampled_checkpoints_only",
+            source: { url: "https://udottraffic.utah.gov/", updatedAt: "2026-12-19T13:50:00Z" },
+          },
+          closure: {
+            status: "unknown",
+            events: [],
+            source: { url: "https://udottraffic.utah.gov/", updatedAt: null },
+          },
+          alerts: {
+            status: "reported",
+            items: [{ id: 1, message: "Intermittent avalanche control delays", updatedAt: "2026-12-19T13:45:00Z" }],
+            source: { url: "https://udottraffic.utah.gov/", updatedAt: "2026-12-19T13:45:00Z" },
+          },
+        }),
+      });
+    });
+
+    await page.goto("/forecast/alta");
+    await expect(
+      page.getByText("Ski-Access Road Status — SR-210 Little Cottonwood Canyon"),
+    ).toBeVisible();
+    await expect(page.getByText("Traction Law Required")).toBeVisible();
+    await expect(page.getByText("Sampled checkpoints only")).toBeVisible();
+    await expect(page.getByText(/Mouth to Alta:/)).toBeVisible();
+    await expect(page.getByText("Intermittent avalanche control delays")).toBeVisible();
+
+    await page.route("**/v1/travel/corridors/little-cottonwood-canyon", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          corridor: {
+            id: "little-cottonwood-canyon",
+            name: "Little Cottonwood Canyon",
+            provider: "UDOT",
+            roadway: "SR-210",
+          },
+          checkedAt: "2026-12-19T14:00:00Z",
+          road: { status: "unknown", observations: [], source: { url: "https://udottraffic.utah.gov/", updatedAt: null } },
+          traction: { status: "unknown", publishedOrder: null, source: { url: "https://udottraffic.utah.gov/", updatedAt: null } },
+          closure: { status: "unknown", events: [], source: { url: "https://udottraffic.utah.gov/", updatedAt: null } },
+          alerts: { status: "unknown", items: [], source: { url: "https://udottraffic.utah.gov/", updatedAt: null } },
+        }),
+      });
+    });
+
+    await page.goto("/forecast/snowbird");
+    await expect(page.getByRole("heading", { level: 1, name: "Snowbird" })).toBeVisible();
+    await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+  });
+
+  test("AlertsBanner expands and collapses alert details", async ({ page }) => {
+    await page.route("**/v1/resorts/alta/alerts", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          resort: "alta",
+          alerts: [
+            {
+              id: "nws-winter-storm-1",
+              event: "Winter Storm Warning",
+              severity: "severe",
+              headline: "Heavy mountain snow expected through Sunday evening.",
+              description: "Total snow accumulations of 18 to 26 inches above 8,500 feet.",
+              source: "NWS Salt Lake City",
+              expiresAt: "2026-12-20T06:00:00Z",
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto("/forecast/alta");
+    const alertsRegion = page.getByRole("region", { name: "Active weather alerts" });
+    await expect(alertsRegion).toBeVisible();
+    await expect(alertsRegion.getByText("Winter Storm Warning")).toBeVisible();
+
+    const detailsBtn = alertsRegion.getByRole("button", { name: "Details" });
+    await expect(detailsBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(alertsRegion.getByText(/18 to 26 inches/)).toHaveCount(0);
+
+    await detailsBtn.click();
+    const hideBtn = alertsRegion.getByRole("button", { name: "Hide details" });
+    await expect(hideBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(alertsRegion.getByText(/18 to 26 inches/)).toBeVisible();
+
+    await hideBtn.click();
+    await expect(alertsRegion.getByRole("button", { name: "Details" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  test("Start on Dashboard preference redirects / to /dashboard", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("cirque:default-dashboard", "true");
+    });
+
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+    ).toBeVisible();
+  });
+
+  test("Cmd/Ctrl+K opens Spotlight Search and HourlyStrip supports ArrowLeft/ArrowRight navigation", async ({
+    page,
+  }) => {
+    await page.goto("/forecast/alta");
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+    await page.keyboard.press("Control+k");
+    const spotlightDialog = page.getByRole("dialog", { name: "Mountain Spotlight Search" });
+    await expect(spotlightDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(spotlightDialog).toHaveCount(0);
+
+    const hourButtons = page.locator("[data-hour-time]");
+    const count = await hourButtons.count();
+    expect(count).toBeGreaterThan(2);
+
+    const firstTime = await hourButtons.nth(0).getAttribute("data-hour-time");
+    const secondTime = await hourButtons.nth(1).getAttribute("data-hour-time");
+    await hourButtons.nth(0).focus();
+    await page.keyboard.press("ArrowRight");
+    const focusedAfterRight = await page.evaluate(() =>
+      document.activeElement?.getAttribute("data-hour-time"),
+    );
+    expect(focusedAfterRight).toBe(secondTime);
+
+    await page.keyboard.press("ArrowLeft");
+    const focusedAfterLeft = await page.evaluate(() =>
+      document.activeElement?.getAttribute("data-hour-time"),
+    );
+    expect(focusedAfterLeft).toBe(firstTime);
+  });
+
+  test("Persisted query cache preserves forecast data on reload and surfaces non-destructive retry banner on refetch error", async ({
+    page,
+  }) => {
+    await page.goto("/forecast/alta");
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => window.localStorage.getItem("cirque.query-cache.v1") !== null);
+      })
+      .toBe(true);
+
+    let failRefetch = true;
+    await page.route("**/v1/resorts/alta/forecast", async (route) => {
+      if (failRefetch) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Background refresh failed" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(getFixtureForecast("alta")),
+      });
+    });
+
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByTestId("stale-cache-retry-banner")).toBeVisible();
+    expect(pageErrors).toEqual([]);
+
+    failRefetch = false;
+    await page.getByTestId("stale-cache-retry-banner").getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByTestId("stale-cache-retry-banner")).toHaveCount(0);
+    await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+  });
+
+  test("/llms.txt, /research.md, and /research.json serve valid machine-readable documents", async ({
+    request,
+  }) => {
+    const llmsRes = await request.get("/llms.txt");
+    expect(llmsRes.status()).toBe(200);
+    expect(llmsRes.headers()["content-type"]).toContain("text/plain");
+    const llmsText = await llmsRes.text();
+    expect(llmsText).toContain("Cirque");
+
+    const mdRes = await request.get("/research.md");
+    expect(mdRes.status()).toBe(200);
+    expect(mdRes.headers()["content-type"]).toContain("text/markdown");
+    const mdText = await mdRes.text();
+    expect(mdText.length).toBeGreaterThan(100);
+
+    const jsonRes = await request.get("/research.json");
+    expect(jsonRes.status()).toBe(200);
+    expect(jsonRes.headers()["content-type"]).toContain("application/json");
+    const jsonBody = await jsonRes.json();
+    expect(jsonBody).toBeTruthy();
+  });
+
+  test("Multi-route axe-core accessibility sweep has 0 violations and valid skip-link landmarks", async ({
+    page,
+  }) => {
+    const routes = [
+      "/",
+      "/dashboard",
+      "/forecast/alta",
+      "/compare",
+      "/accuracy",
+      "/research",
+      "/about",
+      "/privacy",
+      "/map/nonexistent-resort",
+    ];
+
+    for (const routePath of routes) {
+      await page.goto(routePath);
+      await expect(page.locator("#main-content")).toHaveAttribute("tabindex", "-1");
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations, `Axe violations on ${routePath}`).toEqual([]);
+    }
+  });
 });
