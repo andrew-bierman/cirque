@@ -1,9 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { ForecastResponseSchema, getResortBySlug } from "@cirque/contracts";
+import { ForecastResponseSchema, RESORTS_CATALOG, getResortBySlug } from "@cirque/contracts";
 import {
+  CIRQUE_CONUS_MH_MODEL_R2_KEY,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_MODEL_R2_KEY,
+  type CirqueEdgeModelWeights,
+  DEFAULT_CIRQUE_EDGE_MODEL,
+  type ObjectBucketLike,
+  type QuantileMlpWeights,
   buildFallbackForecast,
   fetchResortObservations,
   generateResortForecast,
+  loadEdgeModelsForCountry,
   selectModelsForResort,
   type FetcherLike,
 } from "../src/index";
@@ -130,5 +138,187 @@ describe("@cirque/weather-core pipeline", () => {
     const dir = forecast.bands.mid.hourly[0]!.windDirDeg;
     // Circular mean of 350° and 10° is northerly (near 0°/355°..5°), NOT southerly (~180°)
     expect(dir <= 15 || dir >= 345).toBe(true);
+  });
+
+  it("loads horizon-routed regional edge models via loadEdgeModelsForCountry (#355)", async () => {
+    const makeMlpWeights = (version: string): CirqueEdgeModelWeights => ({
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version,
+    });
+    const store = new Map<string, string>([
+      [CIRQUE_CONUS_MODEL_R2_KEY, JSON.stringify(makeMlpWeights("cirque-3.0-conus"))],
+      [CIRQUE_CONUS_MH_MODEL_R2_KEY, JSON.stringify(makeMlpWeights("cirque-3.1-conus-mh"))],
+      [CIRQUE_GLOBAL_MODEL_R2_KEY, JSON.stringify(makeMlpWeights("cirque-3.2-global-residual"))],
+    ]);
+    const bucket: ObjectBucketLike = {
+      async get(key: string) {
+        const raw = store.get(key);
+        return raw ? { json: async () => JSON.parse(raw) } : null;
+      },
+    };
+
+    const usModels = await loadEdgeModelsForCountry(bucket, "US");
+    expect(usModels.shortHorizon.version).toBe("cirque-3.0-conus");
+    expect(usModels.multiHorizon.version).toBe("cirque-3.1-conus-mh");
+
+    const jpModels = await loadEdgeModelsForCountry(bucket, "JP");
+    expect(jpModels.shortHorizon.version).toBe("cirque-3.2-global-residual");
+    expect(jpModels.multiHorizon.version).toBe("cirque-3.2-global-residual");
+
+    const emptyModels = await loadEdgeModelsForCountry(undefined, "US");
+    expect(emptyModels.shortHorizon.version).toBe(DEFAULT_CIRQUE_EDGE_MODEL.version);
+    expect(emptyModels.multiHorizon.version).toBe(DEFAULT_CIRQUE_EDGE_MODEL.version);
+  });
+
+  it("wires Cirque-3.x Quantile MLP + Mondrian Conformal inference, horizon routing, and slopeDeg into generateResortForecast (#355)", async () => {
+    const makeTestMlp = (outputBiasBoost: number, slopeWeight = 0): QuantileMlpWeights => ({
+      inputMean: Array.from({ length: 14 }, () => 0),
+      inputStd: Array.from({ length: 14 }, () => 1),
+      conformalOffsetCm: 0.5,
+      mondrianConformal: {
+        featureIndex: 1,
+        binEdges: [5, 15],
+        lowerOffsetsCm: [0.2, 0.8, 1.5],
+        upperOffsetsCm: [0.5, 2.0, 4.0],
+      },
+      layers: [
+        {
+          weight: [
+            Array.from({ length: 14 }, (_, i) => (i === 1 ? 0.15 : i === 10 ? slopeWeight : 0)),
+            Array.from({ length: 14 }, () => 0),
+            Array.from({ length: 14 }, () => 0),
+          ],
+          bias: [0, 1.0, 0.5],
+        },
+        {
+          weight: [
+            [1.0, 0.2, 0],
+            [1.4, 0.3, 0],
+            [1.8, 0.4, 0],
+          ],
+          bias: [1.0, 2.0 + outputBiasBoost, 3.0],
+        },
+      ],
+    });
+
+    const conusShort: CirqueEdgeModelWeights = {
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version: "cirque-3.0-conus",
+      mlp: makeTestMlp(0, 0.2),
+    };
+    const conusMh: CirqueEdgeModelWeights = {
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version: "cirque-3.1-conus-mh",
+      mlp: makeTestMlp(2.5, 0.2),
+    };
+    const globalRes: CirqueEdgeModelWeights = {
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version: "cirque-3.2-global-residual",
+      mlp: makeTestMlp(1.0, 0.2),
+    };
+
+    const store = new Map<string, string>([
+      [CIRQUE_CONUS_MODEL_R2_KEY, JSON.stringify(conusShort)],
+      [CIRQUE_CONUS_MH_MODEL_R2_KEY, JSON.stringify(conusMh)],
+      [CIRQUE_GLOBAL_MODEL_R2_KEY, JSON.stringify(globalRes)],
+    ]);
+    const bucket: ObjectBucketLike = {
+      async get(key: string) {
+        const raw = store.get(key);
+        return raw ? { json: async () => JSON.parse(raw) } : null;
+      },
+    };
+
+    const now = new Date("2026-12-14T00:00:00Z");
+    const totalHours = 168;
+    const times = Array.from({ length: totalHours }, (_, h) =>
+      new Date(now.getTime() + h * 3600 * 1000).toISOString().slice(0, 16),
+    );
+    const fill = (v: number) => Array.from({ length: totalHours }, () => v);
+    const mockFetch: FetcherLike = async () =>
+      new Response(
+        JSON.stringify({
+          elevation: 2800,
+          hourly: {
+            time: times,
+            temperature_2m: fill(-7),
+            relative_humidity_2m: fill(85),
+            precipitation: fill(0.6),
+            wind_speed_10m: fill(18),
+            wind_gusts_10m: fill(28),
+            wind_direction_10m: fill(290),
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const alta = getResortBySlug("alta")!;
+    const mlForecast = await generateResortForecast(
+      alta,
+      { FORECAST_BUCKET: bucket },
+      { fetchFn: mockFetch, now },
+    );
+    expect(mlForecast.provenance.mlModelVersion).toBe("cirque-3.0-conus");
+    expect(mlForecast.bands.mid.snow24h.p10Cm).toBeLessThanOrEqual(mlForecast.bands.mid.snow24h.p50Cm);
+    expect(mlForecast.bands.mid.snow24h.p50Cm).toBeLessThanOrEqual(mlForecast.bands.mid.snow24h.p90Cm);
+    expect(mlForecast.bands.mid.snow48h.p50Cm).toBeGreaterThanOrEqual(mlForecast.bands.mid.snow24h.p50Cm);
+    expect(mlForecast.bands.mid.snow7d.p50Cm).toBeGreaterThanOrEqual(mlForecast.bands.mid.snow48h.p50Cm);
+
+    // Day 0 routes to cirque-3.0-conus while Day 1 routes to cirque-3.1-conus-mh (higher biasBoost)
+    expect(mlForecast.bands.mid.daily[1]!.snow.p50Cm).toBeGreaterThan(
+      mlForecast.bands.mid.daily[0]!.snow.p50Cm,
+    );
+
+    // Real band slopeDeg flows into MLP inference
+    const steepAlta = {
+      ...alta,
+      bands: {
+        ...alta.bands,
+        mid: { ...alta.bands.mid, slopeDeg: 42 },
+      },
+    };
+    const gentleAlta = {
+      ...alta,
+      bands: {
+        ...alta.bands,
+        mid: { ...alta.bands.mid, slopeDeg: 8 },
+      },
+    };
+    const steepForecast = await generateResortForecast(
+      steepAlta,
+      { FORECAST_BUCKET: bucket },
+      { fetchFn: mockFetch, now },
+    );
+    const gentleForecast = await generateResortForecast(
+      gentleAlta,
+      { FORECAST_BUCKET: bucket },
+      { fetchFn: mockFetch, now },
+    );
+    expect(steepForecast.bands.mid.snow24h.p50Cm).not.toBe(gentleForecast.bands.mid.snow24h.p50Cm);
+
+    // Fallback to heuristic SLR when R2 bucket is unavailable
+    const heuristicForecast = await generateResortForecast(alta, {}, { fetchFn: mockFetch, now });
+    expect(heuristicForecast.provenance.mlModelVersion).toBe("slr-rf-lgbm-v2");
+    expect(heuristicForecast.bands.mid.snow24h.p50Cm).not.toBe(mlForecast.bands.mid.snow24h.p50Cm);
+
+    // Validate end-to-end across all 40 catalog resorts
+    expect(RESORTS_CATALOG.length).toBeGreaterThanOrEqual(40);
+    for (const resort of RESORTS_CATALOG) {
+      const res = await generateResortForecast(
+        resort,
+        { FORECAST_BUCKET: bucket },
+        { fetchFn: mockFetch, now },
+      );
+      expect(ForecastResponseSchema.safeParse(res).success).toBe(true);
+      const expectedVersion =
+        resort.country.toUpperCase() === "US" ? "cirque-3.0-conus" : "cirque-3.2-global-residual";
+      expect(res.provenance.mlModelVersion).toBe(expectedVersion);
+      for (const band of [res.bands.base, res.bands.mid, res.bands.summit]) {
+        expect(band.snow24h.p10Cm).toBeLessThanOrEqual(band.snow24h.p50Cm);
+        expect(band.snow24h.p50Cm).toBeLessThanOrEqual(band.snow24h.p90Cm);
+        expect(band.snow48h.p50Cm).toBeGreaterThanOrEqual(band.snow24h.p50Cm);
+        expect(band.snow7d.p50Cm).toBeGreaterThanOrEqual(band.snow48h.p50Cm);
+      }
+    }
   });
 });
