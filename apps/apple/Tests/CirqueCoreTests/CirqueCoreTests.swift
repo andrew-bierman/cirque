@@ -884,9 +884,9 @@ struct CirqueCoreTests {
         // (resorts, compare, forecast) delays; the second set completes in the exact opposite order of the first.
         let r = "/v1/resorts", c = "/v1/compare", f = "/v1/resorts/alta/forecast"
         let delaySets: [(TimeInterval, TimeInterval, TimeInterval, [String])] = [
-            (0.30, 0.15, 0.0, [f, c, r]),  // completes in reverse of the fixed order
-            (0.0, 0.15, 0.30, [r, c, f]),  // completes in the fixed order (control)
-            (0.15, 0.30, 0.0, [f, r, c])   // scrambled
+            (0.80, 0.40, 0.0, [f, c, r]),  // completes in reverse of the fixed order
+            (0.0, 0.40, 0.80, [r, c, f]),  // completes in the fixed order (control)
+            (0.40, 0.80, 0.0, [f, r, c])   // scrambled
         ]
         for (resortsDelay, compareDelay, forecastDelay, expectedCompletion) in delaySets {
             var routes = live.healthyRoutes()
