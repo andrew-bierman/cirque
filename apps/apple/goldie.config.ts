@@ -73,7 +73,7 @@ const config = {
       flow: "store-03-map",
       headline: { "en-US": "Interactive Powder Map" },
       subhead: {
-        "en-US": "See snow totals and powder scores for 24h, 48h, and 7-day horizons across North America, Europe, Japan, and the Southern Hemisphere.",
+        "en-US": "See snow totals and powder scores for 24h, 48h and 7 days across the world's ski regions.",
       },
     },
     {
