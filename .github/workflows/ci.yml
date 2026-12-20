@@ -160,6 +160,20 @@ jobs:
           value="$(/usr/bin/plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool -o - "$plist")"
           test "$value" = "false"
 
+      - name: Run iOS XCUITests
+        run: |
+          SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")"
+          test -n "$SIM_UDID"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcodebuild test \
+            -project apps/apple/Cirque.xcodeproj \
+            -scheme Cirque_iOS \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -only-testing:CirqueUITests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath apps/apple/.build/DerivedDataUITests \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build macOS Xcode target
         run: >
           xcodebuild -project apps/apple/Cirque.xcodeproj
