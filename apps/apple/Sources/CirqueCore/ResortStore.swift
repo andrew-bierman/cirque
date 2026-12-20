@@ -311,38 +311,48 @@ public final class ResortStore {
         lastError = nil
         defer { isLoading = false }
 
-        // Throwing `async let` calls settled one by one with do/catch. Wrapping them
-        // in a generic helper that takes a non-escaping closure aborts at runtime on
-        // Swift 6.1 ("freed pointer was not the last allocation").
-        async let fetchedResorts = apiClient.fetchResorts()
-        async let fetchedCompare = apiClient.fetchCompare()
-        async let fetchedAccuracy = apiClient.fetchAccuracy()
-        async let fetchedLiveVerification = apiClient.fetchLiveVerificationSummary()
-        async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
-        async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
-        async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
-        async let fetchedTravel = fetchTravelCorridorSafely(forResort: selectedResortSlug)
-        async let fetchedDashboard = fetchDashboardSafely()
+        // Independent fetches run in a task group (not `async let`, whose stack-allocated
+        // children abort on Swift 6.1: "freed pointer was not the last allocation").
+        // Each child returns a tagged outcome so one failure never affects the others.
+        let client = apiClient
+        let slug = selectedResortSlug
+        var resortsResult: Result<[Resort], Error> = .failure(CancellationError())
+        var compareResult: Result<[CompareResortItem], Error> = .failure(CancellationError())
+        var accuracyResult: Result<AccuracyScorecard, Error> = .failure(CancellationError())
+        var liveVerificationResult: Result<LiveVerificationSummary, Error> = .failure(CancellationError())
+        var forecastResult: Result<ForecastResponse, Error> = .failure(CancellationError())
+        var observationsResult: Result<ObservationsResponse, Error> = .failure(CancellationError())
+        var liveAlerts: [WeatherAlert] = []
+        var liveTravel: (String, TravelCorridorResponse)?
+        var liveDashboard: DashboardResponse?
 
-        let resortsResult: Result<[Resort], Error>
-        do { resortsResult = .success(try await fetchedResorts) } catch { resortsResult = .failure(error) }
-        let compareResult: Result<[CompareResortItem], Error>
-        do { compareResult = .success(try await fetchedCompare) } catch { compareResult = .failure(error) }
-        let accuracyResult: Result<AccuracyScorecard, Error>
-        do { accuracyResult = .success(try await fetchedAccuracy) } catch { accuracyResult = .failure(error) }
-        let liveVerificationResult: Result<LiveVerificationSummary, Error>
-        do {
-            liveVerificationResult = .success(try await fetchedLiveVerification)
-        } catch {
-            liveVerificationResult = .failure(error)
+        await withTaskGroup(of: InitialFetchOutcome.self) { group in
+            group.addTask { .resorts(await Self.settle { try await client.fetchResorts() }) }
+            group.addTask { .compare(await Self.settle { try await client.fetchCompare() }) }
+            group.addTask { .accuracy(await Self.settle { try await client.fetchAccuracy() }) }
+            group.addTask {
+                .liveVerification(await Self.settle { try await client.fetchLiveVerificationSummary() })
+            }
+            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug) }) }
+            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
+            group.addTask { .alerts(await Self.fetchAlerts(client: client, slug: slug)) }
+            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
+            group.addTask { .dashboard(try? await client.fetchDashboard()) }
+
+            for await outcome in group {
+                switch outcome {
+                case .resorts(let r): resortsResult = r
+                case .compare(let r): compareResult = r
+                case .accuracy(let r): accuracyResult = r
+                case .liveVerification(let r): liveVerificationResult = r
+                case .forecast(let r): forecastResult = r
+                case .observations(let r): observationsResult = r
+                case .alerts(let a): liveAlerts = a
+                case .travel(let t): liveTravel = t.map { ($0.corridorId, $0.response) }
+                case .dashboard(let d): liveDashboard = d
+                }
+            }
         }
-        let forecastResult: Result<ForecastResponse, Error>
-        do { forecastResult = .success(try await fetchedForecast) } catch { forecastResult = .failure(error) }
-        let observationsResult: Result<ObservationsResponse, Error>
-        do { observationsResult = .success(try await fetchedObservations) } catch { observationsResult = .failure(error) }
-        let liveAlerts = await fetchedAlerts
-        let liveTravel = await fetchedTravel
-        let liveDashboard = await fetchedDashboard
 
         var anyCoreSucceeded = false
         var firstError: Error?
@@ -443,16 +453,28 @@ public final class ResortStore {
         }
 
         let slug = selectedResortSlug
-        async let forecastTask = apiClient.fetchForecast(slug: slug)
-        async let obsTask = apiClient.fetchObservations(slug: slug)
-        async let alertsTask = fetchAlertsSafely(slug: slug)
-        async let travelTask = fetchTravelCorridorSafely(forResort: slug)
-        let forecastResult: Result<ForecastResponse, Error>
-        do { forecastResult = .success(try await forecastTask) } catch { forecastResult = .failure(error) }
-        let obsResult: Result<ObservationsResponse, Error>
-        do { obsResult = .success(try await obsTask) } catch { obsResult = .failure(error) }
-        let liveAlerts = await alertsTask
-        let liveTravel = await travelTask
+        let client = apiClient
+        var forecastResult: Result<ForecastResponse, Error> = .failure(CancellationError())
+        var obsResult: Result<ObservationsResponse, Error> = .failure(CancellationError())
+        var liveAlerts: [WeatherAlert] = []
+        var liveTravel: (String, TravelCorridorResponse)?
+
+        await withTaskGroup(of: InitialFetchOutcome.self) { group in
+            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug) }) }
+            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
+            group.addTask { .alerts(await Self.fetchAlerts(client: client, slug: slug)) }
+            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
+
+            for await outcome in group {
+                switch outcome {
+                case .forecast(let r): forecastResult = r
+                case .observations(let r): obsResult = r
+                case .alerts(let a): liveAlerts = a
+                case .travel(let t): liveTravel = t.map { ($0.corridorId, $0.response) }
+                default: break
+                }
+            }
+        }
 
         switch forecastResult {
         case .success(let liveForecast):
@@ -572,26 +594,42 @@ public final class ResortStore {
         }
     }
 
-    private func fetchAlertsSafely(slug: String) async -> [WeatherAlert] {
-        do {
-            return try await apiClient.fetchAlerts(slug: slug).alerts
-        } catch {
-            return []
-        }
+    private struct TravelOutcome: Sendable {
+        let corridorId: String
+        let response: TravelCorridorResponse
     }
 
-    private func fetchTravelCorridorSafely(forResort slug: String) async -> (String, TravelCorridorResponse)? {
-        guard let corridorId = TravelVisibility.corridorId(forResort: slug) else {
-            return nil
-        }
-        guard let response = try? await apiClient.fetchTravelCorridor(id: corridorId) else {
-            return nil
-        }
-        return (corridorId, response)
+    private enum InitialFetchOutcome: Sendable {
+        case resorts(Result<[Resort], Error>)
+        case compare(Result<[CompareResortItem], Error>)
+        case accuracy(Result<AccuracyScorecard, Error>)
+        case liveVerification(Result<LiveVerificationSummary, Error>)
+        case forecast(Result<ForecastResponse, Error>)
+        case observations(Result<ObservationsResponse, Error>)
+        case alerts([WeatherAlert])
+        case travel(TravelOutcome?)
+        case dashboard(DashboardResponse?)
     }
 
-    private func fetchDashboardSafely() async -> DashboardResponse? {
-        try? await apiClient.fetchDashboard()
+    private nonisolated static func settle<T: Sendable>(
+        _ body: @Sendable () async throws -> T
+    ) async -> Result<T, Error> {
+        do { return .success(try await body()) } catch { return .failure(error) }
+    }
+
+    private nonisolated static func fetchAlerts(client: CirqueAPIClient, slug: String) async -> [WeatherAlert] {
+        (try? await client.fetchAlerts(slug: slug).alerts) ?? []
+    }
+
+    private nonisolated static func fetchTravelCorridor(
+        client: CirqueAPIClient,
+        forResort slug: String
+    ) async -> TravelOutcome? {
+        guard let corridorId = TravelVisibility.corridorId(forResort: slug),
+              let response = try? await client.fetchTravelCorridor(id: corridorId) else {
+            return nil
+        }
+        return TravelOutcome(corridorId: corridorId, response: response)
     }
 
     public func requestNotificationAuthorization() async -> Bool {
