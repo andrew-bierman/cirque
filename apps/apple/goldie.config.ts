@@ -71,9 +71,9 @@ const config = {
       kind: "screenshot",
       id: "03-map",
       flow: "store-03-map",
-      headline: { "en-US": "Interactive Powder & Radar Map" },
+      headline: { "en-US": "Interactive Powder Map" },
       subhead: {
-        "en-US": "Spot incoming storm totals across North America, Europe, and Japan.",
+        "en-US": "See snow totals and powder scores for 24h, 48h and 7 days across the world's ski regions.",
       },
     },
     {

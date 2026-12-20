@@ -500,7 +500,7 @@ macos_note = sys.argv[5]
 screens = [
     ("01-forecast", "forecast", "Forecast", "Elevation-band snow forecast and powder breakdown"),
     ("02-charts", "charts", "Charts", "48-hour snowfall, freezing level, and ridgeline wind charts"),
-    ("03-map", "map", "Map", "Interactive powder and storm radar map"),
+    ("03-map", "map", "Map", "Interactive powder map with snow totals and 24h/48h/7d horizons"),
     ("04-compare", "compare", "Compare", "Side-by-side resort ranking and powder score comparison"),
     ("05-accuracy", "accuracy", "Accuracy", "Forecast verification against SNOTEL mountain telemetry"),
     ("06-alerts", "alerts", "Alerts", "Powder alert rules, thresholds, and recent triggers"),
