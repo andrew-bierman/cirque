@@ -39,6 +39,6 @@ public enum MapPinSelection {
         candidates: [MapPinCandidate],
         selectedSlug: String?
     ) -> Bool {
-        false
+        !candidates.contains { $0.slug != selectedSlug && $0.snowCm != nil }
     }
 }

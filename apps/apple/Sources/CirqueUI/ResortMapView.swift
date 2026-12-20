@@ -59,9 +59,13 @@ public struct ResortMapView: View {
         _cameraPosition = State(initialValue: initialState.position)
     }
 
-    private var pins: [ResortMapPin] {
+    private var selectedPinSlug: String? {
+        store.activePointLocation == nil ? store.selectedResortSlug : nil
+    }
+
+    private var allPins: [ResortMapPin] {
         let compareBySlug = Dictionary(uniqueKeysWithValues: store.compareItems.map { ($0.slug, $0) })
-        let all = store.resorts.map { resort -> ResortMapPin in
+        return store.resorts.map { resort -> ResortMapPin in
             let compare = compareBySlug[resort.slug]
             let forecastBand = store.forecasts[resort.slug]?.bands[store.selectedBand]
             return ResortMapPin(
@@ -73,15 +77,18 @@ public struct ResortMapView: View {
                 powderScore: compare?.powderScore ?? forecastBand?.powderScore
             )
         }
+    }
+
+    private var candidates: [MapPinCandidate] {
+        allPins.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: horizon)) }
+    }
+
+    private var pins: [ResortMapPin] {
         // Plot only resorts with snow data for this horizon (like web); keep the selection.
-        let selected = store.activePointLocation == nil ? store.selectedResortSlug : nil
-        let visible = Set(MapPinSelection.visibleSlugs(
-            candidates: all.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: horizon)) },
-            selectedSlug: selected
-        ))
+        let visible = Set(MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: selectedPinSlug))
+        let shown = allPins.filter { visible.contains($0.resort.slug) }
         // Draw the selected pin last so it sits on top of neighbours.
-        return all.filter { visible.contains($0.resort.slug) }
-            .sorted { ($0.resort.slug == selected ? 1 : 0) < ($1.resort.slug == selected ? 1 : 0) }
+        return shown.filter { $0.resort.slug != selectedPinSlug } + shown.filter { $0.resort.slug == selectedPinSlug }
     }
 
     public var body: some View {
@@ -123,6 +130,17 @@ public struct ResortMapView: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             latitudeDelta = context.region.span.latitudeDelta
+        }
+        .overlay(alignment: .top) {
+            if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
+                Label("Snow totals unavailable", systemImage: "snowflake.slash")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .accessibilityElement(children: .combine)
+            }
         }
         .mapStyle(.hybrid(elevation: .realistic))
         .mapControls {
