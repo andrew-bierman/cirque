@@ -446,6 +446,9 @@ class CirqueApiClientTest {
                     override fun timeout(): Timeout = Timeout.NONE
 
                     override fun close() {
+                        // Widen the close window so a client that resumes the caller
+                        // before closing the response fails deterministically.
+                        Thread.sleep(200)
                         bodyClosed.set(true)
                     }
                 }.buffer()
