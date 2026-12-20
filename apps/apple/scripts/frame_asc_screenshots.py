@@ -25,6 +25,7 @@ except ImportError:
     HAS_PILLOW = False
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
 APPLE_DIR = SCRIPT_DIR.parent
 DEFAULT_SPEC_PATH = SCRIPT_DIR / "screenshots.json"
 DEFAULT_INPUT_DIR = APPLE_DIR / "artifacts" / "app-store" / "raw"
@@ -629,7 +630,26 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=DEFAULT_SELF_TEST_DIR,
         help="SSD workspace directory for --self-test artifacts",
     )
+    parser.add_argument(
+        "--skip-quality-check",
+        action="store_true",
+        help="Do not reject blank map captures (check_screenshot_quality.py)",
+    )
     return parser.parse_args(argv)
+
+
+def map_quality_failure(png_path: Path, preset: str) -> str | None:
+    """Return a failure message when a map screenshot has no map content."""
+    import check_screenshot_quality as quality
+
+    with Image.open(png_path) as img:
+        blank, reason, metrics = quality.is_blank_map(img, quality.PRESETS[preset])
+    if blank:
+        return (
+            f"blank map in {png_path}: {reason} "
+            f"(dominant={metrics['dominant']:.3f}, luma_std={metrics['luma_std']:.2f})"
+        )
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -670,6 +690,7 @@ def main(argv: list[str] | None = None) -> int:
 
     generated = 0
     missing: list[str] = []
+    quality_failures: list[str] = []
     for target_key in selected_targets:
         target = spec["targets"][target_key]
         expected_w = int(target["width"])
@@ -680,7 +701,22 @@ def main(argv: list[str] | None = None) -> int:
                 missing.append(f"{target_key}/{slide['filename']}")
                 continue
             out_path = args.output_dir / target_key / slide["filename"]
+            check_map = slide["id"] == "map" and not args.skip_quality_check
+            is_mac = target_key == "macos"
+            if check_map:
+                failure = map_quality_failure(raw_path, "raw-macos" if is_mac else "raw-ios")
+                if failure:
+                    quality_failures.append(failure)
+                    continue
             render_framed_screenshot(raw_path, out_path, slide, target, gradient_hexes)
+            # Framed regions are calibrated for macOS and iPhone only; iPad is
+            # covered by the raw-capture check above.
+            if check_map and (is_mac or target_key.startswith("iphone")):
+                failure = map_quality_failure(out_path, "framed-macos" if is_mac else "framed-ios")
+                if failure:
+                    quality_failures.append(failure)
+                    out_path.unlink(missing_ok=True)
+                    continue
             w, h, _ = verify_png_dimensions(out_path, expected_w, expected_h)
             print(f"Framed {target_key}/{slide['filename']} ({w}x{h}) -> {out_path}")
             generated += 1
@@ -690,6 +726,10 @@ def main(argv: list[str] | None = None) -> int:
             f"Warning: skipped {len(missing)} slide(s) missing raw captures: {', '.join(missing)}",
             file=sys.stderr,
         )
+    if quality_failures:
+        for failure in quality_failures:
+            print(f"Error: {failure}", file=sys.stderr)
+        return 1
     if generated == 0:
         print(
             f"Error: no raw screenshots found under {args.input_dir}",
