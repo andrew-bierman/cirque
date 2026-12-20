@@ -245,6 +245,7 @@ struct CirqueCoreTests {
     }
 
     @Test("Catalog search lists Alta Ski Area before any network result")
+    @MainActor
     func catalogSearchListsAltaWhileSearchIsInFlight() throws {
         let suite = "cirque.tests.catalog-search"
         let defaults = try #require(UserDefaults(suiteName: suite))
