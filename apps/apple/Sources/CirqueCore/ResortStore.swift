@@ -159,6 +159,8 @@ public final class ResortStore {
     public var usingOfflineFallback: Bool = false
     public var searchQuery: String = ""
     public var searchResults: [SearchLocationResult] = []
+    /// Query that `searchResults` was fetched for. Remote rows are hidden when it disagrees with `searchQuery`.
+    private var searchResultsQuery: String = ""
     public var activePointLocation: SearchLocationResult?
     private var activePointForecast: ForecastResponse?
 
@@ -534,10 +536,33 @@ public final class ResortStore {
         }
     }
 
+    /// Curated catalog rows for the current query. Empty when the query is blank.
+    /// Shown immediately so suggestions do not wait on the network.
+    public func catalogSearchResults(limit: Int = 8) -> [SearchLocationResult] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return filteredResorts.prefix(limit).map(Self.catalogSearchResult(for:))
+    }
+
+    /// Catalog matches first, then remote rows from the current query only.
+    /// A new query shows the catalog alone until its own request returns.
+    public var suggestedSearchResults: [SearchLocationResult] {
+        let catalog = catalogSearchResults()
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !searchResults.isEmpty, searchResultsQuery == trimmed else { return catalog }
+        var seen = Set(catalog.map(\.id))
+        var merged = catalog
+        for result in searchResults where seen.insert(result.id).inserted {
+            merged.append(result)
+        }
+        return merged
+    }
+
     public func performSearch() async {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             searchResults = []
+            searchResultsQuery = ""
             isSearching = false
             return
         }
@@ -551,24 +576,28 @@ public final class ResortStore {
                 return
             }
             searchResults = results
+            searchResultsQuery = trimmed
         } catch {
             guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
-            searchResults = filteredResorts.map { resort in
-                SearchLocationResult(
-                    slug: resort.slug,
-                    name: resort.name,
-                    region: resort.region,
-                    country: resort.country,
-                    latitude: resort.latitude,
-                    longitude: resort.longitude,
-                    elevationM: resort.bands.mid.elevationM,
-                    timezone: resort.timezone,
-                    isCurated: true
-                )
-            }
+            searchResults = catalogSearchResults(limit: filteredResorts.count)
+            searchResultsQuery = trimmed
         }
+    }
+
+    private static func catalogSearchResult(for resort: Resort) -> SearchLocationResult {
+        SearchLocationResult(
+            slug: resort.slug,
+            name: resort.name,
+            region: resort.region,
+            country: resort.country,
+            latitude: resort.latitude,
+            longitude: resort.longitude,
+            elevationM: resort.bands.mid.elevationM,
+            timezone: resort.timezone,
+            isCurated: true
+        )
     }
 
     public func selectSearchResult(_ location: SearchLocationResult) async {

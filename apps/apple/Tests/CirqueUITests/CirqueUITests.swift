@@ -184,13 +184,14 @@ final class CirqueUITests: XCTestCase {
         searchField.tap()
         searchField.typeText("Alta")
 
-        let altaSuggestion = app.buttons.matching(
+        let altaByIdentifier = app.buttons["search-suggestion-alta"].firstMatch
+        let altaByLabel = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Alta Ski Area")
         ).firstMatch
-        XCTAssertTrue(
-            altaSuggestion.waitForExistence(timeout: 10),
-            "Search suggestions should include Alta Ski Area"
-        )
+        let foundSuggestion = altaByIdentifier.waitForExistence(timeout: 10)
+            || altaByLabel.waitForExistence(timeout: 2)
+        XCTAssertTrue(foundSuggestion, "Search suggestions should include Alta Ski Area")
+        let altaSuggestion = altaByIdentifier.exists ? altaByIdentifier : altaByLabel
         altaSuggestion.tap()
 
         XCTAssertTrue(
