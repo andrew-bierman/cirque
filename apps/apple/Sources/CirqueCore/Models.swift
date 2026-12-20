@@ -228,20 +228,20 @@ public struct HourlyPoint: Codable, Sendable, Equatable, Hashable, Identifiable 
         if let isoFractional = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) {
             return isoFractional
         }
-        let openMeteoMinute = Date.ParseStrategy(
-            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-            locale: Locale(identifier: "en_US_POSIX"),
-            timeZone: .current
-        )
-        if let parsed = try? Date(time, strategy: openMeteoMinute) {
-            return parsed
-        }
         let openMeteoSecond = Date.ParseStrategy(
             format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
             locale: Locale(identifier: "en_US_POSIX"),
             timeZone: .current
         )
-        return try? Date(time, strategy: openMeteoSecond)
+        if let parsed = try? Date(time, strategy: openMeteoSecond) {
+            return parsed
+        }
+        let openMeteoMinute = Date.ParseStrategy(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .current
+        )
+        return try? Date(time, strategy: openMeteoMinute)
     }
 
     public init(
