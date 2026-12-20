@@ -176,19 +176,24 @@ capture_until_rendered() {
   if [[ "$screen_id" != "map" ]]; then
     return 0
   fi
-  local prev="${out_png%.png}.prev.png"
+  local prev="${out_png%.png}.prev.png" rc
   local deadline=$((SECONDS + RENDER_TIMEOUT))
   while true; do
     cp "$out_png" "$prev"
     sleep "$RENDER_POLL_SECONDS"
-    "$@" || return 1
-    if "$PILLOW_PY" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$screen_id" \
-      --preset "$preset" --stable "$prev" "$out_png" 2>/dev/null; then
-      rm -f "$prev"
+    "$@" || { rm -f "$prev"; return 1; }
+    rc=0
+    "$PILLOW_PY" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$screen_id" \
+      --preset "$preset" --stable "$prev" "$out_png" || rc=$?
+    rm -f "$prev"
+    if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
+    if [[ "$rc" -ne 1 ]]; then
+      echo "Error: quality checker failed (exit $rc, not a blank-map result) on slide '$screen_id' ($out_png); is Pillow available?" >&2
+      return 1
+    fi
     if (( SECONDS >= deadline )); then
-      rm -f "$prev"
       echo "Error: slide '$screen_id' still blank or changing after ${RENDER_TIMEOUT}s ($out_png)." >&2
       return 1
     fi

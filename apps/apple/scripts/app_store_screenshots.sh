@@ -121,7 +121,7 @@ RENDER_TIMEOUT="${RENDER_TIMEOUT:-45}"
 RENDER_POLL_SECONDS="${RENDER_POLL_SECONDS:-2}"
 capture_when_rendered() {
   local udid="$1" slide_id="$2" out_png="$3" py_bin="$4"
-  local prev="${out_png%.png}.prev.png"
+  local prev="${out_png%.png}.prev.png" rc
   local deadline=$((SECONDS + RENDER_TIMEOUT))
   xcrun simctl io "$udid" screenshot "$out_png" || return 1
   if [[ "$slide_id" != "map" ]]; then
@@ -130,14 +130,19 @@ capture_when_rendered() {
   while true; do
     cp "$out_png" "$prev"
     sleep "$RENDER_POLL_SECONDS"
-    xcrun simctl io "$udid" screenshot "$out_png" || return 1
-    if "$py_bin" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$slide_id" \
-      --preset raw-ios --stable "$prev" "$out_png" 2>/dev/null; then
-      rm -f "$prev"
+    xcrun simctl io "$udid" screenshot "$out_png" || { rm -f "$prev"; return 1; }
+    rc=0
+    "$py_bin" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$slide_id" \
+      --preset raw-ios --stable "$prev" "$out_png" || rc=$?
+    rm -f "$prev"
+    if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
+    if [[ "$rc" -ne 1 ]]; then
+      echo "Error: quality checker failed (exit $rc, not a blank-map result) on slide '$slide_id' ($out_png); is Pillow available?" >&2
+      return 1
+    fi
     if (( SECONDS >= deadline )); then
-      rm -f "$prev"
       echo "Error: slide '$slide_id' still blank or changing after ${RENDER_TIMEOUT}s ($out_png)." >&2
       return 1
     fi
