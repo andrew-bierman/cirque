@@ -534,6 +534,27 @@ public final class ResortStore {
         }
     }
 
+    /// Curated catalog rows for the current query. Empty when the query is blank.
+    /// Shown immediately so suggestions do not wait on the network.
+    public func catalogSearchResults(limit: Int = 8) -> [SearchLocationResult] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return filteredResorts.prefix(limit).map(Self.catalogSearchResult(for:))
+    }
+
+    /// Catalog matches first, then any remote rows not already listed.
+    /// Catalog stays visible while `isSearching` is true and `searchResults` is still empty.
+    public var suggestedSearchResults: [SearchLocationResult] {
+        let catalog = catalogSearchResults()
+        guard !searchResults.isEmpty else { return catalog }
+        var seen = Set(catalog.map(\.id))
+        var merged = catalog
+        for result in searchResults where seen.insert(result.id).inserted {
+            merged.append(result)
+        }
+        return merged
+    }
+
     public func performSearch() async {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -555,20 +576,22 @@ public final class ResortStore {
             guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
-            searchResults = filteredResorts.map { resort in
-                SearchLocationResult(
-                    slug: resort.slug,
-                    name: resort.name,
-                    region: resort.region,
-                    country: resort.country,
-                    latitude: resort.latitude,
-                    longitude: resort.longitude,
-                    elevationM: resort.bands.mid.elevationM,
-                    timezone: resort.timezone,
-                    isCurated: true
-                )
-            }
+            searchResults = catalogSearchResults(limit: filteredResorts.count)
         }
+    }
+
+    private static func catalogSearchResult(for resort: Resort) -> SearchLocationResult {
+        SearchLocationResult(
+            slug: resort.slug,
+            name: resort.name,
+            region: resort.region,
+            country: resort.country,
+            latitude: resort.latitude,
+            longitude: resort.longitude,
+            elevationM: resort.bands.mid.elevationM,
+            timezone: resort.timezone,
+            isCurated: true
+        )
     }
 
     public func selectSearchResult(_ location: SearchLocationResult) async {

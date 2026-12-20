@@ -244,6 +244,24 @@ struct CirqueCoreTests {
         #expect(alta.isCurated == true)
     }
 
+    @Test("Catalog search lists Alta Ski Area before any network result")
+    func catalogSearchListsAltaWhileSearchIsInFlight() throws {
+        let suite = "cirque.tests.catalog-search"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let store = ResortStore(defaults: defaults)
+        store.resorts = try CirqueFixtures.loadResorts()
+        store.searchQuery = "Alta"
+        store.isSearching = true
+
+        let names = store.suggestedSearchResults.map(\.name)
+        #expect(names.contains("Alta Ski Area"))
+        #expect(store.catalogSearchResults().contains { $0.slug == "alta" && $0.isCurated })
+
+        store.searchQuery = "   "
+        #expect(store.catalogSearchResults().isEmpty)
+    }
+
     @Test("Decodes HourlyHighlights with populated and nullable fields")
     func decodesHourlyHighlights() throws {
         let json = """

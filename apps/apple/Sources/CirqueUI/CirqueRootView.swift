@@ -206,22 +206,23 @@ public struct CirqueRootView: View {
                         .toolbar { sharedToolbarContent }
                         .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
                         .searchSuggestions {
+                            ForEach(store.suggestedSearchResults) { result in
+                                Button {
+                                    Task {
+                                        await store.selectSearchResult(result)
+                                        store.searchQuery = ""
+                                    }
+                                } label: {
+                                    searchResultRow(result)
+                                }
+                                .accessibilityLabel(result.name)
+                                .accessibilityIdentifier(searchSuggestionIdentifier(result))
+                            }
                             if store.isSearching {
                                 HStack(spacing: 8) {
                                     ProgressView()
                                     Text("Searching mountains...")
                                         .foregroundStyle(.secondary)
-                                }
-                            } else {
-                                ForEach(store.searchResults) { result in
-                                    Button {
-                                        Task {
-                                            await store.selectSearchResult(result)
-                                            store.searchQuery = ""
-                                        }
-                                    } label: {
-                                        searchResultRow(result)
-                                    }
                                 }
                             }
                         }
@@ -298,7 +299,8 @@ public struct CirqueRootView: View {
 
                 if !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Section("Global Mountain Search") {
-                        if store.isSearching && store.searchResults.isEmpty {
+                        let results = store.suggestedSearchResults
+                        if results.isEmpty && store.isSearching {
                             HStack(spacing: 8) {
                                 ProgressView()
                                     .controlSize(.small)
@@ -306,12 +308,12 @@ public struct CirqueRootView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                        } else if store.searchResults.isEmpty {
+                        } else if results.isEmpty {
                             Text("No global locations found.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            ForEach(store.searchResults) { result in
+                            ForEach(results) { result in
                                 Button {
                                     selectedSection = .forecast
                                     Task {
@@ -321,11 +323,18 @@ public struct CirqueRootView: View {
                                     searchResultRow(result)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(result.name)
+                                .accessibilityIdentifier(searchSuggestionIdentifier(result))
                                 .listRowBackground(
                                     store.activePointLocation?.id == result.id
                                         ? Color.accentColor.opacity(0.14)
                                         : Color.clear
                                 )
+                            }
+                            if store.isSearching {
+                                Text("Searching mountains...")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -411,6 +420,10 @@ public struct CirqueRootView: View {
         }
         .buttonStyle(.plain)
         .listRowBackground(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+    }
+
+    private func searchSuggestionIdentifier(_ result: SearchLocationResult) -> String {
+        "search-suggestion-\(result.slug ?? result.id)"
     }
 
     private func searchResultRow(_ result: SearchLocationResult) -> some View {
