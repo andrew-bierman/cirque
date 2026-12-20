@@ -14,8 +14,12 @@ except ImportError:  # pragma: no cover
 import check_screenshot_quality as c
 
 REPO = Path(__file__).resolve().parents[3]
-MACOS = REPO / "docs/app-store/screenshots/macos/03-map.png"
-IPHONE = REPO / "docs/app-store/screenshots/iphone-6-9/03-map.png"
+LIVE_MACOS = REPO / "docs/app-store/screenshots/macos/03-map.png"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+# Permanent assertions use fixtures: the live docs PNG will be replaced by a
+# good capture, and downscaled copies of the 1.0 blank / a good map stay valid.
+MACOS = FIXTURES / "blank-map-macos-1.0.png"
+IPHONE = FIXTURES / "good-map-iphone.png"
 
 
 @unittest.skipIf(Image is None, "Pillow not installed")
@@ -33,6 +37,13 @@ class CheckerTests(unittest.TestCase):
         blank, reason, m = self.blank_for(IPHONE, "framed-ios")
         print(f"iphone-6-9/03-map.png: {m} -> {reason}")
         self.assertFalse(blank)
+
+    def test_live_macos_map_status_report_only(self):
+        """Reports (never asserts) whether the committed macOS map is blank."""
+        if not LIVE_MACOS.is_file():
+            self.skipTest("live macOS map missing")
+        blank, reason, m = c.is_blank_map(Image.open(LIVE_MACOS), c.PRESETS["framed-macos"])
+        print(f"LIVE docs macos/03-map.png: {'BLANK' if blank else 'ok'} {m} ({reason})")
 
     def test_auto_preset_picks_macos_for_framed_size(self):
         self.assertEqual(c.auto_preset((2880, 1800)), "framed-macos")
@@ -63,6 +74,28 @@ class CheckerTests(unittest.TestCase):
         img = Image.new("RGB", (1000, 1000))
         img.putdata([((x * 255) // 999, (y * 255) // 999, 128) for y in range(1000) for x in range(1000)])
         self.assertFalse(c.is_blank_map(img, c.PRESETS["raw-ios"])[0])
+
+    def _dark_textured(self, noise):
+        rnd = random.Random(3)
+        img = Image.new("RGB", (400, 400))
+        data = []
+        for y in range(400):
+            for x in range(400):
+                base = 20 + (x + y) // 20  # dark gradient, 20..60
+                n = rnd.randrange(-noise, noise + 1) if noise else 0
+                v = max(0, base + n)
+                data.append((v, v + 6, v + 2))
+        img.putdata(data)
+        return img
+
+    def test_dark_textured_map_accepted(self):
+        img = self._dark_textured(noise=12)
+        blank, reason, m = c.is_blank_map(img, c.PRESETS["raw-ios"])
+        self.assertFalse(blank, f"{reason} {m}")
+
+    def test_flat_dark_map_rejected(self):
+        img = Image.new("RGB", (400, 400), (30, 36, 32))
+        self.assertTrue(c.is_blank_map(img, c.PRESETS["raw-ios"])[0])
 
     def test_stable_compare_cli(self):
         with tempfile.TemporaryDirectory() as d:

@@ -43,7 +43,7 @@ PRESETS: dict[str, tuple[float, float, float, float]] = {
 # Per-slide region tables; only 'map' is checked today.
 SLIDE_PRESETS = {"map": PRESETS}
 
-QUANT_STEP = 32  # 8 levels per channel
+QUANT_STEP = 16  # 16 levels per channel
 MAX_DOMINANT_FRACTION = 0.85  # fail above this share of one quantized color
 MIN_LUMA_STDDEV = 4.0  # fail below this (0-255 scale)
 STABLE_MAX_MEAN_DIFF = 3.0  # mean abs luma diff (0-255) between captures
