@@ -1,0 +1,43 @@
+import CirqueCore
+import Testing
+
+@Suite("Map pin selection")
+struct MapPinSelectionTests {
+    private let candidates = [
+        MapPinCandidate(slug: "alta", snowCm: 30),
+        MapPinCandidate(slug: "snowbird", snowCm: 28),
+        MapPinCandidate(slug: "no-data", snowCm: nil),
+        MapPinCandidate(slug: "other-no-data", snowCm: nil),
+    ]
+
+    @Test("Resorts without snow data produce no pin")
+    func hidesResortsWithoutData() {
+        let slugs = MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: nil)
+        #expect(slugs == ["alta", "snowbird"])
+    }
+
+    @Test("Selected resort is kept even without snow data")
+    func keepsSelectedWithoutData() {
+        let slugs = MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: "no-data")
+        #expect(slugs == ["alta", "snowbird", "no-data"])
+    }
+
+    @Test("Selected resort with data appears once")
+    func selectedWithDataNotDuplicated() {
+        let slugs = MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: "alta")
+        #expect(slugs == ["alta", "snowbird"])
+    }
+
+    @Test("Unknown selected slug adds nothing")
+    func unknownSelected() {
+        let slugs = MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: "nope")
+        #expect(slugs == ["alta", "snowbird"])
+    }
+
+    @Test("Pins go compact when zoomed out, full when zoomed in")
+    func compactThreshold() {
+        #expect(MapPinSelection.usesCompactPins(latitudeDelta: 26))
+        #expect(MapPinSelection.usesCompactPins(latitudeDelta: 1.5))
+        #expect(!MapPinSelection.usesCompactPins(latitudeDelta: 0.18))
+    }
+}
