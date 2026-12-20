@@ -140,14 +140,33 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "3"
 
+  CirqueUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Tests/CirqueUITests
+    dependencies:
+      - target: Cirque_iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.uitests
+        TEST_TARGET_NAME: Cirque_iOS
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Cirque_iOS:
     build:
       targets:
         Cirque_iOS: all
         CirqueWidgets_iOS: all
+        CirqueUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - CirqueUITests
     profile:
       config: Release
     analyze:
