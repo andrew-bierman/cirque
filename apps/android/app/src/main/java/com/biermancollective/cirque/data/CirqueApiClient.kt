@@ -25,7 +25,6 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
@@ -221,28 +220,26 @@ class CirqueApiClient(
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        try {
+                        // Settle the outcome inside `use`, but resume only after the
+                        // response is closed so callers never observe an open body.
+                        val outcome: Result<String> = try {
                             response.use { res ->
                                 if (!res.isSuccessful) {
-                                    if (continuation.isActive) {
-                                        continuation.resumeWithException(
-                                            CirqueApiException(
-                                                statusCode = res.code,
-                                                message = httpErrorMessage(res.code),
-                                            ),
-                                        )
-                                    }
-                                    return
-                                }
-                                val body = res.body?.string().orEmpty()
-                                if (continuation.isActive) {
-                                    continuation.resume(body)
+                                    Result.failure(
+                                        CirqueApiException(
+                                            statusCode = res.code,
+                                            message = httpErrorMessage(res.code),
+                                        ),
+                                    )
+                                } else {
+                                    Result.success(res.body?.string().orEmpty())
                                 }
                             }
                         } catch (t: Throwable) {
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(t)
-                            }
+                            Result.failure(t)
+                        }
+                        if (continuation.isActive) {
+                            continuation.resumeWith(outcome)
                         }
                     }
                 },
