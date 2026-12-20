@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "cirque",
   "display_name": "Cirque Mountain Weather",
-  "version": "1.5.24",
+  "version": "1.5.25",
   "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, and canyon travel corridors.",
   "author": {
     "name": "Andrew Bierman",
