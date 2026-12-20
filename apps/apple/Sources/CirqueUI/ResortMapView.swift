@@ -48,6 +48,7 @@ public struct ResortMapView: View {
     @State private var preset: MapCameraPreset
     @State private var horizon: MapSnowHorizon = .h48
     @State private var cameraPosition: MapCameraPosition
+    @State private var latitudeDelta: Double = 26.0
     private let onSelectResort: ((String) -> Void)?
 
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
@@ -60,7 +61,7 @@ public struct ResortMapView: View {
 
     private var pins: [ResortMapPin] {
         let compareBySlug = Dictionary(uniqueKeysWithValues: store.compareItems.map { ($0.slug, $0) })
-        return store.resorts.map { resort in
+        let all = store.resorts.map { resort -> ResortMapPin in
             let compare = compareBySlug[resort.slug]
             let forecastBand = store.forecasts[resort.slug]?.bands[store.selectedBand]
             return ResortMapPin(
@@ -72,6 +73,15 @@ public struct ResortMapView: View {
                 powderScore: compare?.powderScore ?? forecastBand?.powderScore
             )
         }
+        // Plot only resorts with snow data for this horizon (like web); keep the selection.
+        let selected = store.activePointLocation == nil ? store.selectedResortSlug : nil
+        let visible = Set(MapPinSelection.visibleSlugs(
+            candidates: all.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: horizon)) },
+            selectedSlug: selected
+        ))
+        // Draw the selected pin last so it sits on top of neighbours.
+        return all.filter { visible.contains($0.resort.slug) }
+            .sorted { ($0.resort.slug == selected ? 1 : 0) < ($1.resort.slug == selected ? 1 : 0) }
     }
 
     public var body: some View {
@@ -110,6 +120,9 @@ public struct ResortMapView: View {
                     }
                 }
             }
+        }
+        .onMapCameraChange(frequency: .onEnd) { context in
+            latitudeDelta = context.region.span.latitudeDelta
         }
         .mapStyle(.hybrid(elevation: .realistic))
         .mapControls {
@@ -214,6 +227,7 @@ public struct ResortMapView: View {
     private func pinBadge(for pin: ResortMapPin) -> some View {
         let isSelected = store.activePointLocation == nil && pin.resort.slug == store.selectedResortSlug
         let scoreColor = powderScoreColor(pin.powderScore)
+        let compact = MapPinSelection.usesCompactPins(latitudeDelta: latitudeDelta) && !isSelected
 
         return VStack(spacing: 3) {
             HStack(spacing: 4) {
@@ -221,7 +235,7 @@ public struct ResortMapView: View {
                     .font(.caption2.weight(.bold))
                 Text(pinSnowText(pin))
                     .font(.caption.weight(.bold))
-                if let score = pin.powderScore {
+                if !compact, let score = pin.powderScore {
                     Text(String(format: "%.1f", score))
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 5)
