@@ -688,6 +688,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"No matching slides for --slides={args.slides}", file=sys.stderr)
             return 2
 
+    if args.skip_quality_check:
+        print(
+            "WARNING: QUALITY CHECK SKIPPED: a blank map can ship "
+            "(--skip-quality-check)",
+            file=sys.stderr,
+        )
+
     generated = 0
     missing: list[str] = []
     quality_failures: list[str] = []
