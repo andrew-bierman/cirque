@@ -1,0 +1,83 @@
+# TEMPORARY diagnostics for the Swift 6.1.2 task-allocator abort. Branch-only; never merge.
+name: diag-swift61
+on:
+  push:
+    branches: [fix/apple-swift61-abort]
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+          sw_vers
+      - name: Build tests once
+        run: swift build --build-tests --package-path apps/apple
+      - name: P0 real test
+        id: p0
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter resortStoreOfflineFallback
+      - name: P1 declaration order
+        id: p1
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP1
+      - name: P2 reverse order
+        id: p2
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP2
+      - name: P3 single tuple
+        id: p3
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP3
+      - name: P4 mixed
+        id: p4
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP4
+      - name: P5 withTaskGroup
+        id: p5
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP5
+      - name: P6 sequential
+        id: p6
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP6
+      - name: P7 unreachable client
+        id: p7
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP7
+      - name: P8 disk cache
+        id: p8
+        continue-on-error: true
+        if: always()
+        run: swift test --skip-build --package-path apps/apple --filter probeP8
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Swift 6.1.2 probe results"
+            echo
+            echo "| probe | outcome |"
+            echo "|---|---|"
+            echo "| P0 real test | ${{ steps.p0.outcome }} |"
+            echo "| P1 async let, declaration order | ${{ steps.p1.outcome }} |"
+            echo "| P2 async let, reverse order | ${{ steps.p2.outcome }} |"
+            echo "| P3 async let, single tuple | ${{ steps.p3.outcome }} |"
+            echo "| P4 async let, mixed | ${{ steps.p4.outcome }} |"
+            echo "| P5 withTaskGroup | ${{ steps.p5.outcome }} |"
+            echo "| P6 sequential | ${{ steps.p6.outcome }} |"
+            echo "| P7 unreachable client | ${{ steps.p7.outcome }} |"
+            echo "| P8 disk cache | ${{ steps.p8.outcome }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
