@@ -114,6 +114,36 @@ ensure_pillow_python() {
   echo "$VENV_DIR/bin/python"
 }
 
+# Poll-capture a map slide until two consecutive captures are non-blank and
+# nearly identical (map tiles loaded, no animation). Non-map slides keep the
+# fixed settle. Usage: capture_when_rendered UDID SLIDE_ID OUT_PNG PY_BIN
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-45}"
+RENDER_POLL_SECONDS="${RENDER_POLL_SECONDS:-2}"
+capture_when_rendered() {
+  local udid="$1" slide_id="$2" out_png="$3" py_bin="$4"
+  local prev="${out_png%.png}.prev.png"
+  local deadline=$((SECONDS + RENDER_TIMEOUT))
+  xcrun simctl io "$udid" screenshot "$out_png" || return 1
+  if [[ "$slide_id" != "map" ]]; then
+    return 0
+  fi
+  while true; do
+    cp "$out_png" "$prev"
+    sleep "$RENDER_POLL_SECONDS"
+    xcrun simctl io "$udid" screenshot "$out_png" || return 1
+    if "$py_bin" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$slide_id" \
+      --preset raw-ios --stable "$prev" "$out_png" 2>/dev/null; then
+      rm -f "$prev"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      rm -f "$prev"
+      echo "Error: slide '$slide_id' still blank or changing after ${RENDER_TIMEOUT}s ($out_png)." >&2
+      return 1
+    fi
+  done
+}
+
 resolve_sim_targets() {
   python3 -c '
 import json, sys
@@ -281,6 +311,7 @@ for s in spec["slides"]:
       echo "Installing $APP_PATH on $TARGET_UDID..."
       xcrun simctl install "$TARGET_UDID" "$APP_PATH"
 
+      PILLOW_PY="$(ensure_pillow_python)"
       FIRST_CAPTURE=1
       while IFS=$'\t' read -r slide_id filename title; do
         [[ -z "$slide_id" ]] && continue
@@ -300,13 +331,24 @@ for s in spec["slides"]:
         fi
 
         echo "Capturing $target_key/$slide_id -> $raw_out"
-        xcrun simctl io "$TARGET_UDID" screenshot "$raw_out"
+        capture_when_rendered "$TARGET_UDID" "$slide_id" "$raw_out" "$PILLOW_PY"
       done <<< "$SLIDE_ROWS"
     done <<< "$SIM_TARGET_ROWS"
   fi
 fi
 
 PY_BIN="$(ensure_pillow_python)"
+# Fail before framing if any raw map capture is blank.
+while IFS= read -r raw_map; do
+  [[ -z "$raw_map" ]] && continue
+  raw_preset="raw-ios"
+  [[ "$raw_map" == */macos/* ]] && raw_preset="raw-macos"
+  "$PY_BIN" "$SCRIPT_DIR/check_screenshot_quality.py" --slide map --preset "$raw_preset" "$raw_map" || {
+    echo "Error: blank map in $raw_map; refusing to frame screenshots." >&2
+    exit 1
+  }
+done < <(find "$RAW_DIR" -name '*map*.png' -not -name '*.prev.png' 2>/dev/null | sort)
+
 echo "Framing screenshots with $PY_BIN..."
 "$PY_BIN" "$SCRIPT_DIR/frame_asc_screenshots.py" \
   --spec "$SPEC_PATH" \

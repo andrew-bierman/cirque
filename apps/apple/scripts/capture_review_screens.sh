@@ -20,6 +20,9 @@ DERIVED_DATA="${DERIVED_DATA:-$BUILD_ROOT/DerivedData}"
 OUT_DIR="${OUT_DIR:-$HOME/.cache/cirque-review-screens}"
 PLATFORMS="${PLATFORMS:-iphone,ipad,macos}"
 SETTLE_SECONDS="${SETTLE_SECONDS:-8}"
+VENV_DIR="${VENV_DIR:-$BUILD_ROOT/venv}"
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-45}"
+RENDER_POLL_SECONDS="${RENDER_POLL_SECONDS:-2}"
 SKIP_BUILD=0
 
 SCREENS=(
@@ -145,6 +148,63 @@ require_cmd() {
   fi
 }
 
+# Find a Python with Pillow (same approach as app_store_screenshots.sh).
+ensure_pillow_python() {
+  if python3 -c "import PIL" >/dev/null 2>&1; then
+    echo "python3"
+    return 0
+  fi
+  if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+    echo "Creating Python venv at $VENV_DIR..." >&2
+    python3 -m venv "$VENV_DIR"
+  fi
+  if ! "$VENV_DIR/bin/python" -c "import PIL" >/dev/null 2>&1; then
+    echo "Installing Pillow into $VENV_DIR..." >&2
+    "$VENV_DIR/bin/pip" install --upgrade pip pillow >&2
+  fi
+  echo "$VENV_DIR/bin/python"
+}
+
+# capture_until_rendered SCREEN_ID PRESET OUT_PNG CMD...
+# Runs CMD (which must write OUT_PNG) once for non-map slides. For the map
+# slide it re-captures every RENDER_POLL_SECONDS until two consecutive
+# captures are non-blank and nearly identical, or fails after RENDER_TIMEOUT.
+capture_until_rendered() {
+  local screen_id="$1" preset="$2" out_png="$3"
+  shift 3
+  "$@" || return 1
+  if [[ "$screen_id" != "map" ]]; then
+    return 0
+  fi
+  local prev="${out_png%.png}.prev.png"
+  local deadline=$((SECONDS + RENDER_TIMEOUT))
+  while true; do
+    cp "$out_png" "$prev"
+    sleep "$RENDER_POLL_SECONDS"
+    "$@" || return 1
+    if "$PILLOW_PY" "$SCRIPT_DIR/check_screenshot_quality.py" --slide "$screen_id" \
+      --preset "$preset" --stable "$prev" "$out_png" 2>/dev/null; then
+      rm -f "$prev"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      rm -f "$prev"
+      echo "Error: slide '$screen_id' still blank or changing after ${RENDER_TIMEOUT}s ($out_png)." >&2
+      return 1
+    fi
+  done
+}
+
+# Fail non-zero if a captured map PNG has no map content.
+assert_map_rendered() {
+  local preset="$1" png="$2"
+  [[ -f "$png" ]] || return 0
+  "$PILLOW_PY" "$SCRIPT_DIR/check_screenshot_quality.py" --slide map --preset "$preset" "$png" || {
+    echo "Error: blank map capture: $png" >&2
+    exit 1
+  }
+}
+
 select_simulator_udid() {
   local device_family="${1:-iphone}"
   xcrun simctl list devices available -j | python3 -c '
@@ -265,7 +325,9 @@ capture_sim_platform() {
     sleep "$SETTLE_SECONDS"
 
     echo "Capturing $platform_key/$screen_id -> $out_png"
-    xcrun simctl io "$udid" screenshot "$out_png"
+    capture_until_rendered "$screen_id" raw-ios "$out_png" \
+      xcrun simctl io "$udid" screenshot "$out_png" || exit 1
+    if [[ "$screen_id" == "map" ]]; then assert_map_rendered raw-ios "$out_png"; fi
   done
 
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
@@ -342,6 +404,10 @@ terminate_macos_pid() {
 
 MACOS_NOTE=""
 
+mac_window_screenshot() {
+  screencapture -x -o -l "$1" "$2" >/dev/null 2>&1
+}
+
 capture_macos_platform() {
   local mac_app_path="$1"
   local mac_bin="$mac_app_path/Contents/MacOS/Cirque"
@@ -403,7 +469,14 @@ capture_macos_platform() {
     fi
 
     echo "Capturing macos/$screen_id (window $win_id) -> $out_png"
-    if ! screencapture -x -o -l "$win_id" "$out_png" >/dev/null 2>&1; then
+    if ! capture_until_rendered "$screen_id" raw-macos "$out_png" \
+      mac_window_screenshot "$win_id" "$out_png"; then
+      if [[ -f "$out_png" && "$screen_id" == "map" ]]; then
+        # Render-wait timed out (blank/changing map): hard failure, not a skip.
+        terminate_macos_pid "$ACTIVE_MAC_PID"
+        echo "Error: macos map never rendered; aborting." >&2
+        exit 1
+      fi
       MACOS_NOTE="screencapture failed (check macOS Screen Recording permission or GUI session)"
       echo "Warning: $MACOS_NOTE; stopping macOS captures." >&2
       rm -f "$out_png"
@@ -412,11 +485,13 @@ capture_macos_platform() {
     fi
 
     terminate_macos_pid "$ACTIVE_MAC_PID"
+    if [[ "$screen_id" == "map" ]]; then assert_map_rendered raw-macos "$out_png"; fi
   done
 }
 
 # Validate required tooling up front.
 require_cmd python3
+PILLOW_PY="$(ensure_pillow_python)"
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   require_cmd xcodegen
   require_cmd xcodebuild
