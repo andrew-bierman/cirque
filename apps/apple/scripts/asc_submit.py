@@ -16,8 +16,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-import jwt
-
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
 WHATS_NEW = (
@@ -167,6 +165,8 @@ REVIEW_NOTES = """Thank you for reviewing Cirque.
 
 
 def make_token(key_id: str, issuer_id: str, key_path: Path) -> str:
+    import jwt  # Imported lazily so the pure helpers stay testable with the stdlib only.
+
     now = int(time.time())
     private_key = key_path.read_text(encoding="utf-8")
     payload = {
@@ -537,6 +537,13 @@ def print_status(client: ASCClient, app_id: str) -> None:
     for v in versions:
         a = v.get("attributes", {})
         print(f"  {a.get('platform')} {a.get('versionString')} state={a.get('appStoreState')} id={v['id']}")
+    drift = version_string_drift(versions)
+    if drift:
+        print(
+            "WARNING: platform versionStrings differ ("
+            + ", ".join(f"{platform}={vs}" for platform, vs in sorted(drift.items()))
+            + "); the next release should ship one MARKETING_VERSION via testflight.yml platform=both."
+        )
 
     subs = client.request("GET", f"/apps/{app_id}/reviewSubmissions?include=items").get("data", [])
     print(f"=== reviewSubmissions ({len(subs)}) ===")
@@ -613,11 +620,56 @@ def select_latest_build(
     return best, marketing_version(best)
 
 
+def select_build_for_version(
+    builds_resp: dict[str, Any],
+    target_version: str,
+) -> tuple[dict[str, Any], str] | None:
+    """Return (build, target_version) for the newest build whose marketing version is the target.
+
+    Builds of any other marketing version are ignored, so a platform that has not
+    been uploaded at the canonical version yields None instead of an older build.
+    """
+    pre_release_versions = {
+        item["id"]: item.get("attributes", {}).get("version")
+        for item in builds_resp.get("included", [])
+        if item.get("type") == "preReleaseVersions"
+    }
+    matching = [
+        build
+        for build in builds_resp.get("data", [])
+        if pre_release_versions.get(
+            ((build.get("relationships", {}).get("preReleaseVersion", {}) or {}).get("data") or {}).get("id")
+        )
+        == target_version
+    ]
+    selected = select_latest_build({"data": matching, "included": builds_resp.get("included", [])})
+    if not selected:
+        return None
+    return selected[0], target_version
+
+
+def version_string_drift(versions: list[dict[str, Any]]) -> dict[str, str] | None:
+    """Return {platform: versionString} of each platform's newest appStoreVersion when they differ."""
+    latest: dict[str, str] = {}
+    for v in versions:
+        attrs = v.get("attributes", {})
+        platform = attrs.get("platform")
+        version_string = attrs.get("versionString")
+        if not platform or not version_string:
+            continue
+        if platform not in latest or _numeric_parts(version_string) > _numeric_parts(latest[platform]):
+            latest[platform] = version_string
+    if len(set(latest.values())) > 1:
+        return latest
+    return None
+
+
 def process_platform(
     client: ASCClient,
     app_id: str,
     platform_key: str,
     args: argparse.Namespace,
+    target_version: str,
 ) -> int:
     cfg = PLATFORM_CONFIG[platform_key]
     asc_platform: str = cfg["asc_platform"]
@@ -652,7 +704,26 @@ def process_platform(
                 f"{attrs.get('appStoreState')}."
             )
             return 0
-        target_version = read_marketing_version()
+
+    # Both platforms ship one canonical marketing version. Require a VALID build
+    # of this platform at that version before mutating anything; never fall back
+    # to an older build, which is how iOS and macOS version strings drifted.
+    # ASC sorts `version` (the build number) as a string, so `sort=-version`
+    # ranks "211" above "16". Fetch by upload date and rank numerically locally.
+    builds_resp = client.request(
+        "GET",
+        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-uploadedDate&limit=25",
+    )
+    selected = select_build_for_version(builds_resp, target_version)
+    if not selected:
+        print(
+            f"Error: no VALID {label} build of {target_version} found. Upload a {label} build "
+            f"of {target_version} via testflight.yml platform=both, then rerun.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if not version:
         created = client.request(
             "POST",
             "/appStoreVersions",
@@ -739,25 +810,15 @@ def process_platform(
     else:
         print(f"Skipping {label} screenshot upload (pass --upload-screenshots to enable).")
 
-    # Attach latest VALID build for this platform. ASC sorts `version` (the
-    # build number) as a string, so `sort=-version` ranks "211" above "16".
-    # Fetch by upload date and pick the highest numeric build locally.
-    builds_resp = client.request(
-        "GET",
-        f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-uploadedDate&limit=25",
-    )
-    selected = select_latest_build(builds_resp)
+    # Attach the VALID build of the canonical version selected above.
     if selected:
         build, build_marketing_version = selected
         build_id = build["id"]
         print(
-            f"Selected {label} build {build_marketing_version or '?'} "
+            f"Selected {label} build {build_marketing_version} "
             f"({build.get('attributes', {}).get('version')}) id={build_id}"
         )
-        if (
-            build_marketing_version
-            and version.get("attributes", {}).get("versionString") != build_marketing_version
-        ):
+        if version.get("attributes", {}).get("versionString") != target_version:
             try:
                 client.request(
                     "PATCH",
@@ -766,15 +827,13 @@ def process_platform(
                         "data": {
                             "type": "appStoreVersions",
                             "id": version_id,
-                            "attributes": {"versionString": build_marketing_version},
+                            "attributes": {"versionString": target_version},
                         }
                     },
                 )
-                print(
-                    f"Synced {label} versionString -> {build_marketing_version}"
-                )
+                print(f"Synced {label} versionString -> {target_version}")
             except ASCHttpError as exc:
-                print(f"Note syncing {label} versionString to {build_marketing_version}: {exc}")
+                print(f"Note syncing {label} versionString to {target_version}: {exc}")
 
         if build.get("attributes", {}).get("usesNonExemptEncryption") is None:
             try:
@@ -810,8 +869,6 @@ def process_platform(
                 {"data": {"type": "builds", "id": build_id}},
             )
             print(f"Attached {label} build {build['attributes'].get('version')} ({build_id})")
-    else:
-        print(f"Warning: no VALID {label} TestFlight builds found yet to attach.")
 
     # Submit for Review
     if args.submit:
@@ -1014,9 +1071,12 @@ def main() -> int:
         )
 
     # 3. Process selected platform(s)
+    # One canonical marketing version for every platform (MARKETING_VERSION in project.yml).
+    target_version = read_marketing_version()
+    print(f"Target marketing version for all platforms: {target_version}")
     selected_platforms = ("ios", "macos") if args.platforms == "both" else (args.platforms,)
     for platform_key in selected_platforms:
-        rc = process_platform(client, app_id, platform_key, args)
+        rc = process_platform(client, app_id, platform_key, args, target_version)
         if rc != 0:
             return rc
 
