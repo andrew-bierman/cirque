@@ -263,6 +263,35 @@ struct CirqueCoreTests {
         #expect(store.catalogSearchResults().isEmpty)
     }
 
+    @Test("A new query hides remote rows from the previous search")
+    @MainActor
+    func suggestedSearchDropsStaleRemoteRows() throws {
+        let suite = "cirque.tests.catalog-search-stale"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let store = ResortStore(defaults: defaults)
+        store.resorts = try CirqueFixtures.loadResorts()
+        store.searchResults = [
+            SearchLocationResult(
+                slug: "zermatt",
+                name: "Zermatt",
+                region: "Valais",
+                country: "CH",
+                latitude: 46.0207,
+                longitude: 7.7491,
+                elevationM: 1620,
+                timezone: "Europe/Zurich",
+                isCurated: true
+            )
+        ]
+        store.searchQuery = "Alta"
+        store.isSearching = true
+
+        let names = store.suggestedSearchResults.map(\.name)
+        #expect(names.contains("Alta Ski Area"))
+        #expect(!names.contains("Zermatt"))
+    }
+
     @Test("Decodes HourlyHighlights with populated and nullable fields")
     func decodesHourlyHighlights() throws {
         let json = """

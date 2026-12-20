@@ -159,6 +159,8 @@ public final class ResortStore {
     public var usingOfflineFallback: Bool = false
     public var searchQuery: String = ""
     public var searchResults: [SearchLocationResult] = []
+    /// Query that `searchResults` was fetched for. Remote rows are hidden when it disagrees with `searchQuery`.
+    private var searchResultsQuery: String = ""
     public var activePointLocation: SearchLocationResult?
     private var activePointForecast: ForecastResponse?
 
@@ -542,11 +544,12 @@ public final class ResortStore {
         return filteredResorts.prefix(limit).map(Self.catalogSearchResult(for:))
     }
 
-    /// Catalog matches first, then any remote rows not already listed.
-    /// Catalog stays visible while `isSearching` is true and `searchResults` is still empty.
+    /// Catalog matches first, then remote rows from the current query only.
+    /// A new query shows the catalog alone until its own request returns.
     public var suggestedSearchResults: [SearchLocationResult] {
         let catalog = catalogSearchResults()
-        guard !searchResults.isEmpty else { return catalog }
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !searchResults.isEmpty, searchResultsQuery == trimmed else { return catalog }
         var seen = Set(catalog.map(\.id))
         var merged = catalog
         for result in searchResults where seen.insert(result.id).inserted {
@@ -559,6 +562,7 @@ public final class ResortStore {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             searchResults = []
+            searchResultsQuery = ""
             isSearching = false
             return
         }
@@ -572,11 +576,13 @@ public final class ResortStore {
                 return
             }
             searchResults = results
+            searchResultsQuery = trimmed
         } catch {
             guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
             searchResults = catalogSearchResults(limit: filteredResorts.count)
+            searchResultsQuery = trimmed
         }
     }
 
