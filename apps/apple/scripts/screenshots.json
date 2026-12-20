@@ -63,8 +63,8 @@
     {
       "id": "map",
       "filename": "04-map.png",
-      "title": "Interactive Powder & Radar Map",
-      "subtitle": "Spot incoming storm totals across North America, Europe, Japan, and the Southern Hemisphere.",
+      "title": "Interactive Powder Map",
+      "subtitle": "See snow totals and powder scores for 24h, 48h, and 7-day horizons across North America, Europe, Japan, and the Southern Hemisphere.",
       "accent": "#60A5FA"
     },
     {
