@@ -54,6 +54,17 @@ The workflow archives without manual certificates or provisioning profiles,
 exports with `signingStyle = automatic`, `method = app-store-connect`, and
 `destination = upload`, and removes the temporary `.p8` key on cleanup.
 
+### Keep iOS and macOS on one version
+
+Both platforms ship the same `MARKETING_VERSION` from `apps/apple/project.yml`,
+which `scripts/bump-version.ts` locks to the monorepo version. Release with
+**TestFlight Release** `platform=both` so iOS and macOS builds are uploaded at
+that version together. `apps/apple/scripts/asc_submit.py` only attaches builds
+whose marketing version matches `MARKETING_VERSION`, and sets each editable
+App Store version to it. If a platform has no VALID build at that version, the
+script stops with an error for that platform instead of falling back to an
+older build. Versions already in review are left alone.
+
 ## 5. Alternative: Xcode Cloud or Local Release Archive
 
 - **Xcode Cloud**: `apps/apple/ci_scripts/ci_post_clone.sh` automatically runs `xcodegen generate` after clone, so Xcode Cloud workflows can archive `Cirque_iOS` / `Cirque_macOS` directly.
