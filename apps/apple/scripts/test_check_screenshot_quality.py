@@ -50,7 +50,7 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(c.auto_preset((1320, 2868)), "raw-ios")
 
     def test_cli_exit_codes(self):
-        self.assertEqual(c.main([str(MACOS)]), 1)
+        self.assertEqual(c.main(["--preset", "framed-macos", str(MACOS)]), 1)
         self.assertEqual(c.main(["--preset", "framed-ios", str(IPHONE)]), 0)
 
     def test_solid_color_rejected(self):
