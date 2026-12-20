@@ -311,37 +311,38 @@ public final class ResortStore {
         lastError = nil
         defer { isLoading = false }
 
-        async let fetchedResorts = fetchResult { try await self.apiClient.fetchResorts() }
-        async let fetchedCompare = fetchResult { try await self.apiClient.fetchCompare() }
-        async let fetchedAccuracy = fetchResult { try await self.apiClient.fetchAccuracy() }
-        async let fetchedLiveVerification = fetchResult { try await self.apiClient.fetchLiveVerificationSummary() }
-        async let fetchedForecast = fetchResult { try await self.apiClient.fetchForecast(slug: self.selectedResortSlug) }
-        async let fetchedObservations = fetchResult { try await self.apiClient.fetchObservations(slug: self.selectedResortSlug) }
+        // Throwing `async let` calls settled one by one with do/catch. Wrapping them
+        // in a generic helper that takes a non-escaping closure aborts at runtime on
+        // Swift 6.1 ("freed pointer was not the last allocation").
+        async let fetchedResorts = apiClient.fetchResorts()
+        async let fetchedCompare = apiClient.fetchCompare()
+        async let fetchedAccuracy = apiClient.fetchAccuracy()
+        async let fetchedLiveVerification = apiClient.fetchLiveVerificationSummary()
+        async let fetchedForecast = apiClient.fetchForecast(slug: selectedResortSlug)
+        async let fetchedObservations = apiClient.fetchObservations(slug: selectedResortSlug)
         async let fetchedAlerts = fetchAlertsSafely(slug: selectedResortSlug)
         async let fetchedTravel = fetchTravelCorridorSafely(forResort: selectedResortSlug)
         async let fetchedDashboard = fetchDashboardSafely()
 
-        let (
-            resortsResult,
-            compareResult,
-            accuracyResult,
-            liveVerificationResult,
-            forecastResult,
-            observationsResult,
-            liveAlerts,
-            liveTravel,
-            liveDashboard
-        ) = await (
-            fetchedResorts,
-            fetchedCompare,
-            fetchedAccuracy,
-            fetchedLiveVerification,
-            fetchedForecast,
-            fetchedObservations,
-            fetchedAlerts,
-            fetchedTravel,
-            fetchedDashboard
-        )
+        let resortsResult: Result<[Resort], Error>
+        do { resortsResult = .success(try await fetchedResorts) } catch { resortsResult = .failure(error) }
+        let compareResult: Result<[CompareResortItem], Error>
+        do { compareResult = .success(try await fetchedCompare) } catch { compareResult = .failure(error) }
+        let accuracyResult: Result<AccuracyScorecard, Error>
+        do { accuracyResult = .success(try await fetchedAccuracy) } catch { accuracyResult = .failure(error) }
+        let liveVerificationResult: Result<LiveVerificationSummary, Error>
+        do {
+            liveVerificationResult = .success(try await fetchedLiveVerification)
+        } catch {
+            liveVerificationResult = .failure(error)
+        }
+        let forecastResult: Result<ForecastResponse, Error>
+        do { forecastResult = .success(try await fetchedForecast) } catch { forecastResult = .failure(error) }
+        let observationsResult: Result<ObservationsResponse, Error>
+        do { observationsResult = .success(try await fetchedObservations) } catch { observationsResult = .failure(error) }
+        let liveAlerts = await fetchedAlerts
+        let liveTravel = await fetchedTravel
+        let liveDashboard = await fetchedDashboard
 
         var anyCoreSucceeded = false
         var firstError: Error?
@@ -442,11 +443,16 @@ public final class ResortStore {
         }
 
         let slug = selectedResortSlug
-        async let forecastTask = fetchResult { try await self.apiClient.fetchForecast(slug: slug) }
-        async let obsTask = fetchResult { try await self.apiClient.fetchObservations(slug: slug) }
+        async let forecastTask = apiClient.fetchForecast(slug: slug)
+        async let obsTask = apiClient.fetchObservations(slug: slug)
         async let alertsTask = fetchAlertsSafely(slug: slug)
         async let travelTask = fetchTravelCorridorSafely(forResort: slug)
-        let (forecastResult, obsResult, liveAlerts, liveTravel) = await (forecastTask, obsTask, alertsTask, travelTask)
+        let forecastResult: Result<ForecastResponse, Error>
+        do { forecastResult = .success(try await forecastTask) } catch { forecastResult = .failure(error) }
+        let obsResult: Result<ObservationsResponse, Error>
+        do { obsResult = .success(try await obsTask) } catch { obsResult = .failure(error) }
+        let liveAlerts = await alertsTask
+        let liveTravel = await travelTask
 
         switch forecastResult {
         case .success(let liveForecast):
@@ -563,14 +569,6 @@ public final class ResortStore {
         } catch {
             usingOfflineFallback = true
             lastError = error.localizedDescription
-        }
-    }
-
-    private func fetchResult<T: Sendable>(_ operation: () async throws -> T) async -> Result<T, Error> {
-        do {
-            return .success(try await operation())
-        } catch {
-            return .failure(error)
         }
     }
 
