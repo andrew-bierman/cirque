@@ -32,4 +32,13 @@ public enum MapPinSelection {
     public static func usesCompactPins(latitudeDelta: Double) -> Bool {
         latitudeDelta > compactLatitudeDelta
     }
+
+    /// True when no resort other than the selected one has snow data, i.e.
+    /// compare/forecast data is missing (offline, API failure, first launch).
+    public static func isSnowDataUnavailable(
+        candidates: [MapPinCandidate],
+        selectedSlug: String?
+    ) -> Bool {
+        false
+    }
 }

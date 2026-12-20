@@ -40,4 +40,23 @@ struct MapPinSelectionTests {
         #expect(MapPinSelection.usesCompactPins(latitudeDelta: 1.5))
         #expect(!MapPinSelection.usesCompactPins(latitudeDelta: 0.18))
     }
+
+    @Test("Unavailable when only the selected resort could be shown")
+    func unavailableWhenNoData() {
+        let none = [MapPinCandidate(slug: "alta", snowCm: nil), MapPinCandidate(slug: "snowbird", snowCm: nil)]
+        #expect(MapPinSelection.isSnowDataUnavailable(candidates: none, selectedSlug: "alta"))
+        #expect(MapPinSelection.isSnowDataUnavailable(candidates: [], selectedSlug: nil))
+    }
+
+    @Test("Selected resort's own data does not count as available")
+    func selectedOnlyDataIsUnavailable() {
+        let only = [MapPinCandidate(slug: "alta", snowCm: 30), MapPinCandidate(slug: "snowbird", snowCm: nil)]
+        #expect(MapPinSelection.isSnowDataUnavailable(candidates: only, selectedSlug: "alta"))
+    }
+
+    @Test("Available once any other resort has data")
+    func availableWithOtherData() {
+        #expect(!MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: "alta"))
+        #expect(!MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: nil))
+    }
 }
