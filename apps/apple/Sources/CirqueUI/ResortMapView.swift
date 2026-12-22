@@ -248,6 +248,16 @@ public struct ResortMapView: View {
         let compact = MapPinSelection.usesCompactPins(latitudeDelta: latitudeDelta) && !isSelected
 
         return VStack(spacing: 3) {
+            // Name sits above the badge: MapKit stacks southern pins on top, so a
+            // label below the badge gets covered by a neighbouring resort's pin.
+            if isSelected {
+                Text(pin.resort.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(.regularMaterial, in: Capsule())
+            }
             HStack(spacing: 4) {
                 Image(systemName: "snowflake")
                     .font(.caption2.weight(.bold))
@@ -266,14 +276,6 @@ public struct ResortMapView: View {
             .padding(.vertical, 5)
             .background(scoreColor, in: Capsule())
 
-            if isSelected {
-                Text(pin.resort.name)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(.regularMaterial, in: Capsule())
-            }
         }
     }
 
