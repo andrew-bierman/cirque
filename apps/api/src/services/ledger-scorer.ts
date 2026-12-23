@@ -26,6 +26,13 @@ function pinballLoss(quantile: number, forecast: number, observed: number): numb
   return err >= 0 ? quantile * err : (quantile - 1) * err;
 }
 
+function resolveBandElevationM(resort: Resort, bandKey: string): number {
+  if (bandKey === "base" || bandKey === "mid" || bandKey === "summit") {
+    return resort.bands[bandKey].elevationM;
+  }
+  return resort.bands.mid.elevationM;
+}
+
 /**
  * Computes the mean quantile pinball loss across p10, p50, and p90 in cm.
  */
@@ -268,22 +275,29 @@ export async function scoreClosedLedgerEntries(
       for (const row of rows) {
         const windowStartMs = Date.parse(row.targetWindowStart);
         const windowEndMs = Date.parse(row.targetWindowEnd);
+        const bandElevationM = resolveBandElevationM(resort, row.bandKey);
+
+        const rankedStations = [...stationSeriesList].sort((a, b) => {
+          const diffA = Math.abs(a.station.elevationM - bandElevationM);
+          const diffB = Math.abs(b.station.elevationM - bandElevationM);
+          return diffA - diffB;
+        });
 
         let observedSnowCm: number | null = null;
         let observedSweMm: number | null = null;
 
-        for (const stationSeries of stationSeriesList) {
+        for (const stationSeries of rankedStations) {
           const delta = computeWindowDepthDeltaCm(
             stationSeries.snwdCm,
             windowStartMs,
             windowEndMs,
           );
-          if (delta !== null) {
-            observedSnowCm = delta;
-            const swePt = findNearestSeriesValue(stationSeries.wteqMm, windowEndMs);
-            observedSweMm = swePt ? roundTo(Math.max(0, swePt.value), 2) : null;
-            break;
-          }
+          if (delta === null) continue;
+
+          observedSnowCm = delta;
+          const swePt = findNearestSeriesValue(stationSeries.wteqMm, windowEndMs);
+          observedSweMm = swePt ? roundTo(Math.max(0, swePt.value), 2) : null;
+          break;
         }
 
         if (observedSnowCm === null) {
