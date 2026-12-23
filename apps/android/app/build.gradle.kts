@@ -75,6 +75,26 @@ android {
     }
 }
 
+// Robolectric downloads its android-all jar at test time via MavenArtifactFetcher
+// (no retries), which flakes in CI. Resolve it through Gradle instead (cached,
+// with normal retries) and run Robolectric offline against that directory.
+// Version = Robolectric 4.14.1 DefaultSdkProvider for SDK 35 (targetSdk) + preinstrumented "i7".
+val robolectricAndroidAll: Configuration by configurations.creating
+
+val syncRobolectricAndroidAll by tasks.registering(Sync::class) {
+    from(robolectricAndroidAll)
+    into(layout.buildDirectory.dir("robolectric-android-all"))
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(syncRobolectricAndroidAll)
+    systemProperty("robolectric.offline", "true")
+    systemProperty(
+        "robolectric.dependency.dir",
+        layout.buildDirectory.dir("robolectric-android-all").get().asFile.absolutePath,
+    )
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -105,4 +125,5 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test:core-ktx:1.6.1")
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
