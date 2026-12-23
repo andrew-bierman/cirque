@@ -1,4 +1,4 @@
-import CirqueCore
+@testable import CirqueCore
 import Testing
 
 @Suite("Map region chip follows camera")
@@ -43,17 +43,25 @@ struct MapRegionPresetTests {
         }
     }
 
-    @Test("Hysteresis: chip is kept inside its box, released once the center leaves it")
-    func hysteresis() {
+    @Test("Stability comes from wide disjoint boxes: panning around a region keeps its chip")
+    func wideBoxesKeepChip() {
         // Europe's camera spans lon 2...18, but panning to lon -10 stays Europe.
         #expect(resolve(48.0, -10.0, span: 10, current: .europe) == .europe)
-        // Boundary: just inside / just outside Europe's west edge (-15).
+        // Boundary: just inside Europe's west edge (-15) stays Europe.
         #expect(resolve(48.0, -14.9, span: 10, current: .europe) == .europe)
-        #expect(resolve(48.0, -15.1, span: 10, current: .europe) == .global)
-        // Same point, N. America current and still inside it -> no flip.
+        // Just outside, zoomed out beyond the regional limit -> Global.
+        #expect(resolve(48.0, -15.1, span: 70, current: .europe) == .global)
         #expect(resolve(48.0, -60.0, span: 10, current: .northAmerica) == .northAmerica)
-        // Over the open Atlantic in no box -> Global.
-        #expect(resolve(50.0, -40.0, span: 10, current: .northAmerica) == .global)
+        // Open Atlantic in no box, zoomed out -> Global.
+        #expect(resolve(50.0, -40.0, span: 70, current: .northAmerica) == .global)
+    }
+
+    @Test("Focused resort outside every box keeps the current chip")
+    func outsideBoxKeepsCurrent() {
+        #expect(resolve(78.2, 15.6, span: 0.18, current: .europe) == .europe)   // Svalbard-like
+        #expect(resolve(28.1, -16.6, span: 0.18, current: .europe) == .europe)  // Canary-like
+        #expect(resolve(28.1, -16.6, span: 0.18, current: .global) == .global)
+        #expect(resolve(78.2, 15.6, span: MapRegionPreset.regionalSpanLimit, current: .europe) == .global)
     }
 
     @Test("Focused resort at Alta resolves to N. America from any chip")

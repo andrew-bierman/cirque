@@ -54,12 +54,13 @@ public enum MapRegionPreset: String, CaseIterable, Identifiable, Sendable {
     /// Resolves which chip to highlight after the camera settles.
     ///
     /// - Zoomed out to (about) the Global span or beyond -> Global.
-    /// - Otherwise the current chip is kept while the camera center is still
-    ///   inside its geographic box (the same boxes that match a selected resort
-    ///   to a chip), so small pans never flicker and a focused resort always
-    ///   agrees with the chip it selected.
-    /// - Otherwise the first chip whose box contains the center wins; a center
-    ///   in no box falls back to Global.
+    /// - A center inside a chip's geographic box (the same boxes that match a
+    ///   selected resort to a chip) -> that chip. The boxes are wide and
+    ///   disjoint, which is what keeps the chip stable while panning.
+    /// - A center in no box with a regional span (< `regionalSpanLimit`), e.g. a
+    ///   resort focused outside every box -> keep the current chip, so the
+    ///   country-based chip set at selection time is not overridden.
+    /// - Otherwise -> Global.
     public static func resolve(
         centerLatitude: Double,
         centerLongitude: Double,
@@ -69,15 +70,19 @@ public enum MapRegionPreset: String, CaseIterable, Identifiable, Sendable {
         if latitudeDelta >= MapRegionPreset.global.latitudeDelta * globalSpanTolerance {
             return .global
         }
-        if current != .global, current.contains(latitude: centerLatitude, longitude: centerLongitude) {
-            return current
-        }
         for candidate in regionalPresets
         where candidate.contains(latitude: centerLatitude, longitude: centerLongitude) {
             return candidate
         }
+        if latitudeDelta < regionalSpanLimit {
+            return current
+        }
         return .global
     }
+
+    /// Latitude span (degrees) below which a center outside every box is
+    /// treated as a focused regional view and keeps the current chip.
+    static let regionalSpanLimit: Double = 60.0
 
     /// MapKit may adjust a requested span slightly to fit the viewport.
     static let globalSpanTolerance: Double = 0.95
