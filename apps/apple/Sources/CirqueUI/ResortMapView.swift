@@ -2,15 +2,7 @@ import CirqueCore
 import MapKit
 import SwiftUI
 
-public enum MapCameraPreset: String, CaseIterable, Identifiable, Sendable {
-    case northAmerica = "N. America"
-    case europe = "Europe"
-    case japan = "Japan"
-    case southernHemisphere = "S. Hemisphere"
-    case global = "Global"
-
-    public var id: String { rawValue }
-}
+public typealias MapCameraPreset = MapRegionPreset
 
 public enum MapSnowHorizon: String, CaseIterable, Identifiable, Sendable {
     case h24 = "24h"
@@ -130,6 +122,15 @@ public struct ResortMapView: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             latitudeDelta = context.region.span.latitudeDelta
+            let followed = MapRegionPreset.resolve(
+                centerLatitude: context.region.center.latitude,
+                centerLongitude: context.region.center.longitude,
+                latitudeDelta: context.region.span.latitudeDelta,
+                current: preset
+            )
+            if followed != preset {
+                preset = followed
+            }
         }
         .overlay(alignment: .top) {
             if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
@@ -364,42 +365,17 @@ public struct ResortMapView: View {
     }
 
     private static func cameraPosition(for preset: MapCameraPreset) -> MapCameraPosition {
-        switch preset {
-        case .northAmerica:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: 44.5, longitude: -98.5),
-                    span: MKCoordinateSpan(latitudeDelta: 26.0, longitudeDelta: 56.0)
+        .region(
+            MKCoordinateRegion(
+                center: CLLocationCoordinate2D(
+                    latitude: preset.centerLatitude,
+                    longitude: preset.centerLongitude
+                ),
+                span: MKCoordinateSpan(
+                    latitudeDelta: preset.latitudeDelta,
+                    longitudeDelta: preset.longitudeDelta
                 )
             )
-        case .europe:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: 53.5, longitude: 10.0),
-                    span: MKCoordinateSpan(latitudeDelta: 22.0, longitudeDelta: 16.0)
-                )
-            )
-        case .japan:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: 40.0, longitude: 140.0),
-                    span: MKCoordinateSpan(latitudeDelta: 9.5, longitudeDelta: 8.5)
-                )
-            )
-        case .southernHemisphere:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: -36.5, longitude: -135.0),
-                    span: MKCoordinateSpan(latitudeDelta: 42.0, longitudeDelta: 165.0)
-                )
-            )
-        case .global:
-            .region(
-                MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: 22.0, longitude: 10.0),
-                    span: MKCoordinateSpan(latitudeDelta: 130.0, longitudeDelta: 340.0)
-                )
-            )
-        }
+        )
     }
 }
