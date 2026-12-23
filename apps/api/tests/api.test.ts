@@ -1348,7 +1348,7 @@ describe("@cirque/api routes", () => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
-    // Closed 24h window for Alta (mock SNOTEL yields snow24hCm = 10.2, sweMm = 284.5)
+    // Closed 24h window for Alta mid band -> nearest SNOTEL station is Snowbird (mock yields sweMm = 309.88)
     insertLedger.run(
       "alta:2026-12-09T00:00:00.000Z:24h:mid",
       "alta",
@@ -1475,7 +1475,7 @@ describe("@cirque/api routes", () => {
     const score48h = rows.find((r) => r.ledger_id === "alta:2026-12-08T00:00:00.000Z:48h:mid");
     expect(score48h).toBeDefined();
     expect(score48h?.observed_snow_cm).toBe(17.78);
-    expect(score48h?.observed_swe_mm).toBe(284.48);
+    expect(score48h?.observed_swe_mm).toBe(309.88);
     expect(score48h?.cirque_error_cm).toBe(2.22);
     expect(score48h?.crps_cm).toBe(computePinballCrpsCm(15, 20, 26, 17.78));
     expect(score48h?.within_p10_p90).toBe(1);
@@ -1487,7 +1487,7 @@ describe("@cirque/api routes", () => {
     const score24h = rows.find((r) => r.ledger_id === "alta:2026-12-09T00:00:00.000Z:24h:mid");
     expect(score24h).toBeDefined();
     expect(score24h?.observed_snow_cm).toBe(10.16);
-    expect(score24h?.observed_swe_mm).toBe(284.48);
+    expect(score24h?.observed_swe_mm).toBe(309.88);
     expect(score24h?.cirque_error_cm).toBe(1.84);
     expect(score24h?.crps_cm).toBe(computePinballCrpsCm(8, 12, 16, 10.16));
     expect(score24h?.within_p10_p90).toBe(1);
