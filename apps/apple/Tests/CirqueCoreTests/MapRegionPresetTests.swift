@@ -1,0 +1,73 @@
+import CirqueCore
+import Testing
+
+@Suite("Map region chip follows camera")
+struct MapRegionPresetTests {
+    private func resolve(
+        _ lat: Double, _ lon: Double, span: Double, current: MapRegionPreset
+    ) -> MapRegionPreset {
+        MapRegionPreset.resolve(
+            centerLatitude: lat, centerLongitude: lon, latitudeDelta: span, current: current
+        )
+    }
+
+    @Test("Panning from N. America to Europe selects Europe")
+    func panToEurope() {
+        #expect(resolve(48.0, 8.0, span: 12, current: .northAmerica) == .europe)
+    }
+
+    @Test("Small pan inside N. America keeps the chip")
+    func smallPanStays() {
+        #expect(resolve(40.5, -111.0, span: 8, current: .northAmerica) == .northAmerica)
+        #expect(resolve(50.0, -80.0, span: 20, current: .northAmerica) == .northAmerica)
+    }
+
+    @Test("Zooming far out selects Global")
+    func zoomOutGlobal() {
+        #expect(resolve(44.5, -98.5, span: 140, current: .northAmerica) == .global)
+        #expect(resolve(44.5, -98.5, span: 130, current: .europe) == .global)
+    }
+
+    @Test("Each chip's own camera maps back to itself", arguments: MapRegionPreset.allCases)
+    func roundTrip(preset: MapRegionPreset) {
+        #expect(
+            resolve(preset.centerLatitude, preset.centerLongitude, span: preset.latitudeDelta, current: preset)
+                == preset
+        )
+        // Even when the chip was stale, the camera it produced resolves back to it.
+        for stale in MapRegionPreset.allCases {
+            #expect(
+                resolve(preset.centerLatitude, preset.centerLongitude, span: preset.latitudeDelta, current: stale)
+                    == preset
+            )
+        }
+    }
+
+    @Test("Hysteresis: chip is kept inside its box, released once the center leaves it")
+    func hysteresis() {
+        // Europe's camera spans lon 2...18, but panning to lon -10 stays Europe.
+        #expect(resolve(48.0, -10.0, span: 10, current: .europe) == .europe)
+        // Boundary: just inside / just outside Europe's west edge (-15).
+        #expect(resolve(48.0, -14.9, span: 10, current: .europe) == .europe)
+        #expect(resolve(48.0, -15.1, span: 10, current: .europe) == .global)
+        // Same point, N. America current and still inside it -> no flip.
+        #expect(resolve(48.0, -60.0, span: 10, current: .northAmerica) == .northAmerica)
+        // Over the open Atlantic in no box -> Global.
+        #expect(resolve(50.0, -40.0, span: 10, current: .northAmerica) == .global)
+    }
+
+    @Test("Focused resort at Alta resolves to N. America from any chip")
+    func altaFocus() {
+        for stale in MapRegionPreset.allCases {
+            #expect(resolve(40.5883, -111.6380, span: 0.18, current: stale) == .northAmerica)
+        }
+    }
+
+    @Test("Focused resorts in other regions agree with their chip")
+    func otherResorts() {
+        #expect(resolve(61.0, -149.0, span: 0.18, current: .global) == .northAmerica) // Alaska
+        #expect(resolve(45.9, 6.9, span: 0.18, current: .northAmerica) == .europe)    // Chamonix
+        #expect(resolve(36.9, 137.8, span: 0.18, current: .global) == .japan)         // Hakuba
+        #expect(resolve(-45.0, 168.7, span: 0.18, current: .northAmerica) == .southernHemisphere)
+    }
+}
