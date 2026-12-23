@@ -78,21 +78,31 @@ android {
 // Robolectric downloads its android-all jar at test time via MavenArtifactFetcher
 // (no retries), which flakes in CI. Resolve it through Gradle instead (cached,
 // with normal retries) and run Robolectric offline against that directory.
-// Version = Robolectric 4.14.1 DefaultSdkProvider for SDK 35 (targetSdk) + preinstrumented "i7".
-val robolectricAndroidAll: Configuration by configurations.creating
+val robolectricVersion = "4.14.1"
+
+val robolectricAndroidAll: Configuration by configurations.creating {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+}
 
 val syncRobolectricAndroidAll by tasks.registering(Sync::class) {
     from(robolectricAndroidAll)
     into(layout.buildDirectory.dir("robolectric-android-all"))
 }
 
-tasks.withType<Test>().configureEach {
-    dependsOn(syncRobolectricAndroidAll)
-    systemProperty("robolectric.offline", "true")
-    systemProperty(
-        "robolectric.dependency.dir",
-        layout.buildDirectory.dir("robolectric-android-all").get().asFile.absolutePath,
+// Passes the jar directory as a declared (relocatable) input of each Test task.
+class RobolectricOfflineArgs(
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val jarDir: FileCollection,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf(
+        "-Drobolectric.offline=true",
+        "-Drobolectric.dependency.dir=${jarDir.singleFile.absolutePath}",
     )
+}
+
+tasks.withType<Test>().configureEach {
+    // Output files of the Sync task: carries the task dependency implicitly.
+    jvmArgumentProviders.add(RobolectricOfflineArgs(files(syncRobolectricAndroidAll)))
 }
 
 dependencies {
@@ -122,8 +132,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:$robolectricVersion")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test:core-ktx:1.6.1")
+    // Robolectric's own SDK 35 (targetSdk) artifact. Re-check against DefaultSdkProvider
+    // whenever robolectricVersion or targetSdk changes; offline mode fails loudly on a mismatch.
+    // A future @Config(sdk = [N]) needs one more robolectricAndroidAll(...) line for that SDK.
     robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
