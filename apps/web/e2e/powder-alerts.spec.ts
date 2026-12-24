@@ -1,7 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import { getFixtureDashboard } from "../src/lib/fixtures";
 import { installCirqueApiMocks } from "./api-mocks";
+
+/** The storm count renders only from client-fetched data, so controls are hydrated once it shows. */
+async function waitForLiveDashboard(page: Page) {
+  await expect(page.getByText(/featured resorts · \d+ tracked · \d+ active/)).toBeVisible();
+}
 
 test.describe("Powder alerts", () => {
   test.skip(
@@ -12,7 +17,7 @@ test.describe("Powder alerts", () => {
   test.beforeEach(async ({ page }) => {
     await installCirqueApiMocks(page);
     await page.goto("/dashboard");
-    await expect(page.getByText("Alta Ski Area").first()).toBeVisible();
+    await waitForLiveDashboard(page);
   });
 
   test("creates a resort alert, persists it, toggles it, and deletes it", async ({ page }) => {
@@ -38,6 +43,7 @@ test.describe("Powder alerts", () => {
     await card.getByRole("button", { name: /Delete alert: Alta Ski Area/ }).click();
     await expect(card.getByText(/No alerts yet/)).toBeVisible();
     await page.reload();
+    await waitForLiveDashboard(page);
     await expect(card.getByText(/No alerts yet/)).toBeVisible();
   });
 
