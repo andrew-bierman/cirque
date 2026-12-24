@@ -15,6 +15,7 @@ import com.biermancollective.cirque.model.ElevationBandKey
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.LiveVerificationSummary
 import com.biermancollective.cirque.model.ObservationsResponse
+import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.TravelCorridorResponse
@@ -118,6 +119,9 @@ class CirqueViewModel internal constructor(
 
     val seasonMode: StateFlow<SeasonMode> = preferences.seasonMode
         .stateIn(viewModelScope, SharingStarted.Eagerly, SeasonMode.WINTER)
+
+    val powderAlertRules: StateFlow<List<PowderAlertRule>> = preferences.powderAlertRules
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _mountainsState = MutableStateFlow(MountainsUiState(isLoading = true))
     val mountainsState: StateFlow<MountainsUiState> = _mountainsState.asStateFlow()
@@ -741,6 +745,24 @@ class CirqueViewModel internal constructor(
     fun setSeasonMode(seasonMode: SeasonMode) {
         viewModelScope.launch {
             preferences.setSeasonMode(seasonMode)
+        }
+    }
+
+    fun addPowderAlertRule(rule: PowderAlertRule) = updatePowderAlertRules { it + rule }
+
+    fun togglePowderAlertRule(id: String) = updatePowderAlertRules { rules ->
+        rules.map { if (it.id == id) it.copy(isEnabled = !it.isEnabled) else it }
+    }
+
+    fun deletePowderAlertRule(id: String) = updatePowderAlertRules { rules ->
+        rules.filterNot { it.id == id }
+    }
+
+    private fun updatePowderAlertRules(
+        transform: (List<PowderAlertRule>) -> List<PowderAlertRule>,
+    ) {
+        viewModelScope.launch {
+            preferences.updatePowderAlertRules(transform)
         }
     }
 }

@@ -7,11 +7,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
 
 private val Context.cirqueDataStore: DataStore<Preferences> by preferencesDataStore(name = "cirque_prefs")
 
@@ -25,6 +27,7 @@ class CirquePreferences internal constructor(
         private val UNIT_SYSTEM = stringPreferencesKey("unit_system")
         private val THEME_PREFERENCE = stringPreferencesKey("theme_preference")
         private val SEASON_MODE = stringPreferencesKey("season_mode")
+        private val POWDER_ALERT_RULES = stringPreferencesKey("powder_alert_rules")
         val DEFAULT_SAVED_RESORTS: Set<String> = emptySet()
     }
 
@@ -43,6 +46,26 @@ class CirquePreferences internal constructor(
     val seasonMode: Flow<SeasonMode> = dataStore.data.map { prefs ->
         SeasonMode.fromKey(prefs[SEASON_MODE])
     }
+
+    val powderAlertRules: Flow<List<PowderAlertRule>> = dataStore.data.map { prefs ->
+        decodePowderAlertRules(prefs[POWDER_ALERT_RULES])
+    }
+
+    suspend fun updatePowderAlertRules(
+        transform: (List<PowderAlertRule>) -> List<PowderAlertRule>,
+    ) {
+        dataStore.edit { prefs ->
+            val next = transform(decodePowderAlertRules(prefs[POWDER_ALERT_RULES]))
+            prefs[POWDER_ALERT_RULES] = CirqueApiClient.json.encodeToString(next)
+        }
+    }
+
+    private fun decodePowderAlertRules(raw: String?): List<PowderAlertRule> =
+        raw?.let {
+            runCatching {
+                CirqueApiClient.json.decodeFromString<List<PowderAlertRule>>(it)
+            }.getOrNull()
+        }.orEmpty()
 
     suspend fun toggleSavedResort(slug: String) {
         dataStore.edit { prefs ->

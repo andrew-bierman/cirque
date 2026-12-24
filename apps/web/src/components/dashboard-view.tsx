@@ -374,7 +374,11 @@ export function DashboardView({
           />
         </div>
 
-        <DashboardTelemetrySidebar unit={unit} />
+        <DashboardTelemetrySidebar
+          resorts={resorts}
+          items={effectiveCompareItems}
+          unit={unit}
+        />
       </div>
     </div>
   );

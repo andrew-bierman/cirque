@@ -1,4 +1,5 @@
 import { MlHoldoutLeaderboard } from "@/components/ml-holdout-leaderboard";
+import { PowderAlertsCard } from "@/components/powder-alerts-card";
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import type { SavedMountain } from "@/lib/store";
@@ -132,9 +133,19 @@ export function DashboardQuickJumpStrip({
   );
 }
 
-export function DashboardTelemetrySidebar({ unit }: { unit: UnitSystem }) {
+export function DashboardTelemetrySidebar({
+  resorts,
+  items,
+  unit,
+}: {
+  resorts: Resort[];
+  items: CompareResortItem[];
+  unit: UnitSystem;
+}) {
   return (
     <div className="min-w-0 space-y-5 lg:col-span-5">
+      <PowderAlertsCard resorts={resorts} items={items} unit={unit} />
+
       <MlHoldoutLeaderboard variant="compact" showAccuracyLink unit={unit} />
 
       <div className="rounded-2xl border border-border bg-surface/90 shadow-xs">

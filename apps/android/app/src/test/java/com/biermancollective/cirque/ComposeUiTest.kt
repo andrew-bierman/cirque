@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -746,6 +750,72 @@ class ComposeUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             ShadowLooper.idleMainLooper()
             composeRule.onAllNodesWithText("Mountains").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun waitForNode(matcher: SemanticsMatcher) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun cirqueAppCreatesTogglesAndDeletesPowderAlert() {
+        val viewModel = makeAppViewModel(
+            routes = mapOf(
+                "/v1/resorts" to (200 to loadFixture("resorts.json")),
+                "/v1/dashboard" to (200 to loadFixture("dashboard.json")),
+                "/v1/resorts/alta/forecast" to (200 to loadFixture("forecast-alta-enriched.json")),
+            ),
+            autoLoad = true,
+        )
+        composeRule.setContent { CirqueApp(viewModel = viewModel) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.mountainsState.value.dashboard != null
+        }
+
+        composeRule.onNodeWithContentDescription("Powder alerts").performClick()
+        val list = composeRule.onNodeWithTag("powder_alerts_screen")
+        list.assertIsDisplayed()
+        composeRule.onNodeWithTag("powder_alert_match_alta").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Add alert").performClick()
+        list.performScrollToNode(hasText("Save alert"))
+        composeRule.onNodeWithText("Save alert").performScrollTo().performClick()
+
+        // Fixture Alta: 18.2 cm / 24h and score 9.1 clear the 15 cm / 7.5 defaults.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.powderAlertRules.value.size == 1
+        }
+        list.performScrollToNode(hasTestTag("powder_alert_match_alta"))
+        composeRule.onNodeWithTag("powder_alert_match_alta").assertIsDisplayed()
+
+        // Opening a match shows its forecast, and Back returns to the alerts.
+        composeRule.onNodeWithTag("powder_alert_match_alta").performClick()
+        assertEquals("alta", viewModel.forecastState.value.selectedResortSlug)
+        waitForNode(hasContentDescription("Back"))
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        waitForNode(hasTestTag("powder_alerts_screen"))
+
+        val toggle = hasContentDescription("Enable alert for Any tracked resort")
+        list.performScrollToNode(toggle)
+        composeRule.onNode(toggle).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.powderAlertRules.value.none { it.isEnabled }
+        }
+        list.performScrollToNode(hasText("No forecasts meet your alerts right now."))
+        composeRule.onNodeWithTag("powder_alert_match_alta").assertDoesNotExist()
+
+        val delete = hasContentDescription("Delete alert for Any tracked resort")
+        list.performScrollToNode(delete)
+        composeRule.onNode(delete).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.powderAlertRules.value.isEmpty()
         }
     }
 }

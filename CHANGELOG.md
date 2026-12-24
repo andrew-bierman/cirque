@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Custom powder alerts on Web (Dashboard) and Android (bell in the top bar): on-device rules that flag tracked resorts meeting a 24h snowfall and powder score threshold at mid-mountain, sharing `PowderAlertRuleSchema` in `packages/contracts`.
+
 ## [1.1.2] - 2026-12-19
 
 ### Changed
