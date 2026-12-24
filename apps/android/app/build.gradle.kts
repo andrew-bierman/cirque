@@ -13,8 +13,8 @@ android {
         applicationId = "com.biermancollective.cirque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1005034
-        versionName = "1.5.34"
+        versionCode = 1005035
+        versionName = "1.5.35"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
