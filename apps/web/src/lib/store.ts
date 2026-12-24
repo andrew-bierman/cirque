@@ -1,4 +1,5 @@
 import {
+  type PowderAlertRule,
   RESORTS_CATALOG,
   type SavedMountain,
   type SearchLocationResult,
@@ -274,6 +275,23 @@ export const savedMountainsAtom = atom(
       ...current,
       updatedAt: new Date().toISOString(),
       savedMountains: next,
+    });
+  },
+);
+
+const NO_POWDER_ALERT_RULES: PowderAlertRule[] = [];
+
+export const powderAlertRulesAtom = atom(
+  (get) => get(userStateAtom).powderAlertRules ?? NO_POWDER_ALERT_RULES,
+  (get, set, action: SetStateAction<PowderAlertRule[]>) => {
+    const current = get(userStateAtom);
+    set(userStateAtom, {
+      ...current,
+      updatedAt: new Date().toISOString(),
+      powderAlertRules: resolveNextValue(
+        action,
+        current.powderAlertRules ?? NO_POWDER_ALERT_RULES,
+      ),
     });
   },
 );

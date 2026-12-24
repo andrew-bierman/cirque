@@ -7,4 +7,5 @@ export * from "./alerts";
 export * from "./search";
 export * from "./resorts-catalog";
 export * from "./travel";
+export * from "./powder-alerts";
 export * from "./user-state";

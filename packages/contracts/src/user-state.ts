@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SeasonModeSchema } from "./forecast";
+import { type PowderAlertRule, PowderAlertRuleSchema } from "./powder-alerts";
 
 export const USER_STATE_SCHEMA_VERSION = 1 as const;
 
@@ -52,6 +53,7 @@ export const UserStateV1Schema = z.object({
   updatedAt: z.string().min(1),
   preferences: UserPreferencesSchema,
   savedMountains: z.array(SavedMountainSchema),
+  powderAlertRules: z.array(PowderAlertRuleSchema).optional(),
 });
 export type UserStateV1 = z.infer<typeof UserStateV1Schema>;
 export type UserState = UserStateV1;
@@ -117,6 +119,16 @@ function parseSavedMountainsArray(raw: unknown): SavedMountain[] {
   return dedupeSavedMountains(valid);
 }
 
+function parsePowderAlertRules(raw: unknown): PowderAlertRule[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.flatMap((entry) => {
+    const parsed = PowderAlertRuleSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
 function migrateV0ToV1(
   raw: Record<string, unknown> | null,
   legacy?: LegacyLocalSnapshot,
@@ -142,6 +154,8 @@ function migrateV0ToV1(
   const rawSeason = prefsSource?.season ?? legacy?.season;
   const season = SeasonModeSchema.safeParse(rawSeason);
 
+  const powderAlertRules = parsePowderAlertRules(raw?.powderAlertRules);
+
   const rawSaved = raw?.savedMountains ?? legacy?.savedMountains;
   const updatedAt =
     raw && typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0
@@ -158,6 +172,7 @@ function migrateV0ToV1(
       ...(season.success ? { season: season.data } : {}),
     },
     savedMountains: parseSavedMountainsArray(rawSaved),
+    ...(powderAlertRules.length > 0 ? { powderAlertRules } : {}),
   };
 }
 

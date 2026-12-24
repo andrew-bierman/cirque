@@ -1,7 +1,10 @@
 package com.biermancollective.cirque
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.biermancollective.cirque.data.CirquePreferences
+import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.SeasonMode
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
@@ -73,6 +76,38 @@ class CirquePreferencesTest {
 
             preferences.setSeasonMode(SeasonMode.WINTER)
             assertEquals(SeasonMode.WINTER, preferences.seasonMode.first())
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun persistsPowderAlertRulesAndRecoversFromCorruptJson(): Unit = runBlocking {
+        val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+            )
+            val preferences = CirquePreferences(dataStore)
+            assertEquals(emptyList<PowderAlertRule>(), preferences.powderAlertRules.first())
+
+            val anyResort = PowderAlertRule(id = "any")
+            val alta = PowderAlertRule(
+                id = "alta-rule",
+                resortSlug = "alta",
+                minSnow24hCm = 22.5,
+                minPowderScore = 9.0,
+                isEnabled = false,
+            )
+            preferences.updatePowderAlertRules { it + anyResort + alta }
+            assertEquals(listOf(anyResort, alta), CirquePreferences(dataStore).powderAlertRules.first())
+
+            dataStore.edit { it[stringPreferencesKey("powder_alert_rules")] = "{corrupt" }
+            assertEquals(emptyList<PowderAlertRule>(), preferences.powderAlertRules.first())
+
+            preferences.updatePowderAlertRules { it + alta }
+            assertEquals(listOf(alta), preferences.powderAlertRules.first())
         } finally {
             storeScope.cancel()
         }
