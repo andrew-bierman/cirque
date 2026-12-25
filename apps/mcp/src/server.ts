@@ -1,6 +1,16 @@
 import { McpServer, ResourceTemplate, completable } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
+import {
+  DEFAULT_POWDER_ALERT_SCORE,
+  DEFAULT_POWDER_ALERT_SNOW_CM,
+  evaluatePowderAlerts,
+  MAX_POWDER_ALERT_ID_LENGTH,
+  MAX_POWDER_ALERT_RULES,
+  MAX_POWDER_ALERT_SNOW_CM,
+  type PowderAlertCandidate,
+  type PowderAlertRule,
+} from "./powder-alerts";
 
 const DEFAULT_API = "https://api.cirque.ski";
 const MAX_API_BYTES = 512 * 1024;
@@ -644,6 +654,77 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         return result({ source: res.source, reason: "invalid_response" });
       }
       return result(res);
+    },
+  );
+
+  const powderAlertRuleInput = z.object({
+    id: z.string().trim().min(1).max(MAX_POWDER_ALERT_ID_LENGTH).optional(),
+    resortSlug: identifier.nullish(),
+    minSnow24hCm: z.number().min(0).max(MAX_POWDER_ALERT_SNOW_CM).default(DEFAULT_POWDER_ALERT_SNOW_CM),
+    minPowderScore: z.number().min(0).max(10).default(DEFAULT_POWDER_ALERT_SCORE),
+    isEnabled: z.boolean().default(true),
+  });
+
+  server.registerTool(
+    "evaluate_powder_alerts",
+    {
+      title: "Evaluate Powder Alert Rules",
+      description:
+        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts.",
+      inputSchema: z.object({
+        rules: z.array(powderAlertRuleInput).min(1).max(MAX_POWDER_ALERT_RULES),
+        slugs: slugsInputSchema(15).optional(),
+      }),
+      annotations: readOnly,
+    },
+    async ({ rules, slugs }, ctx) => {
+      const normalized: PowderAlertRule[] = rules.map((rule, index) => ({
+        id: rule.id ?? `rule-${index + 1}`,
+        resortSlug: rule.resortSlug ?? null,
+        minSnow24hCm: rule.minSnow24hCm,
+        minPowderScore: rule.minPowderScore,
+        isEnabled: rule.isEnabled,
+      }));
+      const enabled = normalized.filter((rule) => rule.isEnabled);
+      // Scoped rules only need their own resorts; a wildcard rule needs the API's default set.
+      const scoped = enabled.length > 0 && enabled.every((rule) => rule.resortSlug !== null)
+        ? [...new Set(enabled.map((rule) => rule.resortSlug as string))]
+        : [];
+      const query: Record<string, string> = {};
+      if (slugs !== undefined) query.slugs = formatSlugsQuery(slugs);
+      else if (scoped.length > 0 && scoped.length <= 15) query.slugs = scoped.join(",");
+      const res = await get("/v1/compare", query, true, ctx.mcpReq.signal);
+      if (!res.data || !Array.isArray(res.data.results)) {
+        return result({ source: res.source, reason: res.data ? "invalid_response" : res.reason });
+      }
+      const candidates = res.data.results.filter(
+        (item): item is JsonObject & PowderAlertCandidate =>
+          !!item &&
+          typeof item === "object" &&
+          !Array.isArray(item) &&
+          typeof item.slug === "string" &&
+          typeof item.powderScore === "number" &&
+          Number.isFinite(item.powderScore) &&
+          !!item.snow24h &&
+          typeof item.snow24h === "object" &&
+          typeof (item.snow24h as JsonObject).p50Cm === "number" &&
+          Number.isFinite((item.snow24h as JsonObject).p50Cm),
+      );
+      const matches = evaluatePowderAlerts(candidates, normalized).map((item) => ({
+        slug: item.slug,
+        name: typeof item.name === "string" ? item.name : item.slug,
+        snow24hP50Cm: item.snow24h.p50Cm,
+        powderScore: item.powderScore,
+        matchedRuleIds: enabled
+          .filter(
+            (rule) =>
+              (rule.resortSlug === null || rule.resortSlug === item.slug) &&
+              item.snow24h.p50Cm >= rule.minSnow24hCm &&
+              item.powderScore >= rule.minPowderScore,
+          )
+          .map((rule) => rule.id),
+      }));
+      return result({ source: res.source, data: { evaluated: candidates.length, matches } });
     },
   );
 
