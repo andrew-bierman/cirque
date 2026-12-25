@@ -5,6 +5,7 @@ import {
   MAX_POWDER_ALERT_ID_LENGTH,
   MAX_POWDER_ALERT_RULES,
   MAX_POWDER_ALERT_SNOW_CM,
+  PowderAlertRuleSchema,
   type PowderAlertRule,
   createDefaultUserState,
   evaluatePowderAlerts,
@@ -84,13 +85,13 @@ describe("powder alert rules in user state", () => {
       powderAlertRules: [
         good,
         rule({ id: "inf", minSnow24hCm: Number.POSITIVE_INFINITY }),
-        rule({ id: "huge", minSnow24hCm: MAX_POWDER_ALERT_SNOW_CM + 1 }),
         rule({ id: "neg", minSnow24hCm: -1 }),
         rule({ id: "y".repeat(MAX_POWDER_ALERT_ID_LENGTH + 1) }),
         rule({ id: "unknown-slug", resortSlug: "not-a-resort" }),
       ],
     });
     expect(migrated.powderAlertRules?.map((r) => r.id)).toEqual([good.id, "unknown-slug"]);
+    expect(PowderAlertRuleSchema.safeParse(rule({ minSnow24hCm: 200.1 })).success).toBe(false);
   });
 
   it("keeps only the first MAX_POWDER_ALERT_RULES rules", () => {
@@ -101,5 +102,44 @@ describe("powder alert rules in user state", () => {
     });
     expect(migrated.powderAlertRules).toHaveLength(MAX_POWDER_ALERT_RULES);
     expect(migrated.powderAlertRules?.[0]?.id).toBe("r0");
+  });
+
+  it("clamps stored snowfall above the maximum but still drops negative and non-finite values", () => {
+    const migrated = migrateUserState({
+      ...createDefaultUserState("alta"),
+      powderAlertRules: [
+        rule({ id: "a", minSnow24hCm: 250 }),
+        rule({ id: "b", minSnow24hCm: 200.1 }),
+        rule({ id: "c", minSnow24hCm: -1 }),
+        rule({ id: "d", minSnow24hCm: Number.NaN }),
+        rule({ id: "e", minSnow24hCm: Number.POSITIVE_INFINITY }),
+      ],
+    });
+    expect(migrated.powderAlertRules?.map((r) => [r.id, r.minSnow24hCm])).toEqual([
+      ["a", MAX_POWDER_ALERT_SNOW_CM],
+      ["b", MAX_POWDER_ALERT_SNOW_CM],
+    ]);
+  });
+
+  it("accepts exactly the maximum rule count and truncates one more", () => {
+    const make = (n: number) => Array.from({ length: n }, (_, i) => rule({ id: `r${i}` }));
+    const at = migrateUserState({ ...createDefaultUserState("alta"), powderAlertRules: make(MAX_POWDER_ALERT_RULES) });
+    expect(at.powderAlertRules).toHaveLength(MAX_POWDER_ALERT_RULES);
+    const over = migrateUserState({ ...createDefaultUserState("alta"), powderAlertRules: make(MAX_POWDER_ALERT_RULES + 1) });
+    expect(over.powderAlertRules).toHaveLength(MAX_POWDER_ALERT_RULES);
+    expect(over.powderAlertRules?.at(-1)?.id).toBe(`r${MAX_POWDER_ALERT_RULES - 1}`);
+  });
+
+  it("bounds powderScore at 10 and rejects non-finite scores", () => {
+    const migrated = migrateUserState({
+      ...createDefaultUserState("alta"),
+      powderAlertRules: [
+        rule({ id: "ten", minPowderScore: 10 }),
+        rule({ id: "over", minPowderScore: 10.1 }),
+        rule({ id: "nan", minPowderScore: Number.NaN }),
+        rule({ id: "inf", minPowderScore: Number.POSITIVE_INFINITY }),
+      ],
+    });
+    expect(migrated.powderAlertRules?.map((r) => r.id)).toEqual(["ten"]);
   });
 });

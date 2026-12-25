@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Custom powder alerts on Web (Dashboard) and Android (bell in the top bar): device-local rules (not synced, in-app flags only, no push notifications) that flag resorts meeting a 24h snowfall and powder score threshold at mid-mountain, sharing `PowderAlertRuleSchema` in `packages/contracts`. Rules are bounded: 0-200 cm snowfall, 0-10 score, ids up to 64 characters, at most 20 rules; stored invalid entries are dropped individually. Apple keeps its own separate alert model.
+- Custom powder alerts on Web (Dashboard) and Android (bell in the top bar): device-local rules (not synced, in-app flags only, no push notifications) that flag resorts meeting a 24h snowfall and powder score threshold at mid-mountain, sharing `PowderAlertRuleSchema` in `packages/contracts`. Rules are bounded: 0-200 cm snowfall, 0-10 score, ids up to 64 characters, at most 20 rules; stored rules above 200 cm are clamped to 200 cm, other invalid stored entries are dropped individually, and Add is disabled with a visible message at 20 rules. Apple keeps its own separate alert model.
 - Android checks dashboard leaders plus Compare results loaded this session; Web's compare feed covers the whole catalog, so Android can match fewer resorts until the Compare tab has been opened.
 
 ## [1.1.2] - 2026-12-19
