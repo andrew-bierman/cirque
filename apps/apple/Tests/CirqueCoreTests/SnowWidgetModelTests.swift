@@ -239,7 +239,9 @@ struct SnowWidgetModelTests {
     @Test("Headline amounts follow the configured units", arguments: [
         ("18 cm of dry powder targeting Collins Mid.", "7.1\" of dry powder targeting Collins Mid."),
         ("10–20 cm by Friday", "4–8\" by Friday"),
-        ("Dry at 2600 m with no snow", "Dry at 2600 m with no snow")
+        ("Dry at 2,600 m with no snow", "Dry at 8,530 ft with no snow"),
+        ("Leads with 51 cm 7d above 2000–2500 m.", "Leads with 20.1\" 7d above 6,562 ft–8,202 ft."),
+        ("Drying by 5 mm at 9 am", "Drying by 5 mm at 9 am")
     ])
     func headlineUnits(metric: String, imperial: String) async throws {
         let body = try JSONEncoder().encode(forecast(generatedAt: now, headline: metric))

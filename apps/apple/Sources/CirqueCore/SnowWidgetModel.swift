@@ -228,7 +228,7 @@ public struct SnowWidgetModel: Sendable, Equatable {
         return "\(value) \(unitSystem == .imperial ? "inches" : "centimeters")"
     }
 
-    /// The API writes its headline about the mid band, in centimetres.
+    /// The API writes its headline about the mid band.
     private static func headline(
         for forecast: ForecastResponse,
         band: ElevationBandKey,
@@ -238,18 +238,7 @@ public struct SnowWidgetModel: Sendable, Equatable {
             let range = CirqueUnits.formatSnowRange(forecast.bands[band].snow24h, unit: unitSystem)
             return "\(range) likely at \(band.title.lowercased()) elevation over the next 24h."
         }
-        let headline = forecast.briefing.headline
-        guard unitSystem == .imperial else { return headline }
-        return headline.replacing(#/(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*cm\b/#) { match in
-            guard let low = Double(match.output.1) else { return String(match.output.0) }
-            guard let high = match.output.2.flatMap({ Double($0) }) else {
-                return CirqueUnits.formatSnow(low, unit: .imperial)
-            }
-            return CirqueUnits.formatSnowRange(
-                SnowRange(p10Cm: low, p50Cm: (low + high) / 2, p90Cm: high),
-                unit: .imperial
-            )
-        }
+        return CirqueUnits.formatText(forecast.briefing.headline, unit: unitSystem)
     }
 }
 

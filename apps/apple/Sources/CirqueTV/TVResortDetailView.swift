@@ -94,10 +94,10 @@ struct TVResortDetailView: View {
         }
 
         VStack(alignment: .leading, spacing: 12) {
-            Text(forecast.briefing.headline)
+            Text(CirqueUnits.formatText(forecast.briefing.headline, unit: unit))
                 .font(.title3)
             if !forecast.briefing.snowQualityNote.isEmpty {
-                Text(forecast.briefing.snowQualityNote)
+                Text(CirqueUnits.formatText(forecast.briefing.snowQualityNote, unit: unit))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

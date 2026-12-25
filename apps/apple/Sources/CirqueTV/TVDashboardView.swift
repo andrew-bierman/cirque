@@ -137,7 +137,7 @@ struct TVDashboardView: View {
 
             if let summary = model.summary {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(summary.summaryHeadline)
+                    Text(CirqueUnits.formatText(summary.summaryHeadline, unit: store.unitSystem))
                         .font(.title3)
                     HStack(spacing: 24) {
                         Label("\(summary.activeStormCount) Active Storms", systemImage: "cloud.snow")
@@ -270,11 +270,12 @@ private struct TVForecastCard: View {
     var body: some View {
         NavigationLink(value: TVRoute.resort(slug: entry.slug)) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(entry.name)
                         .font(.headline)
                         .lineLimit(1)
-                    Spacer()
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
                     if let forecast = entry.forecast {
                         Text(store.formatSnow(forecast.snow7d.p50Cm, decimals: 0))
                             .font(.title3)

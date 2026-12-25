@@ -58,8 +58,8 @@ final class CirqueTVUITests: XCTestCase {
             "Alta's detail screen should show its daily outlook"
         )
         XCTAssertTrue(
-            element(labelBeginningWith: "18 cm of cold-smoke Utah powder", in: app).exists,
-            "The detail screen should show Alta's briefing"
+            element(labelBeginningWith: "7.1\" of cold-smoke Utah powder", in: app).exists,
+            "The detail screen should show Alta's briefing in the chosen units"
         )
 
         returnToDashboard(in: app)

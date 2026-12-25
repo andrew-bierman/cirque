@@ -1482,71 +1482,7 @@ public struct ResortDetailView: View {
     }
 
     private func formattedBriefingText(_ text: String) -> String {
-        guard store.unitSystem == .imperial else { return text }
-
-        let withConvertedRanges = replacingMetricMatches(
-            in: text,
-            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*([–-])\s*(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
-        ) { result, match in
-            guard
-                let lowRange = Range(match.range(at: 1), in: result),
-                let separatorRange = Range(match.range(at: 2), in: result),
-                let highRange = Range(match.range(at: 3), in: result),
-                let unitRange = Range(match.range(at: 4), in: result),
-                let low = parseMetricNumber(result[lowRange]),
-                let high = parseMetricNumber(result[highRange])
-            else {
-                return nil
-            }
-            if result[unitRange] == "cm" {
-                return store.formatSnowRange(SnowRange(p10Cm: low, p50Cm: (low + high) / 2.0, p90Cm: high))
-            }
-            return "\(store.formatElevation(low))\(result[separatorRange])\(store.formatElevation(high))"
-        }
-
-        return replacingMetricMatches(
-            in: withConvertedRanges,
-            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
-        ) { result, match in
-            guard
-                let valueRange = Range(match.range(at: 1), in: result),
-                let unitRange = Range(match.range(at: 2), in: result),
-                let value = parseMetricNumber(result[valueRange])
-            else {
-                return nil
-            }
-            if result[unitRange] == "cm" {
-                return store.formatSnow(value)
-            }
-            return store.formatElevation(value)
-        }
-    }
-
-    private func replacingMetricMatches(
-        in text: String,
-        pattern: String,
-        transform: (String, NSTextCheckingResult) -> String?
-    ) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = regex.matches(in: text, range: fullRange)
-        guard !matches.isEmpty else { return text }
-
-        var result = text
-        for match in matches.reversed() {
-            guard
-                let matchRange = Range(match.range, in: result),
-                let replacement = transform(result, match)
-            else {
-                continue
-            }
-            result.replaceSubrange(matchRange, with: replacement)
-        }
-        return result
-    }
-
-    private func parseMetricNumber(_ substring: Substring) -> Double? {
-        Double(substring.replacingOccurrences(of: ",", with: ""))
+        CirqueUnits.formatText(text, unit: store.unitSystem)
     }
 
     private func windHoldColor(_ risk: WindHoldRisk) -> Color {
