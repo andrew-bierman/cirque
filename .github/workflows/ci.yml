@@ -186,6 +186,22 @@ jobs:
           value="$(/usr/bin/plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool -o - "$plist")"
           test "$value" = "false"
 
+      - name: Verify iOS Live Activity packaging
+        run: |
+          app=apps/apple/.build/DerivedData/Build/Products/Release-iphoneos/Cirque.app
+          value="$(/usr/bin/plutil -extract NSSupportsLiveActivities raw -expect bool -o - "$app/Info.plist")" || value="missing or not a boolean"
+          if [ "$value" != "true" ]; then
+            echo "::error::NSSupportsLiveActivities in $app/Info.plist is '$value', expected true. Live Activities cannot start without it."
+            exit 1
+          fi
+          appex="$app/PlugIns/CirqueWidgets.appex"
+          point="$(/usr/bin/plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$appex/Info.plist")" || point="missing"
+          if [ "$point" != "com.apple.widgetkit-extension" ]; then
+            echo "::error::WidgetKit extension not embedded at $appex (extension point: '$point'). Live Activities have no UI without it."
+            ls -R "$app/PlugIns" || true
+            exit 1
+          fi
+
       - name: Run iOS XCUITests
         run: |
           SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")"
@@ -235,6 +251,20 @@ jobs:
           -derivedDataPath apps/apple/.build/DerivedData
           CODE_SIGNING_ALLOWED=NO
           build
+
+      - name: Run tvOS XCUITests
+        run: |
+          SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r,ds in json.load(sys.stdin)['devices'].items() if 'tvOS' in r for d in ds if d.get('isAvailable') and 'Apple TV' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")"
+          test -n "$SIM_UDID" || { echo "::error::No available Apple TV simulator on this runner"; exit 1; }
+          xcrun simctl boot "$SIM_UDID" || true
+          xcodebuild test \
+            -project apps/apple/Cirque.xcodeproj \
+            -scheme Cirque_tvOS \
+            -destination "platform=tvOS Simulator,id=$SIM_UDID" \
+            -only-testing:CirqueTVUITests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath apps/apple/.build/DerivedDataTVUITests \
+            CODE_SIGNING_ALLOWED=NO
 
   android-compose:
     name: Android Jetpack Compose
