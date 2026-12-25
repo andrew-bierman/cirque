@@ -2,6 +2,9 @@ import { describe, expect, it } from "bun:test";
 import dashboardFixture from "../fixtures/dashboard.json";
 import {
   DashboardResponseSchema,
+  MAX_POWDER_ALERT_ID_LENGTH,
+  MAX_POWDER_ALERT_RULES,
+  MAX_POWDER_ALERT_SNOW_CM,
   type PowderAlertRule,
   createDefaultUserState,
   evaluatePowderAlerts,
@@ -72,5 +75,31 @@ describe("powder alert rules in user state", () => {
     });
     expect(migrated.powderAlertRules).toEqual([rule()]);
     expect(migrated.preferences.selectedResortSlug).toBe("niseko");
+  });
+
+  it("drops non-finite, out-of-range and over-long-id rules", () => {
+    const good = rule({ id: "x".repeat(MAX_POWDER_ALERT_ID_LENGTH), minSnow24hCm: MAX_POWDER_ALERT_SNOW_CM });
+    const migrated = migrateUserState({
+      ...createDefaultUserState("alta"),
+      powderAlertRules: [
+        good,
+        rule({ id: "inf", minSnow24hCm: Number.POSITIVE_INFINITY }),
+        rule({ id: "huge", minSnow24hCm: MAX_POWDER_ALERT_SNOW_CM + 1 }),
+        rule({ id: "neg", minSnow24hCm: -1 }),
+        rule({ id: "y".repeat(MAX_POWDER_ALERT_ID_LENGTH + 1) }),
+        rule({ id: "unknown-slug", resortSlug: "not-a-resort" }),
+      ],
+    });
+    expect(migrated.powderAlertRules?.map((r) => r.id)).toEqual([good.id, "unknown-slug"]);
+  });
+
+  it("keeps only the first MAX_POWDER_ALERT_RULES rules", () => {
+    const many = Array.from({ length: MAX_POWDER_ALERT_RULES + 5 }, (_, i) => rule({ id: `r${i}` }));
+    const migrated = migrateUserState({
+      ...createDefaultUserState("alta"),
+      powderAlertRules: many,
+    });
+    expect(migrated.powderAlertRules).toHaveLength(MAX_POWDER_ALERT_RULES);
+    expect(migrated.powderAlertRules?.[0]?.id).toBe("r0");
   });
 });

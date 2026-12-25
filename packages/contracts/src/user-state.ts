@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { SeasonModeSchema } from "./forecast";
-import { type PowderAlertRule, PowderAlertRuleSchema } from "./powder-alerts";
+import { MAX_POWDER_ALERT_RULES, type PowderAlertRule, PowderAlertRuleSchema } from "./powder-alerts";
 
 export const USER_STATE_SCHEMA_VERSION = 1 as const;
 
@@ -123,10 +123,12 @@ function parsePowderAlertRules(raw: unknown): PowderAlertRule[] {
   if (!Array.isArray(raw)) {
     return [];
   }
-  return raw.flatMap((entry) => {
-    const parsed = PowderAlertRuleSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return raw
+    .flatMap((entry) => {
+      const parsed = PowderAlertRuleSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, MAX_POWDER_ALERT_RULES);
 }
 
 function migrateV0ToV1(
@@ -199,9 +201,11 @@ export function migrateUserState(
 ): UserStateV1 {
   const direct = UserStateV1Schema.safeParse(raw);
   if (direct.success) {
+    const { powderAlertRules, ...rest } = direct.data;
     return {
-      ...direct.data,
+      ...rest,
       savedMountains: dedupeSavedMountains(direct.data.savedMountains),
+      ...(powderAlertRules ? { powderAlertRules: powderAlertRules.slice(0, MAX_POWDER_ALERT_RULES) } : {}),
     };
   }
 
