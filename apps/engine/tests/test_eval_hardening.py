@@ -6,6 +6,7 @@ by hand in the comments so a regression in a metric definition (not just a crash
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import math
@@ -19,7 +20,7 @@ import pytest
 from scipy.stats import t as student_t
 
 from cirque_engine.eval import records as rec
-from cirque_engine.eval.backtest import run_chronological_backtest
+from cirque_engine.eval.backtest import evaluate_holdout_records, run_chronological_backtest
 from cirque_engine.eval.metrics import (
     bias_error,
     brier_score_threshold,
@@ -31,6 +32,7 @@ from cirque_engine.eval.metrics import (
 )
 from cirque_engine.eval.powderbench import PowderBenchRecord, build_powderbench_scorecard
 from cirque_engine.ingest._coords import stations_with_coords
+from cirque_engine.ml.bias_blend import default_bias_blend_config
 from cirque_engine.ml.scientific_eval import (
     apply_mondrian_conformal,
     block_bootstrap_ci,
@@ -42,6 +44,8 @@ from cirque_engine.ml.scientific_eval import (
     fit_predict_lqr,
     per_sample_crps_quantiles,
 )
+from cirque_engine.ml.slr_model import SlrEnsembleModel
+from cirque_engine.ml.train import generate_wasatch_benchmark_dataset
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -237,6 +241,42 @@ def test_powderbench_rejects_empty_and_non_finite_records() -> None:
     )
     with pytest.raises(ValueError, match="non-finite"):
         build_powderbench_scorecard([bad])
+
+
+def test_holdout_evaluation_pairs_each_baseline_with_the_records_that_carry_it() -> None:
+    """A storm where one NWP model has no forecast must not abort the whole backtest."""
+    records = generate_wasatch_benchmark_dataset(seasons=(2025,), events_per_season=24)
+    full = evaluate_holdout_records(records, SlrEnsembleModel(), default_bias_blend_config())
+    assert {m.model_id: m.sample_count for m in full.models} == dict.fromkeys(
+        ("cirque_ml_v1", "ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"), 24
+    )
+
+    def _with(idx: int, field: str, model_id: str, value: Any) -> None:
+        patched = {**getattr(records[idx], field), model_id: value}
+        records[idx] = dataclasses.replace(records[idx], **{field: patched})
+
+    _with(0, "model_precips_mm", "ecmwf_ifs", float("nan"))  # what train_pipeline tolerates
+    _with(1, "model_precips_mm", "noaa_nbm", None)
+    _with(2, "model_slrs", "noaa_gfs", float("inf"))
+    partial = evaluate_holdout_records(records, SlrEnsembleModel(), default_bias_blend_config())
+    by_id = {m.model_id: m for m in partial.models}
+    assert {mid: m.sample_count for mid, m in by_id.items()} == {
+        "cirque_ml_v1": 24,
+        "ecmwf_ifs": 23,
+        "noaa_hrrr": 24,
+        "noaa_nbm": 23,
+        "noaa_gfs": 23,
+    }
+    # The untouched baseline keeps its exact errors; nothing was imputed for the others.
+    full_hrrr = next(m for m in full.models if m.model_id == "noaa_hrrr")
+    hrrr = by_id["noaa_hrrr"]
+    assert (hrrr.mae_cm, hrrr.rmse_cm, hrrr.bias_cm, hrrr.slr_mae) == (
+        full_hrrr.mae_cm,
+        full_hrrr.rmse_cm,
+        full_hrrr.bias_cm,
+        full_hrrr.slr_mae,
+    )
+    assert all(math.isfinite(m.mae_cm) and math.isfinite(m.rmse_cm) for m in partial.models)
 
 
 def test_synthetic_backtest_scorecard_is_labelled_synthetic() -> None:

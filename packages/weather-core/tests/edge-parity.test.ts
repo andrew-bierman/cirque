@@ -14,6 +14,8 @@ import path from "node:path";
 import {
   type CirqueEdgeModelInput,
   type CirqueEdgeModelWeights,
+  EDGE_MLP_DEGENERATE_STD,
+  EDGE_MLP_FEATURE_NAMES,
   EDGE_MLP_INPUT_DIM,
   evaluateCirqueEdgeModel,
   evaluateQuantileMlp,
@@ -25,6 +27,7 @@ type Triplet = [p10Cm: number, p50Cm: number, p90Cm: number];
 interface ParityFixture {
   generator: string;
   featureNames: string[];
+  degenerateStd: number;
   rows: Array<{ raw: Record<string, number>; features14: number[] }>;
   edgeRows: Array<{
     input: CirqueEdgeModelInput;
@@ -36,6 +39,7 @@ interface ParityFixture {
     description: string;
     weights: unknown;
     expected: Triplet[];
+    edgePinnedColumns: number[];
     edgeExpected: Triplet[];
   }>;
 }
@@ -77,13 +81,19 @@ describe("Python -> TypeScript edge inference parity", () => {
   it("fixture is the generator's output and covers every conformal branch", () => {
     expect(fixture.generator).toBe("apps/engine/scripts/gen_edge_parity_fixture.py");
     expect(fixture.rows.length).toBeGreaterThanOrEqual(30);
-    expect(fixture.edgeRows.length).toBeGreaterThanOrEqual(4);
+    expect(fixture.edgeRows.length).toBeGreaterThanOrEqual(9);
     expect(fixture.variants.map((v) => v.name)).toEqual([
       "raw-quantiles",
       "scalar-conformal-positive",
       "scalar-conformal-negative",
       "mondrian",
       "mondrian-saturated-logits",
+      "mondrian-plus-scalar-offset",
+      "layernorm-without-affine",
+      "layernorm-epsilon-dominated",
+      "amplified-head",
+      "production-depth",
+      "constant-terrain-columns",
     ]);
     for (const variant of fixture.variants) {
       expect(variant.expected).toHaveLength(fixture.rows.length);
@@ -93,6 +103,8 @@ describe("Python -> TypeScript edge inference parity", () => {
 
   it("Python SWE_FEATURE_NAMES matches the 14-column order the Worker assembles", () => {
     expect(fixture.featureNames).toEqual(TS_FEATURE_ORDER);
+    // The list the Worker validates `sweFeatures` against is the same one.
+    expect(fixture.featureNames).toEqual([...EDGE_MLP_FEATURE_NAMES]);
     expect(fixture.featureNames).toHaveLength(EDGE_MLP_INPUT_DIM);
     for (const row of fixture.rows) {
       expect(row.features14).toHaveLength(EDGE_MLP_INPUT_DIM);
@@ -103,7 +115,7 @@ describe("Python -> TypeScript edge inference parity", () => {
     for (const variant of fixture.variants) {
       const weights = loadWeights(variant.weights);
       expect(weights.version).toBe(`parity-fixture-${variant.name}`);
-      expect(weights.mlp?.layers).toHaveLength(3);
+      expect(weights.mlp?.layers).toHaveLength(variant.name === "production-depth" ? 4 : 3);
       // EdgeModelV3.to_dict() scalar priors survive the round trip unchanged.
       expect(weights.sweBiasSlope).toBe(1.04);
       expect(weights.windwardOrographicGain).toBe(0.18);
@@ -148,19 +160,49 @@ describe("Python -> TypeScript edge inference parity", () => {
     expect([...binsSeen].sort()).toEqual([0, 1, 2, 3, 4]);
   });
 
+  it("fixture covers the serving defaults, clamps, pinned columns and a mixed-phase window", () => {
+    const inputs = fixture.edgeRows.map((row) => row.input);
+    expect(inputs.filter((input) => input.snowFraction === 1).length).toBeGreaterThanOrEqual(8);
+    expect(inputs.some((input) => input.snowFraction !== 1)).toBe(true);
+    expect(inputs.some((input) => input.windDirDeg === undefined && input.aspectDeg === undefined)).toBe(true);
+    expect(inputs.some((input) => input.windDirDeg !== undefined && input.aspectDeg === undefined)).toBe(true);
+    expect(inputs.some((input) => input.dgzProximity === undefined)).toBe(true);
+    expect(inputs.some((input) => input.slopeDeg === undefined)).toBe(true);
+    expect(inputs.some((input) => input.elevationM === undefined)).toBe(true);
+    expect(inputs.some((input) => input.lakeEffectIndex === true)).toBe(true);
+    expect(inputs.some((input) => (input.slopeDeg ?? 0) > 90)).toBe(true);
+
+    expect(fixture.degenerateStd).toBe(EDGE_MLP_DEGENERATE_STD);
+    const pinnedSets = new Set<string>();
+    for (const variant of fixture.variants) {
+      const mlp = loadWeights(variant.weights).mlp;
+      if (!mlp) throw new Error("fixture variant has no mlp");
+      const degenerate = mlp.inputStd.flatMap((std, i) => (std <= EDGE_MLP_DEGENERATE_STD ? [i] : []));
+      expect(variant.edgePinnedColumns).toEqual(degenerate);
+      pinnedSets.add(degenerate.join(","));
+    }
+    // No pinned column, the lake-effect column alone, and the live global shape (8 and 10).
+    expect([...pinnedSets].sort()).toEqual(["", "13", "8,10,13"]);
+  });
+
   for (const variant of fixture.variants) {
     it(`evaluateCirqueEdgeModel feature assembly reaches the same quantiles: ${variant.name}`, () => {
       const weights = loadWeights(variant.weights);
       fixture.edgeRows.forEach((row, i) => {
         const [p10, p50, p90] = variant.edgeExpected[i]!;
-        expect(row.input.snowFraction).toBe(1);
+        const snowFraction = row.input.snowFraction;
+        if (snowFraction === undefined) throw new Error("fixture edge rows pin snowFraction");
         const out = evaluateCirqueEdgeModel(row.input, weights);
-        // With snowFraction = 1 the MLP quantiles pass straight through, except that the
-        // Worker zeroes p10 for trace events (precip < 3 mm or MLP p10 < 1.5 cm).
-        const p10Gated = row.input.precipMm < 3 || Math.round(p10 * 100) / 100 < 1.5 ? 0 : p10;
-        expect(Math.abs(out.snowP50Cm - p50)).toBeLessThanOrEqual(ROUNDING_TOLERANCE_CM);
-        expect(Math.abs(out.snowP90Cm - p90)).toBeLessThanOrEqual(ROUNDING_TOLERANCE_CM);
-        expect(Math.abs(out.snowP10Cm - p10Gated)).toBeLessThanOrEqual(ROUNDING_TOLERANCE_CM);
+        // The Worker scales the (already 0.01-rounded) MLP quantiles by snowFraction and
+        // rounds again; at snowFraction = 1 they pass straight through. It also zeroes p10
+        // for trace events (precip < 3 mm or MLP p10 < 1.5 cm).
+        const tolerance =
+          snowFraction === 1 ? ROUNDING_TOLERANCE_CM : 0.005 * snowFraction + ROUNDING_TOLERANCE_CM;
+        const p10Gated =
+          row.input.precipMm < 3 || Math.round(p10 * 100) / 100 < 1.5 ? 0 : p10 * snowFraction;
+        expect(Math.abs(out.snowP50Cm - p50 * snowFraction)).toBeLessThanOrEqual(tolerance);
+        expect(Math.abs(out.snowP90Cm - p90 * snowFraction)).toBeLessThanOrEqual(tolerance);
+        expect(Math.abs(out.snowP10Cm - p10Gated)).toBeLessThanOrEqual(tolerance);
       });
     });
   }

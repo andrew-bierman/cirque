@@ -132,7 +132,8 @@ class NwsClient:
                     else:
                         temp_c = _f_to_c(raw_temp) if unit == "F" else raw_temp
 
-            prob_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
+            raw_pop = p.get("probabilityOfPrecipitation")
+            prob_val = raw_pop.get("value") if isinstance(raw_pop, dict) else raw_pop
             if prob_val is None or isinstance(prob_val, bool):
                 prob_pct = 0.0
             else:

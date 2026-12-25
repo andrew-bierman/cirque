@@ -354,7 +354,10 @@ def build_storm_rows(
             wind_kph = round(era5["wind_kph"], 1)
             era5_precip_mm = round(era5["precip_mm"], 2)
             era5_snowfall_cm = round(era5["snowfall_cm"], 2)
-            forcing_precip_mm = era5_precip_mm if era5_precip_mm > 0.5 else round(delta_swe_mm, 2)
+            # Features come from ERA5 only. This used to fall back to the observed SNOTEL
+            # delta-SWE when ERA5 reported <= 0.5 mm, which copied the label into `precip_mm`
+            # (a model input) on exactly the storms the reanalysis missed.
+            forcing_precip_mm = era5_precip_mm
 
             lapse_rate = round(6.4 - 0.01 * max(0.0, rh_pct - 60.0), 3)
             temp_500_proxy = estimate_temp_500hpa_proxy(
@@ -368,9 +371,9 @@ def build_storm_rows(
             horizon_h = HORIZONS[len(rows) % len(HORIZONS)]
             h_scale = 1.0 + 0.25 * (horizon_h / 24.0 - 1.0)
 
-            # Ground NWP precip perturbations on ERA5 reanalysis precip (fallback to 0.85 * SNOTEL
-            # only if ERA5 completely missed a local orographic burst).
-            anchor_precip = era5_precip_mm if era5_precip_mm > 0.5 else delta_swe_mm * 0.85
+            # Ground the simulated NWP precip members on ERA5 reanalysis precip alone: a dry
+            # reanalysis day stays a dry forecast, never 0.85x the observation being predicted.
+            anchor_precip = era5_precip_mm
             model_precips = {
                 mid: round(
                     max(0.0, anchor_precip * scale + float(rng.normal(0.0, noise * h_scale))), 2

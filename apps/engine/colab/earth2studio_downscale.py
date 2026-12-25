@@ -19,6 +19,11 @@ MAX_LEAD_HOURS = 240
 DEFAULT_SEED = 42
 # AIFS needs the optional `aifs` extra (anemoi-models etc.); a bare `earth2studio` install lacks it.
 EARTH2STUDIO_REQUIREMENT = "earth2studio[aifs]==1.0.0"
+SHUTDOWN_REMINDER = (
+    "REMINDER: the GPU runtime is still billing. Save the output directory, then shut it down: "
+    "Runtime -> Disconnect and delete runtime, or: colab stop --all && colab sessions "
+    "(expect 0 active)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +263,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    # Only argument problems are usage errors. A ValueError raised later, inside the model run,
+    # must keep its traceback instead of being reported as a bad command line.
+    try:
+        parse_init_time(args.init_time)
+        validate_lead_hours(args.lead_hours)
+    except ValueError as exc:
+        parser.error(str(exc))
+
     try:
         result = run_aifs_corrdiff_experiment(
             domain=DOMAINS[args.domain],
@@ -269,8 +282,10 @@ def main() -> None:
             seed=args.seed,
             allow_cpu=args.allow_cpu,
         )
-    except ValueError as exc:
-        parser.error(str(exc))
+    finally:
+        # A dry run never touches the GPU; every real attempt, failed or not, leaves it running.
+        if not args.dry_run:
+            print(SHUTDOWN_REMINDER, file=sys.stderr)
     print(json.dumps(result, indent=2))
 
 

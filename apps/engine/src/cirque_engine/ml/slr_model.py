@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -93,6 +94,10 @@ def _require_int(value: Any, name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{name} must be an int, got {value!r}")
     return value
+
+
+# tune_blend_weights rounds both weights to 4 decimals, so a trained pair is within 1e-4 of 1.
+_BLEND_WEIGHT_SUM_TOLERANCE = 1e-3
 
 
 def _require_unit_interval(value: Any, name: str) -> float:
@@ -370,6 +375,15 @@ class SlrEnsembleModel:
             flat: list[dict[str, Any]] = []
             _export_lgbm_node(tree_info["tree_structure"], flat)
             self.lgbm_trees.append(flat)
+        if self.lgbm_trees and all(len(tree) == 1 for tree in self.lgbm_trees):
+            # Fewer than 2 * min_child_samples rows: LightGBM cannot split even once and
+            # returns a constant, so the "ensemble" is the random forest plus an offset.
+            warnings.warn(
+                f"SlrEnsembleModel: LightGBM learned no splits from {X.shape[0]} training rows "
+                "(needs >= 30); the boosted half of the ensemble is a constant",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         return self
 
     def tune_blend_weights(
@@ -530,8 +544,27 @@ class SlrEnsembleModel:
                 raw_features, FEATURE_NAMES, "SlrEnsembleModel 'features'"
             )
 
-        rf_weight = _require_unit_interval(data.get("rfWeight", 0.45), "rfWeight")
-        lgbm_weight = _require_unit_interval(data.get("lgbmWeight", 0.55), "lgbmWeight")
+        raw_rf, raw_lgbm = data.get("rfWeight"), data.get("lgbmWeight")
+        if raw_rf is None and raw_lgbm is None:
+            rf_weight, lgbm_weight = 0.45, 0.55
+        elif raw_lgbm is None:
+            # Only one half of the pair was serialized: the other is its complement, not the
+            # unrelated legacy default (which would make the pair sum to something else).
+            rf_weight = _require_unit_interval(raw_rf, "rfWeight")
+            lgbm_weight = 1.0 - rf_weight
+        elif raw_rf is None:
+            lgbm_weight = _require_unit_interval(raw_lgbm, "lgbmWeight")
+            rf_weight = 1.0 - lgbm_weight
+        else:
+            rf_weight = _require_unit_interval(raw_rf, "rfWeight")
+            lgbm_weight = _require_unit_interval(raw_lgbm, "lgbmWeight")
+        # predict_raw_ml computes rf_weight * rf + lgbm_weight * lgbm, so the pair is a convex
+        # blend; anything else rescales every predicted SLR.
+        if abs(rf_weight + lgbm_weight - 1.0) > _BLEND_WEIGHT_SUM_TOLERANCE:
+            raise ValueError(
+                f"rfWeight ({rf_weight}) and lgbmWeight ({lgbm_weight}) must sum to 1, got "
+                f"{rf_weight + lgbm_weight}"
+            )
         physics_blend_weight = _require_unit_interval(
             data.get("physicsBlendWeight", 0.15), "physicsBlendWeight"
         )
@@ -572,6 +605,9 @@ class SlrEnsembleModel:
 
 SUPPORTED_WEIGHTS_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
 
+# Trained artifacts are a few hundred KB; refuse to slurp anything wildly larger into memory.
+MAX_WEIGHTS_FILE_BYTES = 16 * 1024 * 1024
+
 
 def read_weights_json(path: Path | str) -> dict[str, Any]:
     """Read a ``model_weights.json`` artifact, rejecting non-JSON, non-object, or NaN payloads.
@@ -584,6 +620,12 @@ def read_weights_json(path: Path | str) -> dict[str, Any]:
     def _reject_constant(token: str) -> float:
         raise ValueError(f"non-finite JSON constant {token!r}")
 
+    size_bytes = target.stat().st_size
+    if size_bytes > MAX_WEIGHTS_FILE_BYTES:
+        raise ValueError(
+            f"Model weights file {target} is {size_bytes} bytes, which exceeds the "
+            f"{MAX_WEIGHTS_FILE_BYTES} byte limit"
+        )
     try:
         raw = json.loads(target.read_text(encoding="utf-8"), parse_constant=_reject_constant)
     except ValueError as exc:

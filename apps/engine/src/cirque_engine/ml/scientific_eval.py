@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -27,8 +28,10 @@ from cirque_engine.ml.joint_quantile import (
     JointQuantileFeatures,
     _exceedance_prob,
     apply_conformal_quantile_calibration,
+    conformal_rank,
     extract_swe_feature_vector,
     fit_conformal_quantile_offset,
+    min_conformal_samples,
 )
 
 SNOTEL_QC_BOUNDS: dict[str, float] = {
@@ -111,6 +114,26 @@ def _layernorm_np(
     return normed
 
 
+def _layernorm_param(
+    layer: Mapping[str, Any], key: str, width: int, layer_idx: int
+) -> np.ndarray | None:
+    """Read an optional per-unit LayerNorm vector; absent or JSON ``null`` means identity.
+
+    ``np.asarray(None, dtype=float)`` is NaN and a length-1 vector broadcasts, so both used to
+    produce wrong quantiles instead of an error (edge-ml.ts rejects a wrong-length vector).
+    """
+    raw = layer.get(key)
+    if raw is None:
+        return None
+    arr = np.asarray(raw, dtype=np.float64)
+    if arr.shape != (width,) or not np.all(np.isfinite(arr)):
+        raise ValueError(
+            f"mlp_dict layer {layer_idx} {key} must be {width} finite numbers, got shape "
+            f"{arr.shape}"
+        )
+    return arr
+
+
 def fit_mondrian_conformal(
     q_preds: np.ndarray,
     obs: np.ndarray,
@@ -121,7 +144,14 @@ def fit_mondrian_conformal(
     alpha: float = 0.20,
     min_bin_samples: int = 25,
 ) -> dict[str, Any]:
-    """Fit asymmetric Mondrian conformal lower/upper offsets per conditioning regime."""
+    """Fit asymmetric Mondrian conformal lower/upper offsets per conditioning regime.
+
+    Each tail uses the exact finite-sample conformal order statistic
+    ``ceil((n + 1) * (1 - alpha / 2))``. A bin falls back to the global offsets when it has
+    fewer than ``min_bin_samples`` rows *or* too few rows for that order statistic to exist.
+    If even the pooled calibration set is too small, the largest score is used and a
+    ``RuntimeWarning`` is emitted because the coverage guarantee no longer holds.
+    """
     if isinstance(alpha, bool) or not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
         raise ValueError(f"alpha must be finite and in (0, 1), got {alpha!r}")
     if min_bin_samples < 1:
@@ -149,13 +179,27 @@ def fit_mondrian_conformal(
     s_lo = q[:, 0] - y
     s_hi = y - q[:, 2]
 
+    tail_level = 1.0 - alpha / 2.0
+    min_level_samples = min_conformal_samples(tail_level)
+
     def _q_offset(scores: np.ndarray) -> float:
+        # k-th smallest score, k = ceil((n + 1) * level). np.quantile(..., k / n,
+        # method="higher") lands one rank too high for every k < n (for a 25-row bin it
+        # returns the single largest residual), so index the order statistic directly.
         n = len(scores)
         if n == 0:
             return 0.0
-        level = min(1.0, max(0.0, math.ceil((n + 1) * (1.0 - alpha / 2.0)) / n))
-        return round(float(np.quantile(scores, level, method="higher")), 4)
+        rank = min(n, conformal_rank(n, tail_level))
+        return round(float(np.sort(scores)[rank - 1]), 4)
 
+    if len(q) < min_level_samples:
+        warnings.warn(
+            f"fit_mondrian_conformal: {len(q)} calibration rows are too few for alpha={alpha} "
+            f"(need >= {min_level_samples}); using the largest scores, which do not guarantee "
+            "the requested coverage",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     global_lo = _q_offset(s_lo)
     global_hi = _q_offset(s_hi)
 
@@ -168,7 +212,7 @@ def fit_mondrian_conformal(
         mask = bin_idx == b
         cnt = int(np.sum(mask))
         bin_counts.append(cnt)
-        if cnt >= min_bin_samples:
+        if cnt >= max(min_bin_samples, min_level_samples):
             lower_offsets.append(_q_offset(s_lo[mask]))
             upper_offsets.append(_q_offset(s_hi[mask]))
         else:
@@ -264,6 +308,8 @@ def evaluate_exported_mlp(
     h = (x_arr - mean_x) / std_x
 
     for idx, layer in enumerate(layers):
+        if not isinstance(layer, Mapping) or "weight" not in layer or "bias" not in layer:
+            raise ValueError(f"mlp_dict layer {idx} must be a mapping with 'weight' and 'bias'")
         w = np.asarray(layer["weight"], dtype=np.float64)
         b = np.asarray(layer["bias"], dtype=np.float64)
         if w.ndim != 2 or b.ndim != 1 or w.shape != (b.shape[0], h.shape[1]):
@@ -275,8 +321,8 @@ def evaluate_exported_mlp(
             raise ValueError(f"mlp_dict layer {idx} contains non-finite weights")
         h = h @ w.T + b
         if idx < len(layers) - 1:
-            ln_w = np.asarray(layer["lnWeight"], dtype=np.float64) if "lnWeight" in layer else None
-            ln_b = np.asarray(layer["lnBias"], dtype=np.float64) if "lnBias" in layer else None
+            ln_w = _layernorm_param(layer, "lnWeight", b.shape[0], idx)
+            ln_b = _layernorm_param(layer, "lnBias", b.shape[0], idx)
             h = _gelu_np(_layernorm_np(h, ln_w, ln_b))
 
     if h.shape[1] != 3:
@@ -704,7 +750,7 @@ def evaluate_swe_and_qc(
     implied_slr_pred = np.full_like(swe_p50, fill_value=float(slr_quantiles[2]), dtype=np.float64)
     np.divide(snow_pred * 10.0, swe_p50, out=implied_slr_pred, where=swe_p50 > 0.5)
     return {
-        "qc_bounds": SNOTEL_QC_BOUNDS,
+        "qc_bounds": dict(SNOTEL_QC_BOUNDS),
         "swe_verification": {
             "n_storms": int(len(swe_obs)),
             "nwp_swe_crps_mm": crps_quantiles(swe_obs, swe_p10, swe_p50, swe_p90),

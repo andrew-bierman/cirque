@@ -39,12 +39,17 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_OUTPUT = REPO_ROOT / "packages/weather-core/tests/fixtures/edge-parity.json"
 SEED = 20261224
 HIDDEN = (8, 6)
+# Same depth as the live 14 -> 128 -> 64 -> 32 -> 3 students, kept narrow for fixture size.
+DEEP_HIDDEN = (10, 7, 5)
 MONDRIAN_EDGES = [8.0, 20.0, 40.0, 65.0]
+# Mirrors EDGE_MLP_DEGENERATE_STD in edge-ml.ts: an exported std at or below this marks a
+# column that was constant in training (exporters floor std at 1e-6, older ones at 1e-3).
+DEGENERATE_STD = 1e-3
 
 
-def _build_mlp(rng: np.random.Generator) -> dict[str, Any]:
-    """Tiny 14 -> 8 -> 6 -> 3 MLP in the schema written by ``_export_mlp`` (6-decimal floats)."""
-    dims = (len(SWE_FEATURE_NAMES), *HIDDEN, 3)
+def _build_mlp(rng: np.random.Generator, hidden: tuple[int, ...] = HIDDEN) -> dict[str, Any]:
+    """Tiny 14 -> hidden -> 3 MLP in the schema written by ``_export_mlp`` (6-decimal floats)."""
+    dims = (len(SWE_FEATURE_NAMES), *hidden, 3)
     layers: list[dict[str, Any]] = []
     for idx in range(len(dims) - 1):
         fan_in, fan_out = dims[idx], dims[idx + 1]
@@ -148,7 +153,9 @@ def _raw_rows(rng: np.random.Generator) -> list[dict[str, float]]:
     return rows
 
 
-def _variants(mlp: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+def _variants(
+    mlp: dict[str, Any], deep_mlp: dict[str, Any]
+) -> list[tuple[str, str, dict[str, Any]]]:
     mondrian = {
         "featureIndex": 2,
         "binEdges": MONDRIAN_EDGES,
@@ -186,6 +193,75 @@ def _variants(mlp: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
             "mondrian-saturated-logits",
             "output logits of -55 / +31 hit both softplus guard branches",
             {**saturated, "conformalOffsetCm": 0.0, "mondrianConformal": mondrian},
+        ),
+        *_second_pass_variants(mlp, deep_mlp, mondrian),
+    ]
+
+
+def _second_pass_variants(
+    mlp: dict[str, Any], deep_mlp: dict[str, Any], mondrian: dict[str, Any]
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Variants for reader branches the first five never reach (see the mutation notes below).
+
+    Each one exists because a deliberate one-line break of edge-ml.ts survived the original
+    fixture: LayerNorm epsilon 1e-5 -> 1e-6, a wrong default for a missing LayerNorm gain or
+    bias, adding the scalar offset on top of Mondrian offsets, and the lake-effect clamp.
+    """
+    # Pre-norm activations of ~1e-3 put their variance at the size of LayerNorm's 1e-5
+    # epsilon, so the epsilon (and population vs sample variance) decides the output.
+    eps_dominated = copy.deepcopy(mlp)
+    first = eps_dominated["layers"][0]
+    first["weight"] = (np.asarray(first["weight"]) * 1e-3).round(9).tolist()
+    first["bias"] = (np.asarray(first["bias"]) * 1e-3).round(9).tolist()
+
+    # Output head scaled by 1e5: quantiles land around 1e5 cm, so the 0.005 cm comparison
+    # in the TS test resolves hidden-activation differences of ~1e-8 instead of ~1e-3.
+    amplified = copy.deepcopy(mlp)
+    head = amplified["layers"][-1]
+    head["weight"] = (np.asarray(head["weight"]) * 1e5).round(3).tolist()
+
+    # Layer 0 exports neither LayerNorm vector, layer 1 only the gain. Built on the amplified
+    # head so a default gain of 1.001 instead of 1 is visible after rounding.
+    no_affine = copy.deepcopy(amplified)
+    del no_affine["layers"][0]["lnWeight"], no_affine["layers"][0]["lnBias"]
+    del no_affine["layers"][1]["lnBias"]
+
+    # The live cirque-3.2-global-residual shape: windward_alignment (8) and slope_deg (10)
+    # never varied in training, so both stds sit at the exporter's 1e-6 floor.
+    degenerate = copy.deepcopy(mlp)
+    degenerate["inputMean"][8], degenerate["inputStd"][8] = 0.9659, 1e-6
+    degenerate["inputMean"][10], degenerate["inputStd"][10] = 18.0, 1e-6
+
+    return [
+        (
+            "mondrian-plus-scalar-offset",
+            "mondrianConformal wins outright: a non-zero conformalOffsetCm is not added to it",
+            {**copy.deepcopy(mlp), "conformalOffsetCm": 5.0, "mondrianConformal": mondrian},
+        ),
+        (
+            "layernorm-without-affine",
+            "layer 0 has no lnWeight/lnBias and layer 1 no lnBias (amplified head)",
+            {**no_affine, "conformalOffsetCm": 0.0},
+        ),
+        (
+            "layernorm-epsilon-dominated",
+            "first layer scaled by 1e-3 so LayerNorm's 1e-5 epsilon dominates the variance",
+            {**eps_dominated, "conformalOffsetCm": 0.0},
+        ),
+        (
+            "amplified-head",
+            "output head scaled by 1e5 to expose ~1e-8 differences in hidden activations",
+            {**amplified, "conformalOffsetCm": 0.0},
+        ),
+        (
+            "production-depth",
+            "three hidden layers like the live students, lake-effect column with real variance",
+            {**copy.deepcopy(deep_mlp), "conformalOffsetCm": 0.0, "mondrianConformal": mondrian},
+        ),
+        (
+            "constant-terrain-columns",
+            "alignment and slope std at the 1e-6 export floor (live global-residual shape)",
+            {**degenerate, "conformalOffsetCm": 0.0, "mondrianConformal": mondrian},
         ),
     ]
 
@@ -253,34 +329,127 @@ EDGE_INPUTS: list[dict[str, float]] = [
         "lakeEffectIndex": 0.1,
         "snowFraction": 1.0,
     },
+    {
+        # Only the required inputs: every optional field takes the Worker's default.
+        "precipMm": 22.0,
+        "tempC": -9.0,
+        "snowFraction": 1.0,
+    },
+    {
+        # Wind known but terrain not; dry air puts the default DGZ proximity on its 0.2 floor.
+        "precipMm": 31.0,
+        "precipSpreadMm": 5.5,
+        "tempC": -13.0,
+        "rhPct": 58.0,
+        "windDirDeg": 250.0,
+        "snowFraction": 1.0,
+    },
+    {
+        # Boolean lake-effect flag, and out-of-range values the Worker clamps.
+        "precipMm": 26.0,
+        "precipSpreadMm": -4.0,
+        "tempC": -5.0,
+        "rhPct": 140.0,
+        "windKph": 44.0,
+        "windDirDeg": 725.0,
+        "aspectDeg": -400.0,
+        "slopeDeg": 120.0,
+        "elevationM": 2100.0,
+        "dgzProximity": 1.7,
+        "lakeEffectIndex": True,
+        "snowFraction": 1.0,
+    },
+    {
+        "precipMm": 15.0,
+        "precipSpreadMm": 2.0,
+        "tempC": -3.0,
+        "rhPct": 90.0,
+        "windKph": 12.0,
+        "windDirDeg": 40.0,
+        "aspectDeg": 90.0,
+        "slopeDeg": 33.0,
+        "elevationM": 3050.0,
+        "dgzProximity": -0.3,
+        "lakeEffectIndex": 3.5,
+        "snowFraction": 1.0,
+    },
+    {
+        # Mixed-phase window: the Worker scales the MLP quantiles by snowFraction.
+        "precipMm": 36.0,
+        "precipSpreadMm": 6.0,
+        "tempC": -0.5,
+        "rhPct": 95.0,
+        "windKph": 28.0,
+        "windDirDeg": 270.0,
+        "aspectDeg": 300.0,
+        "slopeDeg": 18.0,
+        "elevationM": 2300.0,
+        "dgzProximity": 0.2,
+        "lakeEffectIndex": 0.0,
+        "snowFraction": 0.4,
+    },
 ]
 
 
-def _edge_input_to_raw(inp: dict[str, float]) -> dict[str, float]:
+def _clamp(value: float, lo: float, hi: float) -> float:
+    return min(hi, max(lo, value))
+
+
+def _edge_input_to_raw(inp: dict[str, Any]) -> dict[str, float]:
     """Python statement of the serving feature contract in ``evaluateCirqueEdgeModel``.
 
     This is the one place the fixture encodes TypeScript behaviour rather than Python
-    behaviour: it is how the Worker derives the 14 training columns from a forecast window.
-    If edge-ml.ts changes its assembly, the parity test fails until this is updated on purpose.
+    behaviour: it is how the Worker derives the 14 training columns from a forecast window,
+    including the default it substitutes for each optional input. If edge-ml.ts changes its
+    assembly or a default, the parity test fails until this is updated on purpose.
     """
-    precip = max(0.0, inp["precipMm"])
-    spread = max(0.0, inp["precipSpreadMm"])
-    elev = inp["elevationM"]
+    precip = max(0.0, float(inp["precipMm"]))
+    spread = max(0.0, float(inp.get("precipSpreadMm", 0.0)))
+    temp_c = float(inp["tempC"])
+    rh_pct = _clamp(float(inp.get("rhPct", 80.0)), 10.0, 100.0)
+    elev = float(inp.get("elevationM", 2500.0))
+    if "dgzProximity" in inp:
+        dgz = float(inp["dgzProximity"])
+    else:
+        moisture = _clamp((rh_pct - 55.0) / 35.0, 0.2, 1.0)
+        dgz = math.exp(-(((temp_c + 14.0) / 4.5) ** 2)) * moisture
+    if "windDirDeg" in inp and "aspectDeg" in inp:
+        alignment = math.cos(math.radians(inp["windDirDeg"] - inp["aspectDeg"]))
+    else:
+        alignment = 0.25
+    lake = inp.get("lakeEffectIndex", 0.0)
     return {
         "nwp_p10_swe_mm": max(0.0, precip - 0.8 * spread),
         "nwp_p50_swe_mm": precip,
         "nwp_p90_swe_mm": precip + 0.9 * spread,
         "nwp_model_spread_mm": spread,
-        "temp_c": inp["tempC"],
-        "temp_700mb_c": inp["tempC"] - 6.2 * max(0.0, 3.01 - elev / 1000.0),
-        "dgz_fraction": inp["dgzProximity"],
-        "ridge_wind_kph": inp["windKph"],
-        "windward_alignment": math.cos(math.radians(inp["windDirDeg"] - inp["aspectDeg"])),
-        "elevation_anomaly_m": min(600.0, max(-250.0, elev - 2500.0)),
-        "slope_deg": inp["slopeDeg"],
-        "aspect_deg": inp["aspectDeg"],
-        "lake_effect_signal": inp["lakeEffectIndex"],
+        "temp_c": temp_c,
+        "temp_700mb_c": temp_c - 6.2 * max(0.0, 3.01 - elev / 1000.0),
+        "dgz_fraction": dgz,
+        "ridge_wind_kph": float(inp.get("windKph", 15.0)),
+        "windward_alignment": alignment,
+        "elevation_anomaly_m": _clamp(elev - 2500.0, -250.0, 600.0),
+        "slope_deg": float(inp.get("slopeDeg", 24.0)),
+        "aspect_deg": float(inp.get("aspectDeg", 330.0)),
+        "lake_effect_signal": (1.0 if lake else 0.0) if isinstance(lake, bool) else float(lake),
     }
+
+
+def _degenerate_columns(mlp: dict[str, Any]) -> list[int]:
+    return [i for i, std in enumerate(mlp["inputStd"]) if std <= DEGENERATE_STD]
+
+
+def _pin_untrained_features(x14: np.ndarray, mlp: dict[str, Any]) -> np.ndarray:
+    """Second half of the serving contract: constant-in-training columns sit at their mean.
+
+    ``evaluate_exported_mlp`` divides by ``max(1e-6, std)``, which is exact for training and
+    benchmark rows (the column equals its mean there) but turns any other serving value into
+    a z-score in the millions. The Worker therefore feeds the training mean for those columns.
+    """
+    pinned = np.array(x14, dtype=np.float64, copy=True)
+    for col in _degenerate_columns(mlp):
+        pinned[:, col] = float(mlp["inputMean"][col])
+    return pinned
 
 
 def _expected(preds: np.ndarray) -> list[list[float]]:
@@ -293,12 +462,15 @@ def build_fixture() -> dict[str, Any]:
     rng = np.random.default_rng(SEED)
     mlp = _build_mlp(rng)
     raw_rows = _raw_rows(rng)
+    # Separate stream so adding variants never shifts the draws of the original fixture.
+    deep_mlp = _build_mlp(np.random.default_rng(SEED + 1), DEEP_HIDDEN)
+    deep_mlp["inputStd"][13] = 0.07
     x14 = se.extract_14_feature_matrix(raw_rows)
     edge_raw = [_edge_input_to_raw(inp) for inp in EDGE_INPUTS]
     x14_edge = se.extract_14_feature_matrix(edge_raw)
 
     variants: list[dict[str, Any]] = []
-    for name, description, variant_mlp in _variants(mlp):
+    for name, description, variant_mlp in _variants(mlp, deep_mlp):
         # Real export envelope: scalar edge weights from EdgeModelV3.to_dict() + "mlp".
         weights = EdgeModelV3(version=f"parity-fixture-{name}", mlp=variant_mlp).to_dict()
         variants.append(
@@ -309,8 +481,13 @@ def build_fixture() -> dict[str, Any]:
                 "expected": _expected(
                     se.evaluate_exported_mlp(x14, variant_mlp, apply_conformal=True)
                 ),
+                "edgePinnedColumns": _degenerate_columns(variant_mlp),
                 "edgeExpected": _expected(
-                    se.evaluate_exported_mlp(x14_edge, variant_mlp, apply_conformal=True)
+                    se.evaluate_exported_mlp(
+                        _pin_untrained_features(x14_edge, variant_mlp),
+                        variant_mlp,
+                        apply_conformal=True,
+                    )
                 ),
             }
         )
@@ -323,10 +500,14 @@ def build_fixture() -> dict[str, Any]:
         },
         "seed": SEED,
         "featureNames": list(SWE_FEATURE_NAMES),
+        "degenerateStd": DEGENERATE_STD,
         "note": (
             "expected / edgeExpected rows are unrounded float64 [p10Cm, p50Cm, p90Cm] from "
             "Python, index-aligned with rows / edgeRows. evaluateQuantileMlp rounds to 2 "
-            "decimals, so the TS test compares within 0.005 cm."
+            "decimals, so the TS test compares within 0.005 cm. edgeExpected is evaluated "
+            "with each variant's edgePinnedColumns (inputStd <= degenerateStd) set to the "
+            "training mean, which is what the Worker serves; edgeRows.features14 is the "
+            "assembly before that pinning."
         ),
         "rows": [
             {"raw": raw_rows[i], "features14": [float(v) for v in x14[i]]}
@@ -348,7 +529,7 @@ _FLAT_ARRAY = re.compile(r"\[\s+([^\[\]{}]*?)\s+\]")
 
 
 def _serialize(fixture: dict[str, Any]) -> str:
-    """Indented JSON with leaf arrays collapsed to one line (keeps the fixture ~35 KB)."""
+    """Indented JSON with leaf arrays collapsed to one line (keeps the fixture ~100 KB)."""
     text = json.dumps(fixture, indent=1, allow_nan=False)
     text = _FLAT_ARRAY.sub(lambda m: "[" + re.sub(r"\s+", " ", m.group(1)) + "]", text)
     return text + "\n"

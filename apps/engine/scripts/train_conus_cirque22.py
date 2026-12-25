@@ -18,6 +18,14 @@ import torch.nn as nn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibrate_cirque2_mondrian import _storm_breakdown  # noqa: E402
 
+from cirque_engine.eval.records import (  # noqa: E402
+    dumps_record,
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+    write_text_atomic,
+)
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     block_bootstrap_ci,
     compute_skill_summary,
@@ -39,6 +47,38 @@ CIRQUE22_PATH = OUT_DIR / "cirque-2.2-conus.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_JSON = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque22.json"
 OUT_MD = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque22.md"
+
+# Same budget as cirque_engine.ml.joint_quantile.MAX_EDGE_MODEL_BYTES. The CONUS exports
+# carry the cirque-2.0 tree base plus an MLP and are ~375 KB compact, so the 300 KB target
+# for new live weights would refuse them after training finished.
+MAX_EDGE_MODEL_BYTES = 400 * 1024
+
+
+def _save_edge_weights(path: Path, model: dict[str, Any]) -> Path:
+    """Strict-JSON, size-capped, atomic weight export.
+
+    ``Path.write_text(json.dumps(model))`` happily wrote ``NaN`` (invalid JSON for the edge
+    reader), had no size budget and could leave a half-written file that the next benchmark
+    loaded as its champion.
+    """
+    text = dumps_record(model, indent=None)
+    size = len(text.encode("utf-8"))
+    if size >= MAX_EDGE_MODEL_BYTES:
+        raise ValueError(
+            f"{path.name} would be {size / 1024.0:.1f} KB; edge weights must stay under "
+            f"{MAX_EDGE_MODEL_BYTES // 1024} KB"
+        )
+    return write_text_atomic(path, text)
+
+
+def _require_rows(**counts: int) -> None:
+    """Fail before training when a chronological split is empty (wrong parquet / seasons)."""
+    empty = [name for name, n in counts.items() if int(n) <= 0]
+    if empty:
+        raise RuntimeError(
+            "Empty split(s): " + ", ".join(empty) + f" (row counts: {counts}); check the "
+            "'season' column of the input parquet(s)."
+        )
 
 
 def _nonneg_finite(values: Any, name: str = "obs_snow_cm") -> np.ndarray:
@@ -109,12 +149,18 @@ def _export_mlp(
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    # Fail before any training: the records are committed, and cirque-2.2-conus.json is a
+    # champion later benchmarks compare against.
+    ensure_writable([OUT_JSON, OUT_MD, CIRQUE22_PATH], overwrite=overwrite)
+    require_inputs([V3_PARQUET, B26_PARQUET, CIRQUE20_PATH])
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     v3 = pd.read_parquet(V3_PARQUET)
     ev_df = pd.read_parquet(B26_PARQUET).reset_index(drop=True)
 
     tr_df = v3[v3["season"] <= 2024].reset_index(drop=True)
     cal_df = v3[v3["season"] == 2025].reset_index(drop=True)
+    _require_rows(train=len(tr_df), cal=len(cal_df), eval=len(ev_df))
 
     x_tr = extract_14_feature_matrix(tr_df)
     y_tr = _nonneg_finite(tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -166,8 +212,12 @@ def main() -> None:
                 )
                 break
 
-    if best_state is not None:
-        mlp.load_state_dict(best_state)
+    if best_state is None:
+        raise RuntimeError(
+            "MLP never reached a finite calibration pinball loss; refusing to export diverged "
+            "weights. Check the inputs for NaN/inf."
+        )
+    mlp.load_state_dict(best_state)
     mlp.eval()
 
     mlp_dict = _export_mlp(mlp, mean_x, std_x)
@@ -185,7 +235,7 @@ def main() -> None:
     v22_model = copy.deepcopy(base_v20)
     v22_model["version"] = "cirque-2.2-conus"
     v22_model["mlp"] = mlp_dict
-    CIRQUE22_PATH.write_text(json.dumps(v22_model), encoding="utf-8")
+    _save_edge_weights(CIRQUE22_PATH, v22_model)
 
     dates = ev_df["date"].astype(str).to_numpy()
     hrrr_asnow = np.maximum(0.0, ev_df["hrrr_asnow_cm"].to_numpy(dtype=np.float64))
@@ -227,7 +277,7 @@ def main() -> None:
         "artifact_kb": round(CIRQUE22_PATH.stat().st_size / 1024.0, 2),
         "models": models_out,
     }
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     md_lines = [
         "# Cirque-2.2-Edge-CONUS Benchmark (Unseen Winter 2025–26)",
@@ -251,7 +301,7 @@ def main() -> None:
             f"{s['mae_cm']:.2f} | {s['coverage_80pct'] * 100:.1f}% | "
             f"{heavy_cov * 100:.1f}% | {dm_str} |"
         )
-    OUT_MD.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines) + "\n", overwrite=overwrite)
     print("\n".join(md_lines), flush=True)
 
 

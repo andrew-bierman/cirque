@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from cirque_engine.eval.powderbench import PowderBenchRecord, build_powderbench_scorecard
@@ -11,6 +12,7 @@ from cirque_engine.ml.bias_blend import (
     calibrate_snow_quantiles,
 )
 from cirque_engine.ml.slr_model import SlrEnsembleModel
+from cirque_engine.ml.tracking import atomic_write_text
 from cirque_engine.ml.train import StormRecord, adjusted_feature_input, train_pipeline
 from cirque_engine.schemas import AccuracyScorecard
 
@@ -49,10 +51,17 @@ def evaluate_holdout_records(
         model_snow: dict[str, float] = {"cirque_ml_v1": snow_p50}
         model_slr: dict[str, float] = {"cirque_ml_v1": cirque_slr}
         for mid in ("ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"):
-            if mid in rec.model_precips_mm:
-                raw_slr = rec.model_slrs.get(mid, 11.5)
-                model_snow[mid] = round((rec.model_precips_mm[mid] * raw_slr) / 10.0, 2)
-                model_slr[mid] = raw_slr
+            raw_precip = rec.model_precips_mm.get(mid)
+            raw_slr = rec.model_slrs.get(mid, 11.5)
+            # A model with no (or a non-finite) forecast for this storm is absent from the
+            # record, exactly as blend_model_precip treats it; the scorecard pairs each
+            # baseline with the records that carry it.
+            if raw_precip is None or not math.isfinite(raw_precip):
+                continue
+            if raw_slr is None or not math.isfinite(raw_slr):
+                continue
+            model_snow[mid] = round((raw_precip * raw_slr) / 10.0, 2)
+            model_slr[mid] = raw_slr
 
         bench_records.append(
             PowderBenchRecord(
@@ -124,7 +133,5 @@ def run_chronological_backtest(
         extra_notes=extra_notes,
     )
     if output_path is not None:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(scorecard.model_dump_json(by_alias=True, indent=2), encoding="utf-8")
+        atomic_write_text(Path(output_path), scorecard.model_dump_json(by_alias=True, indent=2))
     return scorecard

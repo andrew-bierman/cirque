@@ -16,10 +16,18 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from train_distilled_cirque23 import (  # noqa: E402
     _oof_lgbm_teacher,
+    _require_rows,
+    _save_edge_weights,
     _score_pair,
     _train_distilled_student,
 )
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     compute_skill_summary,
     evaluate_exported_mlp,
@@ -54,6 +62,10 @@ def _region_breakdown(
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    # Fail before training, not after it.
+    ensure_writable([OUT_JSON, OUT_MD, CIRQUE23_GLOBAL_PATH], overwrite=overwrite)
+    require_inputs([V4_PARQUET, V5_PARQUET, CIRQUE22_GLOBAL_PATH])
     v4 = pd.read_parquet(V4_PARQUET)
     v5 = pd.read_parquet(V5_PARQUET)
 
@@ -61,6 +73,7 @@ def main() -> None:
     cal_g = v5[v5["season"] == 2024].reset_index(drop=True)
     ev_v5 = v5[v5["season"] == 2025].reset_index(drop=True)
     ev_v4 = v4[v4["season"] == 2025].reset_index(drop=True)
+    _require_rows(train=len(tr_g), cal=len(cal_g), eval_v5=len(ev_v5), eval_v4=len(ev_v4))
 
     x_tr = extract_14_feature_matrix(tr_g)
     y_tr = np.maximum(0.0, tr_g["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -82,7 +95,7 @@ def main() -> None:
     model_g23["version"] = "cirque-2.3-global"
     model_g23["mlp"] = mlp_g23
     CIRQUE23_GLOBAL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CIRQUE23_GLOBAL_PATH.write_text(json.dumps(model_g23), encoding="utf-8")
+    _save_edge_weights(CIRQUE23_GLOBAL_PATH, model_g23)
 
     # Score on v4 holdout
     x_ev_v4 = extract_14_feature_matrix(ev_v4)
@@ -145,7 +158,7 @@ def main() -> None:
         },
     }
 
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     def _md_row(bench: str, label: str, s: dict[str, Any]) -> str:
         return (
@@ -170,7 +183,7 @@ def main() -> None:
         _md_row(f"v5 (n={len(ev_v5):,})", "Cirque-2.3-Edge-Global", s5_23),
         "",
     ]
-    OUT_MD.write_text("\n".join(md_lines), encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines), overwrite=overwrite)
     print(f"Saved {OUT_JSON} and {OUT_MD} | promote={promote}", flush=True)
 
 

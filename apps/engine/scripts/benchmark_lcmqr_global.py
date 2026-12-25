@@ -44,8 +44,25 @@ def _q_offset(scores: np.ndarray, alpha: float) -> float:
     n = len(scores)
     if n == 0:
         return 0.0
+    if not np.all(np.isfinite(scores)):
+        raise ValueError(
+            f"{int(np.sum(~np.isfinite(scores)))} non-finite conformity score(s) out of {n}; "
+            "NaN predictions or observations cannot be calibrated"
+        )
     level = min(1.0, max(0.0, math.ceil((n + 1) * (1.0 - alpha / 2.0)) / n))
     return round(float(np.quantile(scores, level, method="higher")), 4)
+
+
+def _require_finite_bins(df: pd.DataFrame) -> None:
+    """``np.digitize`` files NaN in the LAST bin, i.e. as a > 65 mm storm above 2000 m."""
+    for col in ("elevation_m", "nwp_p90_swe_mm"):
+        values = df[col].to_numpy(dtype=np.float64)
+        bad = int(np.sum(~np.isfinite(values)))
+        if bad:
+            raise ValueError(
+                f"{col} has {bad} non-finite value(s) out of {values.size}; they would be "
+                "binned as the highest elevation band / heaviest SWE bin"
+            )
 
 
 def _elev_band(elev_m: np.ndarray) -> np.ndarray:
@@ -64,6 +81,16 @@ def fit_lcmqr_tables(
     min_samples: int = MIN_CELL_SAMPLES,
 ) -> dict[str, Any]:
     """Fit hierarchical localized conformal tables strictly on val (2023-24)."""
+    if len(y_val) == 0:
+        # An empty validation season used to yield all-zero "global" offsets, i.e. the raw
+        # uncalibrated quantiles were scored and published as an LCMQR-calibrated variant.
+        raise ValueError("LCMQR needs a non-empty validation set to fit conformal offsets")
+    if len(df_val) != len(y_val) or len(raw_val) != len(y_val):
+        raise ValueError(
+            f"validation inputs are misaligned: frame={len(df_val)}, "
+            f"quantiles={len(raw_val)}, observations={len(y_val)}"
+        )
+    _require_finite_bins(df_val)
     s_lo = raw_val[:, 0] - y_val
     s_hi = y_val - raw_val[:, 2]
     regions = df_val["macro_region"].astype(str).to_numpy()
@@ -149,6 +176,7 @@ def apply_lcmqr_variant(
     variant: str,
 ) -> np.ndarray:
     """Apply localized conformal offsets with hierarchical min-count fallback."""
+    _require_finite_bins(df)
     regions = df["macro_region"].astype(str).to_numpy()
     elev_b = _elev_band(df["elevation_m"].to_numpy(dtype=np.float64))
     swe_b = _swe_bin(df["nwp_p90_swe_mm"].to_numpy(dtype=np.float64))
@@ -202,6 +230,8 @@ def _eval_dataset(
     tables: dict[str, Any],
     variants: tuple[str, ...],
 ) -> dict[str, Any]:
+    if len(df_holdout) == 0:
+        raise ValueError("holdout frame is empty (no season == 2025 rows); nothing to score")
     x = se.extract_14_feature_matrix(df_holdout)
     y = np.maximum(0.0, df_holdout["obs_snow_cm"].to_numpy(dtype=np.float64))
     raw_q = se.evaluate_exported_mlp(x, mlp_dict, apply_conformal=False)
