@@ -842,6 +842,19 @@ test("evaluate_powder_alerts applies the shared powder alert semantics to compar
       .catch(() => ({ isError: true }));
     expect(invalid.isError).toBe(true);
 
+    const boundCases: Array<[string, Record<string, unknown>[], boolean]> = [
+      ["200 snow ok", [{ minSnow24hCm: 200 }], false],
+      ["200.1 snow rejected", [{ minSnow24hCm: 200.1 }], true],
+      ["id length 64 ok", [{ id: "a".repeat(64) }], false],
+      ["id length 65 rejected", [{ id: "a".repeat(65) }], true],
+      ["20 rules ok", Array.from({ length: 20 }, () => ({})), false],
+      ["21 rules rejected", Array.from({ length: 21 }, () => ({})), true],
+    ];
+    for (const [label, rules, rejected] of boundCases) {
+      const res = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules } }).catch(() => ({ isError: true }));
+      expect(Boolean(res.isError), label).toBe(rejected);
+    }
+
     routeOverrides.set("/v1/compare", () => new Response("upstream error", { status: 503 }));
     const down = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules: [{}] } });
     expect(down.isError).toBe(true);

@@ -10,8 +10,8 @@ export const DEFAULT_POWDER_ALERT_SCORE = 7.5;
 // Input bounds for the MCP tool. Re-sync with packages/contracts/src/powder-alerts.ts
 // when the contract's bounds change.
 export const MAX_POWDER_ALERT_RULES = 20;
-export const MAX_POWDER_ALERT_ID_LENGTH = 100;
-export const MAX_POWDER_ALERT_SNOW_CM = 500;
+export const MAX_POWDER_ALERT_ID_LENGTH = 64;
+export const MAX_POWDER_ALERT_SNOW_CM = 200;
 
 export interface PowderAlertRule {
   id: string;

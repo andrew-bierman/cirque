@@ -92,4 +92,36 @@ struct PowderAlertContractTests {
         #expect(app.contractRule == wire)
         #expect(PowderAlertRule(resortSlug: nil, preferredBand: .summit).contractRule == nil)
     }
+
+    private func ruleJSON(id: String = "r", snow: String = "15") -> String {
+        #"{"id":"\#(id)","resortSlug":null,"minSnow24hCm":\#(snow),"minPowderScore":7.5,"isEnabled":true}"#
+    }
+
+    @Test("snowfall bound is inclusive at 200 and drops 200.1")
+    func snowBound() {
+        let data = Data("[\(ruleJSON(id: "ok", snow: "200.0")),\(ruleJSON(id: "high", snow: "200.1"))]".utf8)
+        #expect(PowderAlertContract.decodeRules(from: data).map(\.id) == ["ok"])
+    }
+
+    @Test("non-finite values are invalid")
+    func nonFinite() {
+        for bad in [Double.nan, .infinity, -.infinity] {
+            #expect(!PowderAlertContractRule(id: "x", minSnow24hCm: bad).isValid)
+            #expect(!PowderAlertContractRule(id: "x", minPowderScore: bad).isValid)
+        }
+    }
+
+    @Test("id length 64 is kept and 65 is dropped")
+    func idLength() {
+        let data = Data("[\(ruleJSON(id: String(repeating: "a", count: 64))),\(ruleJSON(id: String(repeating: "a", count: 65)))]".utf8)
+        #expect(PowderAlertContract.decodeRules(from: data).map(\.id.count) == [64])
+    }
+
+    @Test("the list is truncated to the first 20 valid rules")
+    func truncates() {
+        let entries = (1...21).map { ruleJSON(id: "r\($0)") }.joined(separator: ",")
+        let rules = PowderAlertContract.decodeRules(from: Data("[\(entries)]".utf8))
+        #expect(rules.count == PowderAlertContract.maxRules)
+        #expect(rules.last?.id == "r20")
+    }
 }

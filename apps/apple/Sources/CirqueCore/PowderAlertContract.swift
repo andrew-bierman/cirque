@@ -52,9 +52,10 @@ public struct PowderAlertContractRule: Codable, Sendable, Equatable, Hashable, I
 
     /// Mirrors the contract schema constraints (see `PowderAlertContract` bounds).
     public var isValid: Bool {
-        !id.isEmpty
+        !id.isEmpty && id.utf16.count <= PowderAlertContract.maxIdLength
             && (resortSlug.map { !$0.isEmpty } ?? true)
             && minSnow24hCm.isFinite && minSnow24hCm >= PowderAlertContract.minSnow24hCm
+            && minSnow24hCm <= PowderAlertContract.maxSnow24hCm
             && minPowderScore.isFinite
             && minPowderScore >= PowderAlertContract.minPowderScore
             && minPowderScore <= PowderAlertContract.maxPowderScore
@@ -68,6 +69,9 @@ public enum PowderAlertContract: Sendable {
     // Bounds mirrored from packages/contracts/src/powder-alerts.ts. Re-sync here (and in
     // apps/mcp/src/powder-alerts.ts) whenever the contract's bounds change.
     public static let minSnow24hCm: Double = 0
+    public static let maxSnow24hCm: Double = 200
+    public static let maxRules = 20
+    public static let maxIdLength = 64
     public static let minPowderScore: Double = 0
     public static let maxPowderScore: Double = 10
 
@@ -94,7 +98,7 @@ public enum PowderAlertContract: Sendable {
     }
 
     /// Decodes a JSON array of rules, dropping corrupt or out-of-range entries and keeping the rest,
-    /// like `migrateUserState` does on the contract side. Non-array input yields no rules.
+    /// and truncating to the first `maxRules`, like `migrateUserState` does on the contract side. Non-array input yields no rules.
     public static func decodeRules(from data: Data) -> [PowderAlertContractRule] {
         guard let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
         return decodeRules(fromJSONArray: raw)
@@ -110,13 +114,14 @@ public enum PowderAlertContract: Sendable {
 
     private static func decodeRules(fromJSONArray raw: [Any]) -> [PowderAlertContractRule] {
         let decoder = JSONDecoder()
-        return raw.compactMap { entry in
+        let valid: [PowderAlertContractRule] = raw.compactMap { entry in
             guard JSONSerialization.isValidJSONObject(entry),
                   let data = try? JSONSerialization.data(withJSONObject: entry),
                   let rule = try? decoder.decode(PowderAlertContractRule.self, from: data),
                   rule.isValid else { return nil }
             return rule
         }
+        return Array(valid.prefix(PowderAlertContract.maxRules))
     }
 }
 
