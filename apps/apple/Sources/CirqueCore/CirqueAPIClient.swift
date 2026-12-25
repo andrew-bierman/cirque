@@ -48,13 +48,13 @@ public actor CirqueAPIClient {
     }
 
     public func fetchForecast(slug: String) async throws -> ForecastResponse {
-        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let safeSlug = try Self.pathSegment(slug)
         let data = try await getData(path: "v1/resorts/\(safeSlug)/forecast")
         return try decoder.decode(ForecastResponse.self, from: data)
     }
 
     public func fetchObservations(slug: String) async throws -> ObservationsResponse {
-        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let safeSlug = try Self.pathSegment(slug)
         let data = try await getData(path: "v1/resorts/\(safeSlug)/observations")
         return try decoder.decode(ObservationsResponse.self, from: data)
     }
@@ -121,10 +121,14 @@ public actor CirqueAPIClient {
     }
 
     public func fetchPointForecast(location: SearchLocationResult) async throws -> ForecastResponse {
+        // A finite but absurd elevation would trap in a plain `Int(_:)`.
+        guard let elevationM = Int(exactly: location.elevationM.rounded()) else {
+            throw CirqueAPIError.invalidURL("v1/forecast/point")
+        }
         let queryItems = [
             URLQueryItem(name: "lat", value: String(location.latitude)),
             URLQueryItem(name: "lon", value: String(location.longitude)),
-            URLQueryItem(name: "elevationM", value: String(Int(location.elevationM.rounded()))),
+            URLQueryItem(name: "elevationM", value: String(elevationM)),
             URLQueryItem(name: "name", value: location.name),
             URLQueryItem(name: "region", value: location.region),
             URLQueryItem(name: "country", value: location.country),
@@ -135,15 +139,27 @@ public actor CirqueAPIClient {
     }
 
     public func fetchAlerts(slug: String) async throws -> AlertsResponse {
-        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        let safeSlug = try Self.pathSegment(slug)
         let data = try await getData(path: "v1/resorts/\(safeSlug)/alerts")
         return try decoder.decode(AlertsResponse.self, from: data)
     }
 
     public func fetchTravelCorridor(id: String) async throws -> TravelCorridorResponse {
-        let safeId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safeId = try Self.pathSegment(id)
         let data = try await getData(path: "v1/travel/corridors/\(safeId)")
         return try decoder.decode(TravelCorridorResponse.self, from: data)
+    }
+
+    /// Encodes `raw` as exactly one path segment. `.urlPathAllowed` keeps "/", and an empty or dot segment
+    /// would resolve to a different endpoint.
+    private static func pathSegment(_ raw: String) throws -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove("/")
+        guard !["", ".", ".."].contains(raw),
+              let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            throw CirqueAPIError.invalidURL(raw)
+        }
+        return encoded
     }
 
     private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {

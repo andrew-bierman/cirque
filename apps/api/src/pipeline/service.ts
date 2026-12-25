@@ -58,6 +58,14 @@ export async function getOrFetchForecast(
     edgeModels: resolvedEdgeModels,
   });
 
+  // A failed `refresh` or a slow concurrent miss must never replace an unexpired real forecast.
+  if (forecast.provenance.cacheStatus === "fallback") {
+    const cached = await getCachedForecast(env, cacheKey, { readFromR2: shouldPersistToR2 });
+    if (cached && cached.provenance.cacheStatus !== "fallback") {
+      return cached;
+    }
+  }
+
   const persistTasks: Promise<unknown>[] = [
     putCachedForecast(env, cacheKey, forecast, { writeToR2: shouldPersistToR2 }),
   ];
@@ -93,6 +101,12 @@ export async function getOrFetchObservationsWithStatus(
 
   if (live) {
     await putCachedObservations(env, resort.slug, observations);
+  } else {
+    // Only live observations are cached, so an unexpired copy beats synthetic station estimates.
+    const cached = await getCachedObservations(env, resort.slug);
+    if (cached) {
+      return { observations: cached, live: true };
+    }
   }
 
   return { observations, live };

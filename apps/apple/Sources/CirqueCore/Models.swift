@@ -1251,7 +1251,7 @@ public enum CirqueFixtures: Sendable {
         let activeCount = sorted.filter { $0.snow7d.p50Cm >= 15.0 }.count
         let max7d = top?.snow7d.p50Cm ?? 0
         let headline = if let top {
-            "\(activeCount) active storms across \(sorted.count) tracked resorts; \(top.name) leads with \(Int(max7d.rounded())) cm 7d."
+            "\(activeCount) active storms across \(sorted.count) tracked resorts; \(top.name) leads with \(CirqueUnits.formatSnow(max7d, unit: .metric, decimals: 0)) 7d."
         } else {
             "No active storm systems tracked."
         }

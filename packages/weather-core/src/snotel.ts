@@ -22,12 +22,12 @@ interface AwdbElementSeries {
     storedUnitCode?: string;
     originalUnitCode?: string;
   };
-  values?: AwdbValuePoint[];
+  values?: Array<AwdbValuePoint | null>;
 }
 
 interface AwdbStationPayload {
   stationTriplet?: string;
-  data?: AwdbElementSeries[];
+  data?: Array<AwdbElementSeries | null>;
 }
 
 export interface SnotelTimestampedValue {
@@ -49,8 +49,8 @@ function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function parseAwdbTimestampMs(rawDate: string | undefined): number {
-  if (!rawDate) return Number.NaN;
+function parseAwdbTimestampMs(rawDate: unknown): number {
+  if (typeof rawDate !== "string" || !rawDate) return Number.NaN;
   const normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
   const withZone =
     normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)
@@ -90,7 +90,7 @@ function extractValidSeries(
   const unit = series.stationElement?.storedUnitCode ?? series.stationElement?.originalUnitCode;
   const out: SnotelTimestampedValue[] = [];
   for (const pt of series.values) {
-    if (pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
+    if (!pt || pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
     const timestampMs = parseAwdbTimestampMs(pt.date);
     if (!Number.isFinite(timestampMs)) continue;
     const converted = converter(pt.value, unit);
@@ -171,7 +171,7 @@ function parseStationPayload(
   if (!payload?.data?.length) return null;
 
   const findSeries = (code: string): AwdbElementSeries | undefined =>
-    payload.data?.find((d) => d.stationElement?.elementCode?.toUpperCase() === code);
+    payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ?? undefined;
 
   const snwd = extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0);
   const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0);
@@ -238,7 +238,7 @@ async function fetchAwdbPayload(
   beginDate: Date,
   endDate: Date,
   fetchFn: FetcherLike,
-): Promise<AwdbStationPayload[]> {
+): Promise<Array<AwdbStationPayload | null>> {
   const triplets = snotelStations.map((s) => s.stationId).join(",");
 
   const url = new URL(AWDB_DATA_URL);
@@ -257,7 +257,7 @@ async function fetchAwdbPayload(
     throw new Error(`AWDB HTTP ${response.status}`);
   }
 
-  const raw = (await response.json()) as AwdbStationPayload[];
+  const raw = (await response.json()) as Array<AwdbStationPayload | null>;
   if (!Array.isArray(raw)) {
     throw new Error("Invalid AWDB payload shape");
   }
@@ -284,12 +284,13 @@ export async function fetchSnotelHourlySeries(
     const out: SnotelStationHourlySeries[] = [];
     for (const station of snotelStations) {
       const payload = raw.find(
-        (item) => item.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
+        (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
       );
       if (!payload?.data?.length) continue;
 
       const findSeries = (code: string): AwdbElementSeries | undefined =>
-        payload.data?.find((d) => d.stationElement?.elementCode?.toUpperCase() === code);
+        payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ??
+        undefined;
 
       out.push({
         station,
@@ -335,9 +336,9 @@ export async function fetchResortObservations(
 
     for (const station of snotelStations) {
       const payload = raw.find(
-        (item) => item.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
+        (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
       );
-      const parsed = parseStationPayload(station, payload, nowIso);
+      const parsed = parseStationPayload(station, payload ?? undefined, nowIso);
       if (parsed) {
         stations.push(parsed);
       } else {

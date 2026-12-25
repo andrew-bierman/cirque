@@ -4,25 +4,36 @@ import SwiftUI
 struct WatchDashboardView: View {
     @Bindable var store: ResortStore
 
-    private var favoriteResorts: [Resort] {
-        store.resorts.filter { store.isFavorite($0.slug) }
+    private var content: WatchDashboardContent {
+        WatchDashboardContent(
+            dashboard: store.dashboard,
+            compareItems: store.compareItems,
+            resorts: store.resorts,
+            favoriteSlugs: store.favoriteSlugs
+        )
     }
 
-    private var otherResorts: [Resort] {
-        store.resorts.filter { !store.isFavorite($0.slug) }
-    }
-
-    /// Server-ranked 7-day leaders; `compareItems` arrives in catalog order, so it is sorted here.
-    private var topSnowItems: [CompareResortItem] {
-        if let leaders = store.dashboard?.leaders, !leaders.isEmpty {
-            return Array(leaders.prefix(5))
-        }
-        return Array(store.compareItems.sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }.prefix(5))
+    private var statusLabel: String? {
+        WatchDataStatus.dashboardSource(
+            hasDashboard: store.dashboard != nil,
+            isSample: store.isDashboardSample,
+            cachedAt: store.dashboardCachedAt
+        )
+        .flatMap { WatchDataStatus.label(for: $0, isRefreshing: store.isLoading) }
     }
 
     var body: some View {
+        let content = self.content
         NavigationStack {
             List {
+                if let statusLabel {
+                    Section {
+                        Text(statusLabel)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if let headline = store.dashboard?.summaryHeadline, !headline.isEmpty {
                     Section("Briefing") {
                         Text(headline)
@@ -31,9 +42,9 @@ struct WatchDashboardView: View {
                     }
                 }
 
-                if !topSnowItems.isEmpty {
+                if !content.topSnow.isEmpty {
                     Section("Top Snow (7d)") {
-                        ForEach(topSnowItems) { item in
+                        ForEach(content.topSnow) { item in
                             NavigationLink(value: item.slug) {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -54,23 +65,40 @@ struct WatchDashboardView: View {
                     }
                 }
 
-                if !favoriteResorts.isEmpty {
+                if !content.favorites.isEmpty {
                     Section("Favorites") {
-                        ForEach(favoriteResorts) { resort in
+                        ForEach(content.favorites) { resort in
                             NavigationLink(resort.name, value: resort.slug)
                         }
                     }
                 }
 
-                Section("Resorts") {
-                    ForEach(otherResorts.prefix(20)) { resort in
-                        NavigationLink(value: resort.slug) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(resort.name)
-                                    .lineLimit(1)
-                                Text(resort.region)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                if !content.others.isEmpty {
+                    Section("Resorts") {
+                        ForEach(content.others) { resort in
+                            NavigationLink(value: resort.slug) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(resort.name)
+                                        .lineLimit(1)
+                                    Text(resort.region)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if content.isEmpty {
+                    Section {
+                        if store.isLoading {
+                            ProgressView("Loading resorts…")
+                        } else {
+                            Text("Resorts unavailable")
+                            Button {
+                                Task { await store.loadInitialData() }
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise")
                             }
                         }
                     }
