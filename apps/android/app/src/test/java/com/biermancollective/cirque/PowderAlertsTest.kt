@@ -4,7 +4,11 @@ import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.evaluatePowderAlerts
+import com.biermancollective.cirque.model.mergeAlertResorts
+import com.biermancollective.cirque.model.sanitizePowderAlertRules
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PowderAlertsTest {
@@ -60,6 +64,38 @@ class PowderAlertsTest {
                 PowderAlertRule(id = "any"),
                 PowderAlertRule(id = "deep", resortSlug = "deep"),
             ),
+        )
+    }
+
+    @Test
+    fun alertsCheckDashboardLeadersMergedWithLoadedCompareItems() {
+        val leaders = listOf(item("deep", 30.0, 9.0), item("shared", 5.0, 5.0))
+        val compare = listOf(item("shared", 25.0, 8.0), item("catalog-only", 35.0, 9.0))
+        val merged = mergeAlertResorts(leaders, compare)
+        assertEquals(listOf("deep", "shared", "catalog-only"), merged.map { it.slug })
+        assertEquals(
+            listOf("catalog-only", "deep", "shared"),
+            evaluatePowderAlerts(merged, listOf(PowderAlertRule(id = "any"))).map { it.slug },
+        )
+        assertEquals(
+            listOf("catalog-only"),
+            evaluatePowderAlerts(merged, listOf(PowderAlertRule(id = "r", resortSlug = "catalog-only")))
+                .map { it.slug },
+        )
+    }
+
+    @Test
+    fun validatesRulesWithTheContractBounds() {
+        assertTrue(PowderAlertRule(id = "x".repeat(64), minSnow24hCm = 200.0, minPowderScore = 10.0).isValid())
+        assertFalse(PowderAlertRule(id = "").isValid())
+        assertFalse(PowderAlertRule(id = "x".repeat(65)).isValid())
+        assertFalse(PowderAlertRule(id = "a", minSnow24hCm = 200.1).isValid())
+        assertFalse(PowderAlertRule(id = "a", minSnow24hCm = Double.NaN).isValid())
+        assertFalse(PowderAlertRule(id = "a", minPowderScore = -0.1).isValid())
+        assertFalse(PowderAlertRule(id = "a", resortSlug = "").isValid())
+        assertEquals(
+            PowderAlertRule.MAX_RULES,
+            sanitizePowderAlertRules(List(25) { PowderAlertRule(id = "r$it") }).size,
         )
     }
 }

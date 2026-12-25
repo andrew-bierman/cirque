@@ -12,6 +12,13 @@ data class PowderAlertRule(
     val minPowderScore: Double = DEFAULT_MIN_POWDER_SCORE,
     val isEnabled: Boolean = true,
 ) {
+    /** Same bounds as `PowderAlertRuleSchema` in `packages/contracts`. */
+    fun isValid(): Boolean =
+        id.isNotEmpty() && id.length <= MAX_ID_LENGTH &&
+            (resortSlug == null || resortSlug.isNotEmpty()) &&
+            minSnow24hCm.isFinite() && minSnow24hCm in 0.0..MAX_SNOW_CM &&
+            minPowderScore.isFinite() && minPowderScore in 0.0..10.0
+
     fun matches(item: CompareResortItem): Boolean =
         isEnabled &&
             (resortSlug == null || resortSlug == item.slug) &&
@@ -21,6 +28,9 @@ data class PowderAlertRule(
     companion object {
         const val DEFAULT_MIN_SNOW_24H_CM = 15.0
         const val DEFAULT_MIN_POWDER_SCORE = 7.5
+        const val MAX_RULES = 20
+        const val MAX_ID_LENGTH = 64
+        const val MAX_SNOW_CM = 200.0
     }
 }
 
@@ -34,3 +44,19 @@ fun evaluatePowderAlerts(
         compareByDescending<CompareResortItem> { it.snow24h.p50Cm }
             .thenByDescending { it.powderScore },
     )
+
+/** Drops invalid rules and keeps the first [PowderAlertRule.MAX_RULES], like `migrateUserState` on Web. */
+fun sanitizePowderAlertRules(rules: List<PowderAlertRule>): List<PowderAlertRule> =
+    rules.filter { it.isValid() }.take(PowderAlertRule.MAX_RULES)
+
+/**
+ * Resorts to check: dashboard leaders plus any Compare results loaded this session
+ * (Compare wins on a shared slug), mirroring `mergeDashboardResorts` on Web.
+ * Web's compare feed covers the whole catalog on the dashboard; Android only fetches
+ * Compare when that tab is opened, so before then it checks the dashboard leaders alone.
+ */
+fun mergeAlertResorts(
+    leaders: List<CompareResortItem>,
+    compareItems: List<CompareResortItem>,
+): List<CompareResortItem> =
+    (leaders + compareItems).associateBy { it.slug }.values.toList()

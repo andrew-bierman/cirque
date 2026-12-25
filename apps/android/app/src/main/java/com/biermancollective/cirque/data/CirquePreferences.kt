@@ -9,11 +9,14 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.SeasonMode
+import com.biermancollective.cirque.model.sanitizePowderAlertRules
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromJsonElement
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonArray
 
 private val Context.cirqueDataStore: DataStore<Preferences> by preferencesDataStore(name = "cirque_prefs")
 
@@ -56,16 +59,23 @@ class CirquePreferences internal constructor(
     ) {
         dataStore.edit { prefs ->
             val next = transform(decodePowderAlertRules(prefs[POWDER_ALERT_RULES]))
-            prefs[POWDER_ALERT_RULES] = CirqueApiClient.json.encodeToString(next)
+            prefs[POWDER_ALERT_RULES] = CirqueApiClient.json.encodeToString(sanitizePowderAlertRules(next))
         }
     }
 
-    private fun decodePowderAlertRules(raw: String?): List<PowderAlertRule> =
-        raw?.let {
-            runCatching {
-                CirqueApiClient.json.decodeFromString<List<PowderAlertRule>>(it)
-            }.getOrNull()
-        }.orEmpty()
+    /** Keeps every valid rule and drops only corrupt or out-of-range entries, like Web. */
+    private fun decodePowderAlertRules(raw: String?): List<PowderAlertRule> {
+        val entries = raw?.let {
+            runCatching { CirqueApiClient.json.parseToJsonElement(it).jsonArray }.getOrNull()
+        } ?: return emptyList()
+        return sanitizePowderAlertRules(
+            entries.mapNotNull { entry ->
+                runCatching {
+                    CirqueApiClient.json.decodeFromJsonElement<PowderAlertRule>(entry)
+                }.getOrNull()
+            },
+        )
+    }
 
     suspend fun toggleSavedResort(slug: String) {
         dataStore.edit { prefs ->
