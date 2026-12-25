@@ -62,4 +62,5 @@ jobs:
         with:
           name: visual-qa-apple
           path: visual-qa-apple
+          if-no-files-found: error
           retention-days: 7
