@@ -222,6 +222,9 @@ describe("Dashboard preferences and rankings", () => {
     const by24h = sortDashboardResorts(items, "snow24h");
     expect(by24h[0]?.snow24h.p50Cm).toBeGreaterThanOrEqual(by24h[1]?.snow24h.p50Cm ?? 0);
 
+    const by7d = sortDashboardResorts(items, "snow7d");
+    expect(by7d[0]?.snow7d.p50Cm).toBeGreaterThanOrEqual(by7d[1]?.snow7d.p50Cm ?? 0);
+
     const byScore = sortDashboardResorts(items, "powderScore");
     expect(byScore[0]?.powderScore).toBeGreaterThanOrEqual(byScore[1]?.powderScore ?? 0);
   });

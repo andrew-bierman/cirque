@@ -204,7 +204,12 @@ function DashboardRankingsPanel({
 
         <CardContent className="px-0 pb-2">
           {isLoading && allCount === 0 ? (
-            <div className="space-y-2.5 px-6 py-3">
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading snowfall rankings"
+              className="space-y-2.5 px-6 py-3"
+            >
               {[0, 1, 2, 3, 4, 5].map((idx) => (
                 <Skeleton key={idx} className="h-12 w-full" />
               ))}

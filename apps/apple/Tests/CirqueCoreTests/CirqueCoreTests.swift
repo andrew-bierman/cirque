@@ -658,67 +658,33 @@ struct CirqueCoreTests {
         }
     }
 
-    @Test("ResortStore isolates SNOTEL observations failure without dropping live forecast")
+    @Test("loadInitialData: observations failure keeps every other live payload and leaves observations empty")
     @MainActor
     func resortStoreIsolatesPartialFailures() async throws {
-        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        let testDir = cachesBase.appendingPathComponent("cirque-partial-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: testDir) }
+        // Every payload differs from the bundled seed, so each assertion fails on a store that only shows fixtures.
+        let live = try LivePayloads()
+        let liveSummary = LiveVerificationSummary(sampleCount: 999, lastVerifiedAt: nil, source: .d1, models: [])
+        let liveSummaryData = try JSONEncoder().encode(liveSummary)
+        var routes = live.healthyRoutes()
+        routes["/v1/accuracy/live-summary"] = .ok(liveSummaryData)
+        routes["/v1/resorts/alta/observations"] = .fail(504, "SNOTEL timeout")
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.observations["alta"] = nil
 
-        let cache = ForecastDiskCache(directoryURL: testDir)
-        let suiteName = "cirque-partial-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let resortsData = try JSONEncoder().encode(try CirqueFixtures.loadResorts())
-        let forecastData = try JSONEncoder().encode(try CirqueFixtures.loadAltaForecast())
-        let scorecardData = try JSONEncoder().encode(try CirqueFixtures.loadAccuracyScorecard())
-        let liveSummaryData = try JSONEncoder().encode(try CirqueFixtures.loadLiveVerificationSummary())
-
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [MockURLProtocol.self]
-        let session = URLSession(configuration: config)
-        let client = CirqueAPIClient(baseURL: URL(string: "https://mock.cirque.test")!, session: session)
-
-        MockURLProtocol.setHandler { request in
-            let url = try #require(request.url)
-            let status: Int
-            let body: Data
-            switch url.path {
-            case "/v1/resorts":
-                status = 200
-                body = resortsData
-            case "/v1/compare":
-                status = 200
-                body = Data("[]".utf8)
-            case "/v1/accuracy":
-                status = 200
-                body = scorecardData
-            case "/v1/accuracy/live-summary":
-                status = 200
-                body = liveSummaryData
-            case "/v1/resorts/alta/forecast":
-                status = 200
-                body = forecastData
-            case "/v1/resorts/alta/observations":
-                status = 504
-                body = Data("SNOTEL timeout".utf8)
-            default:
-                status = 404
-                body = Data()
-            }
-            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-            return (response, body)
-        }
-        defer { MockURLProtocol.setHandler(nil) }
-
-        let store = ResortStore(apiClient: client, defaults: defaults, diskCache: cache)
         await store.loadInitialData()
 
         #expect(store.usingOfflineFallback == false)
-        #expect(store.forecasts["alta"] != nil)
+        #expect(store.lastError == nil)
+        #expect(store.resorts == live.resorts)
+        #expect(store.compareItems == live.compare)
+        #expect(store.forecasts["alta"] == live.forecast)
         #expect(store.forecastCachedAt["alta"] == nil)
-        #expect(store.liveVerificationSummary?.sampleCount == 148)
+        #expect(store.liveVerificationSummary == liveSummary)
+        #expect(store.alerts == [live.alert])
+        // No sample stations stand in for the failed SNOTEL fetch.
+        #expect(store.observations["alta"] == nil)
     }
 
     // MARK: - ResortStore task-group failure paths
@@ -743,31 +709,67 @@ struct CirqueCoreTests {
         let cleanup: () -> Void
     }
 
+    /// Records every request the mock answers, so tests can assert on path, query and headers.
+    private final class RequestLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [URLRequest] = []
+
+        func record(_ request: URLRequest) {
+            lock.lock()
+            defer { lock.unlock() }
+            recorded.append(request)
+        }
+
+        var requests: [URLRequest] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+
+        func urls(forPath path: String) -> [URL] {
+            requests.compactMap { $0.url }.filter { $0.path == path }
+        }
+    }
+
+    /// Points the mock at a route table. Unlisted paths answer 404.
+    private static func install(routes: [String: StubRoute], log: RequestLog? = nil) {
+        var delays: [String: TimeInterval] = [:]
+        for (path, route) in routes where route.delay > 0 { delays[path] = route.delay }
+        MockURLProtocol.configure(delays: delays)
+        MockURLProtocol.setHandler { request in
+            let url = try #require(request.url)
+            log?.record(request)
+            let route = routes[url.path] ?? StubRoute.fail(404, "")
+            let response = HTTPURLResponse(url: url, statusCode: route.status, httpVersion: nil, headerFields: nil)!
+            return (response, route.body)
+        }
+    }
+
+    private static func resetMock() {
+        MockURLProtocol.setHandler(nil)
+        MockURLProtocol.configure(delays: [:])
+    }
+
+    private static func makeMockClient() -> CirqueAPIClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        return CirqueAPIClient(
+            baseURL: URL(string: "https://mock.cirque.test")!,
+            session: URLSession(configuration: config)
+        )
+    }
+
     @MainActor
-    private static func makeRig(routes: [String: StubRoute]) throws -> StoreRig {
+    private static func makeRig(routes: [String: StubRoute], log: RequestLog? = nil) throws -> StoreRig {
         let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         let testDir = cachesBase.appendingPathComponent("cirque-rs-test-\(UUID().uuidString)", isDirectory: true)
         let suiteName = "cirque-rs-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         let cache = ForecastDiskCache(directoryURL: testDir)
 
-        var delays: [String: TimeInterval] = [:]
-        for (path, route) in routes where route.delay > 0 { delays[path] = route.delay }
-        MockURLProtocol.configure(delays: delays)
-        MockURLProtocol.setHandler { request in
-            let url = try #require(request.url)
-            let route = routes[url.path] ?? StubRoute.fail(404, "")
-            let response = HTTPURLResponse(url: url, statusCode: route.status, httpVersion: nil, headerFields: nil)!
-            return (response, route.body)
-        }
+        install(routes: routes, log: log)
 
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [MockURLProtocol.self]
-        let client = CirqueAPIClient(
-            baseURL: URL(string: "https://mock.cirque.test")!,
-            session: URLSession(configuration: config)
-        )
-        let store = ResortStore(apiClient: client, defaults: defaults, diskCache: cache)
+        let store = ResortStore(apiClient: makeMockClient(), defaults: defaults, diskCache: cache)
         return StoreRig(store: store, cache: cache) {
             MockURLProtocol.setHandler(nil)
             MockURLProtocol.configure(delays: [:])
@@ -776,10 +778,67 @@ struct CirqueCoreTests {
         }
     }
 
+    /// Spins the main actor until `condition` holds. Only used for state a store method sets
+    /// synchronously before its first suspension, so it never depends on network timing.
+    @MainActor
+    private static func waitUntil(_ condition: @MainActor () -> Bool) async {
+        var spins = 0
+        while !condition(), spins < 500_000 {
+            spins += 1
+            await Task.yield()
+        }
+    }
+
+    private static func queryItems(_ url: URL) -> [String: String] {
+        var items: [String: String] = [:]
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
+            items[item.name] = item.value ?? ""
+        }
+        return items
+    }
+
+    /// Same numbers as `base` under another identity, so a payload can be told apart from the bundled seed
+    /// and from other resorts while still matching the default powder-alert rules.
+    private static func forecastVariant(_ base: ForecastResponse, slug: String, name: String) -> ForecastResponse {
+        ForecastResponse(
+            resortSlug: slug,
+            resortName: name,
+            region: base.region,
+            timezone: base.timezone,
+            briefing: base.briefing,
+            bands: base.bands,
+            models: base.models,
+            provenance: base.provenance
+        )
+    }
+
+    private static func weatherAlert(id: String) -> WeatherAlert {
+        WeatherAlert(
+            id: id, event: "Winter Storm Warning", severity: .unknown, headline: "h",
+            description: "d", startsAt: "2026-12-10T00:00:00Z", expiresAt: "2026-12-11T00:00:00Z", source: "test"
+        )
+    }
+
+    private static func alertsData(slug: String, alerts: [WeatherAlert]) throws -> Data {
+        try JSONEncoder().encode(
+            AlertsResponse(resortSlug: slug, resortName: slug, alerts: alerts, updatedAt: "now")
+        )
+    }
+
+    private static let pointPath = "/v1/forecast/point"
+    private static let searchPath = "/v1/resorts/search"
+
+    private static func pointLocation(name: String, latitude: Double) -> SearchLocationResult {
+        SearchLocationResult(
+            name: name, region: "Valais", country: "CH", latitude: latitude, longitude: 7.75,
+            elevationM: 1620.4, timezone: "Europe/Zurich", isCurated: false
+        )
+    }
+
     private static let liveResortCount = 3
 
-    /// Live payloads deliberately differ from the bundled seed (3 resorts vs 30+, distinct observation stamp)
-    /// so "live data applied" is distinguishable from "bundled fixture still showing".
+    /// Live payloads deliberately differ from the bundled seed (3 resorts vs 30+, renamed forecast, distinct
+    /// observation stamp) so "live data applied" is distinguishable from "bundled fixture still showing".
     private struct LivePayloads {
         let resorts: [Resort]
         let resortsData: Data
@@ -789,6 +848,7 @@ struct CirqueCoreTests {
         let forecastData: Data
         let observations: ObservationsResponse
         let observationsData: Data
+        let dashboard: DashboardResponse
         let dashboardData: Data
         let alert: WeatherAlert
         let alertsData: Data
@@ -796,7 +856,9 @@ struct CirqueCoreTests {
         init() throws {
             let all = try CirqueFixtures.loadResorts()
             resorts = Array(all.prefix(CirqueCoreTests.liveResortCount))
-            forecast = try CirqueFixtures.loadAltaForecast()
+            forecast = CirqueCoreTests.forecastVariant(
+                try CirqueFixtures.loadAltaForecast(), slug: "alta", name: "Alta Ski Area (live)"
+            )
             compare = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: forecast)
             observations = ObservationsResponse(
                 resortSlug: "alta", resortName: "Alta Ski Area", stations: [], updatedAt: "LIVE-OBS"
@@ -810,7 +872,8 @@ struct CirqueCoreTests {
             compareData = try encoder.encode(compare)
             forecastData = try encoder.encode(forecast)
             observationsData = try encoder.encode(observations)
-            dashboardData = try encoder.encode(CirqueFixtures.sampleDashboard(from: compare))
+            dashboard = CirqueFixtures.sampleDashboard(from: compare)
+            dashboardData = try encoder.encode(dashboard)
             alertsData = try encoder.encode(
                 AlertsResponse(resortSlug: "alta", resortName: "Alta Ski Area", alerts: [alert], updatedAt: "now")
             )
@@ -958,9 +1021,9 @@ struct CirqueCoreTests {
         #expect(store.observations["alta"] != live.observations)
     }
 
-    @Test("refreshCurrentResort: observations failure keeps live forecast and uses sample observations")
+    @Test("refreshCurrentResort: observations failure keeps the live forecast and shows no sample stations")
     @MainActor
-    func refreshCurrentResortObservationsFailureUsesSample() async throws {
+    func refreshCurrentResortObservationsFailureLeavesObservationsEmpty() async throws {
         let live = try LivePayloads()
         var routes = live.healthyRoutes()
         routes["/v1/resorts/alta/observations"] = .fail(504, "SNOTEL timeout")
@@ -968,7 +1031,6 @@ struct CirqueCoreTests {
         defer { rig.cleanup() }
         let store = rig.store
         store.observations["alta"] = nil
-        let altaResort = try #require(store.resorts.first { $0.slug == "alta" })
 
         await store.refreshCurrentResort()
 
@@ -976,8 +1038,664 @@ struct CirqueCoreTests {
         #expect(store.lastError == nil)
         #expect(store.forecasts["alta"] == live.forecast)
         #expect(store.forecastCachedAt["alta"] == nil)
-        #expect(store.observations["alta"] == CirqueFixtures.sampleObservations(for: altaResort))
+        #expect(store.observations["alta"] == nil)
+        #expect(store.currentObservations == nil)
         #expect(store.alerts == [live.alert])
+    }
+
+    @Test("refreshCurrentResort: a failed forecast does not invent sample observations either")
+    @MainActor
+    func refreshCurrentResortForecastFailureLeavesObservationsEmpty() async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/forecast"] = .fail(503, "forecast-down")
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.observations["alta"] = nil
+
+        await store.refreshCurrentResort()
+
+        #expect(store.usingOfflineFallback == true)
+        #expect(store.observations["alta"] == nil)
+    }
+
+    // MARK: - ResortStore selection races
+
+    @Test("loadInitialData: switching resort mid-load stores the forecast under the resort that was fetched")
+    @MainActor
+    func loadInitialDataKeepsFetchedSlugWhenSelectionChanges() async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/forecast"] = .ok(live.forecastData, delay: 0.3)
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.observations["alta"] = nil
+
+        let load = Task { await store.loadInitialData() }
+        await Self.waitUntil { store.isLoading }
+        #expect(store.isLoading)
+        store.selectedResortSlug = "snowbird"
+        await load.value
+
+        #expect(store.forecasts["alta"] == live.forecast)
+        #expect(store.observations["alta"] == live.observations)
+        #expect(await rig.cache.loadForecast(for: "alta")?.forecast == live.forecast)
+        // Nothing of Alta's lands on the resort selected while the load was in flight.
+        #expect(store.forecasts["snowbird"] == nil)
+        #expect(store.forecastCachedAt["snowbird"] == nil)
+        #expect(store.observations["snowbird"] == nil)
+        #expect(await rig.cache.loadForecast(for: "snowbird") == nil)
+        #expect(store.currentForecast == nil)
+        #expect(store.alerts.isEmpty)
+        // The live Alta forecast is real data, so it does feed powder alerts.
+        #expect(store.alertMatches.count == 2)
+    }
+
+    @Test("loadInitialData: a failed forecast falls back to the fetched resort's cache entry after a switch")
+    @MainActor
+    func loadInitialDataCacheFallbackKeepsFetchedSlug() async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/forecast"] = .fail(503, "forecast-down", delay: 0.3)
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
+        try await rig.cache.saveForecast(live.forecast, for: "alta", cachedAt: cachedAt)
+
+        let load = Task { await store.loadInitialData() }
+        await Self.waitUntil { store.isLoading }
+        store.selectedResortSlug = "snowbird"
+        await load.value
+
+        #expect(store.forecasts["alta"] == live.forecast)
+        #expect(store.forecastCachedAt["alta"] == cachedAt)
+        #expect(store.forecasts["snowbird"] == nil)
+        #expect(store.forecastCachedAt["snowbird"] == nil)
+    }
+
+    @Test("loadInitialData: resort alerts are not applied once a point location is active")
+    @MainActor
+    func loadInitialDataSkipsAlertsForActivePointLocation() async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/alerts"] = .ok(live.alertsData, delay: 0.3)
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+
+        let load = Task { await store.loadInitialData() }
+        await Self.waitUntil { store.isLoading }
+        store.activePointLocation = Self.pointLocation(name: "Point A", latitude: 46.0)
+        await load.value
+
+        #expect(store.alerts.isEmpty)
+        #expect(store.forecasts["alta"] == live.forecast)
+    }
+
+    @Test("Point forecasts: a slower response for an earlier location never replaces the current one",
+          arguments: ["select-success", "select-failure", "refresh-success"])
+    @MainActor
+    func latePointForecastDoesNotReplaceNewerSelection(mode: String) async throws {
+        let live = try LivePayloads()
+        let rig = try Self.makeRig(routes: [:])
+        defer { rig.cleanup() }
+        let store = rig.store
+
+        let pointA = Self.pointLocation(name: "Point A", latitude: 46.0)
+        let pointB = Self.pointLocation(name: "Point B", latitude: 47.0)
+        let forecastA = Self.forecastVariant(live.forecast, slug: "point-a", name: "Point A")
+        let forecastB = Self.forecastVariant(live.forecast, slug: "point-b", name: "Point B")
+        let dataA = try JSONEncoder().encode(forecastA)
+        let dataB = try JSONEncoder().encode(forecastB)
+        let failA = mode == "select-failure"
+
+        // With a delay set, the stub answers off the URL loading thread, so A can wait on a gate
+        // until B has been applied. The order is sequenced, not timed.
+        let gate = DispatchSemaphore(value: 0)
+        MockURLProtocol.configure(delays: [Self.pointPath: 0.01])
+        MockURLProtocol.setHandler { request in
+            let url = try #require(request.url)
+            let isA = CirqueCoreTests.queryItems(url)["name"] == "Point A"
+            if isA {
+                _ = gate.wait(timeout: .now() + 10)
+                if failA { throw URLError(.timedOut) }
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, isA ? dataA : dataB)
+        }
+
+        let first: Task<Void, Never>
+        if mode == "refresh-success" {
+            store.activePointLocation = pointA
+            first = Task { await store.refreshCurrentResort() }
+        } else {
+            first = Task { await store.selectSearchResult(pointA) }
+        }
+        await Self.waitUntil { store.isLoading && store.activePointLocation == pointA }
+        #expect(store.activePointLocation == pointA)
+
+        await store.selectSearchResult(pointB)
+        #expect(store.currentForecast == forecastB)
+
+        gate.signal()
+        await first.value
+
+        #expect(store.activePointLocation == pointB)
+        #expect(store.currentForecast == forecastB)
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("refreshCurrentResort: a late response for the previous resort leaves the new resort's alerts and status alone",
+          arguments: [false, true])
+    @MainActor
+    func lateResortResponseDoesNotTouchNewSelection(lateForecastFails: Bool) async throws {
+        let live = try LivePayloads()
+        let snowbirdForecast = Self.forecastVariant(live.forecast, slug: "snowbird", name: "Snowbird (live)")
+        let snowbirdAlert = Self.weatherAlert(id: "snowbird-alert")
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/forecast"] = lateForecastFails
+            ? StubRoute.fail(503, "alta-down", delay: 0.3)
+            : StubRoute.ok(live.forecastData, delay: 0.3)
+        routes["/v1/resorts/snowbird/forecast"] = .ok(try JSONEncoder().encode(snowbirdForecast))
+        routes["/v1/resorts/snowbird/alerts"] = .ok(try Self.alertsData(slug: "snowbird", alerts: [snowbirdAlert]))
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+
+        let altaRefresh = Task { await store.refreshCurrentResort() }
+        await Self.waitUntil { store.isLoading }
+        await store.selectResort("snowbird")
+        await altaRefresh.value
+
+        #expect(store.selectedResortSlug == "snowbird")
+        #expect(store.forecasts["snowbird"] == snowbirdForecast)
+        #expect(store.alerts == [snowbirdAlert])
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+        if !lateForecastFails {
+            // The per-resort entry still takes the late payload.
+            #expect(store.forecasts["alta"] == live.forecast)
+        }
+    }
+
+    @Test("selectResort clears the previous resort's alerts before the new fetch returns")
+    @MainActor
+    func selectResortClearsPreviousAlertsImmediately() async throws {
+        let live = try LivePayloads()
+        let snowbirdForecast = Self.forecastVariant(live.forecast, slug: "snowbird", name: "Snowbird (live)")
+        let routes: [String: StubRoute] = [
+            "/v1/resorts/snowbird/forecast": .ok(try JSONEncoder().encode(snowbirdForecast), delay: 0.3)
+        ]
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.alerts = [live.alert]
+
+        let select = Task { await store.selectResort("snowbird") }
+        await Self.waitUntil { store.isLoading && store.selectedResortSlug == "snowbird" }
+        #expect(store.isLoading)
+        #expect(store.alerts.isEmpty)
+        await select.value
+
+        #expect(store.forecasts["snowbird"] == snowbirdForecast)
+        #expect(store.alerts.isEmpty)
+    }
+
+    @Test("refreshCurrentResort: a cancelled refresh is not treated as an outage")
+    @MainActor
+    func refreshCurrentResortCancellationLeavesStateUntouched() async throws {
+        let live = try LivePayloads()
+        var routes: [String: StubRoute] = [:]
+        for (path, route) in live.healthyRoutes() {
+            routes[path] = StubRoute(status: route.status, body: route.body, delay: 0.2)
+        }
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
+        try await rig.cache.saveForecast(live.forecast, for: "alta", cachedAt: cachedAt)
+        let bundled = store.forecasts["alta"]
+        store.alerts = [live.alert]
+
+        let refresh = Task { await store.refreshCurrentResort() }
+        await Self.waitUntil { store.isLoading }
+        refresh.cancel()
+        await refresh.value
+
+        #expect(store.isLoading == false)
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+        #expect(store.alerts == [live.alert])
+        // Neither the live payload nor the disk-cache fallback is applied.
+        #expect(store.forecasts["alta"] == bundled)
+        #expect(store.forecastCachedAt["alta"] == nil)
+    }
+
+    // MARK: - Powder alerts and bundled data
+
+    @Test("alertMatches ignores the bundled preview forecast and evaluates live forecasts")
+    @MainActor
+    func alertMatchesIgnoresBundledForecast() async throws {
+        let live = try LivePayloads()
+        let rig = try Self.makeRig(routes: live.healthyRoutes())
+        defer { rig.cleanup() }
+        let store = rig.store
+
+        // The bundled Alta fixture satisfies both default rules, so an empty list proves it is excluded.
+        let bundled = try #require(store.forecasts["alta"])
+        #expect(PowderAlertEngine.evaluate(forecast: bundled, rules: store.alertRules).count == 2)
+        #expect(store.alertMatches.isEmpty)
+
+        await store.refreshCurrentResort()
+
+        #expect(store.alertMatches.count == 2)
+        #expect(store.alertMatches.allSatisfy { $0.resortSlug == "alta" && $0.resortName == "Alta Ski Area (live)" })
+    }
+
+    @Test("alertMatches: a disk-cached forecast counts, a failed fetch with no cache keeps the bundled one excluded",
+          arguments: [true, false])
+    @MainActor
+    func alertMatchesAfterForecastFailure(hasCache: Bool) async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/resorts/alta/forecast"] = .fail(503, "forecast-down")
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        if hasCache {
+            try await rig.cache.saveForecast(
+                live.forecast, for: "alta", cachedAt: Date(timeIntervalSince1970: 1_765_344_000)
+            )
+        }
+
+        await store.refreshCurrentResort()
+
+        #expect(store.alertMatches.count == (hasCache ? 2 : 0))
+    }
+
+    // MARK: - Dashboard
+
+    @Test("Dashboard requests ask for 100 leaders, matching web and Android")
+    @MainActor
+    func dashboardRequestsCarryLeaderLimit() async throws {
+        let live = try LivePayloads()
+        let log = RequestLog()
+        let rig = try Self.makeRig(routes: live.healthyRoutes(), log: log)
+        defer { rig.cleanup() }
+
+        await rig.store.loadInitialData()
+        await rig.store.refreshDashboard()
+
+        let urls = log.urls(forPath: "/v1/dashboard")
+        #expect(urls.count == 2)
+        for url in urls {
+            #expect(Self.queryItems(url) == ["limit": "100"])
+        }
+    }
+
+    @Test("refreshDashboard: success applies and caches the live dashboard")
+    @MainActor
+    func refreshDashboardSuccess() async throws {
+        let live = try LivePayloads()
+        let rig = try Self.makeRig(routes: live.healthyRoutes())
+        defer { rig.cleanup() }
+        let store = rig.store
+        #expect(store.dashboard != nil)
+        #expect(store.dashboard != live.dashboard)  // bundled seed tracks 30+ resorts, live tracks 3
+
+        await store.refreshDashboard()
+
+        #expect(store.isLoading == false)
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+        #expect(store.dashboard == live.dashboard)
+        #expect(store.dashboardCachedAt == nil)
+        #expect(await rig.cache.loadDashboard()?.dashboard == live.dashboard)
+    }
+
+    @Test("refreshDashboard: failure falls back to the disk cache with its timestamp")
+    @MainActor
+    func refreshDashboardFailureUsesCache() async throws {
+        let live = try LivePayloads()
+        var routes = live.healthyRoutes()
+        routes["/v1/dashboard"] = .fail(503, "dashboard-down")
+        let rig = try Self.makeRig(routes: routes)
+        defer { rig.cleanup() }
+        let store = rig.store
+        let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
+        try await rig.cache.saveDashboard(live.dashboard, cachedAt: cachedAt)
+
+        await store.refreshDashboard()
+
+        #expect(store.isLoading == false)
+        #expect(store.usingOfflineFallback == true)
+        #expect(store.lastError == "Cirque API returned HTTP 503: dashboard-down")
+        #expect(store.dashboard == live.dashboard)
+        #expect(store.dashboardCachedAt == cachedAt)
+    }
+
+    @Test("refreshDashboard: failure without a cache keeps the shown dashboard, or rebuilds one from compare items")
+    @MainActor
+    func refreshDashboardFailureWithoutCache() async throws {
+        let rig = try Self.makeRig(routes: ["/v1/dashboard": .fail(503, "dashboard-down")])
+        defer { rig.cleanup() }
+        let store = rig.store
+        let seeded = try #require(store.dashboard)
+
+        await store.refreshDashboard()
+
+        #expect(store.usingOfflineFallback == true)
+        #expect(store.dashboard == seeded)
+        #expect(store.dashboardCachedAt == nil)
+
+        store.dashboard = nil
+        await store.refreshDashboard()
+
+        #expect(!store.compareItems.isEmpty)
+        #expect(store.dashboard == CirqueFixtures.sampleDashboard(from: store.compareItems))
+        #expect(store.dashboardCachedAt == nil)
+    }
+
+    @Test("refreshDashboard: an error followed by a successful retry clears the offline state")
+    @MainActor
+    func refreshDashboardErrorThenRetry() async throws {
+        let live = try LivePayloads()
+        var failing = live.healthyRoutes()
+        failing["/v1/dashboard"] = .fail(500, "dashboard-down")
+        let rig = try Self.makeRig(routes: failing)
+        defer { rig.cleanup() }
+        let store = rig.store
+        let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
+        try await rig.cache.saveDashboard(live.dashboard, cachedAt: cachedAt)
+
+        await store.refreshDashboard()
+        #expect(store.usingOfflineFallback == true)
+        #expect(store.lastError == "Cirque API returned HTTP 500: dashboard-down")
+        #expect(store.dashboardCachedAt == cachedAt)
+
+        Self.install(routes: live.healthyRoutes())
+        await store.refreshDashboard()
+
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+        #expect(store.dashboard == live.dashboard)
+        #expect(store.dashboardCachedAt == nil)
+    }
+
+    // MARK: - Search
+
+    private static let remoteSearchResult = SearchLocationResult(
+        name: "Remote Test Peak", region: "Valais", country: "CH", latitude: 46.02, longitude: 7.75,
+        elevationM: 1620, timezone: "Europe/Zurich", isCurated: false
+    )
+
+    @Test("performSearch: success lists remote rows after the catalog matches")
+    @MainActor
+    func performSearchSuccess() async throws {
+        let remote = Self.remoteSearchResult
+        let log = RequestLog()
+        let rig = try Self.makeRig(routes: [Self.searchPath: .ok(try JSONEncoder().encode([remote]))], log: log)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchQuery = "  Alta "
+
+        await store.performSearch()
+
+        #expect(store.isSearching == false)
+        #expect(store.searchResults == [remote])
+        let catalog = store.catalogSearchResults()
+        #expect(catalog.contains { $0.slug == "alta" })
+        #expect(store.suggestedSearchResults == catalog + [remote])
+        // The trimmed query is what goes on the wire.
+        let urls = log.urls(forPath: Self.searchPath)
+        #expect(urls.count == 1)
+        #expect(urls.first.map { Self.queryItems($0) } == ["q": "Alta"])
+    }
+
+    @Test("performSearch: a failed request falls back to catalog rows")
+    @MainActor
+    func performSearchFailureFallsBackToCatalog() async throws {
+        let rig = try Self.makeRig(routes: [Self.searchPath: .fail(500, "search-down")])
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchQuery = "Alta"
+
+        await store.performSearch()
+
+        #expect(store.isSearching == false)
+        #expect(!store.searchResults.isEmpty)
+        #expect(store.searchResults == store.catalogSearchResults(limit: store.filteredResorts.count))
+        #expect(store.searchResults.allSatisfy { $0.isCurated })
+        // Catalog rows are merged by id, never listed twice.
+        let ids = store.suggestedSearchResults.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        // A search failure is not an app-wide outage.
+        #expect(store.usingOfflineFallback == false)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("performSearch: an error followed by a retry shows the remote rows")
+    @MainActor
+    func performSearchErrorThenRetry() async throws {
+        let remote = Self.remoteSearchResult
+        let rig = try Self.makeRig(routes: [Self.searchPath: .fail(502, "search-down")])
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchQuery = "Alta"
+
+        await store.performSearch()
+        #expect(store.searchResults.allSatisfy { $0.isCurated })
+        #expect(!store.searchResults.contains(remote))
+
+        Self.install(routes: [Self.searchPath: .ok(try JSONEncoder().encode([remote]))])
+        await store.performSearch()
+
+        #expect(store.searchResults == [remote])
+        #expect(store.suggestedSearchResults.last == remote)
+    }
+
+    @Test("performSearch: a blank query clears results without a request")
+    @MainActor
+    func performSearchBlankQueryMakesNoRequest() async throws {
+        let log = RequestLog()
+        let rig = try Self.makeRig(routes: [:], log: log)
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchResults = [Self.remoteSearchResult]
+        store.searchQuery = "  \n "
+
+        await store.performSearch()
+
+        #expect(store.searchResults.isEmpty)
+        #expect(store.suggestedSearchResults.isEmpty)
+        #expect(store.isSearching == false)
+        #expect(log.requests.isEmpty)
+    }
+
+    @Test("performSearch: a response for a query the user has since changed is dropped")
+    @MainActor
+    func performSearchDropsResponseForChangedQuery() async throws {
+        let remote = Self.remoteSearchResult
+        let rig = try Self.makeRig(
+            routes: [Self.searchPath: .ok(try JSONEncoder().encode([remote]), delay: 0.3)]
+        )
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchQuery = "Alta"
+
+        let search = Task { await store.performSearch() }
+        await Self.waitUntil { store.isSearching }
+        #expect(store.isSearching)
+        store.searchQuery = "Zermatt"
+        await search.value
+
+        #expect(store.isSearching == false)
+        #expect(store.searchResults.isEmpty)
+        #expect(!store.suggestedSearchResults.contains(remote))
+    }
+
+    // MARK: - CirqueAPIClient request shape and envelopes
+
+    @Test("CirqueAPIClient.fetchResorts sends a JSON GET and decodes bare and wrapped lists")
+    func apiClientFetchResortsShapeAndEnvelopes() async throws {
+        let client = Self.makeMockClient()
+        let log = RequestLog()
+        defer { Self.resetMock() }
+        let resorts = Array(try CirqueFixtures.loadResorts().prefix(2))
+        let encoder = JSONEncoder()
+        let bodies: [Data] = try [
+            encoder.encode(resorts),
+            encoder.encode(["resorts": resorts])
+        ]
+
+        for body in bodies {
+            Self.install(routes: ["/v1/resorts": .ok(body)], log: log)
+            let decoded = try await client.fetchResorts()
+            #expect(decoded == resorts)
+        }
+
+        let requests = log.requests
+        #expect(requests.count == 2)
+        for request in requests {
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+            #expect(request.url?.absoluteString == "https://mock.cirque.test/v1/resorts")
+        }
+    }
+
+    @Test("CirqueAPIClient.fetchCompare decodes bare, resorts-wrapped and items-wrapped lists")
+    func apiClientFetchCompareEnvelopes() async throws {
+        let client = Self.makeMockClient()
+        let log = RequestLog()
+        defer { Self.resetMock() }
+        let live = try LivePayloads()
+        let encoder = JSONEncoder()
+        let bodies: [Data] = try [
+            live.compareData,
+            encoder.encode(["resorts": live.compare]),
+            encoder.encode(["items": live.compare])
+        ]
+
+        for body in bodies {
+            Self.install(routes: ["/v1/compare": .ok(body)], log: log)
+            let decoded = try await client.fetchCompare()
+            #expect(decoded == live.compare)
+        }
+        #expect(log.urls(forPath: "/v1/compare").count == 3)
+
+        // An object with none of the known keys is a decoding failure, not an empty list.
+        Self.install(routes: ["/v1/compare": .ok(Data(#"{"rows":[]}"#.utf8))])
+        do {
+            _ = try await client.fetchCompare()
+            Issue.record("Expected a DecodingError for an unknown envelope")
+        } catch is DecodingError {
+            // expected
+        }
+    }
+
+    @Test("CirqueAPIClient.searchLocations sends the trimmed query, decodes every envelope and skips blank queries")
+    func apiClientSearchLocationsShapeAndEnvelopes() async throws {
+        let client = Self.makeMockClient()
+        let log = RequestLog()
+        defer { Self.resetMock() }
+        let results = [Self.remoteSearchResult]
+        let encoder = JSONEncoder()
+        let bodies: [Data] = try [
+            encoder.encode(results),
+            encoder.encode(["results": results]),
+            encoder.encode(["items": results])
+        ]
+
+        for body in bodies {
+            Self.install(routes: [Self.searchPath: .ok(body)], log: log)
+            let decoded = try await client.searchLocations(query: "  alta ski \n")
+            #expect(decoded == results)
+        }
+        let urls = log.urls(forPath: Self.searchPath)
+        #expect(urls.count == 3)
+        for url in urls {
+            #expect(Self.queryItems(url) == ["q": "alta ski"])
+        }
+
+        let before = log.requests.count
+        let blank = try await client.searchLocations(query: " \n\t ")
+        #expect(blank.isEmpty)
+        #expect(log.requests.count == before)
+    }
+
+    @Test("CirqueAPIClient builds dashboard and point-forecast queries from its arguments")
+    func apiClientQueryShapes() async throws {
+        let client = Self.makeMockClient()
+        let log = RequestLog()
+        defer { Self.resetMock() }
+        let live = try LivePayloads()
+        Self.install(
+            routes: ["/v1/dashboard": .ok(live.dashboardData), Self.pointPath: .ok(live.forecastData)],
+            log: log
+        )
+
+        _ = try await client.fetchDashboard()
+        _ = try await client.fetchDashboard(slugs: [], limit: nil)
+        _ = try await client.fetchDashboard(slugs: ["alta", "snowbird"], limit: 5)
+        let dashboardURLs = log.urls(forPath: "/v1/dashboard")
+        #expect(dashboardURLs.map { Self.queryItems($0) } == [[:], [:], ["slugs": "alta,snowbird", "limit": "5"]])
+
+        let forecast = try await client.fetchPointForecast(
+            location: Self.pointLocation(name: "Point A", latitude: 46.0207)
+        )
+        #expect(forecast == live.forecast)
+        let pointURL = try #require(log.urls(forPath: Self.pointPath).first)
+        #expect(Self.queryItems(pointURL) == [
+            "lat": "46.0207",
+            "lon": "7.75",
+            "elevationM": "1620",  // rounded to a whole metre
+            "name": "Point A",
+            "region": "Valais",
+            "country": "CH",
+            "timezone": "Europe/Zurich"
+        ])
+    }
+
+    @Test("CirqueAPIClient surfaces HTTP, decoding and transport failures as distinct errors")
+    func apiClientErrorSurfaces() async throws {
+        let client = Self.makeMockClient()
+        defer { Self.resetMock() }
+
+        Self.install(routes: ["/v1/accuracy": .fail(500, "")])
+        do {
+            _ = try await client.fetchAccuracy()
+            Issue.record("Expected CirqueAPIError.httpStatus for an empty 500 response")
+        } catch let error as CirqueAPIError {
+            guard case .httpStatus(let code, let body) = error else {
+                Issue.record("Unexpected CirqueAPIError case: \(error)")
+                return
+            }
+            #expect(code == 500)
+            #expect(body.isEmpty)
+            // No dangling ": " when the body is empty.
+            #expect(error.errorDescription == "Cirque API returned HTTP 500")
+            #expect(error.localizedDescription == "Cirque API returned HTTP 500")
+        }
+
+        Self.install(routes: ["/v1/accuracy": .ok(Data("{ not json".utf8))])
+        do {
+            _ = try await client.fetchAccuracy()
+            Issue.record("Expected a DecodingError for an invalid JSON body")
+        } catch is DecodingError {
+            // expected
+        }
+
+        MockURLProtocol.setHandler { _ in throw URLError(.notConnectedToInternet) }
+        do {
+            _ = try await client.fetchResorts()
+            Issue.record("Expected a URLError for a transport failure")
+        } catch let error as URLError {
+            #expect(error.code == .notConnectedToInternet)
+        }
     }
 }
 
@@ -1037,6 +1755,8 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         Self.lock.unlock()
 
         let deliver: @Sendable () -> Void = { [self] in
+            // A cancelled load must not message its client or count as delivered.
+            guard !isStopped else { return }
             do {
                 let (response, data) = try handler(request)
                 Self.lock.lock()
@@ -1056,5 +1776,18 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    override func stopLoading() {}
+    private let stopLock = NSLock()
+    private var stopped = false
+
+    private var isStopped: Bool {
+        stopLock.lock()
+        defer { stopLock.unlock() }
+        return stopped
+    }
+
+    override func stopLoading() {
+        stopLock.lock()
+        defer { stopLock.unlock() }
+        stopped = true
+    }
 }

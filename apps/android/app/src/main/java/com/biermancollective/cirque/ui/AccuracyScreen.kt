@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,13 +48,20 @@ fun AccuracyScreen(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (state.isLoading && state.liveSummary == null && state.scorecard == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // Scrollable so the pull-to-refresh gesture has a nested-scroll source.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center,
+            ) {
                 CircularProgressIndicator()
             }
         } else if (state.errorMessage != null && state.liveSummary == null && state.scorecard == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {

@@ -125,6 +125,11 @@ public final class ResortStore {
         static let alertRules = "cirque.alertRules"
     }
 
+    /// Matches web and Android, which request the full leaderboard instead of the API default of 20.
+    private enum DashboardRequest {
+        static let leaderLimit = 100
+    }
+
     public var resorts: [Resort] = []
     public var selectedResortSlug: String {
         didSet { defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort) }
@@ -163,6 +168,9 @@ public final class ResortStore {
     private var searchResultsQuery: String = ""
     public var activePointLocation: SearchLocationResult?
     private var activePointForecast: ForecastResponse?
+    /// Slugs whose `forecasts` entry is the bundled preview fixture, not live or disk-cached data.
+    /// Powder alerts never evaluate these.
+    private var bundledForecastSlugs: Set<String> = []
 
     private let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
@@ -196,8 +204,8 @@ public final class ResortStore {
         }
 
         if let data = defaults.data(forKey: DefaultsKey.alertRules),
-           let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data),
-           !decoded.isEmpty {
+           let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data) {
+            // A stored empty list is the user's choice (every rule deleted), not a missing value.
             self.alertRules = decoded
         } else {
             self.alertRules = [
@@ -279,7 +287,10 @@ public final class ResortStore {
     }
 
     public var alertMatches: [PowderAlertMatch] {
-        let activeForecasts = Array(forecasts.values)
+        let activeForecasts = forecasts
+            .filter { !bundledForecastSlugs.contains($0.key) }
+            .sorted { $0.key < $1.key }
+            .map(\.value)
         return PowderAlertEngine.evaluate(forecasts: activeForecasts, rules: alertRules)
     }
 
@@ -339,7 +350,9 @@ public final class ResortStore {
             group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
             group.addTask { .alerts(await Self.fetchAlerts(client: client, slug: slug)) }
             group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
-            group.addTask { .dashboard(try? await client.fetchDashboard()) }
+            group.addTask {
+                .dashboard(try? await client.fetchDashboard(limit: DashboardRequest.leaderLimit))
+            }
 
             for await outcome in group {
                 switch outcome {
@@ -387,24 +400,30 @@ public final class ResortStore {
         }
 
         switch forecastResult {
+        // Store under the slug that was fetched: the selection can change while the load is in flight.
         case .success(let liveForecast):
-            self.forecasts[selectedResortSlug] = liveForecast
-            self.forecastCachedAt[selectedResortSlug] = nil
+            self.forecasts[slug] = liveForecast
+            self.forecastCachedAt[slug] = nil
+            self.bundledForecastSlugs.remove(slug)
             anyCoreSucceeded = true
-            try? await diskCache.saveForecast(liveForecast, for: selectedResortSlug)
+            try? await diskCache.saveForecast(liveForecast, for: slug)
         case .failure(let error):
             firstError = firstError ?? error
-            if let cachedForecast = await diskCache.loadForecast(for: selectedResortSlug) {
-                self.forecasts[selectedResortSlug] = cachedForecast.forecast
-                self.forecastCachedAt[selectedResortSlug] = cachedForecast.cachedAt
+            if let cachedForecast = await diskCache.loadForecast(for: slug) {
+                self.forecasts[slug] = cachedForecast.forecast
+                self.forecastCachedAt[slug] = cachedForecast.cachedAt
+                self.bundledForecastSlugs.remove(slug)
             }
         }
 
         if case .success(let liveObservations) = observationsResult {
-            self.observations[selectedResortSlug] = liveObservations
+            self.observations[slug] = liveObservations
         }
 
-        self.alerts = liveAlerts
+        // `alerts` is global, so it only takes this resort's alerts while this resort is still shown.
+        if slug == selectedResortSlug, activePointLocation == nil {
+            self.alerts = liveAlerts
+        }
         if let (corridorId, travel) = liveTravel {
             self.travelCorridors[corridorId] = travel
         }
@@ -433,6 +452,7 @@ public final class ResortStore {
         activePointLocation = nil
         activePointForecast = nil
         selectedResortSlug = slug
+        alerts = []
         await refreshCurrentResort()
     }
 
@@ -445,9 +465,12 @@ public final class ResortStore {
             alerts = []
             do {
                 let forecast = try await apiClient.fetchPointForecast(location: pointLocation)
+                guard activePointLocation == pointLocation else { return }
                 activePointForecast = forecast
                 usingOfflineFallback = false
             } catch {
+                guard activePointLocation == pointLocation else { return }
+                if Task.isCancelled || Self.isCancellation(error) { return }
                 usingOfflineFallback = true
                 lastError = error.localizedDescription
             }
@@ -478,36 +501,44 @@ public final class ResortStore {
             }
         }
 
+        // Per-slug dictionaries always take the response. `alerts`, `usingOfflineFallback` and
+        // `lastError` are global, so a late response for a resort that is no longer shown leaves them alone.
+        let isCurrent = slug == selectedResortSlug && activePointLocation == nil
+
         switch forecastResult {
         case .success(let liveForecast):
             forecasts[slug] = liveForecast
             forecastCachedAt[slug] = nil
+            bundledForecastSlugs.remove(slug)
+            // A failed observations fetch leaves the entry as it was; sample data is never shown as live.
             if case .success(let liveObs) = obsResult {
                 observations[slug] = liveObs
-            } else if observations[slug] == nil, let resort = resorts.first(where: { $0.slug == slug }) {
-                observations[slug] = CirqueFixtures.sampleObservations(for: resort)
             }
-            alerts = liveAlerts
             if let (corridorId, travel) = liveTravel {
                 travelCorridors[corridorId] = travel
             } else if let corridorId = TravelVisibility.corridorId(forResort: slug) {
                 travelCorridors[corridorId] = nil
             }
-            usingOfflineFallback = false
+            if isCurrent {
+                alerts = liveAlerts
+                usingOfflineFallback = false
+            }
             try? await diskCache.saveForecast(liveForecast, for: slug)
         case .failure(let error):
-            usingOfflineFallback = true
-            lastError = error.localizedDescription
-            alerts = []
+            // A cancelled refresh is not an outage: keep the current state.
+            if Task.isCancelled || Self.isCancellation(error) { return }
+            if isCurrent {
+                usingOfflineFallback = true
+                lastError = error.localizedDescription
+                alerts = []
+            }
             if let corridorId = TravelVisibility.corridorId(forResort: slug) {
                 travelCorridors[corridorId] = nil
             }
             if let cached = await diskCache.loadForecast(for: slug) {
                 forecasts[slug] = cached.forecast
                 forecastCachedAt[slug] = cached.cachedAt
-            }
-            if observations[slug] == nil, let resort = resorts.first(where: { $0.slug == slug }) {
-                observations[slug] = CirqueFixtures.sampleObservations(for: resort)
+                bundledForecastSlugs.remove(slug)
             }
         }
     }
@@ -518,12 +549,13 @@ public final class ResortStore {
         defer { isLoading = false }
 
         do {
-            let liveDashboard = try await apiClient.fetchDashboard()
+            let liveDashboard = try await apiClient.fetchDashboard(limit: DashboardRequest.leaderLimit)
             self.dashboard = liveDashboard
             self.dashboardCachedAt = nil
             self.usingOfflineFallback = false
             try? await diskCache.saveDashboard(liveDashboard)
         } catch {
+            if Task.isCancelled || Self.isCancellation(error) { return }
             self.usingOfflineFallback = true
             self.lastError = error.localizedDescription
             if let cached = await diskCache.loadDashboard() {
@@ -615,9 +647,13 @@ public final class ResortStore {
 
         do {
             let forecast = try await apiClient.fetchPointForecast(location: location)
+            // A slower response for an earlier pick must not replace the location shown now.
+            guard activePointLocation == location else { return }
             activePointForecast = forecast
             usingOfflineFallback = false
         } catch {
+            guard activePointLocation == location else { return }
+            if Task.isCancelled || Self.isCancellation(error) { return }
             usingOfflineFallback = true
             lastError = error.localizedDescription
         }
@@ -644,6 +680,12 @@ public final class ResortStore {
         _ body: @Sendable () async throws -> T
     ) async -> Result<T, Error> {
         do { return .success(try await body()) } catch { return .failure(error) }
+    }
+
+    private nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 
     private nonisolated static func fetchAlerts(client: CirqueAPIClient, slug: String) async -> [WeatherAlert] {
@@ -703,6 +745,7 @@ public final class ResortStore {
         }
         if let altaForecast = try? CirqueFixtures.loadAltaForecast() {
             self.forecasts[altaForecast.resortSlug] = altaForecast
+            self.bundledForecastSlugs.insert(altaForecast.resortSlug)
             if !resorts.isEmpty, compareItems.isEmpty {
                 self.compareItems = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: altaForecast)
             }

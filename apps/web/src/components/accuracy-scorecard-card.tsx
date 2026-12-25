@@ -2,25 +2,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SortableHeaderButton } from "@/components/ui/sortable-header";
 import { getAriaSort } from "@/lib/table-sort";
-import { type UnitSystem, cmToIn } from "@/lib/units";
+import { type UnitSystem, formatBiasCm, formatErrorCm } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelMetric } from "@cirque/contracts";
 import { flexRender } from "@tanstack/react-table";
 import type { LegacyRow, LegacyTable } from "@tanstack/react-table/legacy";
-
-function formatErrorCm(cm: number, unit: UnitSystem): string {
-  if (unit === "imperial") {
-    return `${cmToIn(cm).toFixed(2)}"`;
-  }
-  return `${cm.toFixed(1)} cm`;
-}
-
-function formatBiasCm(cm: number, unit: UnitSystem): string {
-  const val = unit === "imperial" ? cmToIn(cm) : cm;
-  const sign = val > 0 ? "+" : "";
-  const suffix = unit === "imperial" ? '"' : " cm";
-  return `${sign}${val.toFixed(unit === "imperial" ? 2 : 1)}${suffix}`;
-}
 
 export function AccuracyScorecardCard({
   table,

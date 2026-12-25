@@ -95,7 +95,7 @@ public struct AlertsView: View {
                         }
                         Spacer()
                         Toggle(
-                            "",
+                            "Alert rule for \(ruleResortLabel(rule))",
                             isOn: Binding(
                                 get: { rule.isEnabled },
                                 set: { _ in store.toggleAlertRule(rule.id) }

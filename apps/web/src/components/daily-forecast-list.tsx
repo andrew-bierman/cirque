@@ -41,6 +41,19 @@ export function DailyForecastList({
   );
   const totalSnowCm = visibleDays.reduce((sum, d) => sum + d.snow.p50Cm, 0);
 
+  if (daily.length === 0) {
+    return (
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle>Snowfall Outlook</CardTitle>
+          <CardDescription>
+            Daily snowfall outlook is not available for this location yet.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+
   return (
     <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">

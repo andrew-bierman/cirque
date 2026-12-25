@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -13,8 +14,10 @@ import com.biermancollective.cirque.model.sanitizePowderAlertRules
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
+import java.io.IOException
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 
@@ -34,23 +37,29 @@ class CirquePreferences internal constructor(
         val DEFAULT_SAVED_RESORTS: Set<String> = emptySet()
     }
 
-    val savedResortSlugs: Flow<Set<String>> = dataStore.data.map { prefs ->
+    // A failed read (corrupt or unreadable file) falls back to defaults instead of
+    // crashing the eager stateIn collectors in the ViewModel.
+    private val safeData: Flow<Preferences> = dataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
+    val savedResortSlugs: Flow<Set<String>> = safeData.map { prefs ->
         prefs[SAVED_RESORTS] ?: DEFAULT_SAVED_RESORTS
     }
 
-    val unitSystem: Flow<UnitSystem> = dataStore.data.map { prefs ->
+    val unitSystem: Flow<UnitSystem> = safeData.map { prefs ->
         UnitSystem.fromKey(prefs[UNIT_SYSTEM])
     }
 
-    val themePreference: Flow<ThemePreference> = dataStore.data.map { prefs ->
+    val themePreference: Flow<ThemePreference> = safeData.map { prefs ->
         ThemePreference.fromKey(prefs[THEME_PREFERENCE])
     }
 
-    val seasonMode: Flow<SeasonMode> = dataStore.data.map { prefs ->
+    val seasonMode: Flow<SeasonMode> = safeData.map { prefs ->
         SeasonMode.fromKey(prefs[SEASON_MODE])
     }
 
-    val powderAlertRules: Flow<List<PowderAlertRule>> = dataStore.data.map { prefs ->
+    val powderAlertRules: Flow<List<PowderAlertRule>> = safeData.map { prefs ->
         decodePowderAlertRules(prefs[POWDER_ALERT_RULES])
     }
 

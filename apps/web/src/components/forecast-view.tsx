@@ -4,6 +4,7 @@ import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
 import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { ResortHeader } from "@/components/resort-header";
+import type { AlertsStatus } from "@/components/telemetry-panels";
 import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,13 +41,19 @@ export interface ForecastViewProps {
   isSaved: boolean;
   onToggleSave: () => void;
   alerts: WeatherAlert[];
+  /** Fetch state of the alerts feed; defaults to "ok" (alerts list is authoritative). */
+  alertsStatus?: AlertsStatus;
+  onRetryAlerts?: () => void;
   observations?: ObservationsResponse;
   observationsLoading: boolean;
+  /** True when observations failed to load and nothing is cached. */
+  observationsError?: boolean;
+  onRetryObservations?: () => void;
 }
 
 export function ForecastSkeleton() {
   return (
-    <div className="space-y-8">
+    <div role="status" aria-busy="true" aria-label="Loading forecast" className="space-y-8">
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
@@ -136,8 +143,12 @@ export function ForecastView({
   isSaved,
   onToggleSave,
   alerts,
+  alertsStatus = "ok",
+  onRetryAlerts,
   observations,
   observationsLoading,
+  observationsError = false,
+  onRetryObservations,
 }: ForecastViewProps) {
   const [horizon, setHorizon] = useState<ForecastHorizon>("24h");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -261,7 +272,11 @@ export function ForecastView({
           unit={unit}
           observations={pointLocation ? undefined : observations}
           observationsLoading={!pointLocation && observationsLoading}
+          observationsError={!pointLocation && observationsError}
+          onRetryObservations={onRetryObservations}
           alerts={pointLocation ? [] : alerts}
+          alertsStatus={pointLocation ? "unavailable" : alertsStatus}
+          onRetryAlerts={onRetryAlerts}
           horizon={horizon}
           onHorizonChange={handleHorizonChange}
         />

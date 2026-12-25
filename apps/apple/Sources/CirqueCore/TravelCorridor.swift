@@ -344,7 +344,10 @@ public enum TravelVisibility: Sendable {
             data.traction.source.url
         ]
         for candidate in candidates {
-            if let url = URL(string: candidate), url.scheme != nil {
+            // Only web links reach the UI; other schemes (tel:, javascript:, app deep links) are skipped.
+            if let url = URL(string: candidate),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
                 return url
             }
         }

@@ -564,7 +564,9 @@ export function attachClickedPointOverlay(
     onSelectLocation({
       name: `Peak ${lat.toFixed(2)}°, ${lng.toFixed(2)}°`,
       region: "Custom Point",
-      country: "GL",
+      // Country is unknown for an arbitrary clicked point; "" is the app-wide
+      // "unknown" value (see pointLocationFromForecastSearch).
+      country: "",
       latitude: lat,
       longitude: lng,
       elevationM: resolvedElevationM,

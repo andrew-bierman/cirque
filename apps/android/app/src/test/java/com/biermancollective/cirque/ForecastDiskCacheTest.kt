@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -191,6 +192,84 @@ class ForecastDiskCacheTest {
             "Expected no leftover .tmp files, found: $leftoverTempFiles",
             leftoverTempFiles.isEmpty(),
         )
+    }
+
+    @Test
+    fun sanitisesKeysSoHostileSlugsStayInsideTheCacheDir() = runTest {
+        // Nested so that even a successful "../.." escape would still land inside tempDir.
+        val cacheDir = File(tempDir, "outer/inner/cache")
+        val cache = ForecastDiskCache(cacheDir = cacheDir, clock = { nowEpochMs })
+
+        cache.saveForecast("../x y", sampleForecast(slug = "relative", snow24hMidP50 = 11.0))
+        cache.saveForecast("/../../escape", sampleForecast(slug = "absolute", snow24hMidP50 = 12.0))
+
+        val writtenFiles = tempDir.walkTopDown().filter { it.isFile }.toList()
+        assertEquals(
+            setOf("forecast_.._x_y.json", "forecast__.._.._escape.json"),
+            writtenFiles.map { it.name }.toSet(),
+        )
+        val canonicalCacheDir = cacheDir.canonicalFile
+        for (file in writtenFiles) {
+            assertEquals("Escaped the cache dir: $file", canonicalCacheDir, file.canonicalFile.parentFile)
+        }
+
+        assertEquals("relative", cache.loadForecast("../x y")?.data?.resortSlug)
+        assertEquals("absolute", cache.loadForecast("/../../escape")?.data?.resortSlug)
+        assertNull(cache.loadForecast("x y"))
+    }
+
+    @Test
+    fun trimsKeysAndMapsUnsafeCharactersToUnderscores() = runTest {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+
+        cache.saveForecast("  alta  ", sampleForecast(slug = "alta", snow24hMidP50 = 20.0))
+        assertTrue(File(tempDir, "forecast_alta.json").isFile)
+        assertEquals(20.0, cache.loadForecast("alta")!!.data.bands.mid.snow24h.p50Cm, 0.001)
+
+        cache.saveForecast("Jackson-Hole_2.0", sampleForecast(slug = "jackson", snow24hMidP50 = 21.0))
+        assertTrue("Letters, digits, dot, dash and underscore are kept", File(tempDir, "forecast_Jackson-Hole_2.0.json").isFile)
+
+        // Questionable: distinct keys that sanitise to the same name share one cache entry.
+        cache.saveForecast("a/b", sampleForecast(slug = "slash", snow24hMidP50 = 22.0))
+        assertEquals("slash", cache.loadForecast("a_b")?.data?.resortSlug)
+        cache.saveForecast("a b", sampleForecast(slug = "space", snow24hMidP50 = 23.0))
+        assertEquals("space", cache.loadForecast("a/b")?.data?.resortSlug)
+    }
+
+    @Test
+    fun swallowsWriteFailuresAndLaterLoadsReturnNull() = runTest {
+        // A regular file where the cache directory should be: mkdirs() and every write fail.
+        val blocker = File(tempDir, "not-a-directory").apply { writeText("occupied", Charsets.UTF_8) }
+        val cache = ForecastDiskCache(cacheDir = File(blocker, "cache"), clock = { nowEpochMs })
+
+        cache.saveForecast("alta", sampleForecast(slug = "alta", snow24hMidP50 = 18.0))
+        cache.saveResorts(emptyList())
+        cache.saveLiveVerificationSummary(LiveVerificationSummary(sampleCount = 1, source = "d1"))
+
+        assertNull(cache.loadForecast("alta"))
+        assertNull(cache.loadResorts())
+        assertNull(cache.loadLiveVerificationSummary())
+        assertNull(cache.loadDashboard())
+        assertTrue(blocker.isFile)
+        assertEquals("occupied", blocker.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun createsTheCacheDirectoryLazilyOnFirstWrite() = runTest {
+        val cacheDir = File(tempDir, "does/not/exist/yet")
+        val cache = ForecastDiskCache(cacheDir = cacheDir, clock = { nowEpochMs })
+        assertFalse("Constructing the cache must not touch the disk", cacheDir.exists())
+
+        assertNull(cache.loadForecast("alta"))
+        assertNull(cache.loadDashboard())
+        assertFalse("Reads must not create the directory", cacheDir.exists())
+
+        cache.saveForecast("alta", sampleForecast(slug = "alta", snow24hMidP50 = 18.0))
+        assertTrue(cacheDir.isDirectory)
+        val loaded = cache.loadForecast("alta")
+        assertNotNull(loaded)
+        assertEquals(nowEpochMs, loaded!!.cachedAtEpochMs)
+        assertEquals(listOf("forecast_alta.json"), cacheDir.listFiles().orEmpty().map { it.name })
     }
 
     private fun sampleForecast(slug: String, snow24hMidP50: Double): ForecastResponse {

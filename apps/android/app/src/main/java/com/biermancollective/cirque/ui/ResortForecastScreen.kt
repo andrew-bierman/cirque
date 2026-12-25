@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -50,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +145,14 @@ fun ResortForecastScreen(
         ) {
             when {
                 (state.isLoading || state.isRefreshing) && state.forecast == null -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // Scrollable so the pull-to-refresh gesture has a nested-scroll source.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .testTag("forecast_loading"),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         CircularProgressIndicator()
                     }
                 }
@@ -149,6 +160,7 @@ fun ResortForecastScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -173,7 +185,7 @@ fun ResortForecastScreen(
                 state.forecast != null -> {
                     val forecast = state.forecast
                     val bandForecast = forecast.bands.forKey(state.selectedBand)
-                    var modelsExpanded by remember { mutableStateOf(false) }
+                    var modelsExpanded by rememberSaveable { mutableStateOf(false) }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -207,7 +219,9 @@ fun ResortForecastScreen(
                             }
                         }
 
-                        if (seasonMode == SeasonMode.SUMMER || bandForecast.summerMetrics != null) {
+                        // The API always sends summerMetrics, so only the user's season
+                        // setting decides whether the summer card shows.
+                        if (seasonMode == SeasonMode.SUMMER) {
                             item {
                                 SummerConditionsCard(
                                     band = bandForecast,
@@ -274,6 +288,7 @@ fun ResortForecastScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp)
                             .testTag("forecast_empty_fallback"),
                         contentAlignment = Alignment.Center,
@@ -719,7 +734,7 @@ private fun ModelsAndPhysicsCard(
 
 @Composable
 private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
-    var expanded by remember(alertsResponse.resortSlug) { mutableStateOf(false) }
+    var expanded by rememberSaveable(alertsResponse.resortSlug) { mutableStateOf(false) }
     val topAlert = alertsResponse.alerts.minByOrNull { it.severity.ordinal }
     val topSeverity = topAlert?.severity ?: AlertSeverity.UNKNOWN
     val containerColor = when (topSeverity) {
@@ -934,7 +949,8 @@ private fun HourlyForecastSection(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(points, key = { it.time }) { hour ->
+                    // Index in the key: a DST fall-back repeats a local hour, and duplicate keys crash.
+                    itemsIndexed(points, key = { index, hour -> "$index-${hour.time}" }) { _, hour ->
                         HourlyStripCard(hour = hour, unitSystem = unitSystem)
                     }
                 }

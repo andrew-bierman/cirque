@@ -146,6 +146,18 @@ public struct CirqueRootView: View {
             }
             #endif
         }
+        // Compact tabs and the regular sidebar keep separate selection state; mirror them
+        // so rotating or resizing does not drop the user back on the dashboard.
+        .onChange(of: activeTab) { _, newValue in
+            if selectedSection != newValue {
+                selectedSection = newValue
+            }
+        }
+        .onChange(of: selectedSection) { _, newValue in
+            if let newValue, activeTab != newValue {
+                activeTab = newValue
+            }
+        }
         .task {
             guard !hasLoaded else { return }
             hasLoaded = true
@@ -192,8 +204,8 @@ public struct CirqueRootView: View {
                 NavigationStack {
                     DashboardView(store: store) { slug in
                         Task {
-                            await store.selectResort(slug)
                             activeTab = .forecast
+                            await store.selectResort(slug)
                         }
                     }
                     .toolbar { sharedToolbarContent }
@@ -233,8 +245,8 @@ public struct CirqueRootView: View {
                 NavigationStack {
                     ResortMapView(store: store) { slug in
                         Task {
-                            await store.selectResort(slug)
                             activeTab = .forecast
+                            await store.selectResort(slug)
                         }
                     }
                     .toolbar { sharedToolbarContent }
@@ -245,8 +257,8 @@ public struct CirqueRootView: View {
                 NavigationStack {
                     CompareView(store: store) { slug in
                         Task {
-                            await store.selectResort(slug)
                             activeTab = .forecast
+                            await store.selectResort(slug)
                         }
                     }
                     .toolbar { sharedToolbarContent }
@@ -372,8 +384,8 @@ public struct CirqueRootView: View {
         case .dashboard:
             DashboardView(store: store) { slug in
                 Task {
-                    await store.selectResort(slug)
                     selectedSection = .forecast
+                    await store.selectResort(slug)
                 }
             }
         case .forecast:
@@ -381,15 +393,15 @@ public struct CirqueRootView: View {
         case .map:
             ResortMapView(store: store) { slug in
                 Task {
-                    await store.selectResort(slug)
                     selectedSection = .forecast
+                    await store.selectResort(slug)
                 }
             }
         case .compare:
             CompareView(store: store) { slug in
                 Task {
-                    await store.selectResort(slug)
                     selectedSection = .forecast
+                    await store.selectResort(slug)
                 }
             }
         }

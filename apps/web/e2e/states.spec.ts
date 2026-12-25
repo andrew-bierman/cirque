@@ -1,0 +1,753 @@
+import { type Page, type Route, expect, test } from "@playwright/test";
+import {
+  getFixtureAccuracy,
+  getFixtureAlerts,
+  getFixtureCompare,
+  getFixtureDashboard,
+  getFixtureForecast,
+  getFixtureObservations,
+  getFixtureSearchLocations,
+} from "../src/lib/fixtures";
+import { installCirqueApiMocks } from "./api-mocks";
+
+const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+
+const ALL_CLEAR_ALERTS_COPY = "No active NWS winter weather advisories for this forecast zone.";
+const NO_STATIONS_COPY = /No USDA NRCS SNOTEL stations are linked to this mountain/;
+const DASHBOARD_EMPTY_COPY = "No resorts match this filter.";
+const POINT_FORECAST_URL =
+  "/forecast/point?lat=40.588&lon=-111.638&elevationM=3000&name=Mount+Superior&region=Wasatch&country=US&timezone=America%2FDenver";
+
+/**
+ * A manually released gate for holding a mocked response open. Error UI on the dev server is
+ * only reachable through HTTP error statuses (an aborted /v1 request silently falls back to
+ * fixtures), and pending UI is only reachable by not answering yet.
+ */
+function createGate() {
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
+async function fulfillJson(route: Route, body: unknown, status = 200) {
+  // The request can already be gone (navigation, query cancellation) by the time a held
+  // response is released; that is not a test failure.
+  await route
+    .fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+    .catch(() => {});
+}
+
+/** Lets React commit whatever the last network response caused before asserting absence. */
+async function settleFrames(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+}
+
+async function openSpotlight(page: Page) {
+  await page.getByRole("button", { name: "Search mountains worldwide" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mountain Spotlight Search" });
+  await expect(dialog).toBeVisible();
+  const input = dialog.getByRole("combobox", { name: "Search mountains worldwide" });
+  return { dialog, input };
+}
+
+test.describe("Cirque Web loading, error, and empty states", () => {
+  test.skip(isExternalBaseUrl, "Requires deterministic mocked /v1 responses");
+
+  let pageErrors: Error[] = [];
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = [];
+    page.on("pageerror", (error) => {
+      pageErrors.push(error);
+    });
+
+    await installCirqueApiMocks(page);
+  });
+
+  test.afterEach(async () => {
+    expect(pageErrors).toEqual([]);
+  });
+
+  test.describe("alerts and observations never read as all-clear when unknown", () => {
+    test("alerts 500 shows an unavailable row instead of all-clear, and Retry recovers the real alerts", async ({
+      page,
+    }) => {
+      let failAlerts = true;
+      await page.route("**/v1/resorts/alta/alerts", async (route) => {
+        if (failAlerts) {
+          return fulfillJson(route, { error: "NWS feed timeout" }, 500);
+        }
+        return fulfillJson(route, getFixtureAlerts("alta"));
+      });
+
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      await page.getByRole("tab", { name: "Wind & Advisories" }).click();
+      const windPanel = page.getByRole("tabpanel");
+
+      await expect(windPanel.getByText("Alerts unavailable")).toBeVisible();
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Active weather alerts" })).toHaveCount(0);
+
+      failAlerts = false;
+      await windPanel.getByRole("button", { name: "Retry loading alerts" }).click();
+
+      await expect(windPanel.getByText("Winter Storm Warning", { exact: true })).toBeVisible();
+      await expect(windPanel.getByText("Alerts unavailable")).toHaveCount(0);
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+      await expect(
+        page
+          .getByRole("region", { name: "Active weather alerts" })
+          .getByText("Winter Storm Warning", { exact: true }),
+      ).toBeVisible();
+    });
+
+    test("pending alerts show a loading line, and only a genuinely empty response shows all-clear", async ({
+      page,
+    }) => {
+      const gate = createGate();
+      await page.route("**/v1/resorts/alta/alerts", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, { ...getFixtureAlerts("alta"), alerts: [] });
+      });
+
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      await page.getByRole("tab", { name: "Wind & Advisories" }).click();
+      const windPanel = page.getByRole("tabpanel");
+      const loadingLine = windPanel.getByRole("status", { name: "Loading weather advisories" });
+
+      await expect(loadingLine).toBeVisible();
+      await expect(loadingLine).toHaveAttribute("aria-busy", "true");
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+      await expect(windPanel.getByText("Alerts unavailable")).toHaveCount(0);
+
+      gate.open();
+
+      await expect(windPanel.getByText(ALL_CLEAR_ALERTS_COPY)).toBeVisible();
+      await expect(loadingLine).toHaveCount(0);
+    });
+
+    test("point forecasts say advisories are not available instead of all-clear", async ({
+      page,
+    }) => {
+      await page.goto(POINT_FORECAST_URL);
+      await expect(page.getByRole("heading", { level: 1, name: "Mount Superior" })).toBeVisible();
+
+      await page.getByRole("tab", { name: "Wind & Advisories" }).click();
+      const windPanel = page.getByRole("tabpanel");
+
+      await expect(
+        windPanel.getByText("NWS advisories are not available for this location."),
+      ).toBeVisible();
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+    });
+
+    test("observations 500 shows an error row instead of no-stations copy, and Retry recovers", async ({
+      page,
+    }) => {
+      let failObservations = true;
+      await page.route("**/v1/resorts/alta/observations", async (route) => {
+        if (failObservations) {
+          return fulfillJson(route, { error: "SNOTEL gateway down" }, 500);
+        }
+        return fulfillJson(route, getFixtureObservations("alta"));
+      });
+
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      const snowpackPanel = page.getByRole("tabpanel");
+
+      await expect(snowpackPanel.getByText("SNOTEL observations unavailable")).toBeVisible();
+      await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
+
+      failObservations = false;
+      await snowpackPanel
+        .getByRole("button", { name: "Retry loading SNOTEL observations" })
+        .click();
+
+      await expect(snowpackPanel.getByText("24h Obs").first()).toBeVisible();
+      await expect(snowpackPanel.getByText("SNOTEL observations unavailable")).toHaveCount(0);
+      await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
+    });
+  });
+
+  test.describe("dashboard", () => {
+    test("one failed and one in-flight request shows loading, not the empty message, then content", async ({
+      page,
+    }) => {
+      await page.route("**/v1/dashboard*", (route) =>
+        fulfillJson(route, { message: "Dashboard store offline" }, 500),
+      );
+
+      const compareGate = createGate();
+      await page.route("**/v1/compare", async (route) => {
+        await compareGate.opened;
+        await fulfillJson(route, getFixtureCompare());
+      });
+
+      // The query client retries once, so the dashboard query only reaches its error state
+      // after the second 500. Wait for that response to finish before asserting absence.
+      let dashboardFailures = 0;
+      const dashboardFailedPromise = page.waitForResponse((res) => {
+        if (new URL(res.url()).pathname !== "/v1/dashboard" || res.status() !== 500) {
+          return false;
+        }
+        dashboardFailures += 1;
+        return dashboardFailures >= 2;
+      });
+
+      await page.goto("/dashboard");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+      ).toBeVisible();
+
+      const dashboardFailed = await dashboardFailedPromise;
+      await dashboardFailed.finished();
+      await settleFrames(page);
+
+      await expect(page.getByRole("status", { name: "Loading snowfall rankings" })).toBeVisible();
+      await expect(page.getByText(DASHBOARD_EMPTY_COPY)).toHaveCount(0);
+      await expect(page.getByText("Unable to load live snowfall rankings")).toHaveCount(0);
+
+      compareGate.open();
+
+      await expect(page.getByRole("button", { name: /^All \([1-9]\d*\)$/ })).toBeVisible();
+      await expect(page.getByRole("status", { name: "Loading snowfall rankings" })).toHaveCount(0);
+      await expect(page.getByText(DASHBOARD_EMPTY_COPY)).toHaveCount(0);
+      // The failed half is still surfaced, non-destructively, next to the rows that loaded.
+      await expect(page.getByTestId("stale-cache-retry-banner")).toBeVisible();
+    });
+
+    test("held dashboard and compare responses show the rankings skeleton, then content", async ({
+      page,
+    }) => {
+      const gate = createGate();
+      await page.route("**/v1/dashboard*", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, getFixtureDashboard());
+      });
+      await page.route("**/v1/compare", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, getFixtureCompare());
+      });
+
+      await page.goto("/dashboard");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+      ).toBeVisible();
+
+      const loading = page.getByRole("status", { name: "Loading snowfall rankings" });
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveAttribute("aria-busy", "true");
+      await expect(page.getByText(DASHBOARD_EMPTY_COPY)).toHaveCount(0);
+      await expect(page.getByText("Unable to load live snowfall rankings")).toHaveCount(0);
+
+      gate.open();
+
+      await expect(page.getByRole("button", { name: /^All \([1-9]\d*\)$/ })).toBeVisible();
+      await expect(loading).toHaveCount(0);
+      await expect(page.getByTestId("stale-cache-retry-banner")).toHaveCount(0);
+    });
+  });
+
+  test.describe("loading states", () => {
+    test("held forecast response shows the forecast skeleton, then the forecast", async ({
+      page,
+    }) => {
+      const gate = createGate();
+      await page.route("**/v1/resorts/alta/forecast", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, getFixtureForecast("alta"));
+      });
+
+      await page.goto("/forecast/alta");
+
+      const loading = page.getByRole("status", { name: "Loading forecast" });
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveAttribute("aria-busy", "true");
+      await expect(page.getByText(/Unable to load forecast/)).toHaveCount(0);
+      await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+
+      gate.open();
+
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+      await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+      await expect(loading).toHaveCount(0);
+    });
+
+    test("held compare response shows the comparison skeleton, then the comparison", async ({
+      page,
+      isMobile,
+    }) => {
+      const gate = createGate();
+      await page.route("**/v1/compare", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, getFixtureCompare());
+      });
+
+      await page.goto("/compare");
+
+      const loading = page.getByRole("status", { name: "Loading resort comparison" });
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveAttribute("aria-busy", "true");
+      await expect(page.getByText(/No resorts match|No mountains/)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+
+      gate.open();
+
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+      ).toBeVisible();
+      await expect(
+        isMobile ? page.getByText("Alta Ski Area").first() : page.getByRole("table"),
+      ).toBeVisible();
+      await expect(loading).toHaveCount(0);
+    });
+
+    test("held accuracy response shows the scorecard skeleton, then the scorecard", async ({
+      page,
+    }) => {
+      const gate = createGate();
+      await page.route("**/v1/accuracy*", async (route) => {
+        await gate.opened;
+        await fulfillJson(route, getFixtureAccuracy());
+      });
+
+      await page.goto("/accuracy");
+
+      const loading = page.getByRole("status", { name: "Loading accuracy scorecard" });
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveAttribute("aria-busy", "true");
+      await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Model Verification Scorecard" })).toHaveCount(
+        0,
+      );
+
+      gate.open();
+
+      await expect(
+        page.getByRole("heading", { name: "Model Verification Scorecard" }),
+      ).toBeVisible();
+      await expect(page.getByText("Cirque ML 48h MAE")).toBeVisible();
+      await expect(loading).toHaveCount(0);
+    });
+  });
+
+  test.describe("first-load errors", () => {
+    test("/map shows the compare error with Retry and recovers to the map", async ({ page }) => {
+      test.setTimeout(60_000);
+
+      let failCompare = true;
+      await page.route("**/v1/compare", async (route) => {
+        if (failCompare) {
+          return fulfillJson(route, { error: "Map snow feed down" }, 500);
+        }
+        return fulfillJson(route, getFixtureCompare());
+      });
+
+      await page.goto("/map");
+      await expect(page.getByText("Map snow feed down")).toBeVisible();
+      await expect(page.getByRole("button", { name: "North America" })).toHaveCount(0);
+
+      failCompare = false;
+      await page.getByRole("button", { name: "Retry" }).click();
+
+      await expect(page.getByRole("button", { name: "North America" })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByText("Map snow feed down")).toHaveCount(0);
+    });
+
+    test("/accuracy shows the scorecard error with Retry and recovers to the scorecard", async ({
+      page,
+    }) => {
+      let failAccuracy = true;
+      await page.route("**/v1/accuracy*", async (route) => {
+        if (failAccuracy) {
+          return fulfillJson(route, { error: "Verification store offline" }, 500);
+        }
+        return fulfillJson(route, getFixtureAccuracy());
+      });
+
+      await page.goto("/accuracy");
+      await expect(page.getByText("Verification store offline")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Model Verification Scorecard" })).toHaveCount(
+        0,
+      );
+
+      failAccuracy = false;
+      await page.getByRole("button", { name: "Retry" }).click();
+
+      await expect(
+        page.getByRole("heading", { name: "Model Verification Scorecard" }),
+      ).toBeVisible();
+      await expect(page.getByText("Verification store offline")).toHaveCount(0);
+    });
+  });
+
+  test.describe("empty states", () => {
+    test("/v1/compare returning [] renders the empty comparison message, not an error or skeleton", async ({
+      page,
+    }) => {
+      await page.route("**/v1/compare", (route) => fulfillJson(route, []));
+
+      await page.goto("/compare");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+      ).toBeVisible();
+
+      // The message is rendered in both the mobile list and the desktop table; exactly one
+      // of them is displayed at any viewport.
+      await expect(
+        page.getByText("No resorts match the selected region filter.").filter({ visible: true }),
+      ).toHaveCount(1);
+      await expect(page.getByRole("tab", { name: "All (0)" })).toBeVisible();
+      await expect(page.getByRole("status", { name: "Loading resort comparison" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    });
+
+    test("Compare -> Saved with nothing saved explains how to save a mountain", async ({
+      page,
+    }) => {
+      await page.goto("/compare");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Powder Chase Comparison" }),
+      ).toBeVisible();
+
+      const savedTab = page.getByRole("tab", { name: "Saved (0)" });
+      await expect(savedTab).toBeVisible();
+      await savedTab.click();
+      await expect(savedTab).toHaveAttribute("aria-selected", "true");
+
+      await expect(
+        page
+          .getByText(/No mountains saved on this device yet\./)
+          .filter({ visible: true }),
+      ).toHaveCount(1);
+    });
+
+    test("Spotlight shows the under-two-characters hint and a no-results message", async ({
+      page,
+    }) => {
+      let searchRequests = 0;
+      await page.route(/\/v1\/resorts\/search/, async (route) => {
+        searchRequests += 1;
+        const q = new URL(route.request().url()).searchParams.get("q") ?? "";
+        await fulfillJson(route, getFixtureSearchLocations(q));
+      });
+
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      const { dialog, input } = await openSpotlight(page);
+      const hint = dialog.getByText(
+        "Type at least 2 characters to search curated resorts and global peaks.",
+      );
+      await expect(hint).toBeVisible();
+
+      await input.fill("j");
+      await expect(hint).toBeVisible();
+      await expect(input).toHaveAttribute("aria-expanded", "false");
+      expect(searchRequests).toBe(0);
+
+      await input.fill("zzqqxx");
+      await expect(dialog.getByText("No peaks found for “zzqqxx”")).toBeVisible();
+      await expect(dialog.getByRole("status")).toHaveText('No peaks found for "zzqqxx"');
+      await expect(dialog.getByRole("listbox")).toHaveCount(0);
+      await expect(input).toHaveAttribute("aria-expanded", "false");
+      expect(searchRequests).toBeGreaterThan(0);
+    });
+  });
+
+  test("Spotlight search 500 shows the error with Retry, and Retry issues a new request", async ({
+    page,
+  }) => {
+    let failSearch = true;
+    let searchRequests = 0;
+    await page.route(/\/v1\/resorts\/search/, async (route) => {
+      searchRequests += 1;
+      if (failSearch) {
+        return fulfillJson(route, { error: "Search index offline" }, 500);
+      }
+      const q = new URL(route.request().url()).searchParams.get("q") ?? "";
+      return fulfillJson(route, getFixtureSearchLocations(q));
+    });
+
+    await page.goto("/forecast/alta");
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+    const { dialog, input } = await openSpotlight(page);
+    await input.fill("Jackson");
+
+    const retryButton = dialog.getByRole("button", { name: "Retry search" });
+    await expect(retryButton).toBeVisible();
+    // The message is announced through the dialog's live region as well as shown inline.
+    await expect(dialog.getByRole("status")).toHaveText("Search index offline");
+    await expect(dialog.getByRole("listbox")).toHaveCount(0);
+    await expect(input).toHaveAttribute("aria-expanded", "false");
+
+    const requestsBeforeRetry = searchRequests;
+    expect(requestsBeforeRetry).toBeGreaterThan(0);
+
+    failSearch = false;
+    await retryButton.click();
+
+    await expect(dialog.getByRole("option", { name: /Jackson Hole/i })).toBeVisible();
+    expect(searchRequests).toBeGreaterThan(requestsBeforeRetry);
+    await expect(retryButton).toHaveCount(0);
+    await expect(input).toHaveAttribute("aria-expanded", "true");
+    await expect(input).toBeFocused();
+  });
+
+  test.describe("forecast view state", () => {
+    test("band toggles replace history, so Back leaves the forecast for the previous page", async ({
+      page,
+    }) => {
+      await page.goto("/dashboard");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+      ).toBeVisible();
+
+      await page
+        .getByRole("navigation", { name: "Cirque views" })
+        .getByRole("link", { name: "Forecast" })
+        .click();
+      await expect(page).toHaveURL(/\/forecast\/alta/);
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      const bandGroup = page.getByRole("group", { name: "Elevation band" });
+      const baseBtn = bandGroup.getByRole("button", { name: /base/i });
+      const summitBtn = bandGroup.getByRole("button", { name: /summit/i });
+
+      await baseBtn.click();
+      await expect(page).toHaveURL(/band=base/);
+      await expect(baseBtn).toHaveAttribute("aria-pressed", "true");
+
+      await summitBtn.click();
+      await expect(page).toHaveURL(/band=summit/);
+      await expect(summitBtn).toHaveAttribute("aria-pressed", "true");
+
+      await page.goBack();
+      await expect(page).toHaveURL(/\/dashboard/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+      ).toBeVisible();
+    });
+
+    test("switching resort resets the selected day and hourly horizon", async ({ page }) => {
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      const hourlyCard = page.getByTestId("hourly-strip");
+      const horizonGroup = hourlyCard.getByRole("group", { name: "Hourly horizon" });
+      const hourCards = hourlyCard.locator("[data-hour-time]");
+      const dayRows = page.locator("[data-daily-date]");
+      const selectedDayRows = page.locator('[data-daily-date][aria-pressed="true"]');
+
+      await horizonGroup.getByRole("button", { name: "72h" }).click();
+      await expect(hourCards).toHaveCount(72);
+
+      await dayRows.nth(2).click();
+      await expect(dayRows.nth(2)).toHaveAttribute("aria-pressed", "true");
+      await expect(selectedDayRows).toHaveCount(1);
+
+      // Client-side switch to another resort: the same route component stays mounted.
+      const { dialog, input } = await openSpotlight(page);
+      await input.fill("Jackson");
+      await dialog.getByRole("option", { name: /Jackson Hole/i }).click();
+
+      await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
+      await expect(page.getByRole("heading", { level: 1, name: "Jackson Hole" })).toBeVisible();
+      await expect(dayRows.first()).toBeVisible();
+
+      await expect(selectedDayRows).toHaveCount(0);
+      await expect(hourlyCard.getByRole("button", { name: /Clear .* filter/ })).toHaveCount(0);
+      await expect(horizonGroup.getByRole("button", { name: "24h" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(hourCards).toHaveCount(24);
+    });
+
+    test("Share announces the copied state, and a blocked clipboard shows a failure state", async ({
+      page,
+    }) => {
+      await page.goto("/forecast/alta");
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      const copyAnnouncement = page.locator('span[aria-live="polite"]').filter({
+        hasText: /forecast link/i,
+      });
+
+      await page.getByRole("button", { name: "Share" }).click();
+      await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+      await expect(copyAnnouncement).toHaveText("Forecast link copied to clipboard");
+
+      // Block both the async Clipboard API and the execCommand fallback, then reload.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: () => Promise.reject(new Error("Clipboard blocked")) },
+        });
+        document.execCommand = () => false;
+      });
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+
+      await page.getByRole("button", { name: "Share" }).click();
+      await expect(page.getByRole("button", { name: "Copy failed" })).toBeVisible();
+      await expect(copyAnnouncement).toHaveText("Could not copy the forecast link");
+      await expect(page.getByRole("button", { name: "Copied" })).toHaveCount(0);
+    });
+  });
+
+  test("header data-source dot distinguishes fixture fallback from a browser that is offline", async ({
+    page,
+    context,
+  }) => {
+    // On the dev server an aborted /v1 request with a fixture fallback resolves to fixtures.
+    await page.route("**/v1/compare", (route) => route.abort());
+
+    await page.goto("/dashboard");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Mountain Forecast Dashboard" }),
+    ).toBeVisible();
+
+    const banner = page.getByRole("banner");
+    await expect(banner.getByRole("img", { name: /^Preview data/ })).toBeVisible();
+    await expect(banner.getByRole("img", { name: /^Offline/ })).toHaveCount(0);
+
+    await context.setOffline(true);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+
+    await expect(
+      banner.getByRole("img", { name: "Offline — showing cached data" }),
+    ).toBeVisible();
+    await expect(banner.getByRole("img", { name: /^Preview data/ })).toHaveCount(0);
+
+    await context.setOffline(false);
+  });
+
+  test("stale-chunk recovery reloads exactly once per guard window on vite:preloadError", async ({
+    page,
+  }) => {
+    const CHUNK_RELOAD_KEY = "cirque:chunk-reload";
+    const readReloadStamp = () =>
+      page.evaluate((key) => window.sessionStorage.getItem(key), CHUNK_RELOAD_KEY);
+
+    let loads = 0;
+    page.on("load", () => {
+      loads += 1;
+    });
+
+    await page.goto("/forecast/alta");
+    // The heading only renders after hydration, so both listeners (the inline head script
+    // from __root.tsx and the one registered in router.tsx) are attached by now.
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+    const loadsBeforeFailure = loads;
+    expect(loadsBeforeFailure).toBeGreaterThanOrEqual(1);
+    expect(await readReloadStamp()).toBeNull();
+
+    // Dispatch from a timer so evaluate() returns before the reload tears the context down.
+    const reloaded = page.waitForEvent("load");
+    await page.evaluate(() => {
+      window.setTimeout(() => {
+        window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+      }, 0);
+    });
+    await reloaded;
+
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+    // Two listeners saw the event, but the shared sessionStorage guard allows one reload.
+    expect(loads).toBe(loadsBeforeFailure + 1);
+    const firstStamp = await readReloadStamp();
+    expect(firstStamp).not.toBeNull();
+    expect(Number(firstStamp)).toBeGreaterThan(0);
+
+    // A second failure inside the 15s guard window is swallowed: still handled
+    // (preventDefault), but the stamp is not rewritten and the document is not reloaded.
+    const second = await page.evaluate(() => {
+      (window as unknown as { __cirqueNoReloadMarker?: boolean }).__cirqueNoReloadMarker = true;
+      const event = new Event("vite:preloadError", { cancelable: true });
+      window.dispatchEvent(event);
+      return { defaultPrevented: event.defaultPrevented };
+    });
+    expect(second.defaultPrevented).toBe(true);
+    expect(await readReloadStamp()).toBe(firstStamp);
+
+    await settleFrames(page);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { __cirqueNoReloadMarker?: boolean }).__cirqueNoReloadMarker ===
+          true,
+      ),
+    ).toBe(true);
+    expect(loads).toBe(loadsBeforeFailure + 1);
+    await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+  });
+
+  test.describe("theme by system preference", () => {
+    test("prefers-color-scheme: dark with empty storage yields html.dark", async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.goto("/forecast/alta");
+
+      const html = page.locator("html");
+      await expect(html).toHaveClass(/\bdark\b/);
+      await expect(html).not.toHaveClass(/\blight\b/);
+      await expect(html).toHaveAttribute("data-theme", "dark");
+
+      // Still dark once the app has hydrated and applied the preference from the store.
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await expect(settingsDialog).toBeVisible();
+      await expect(settingsDialog.getByRole("button", { name: "Dark" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(html).toHaveClass(/\bdark\b/);
+      await expect(html).not.toHaveClass(/\blight\b/);
+    });
+
+    test("a stored light preference overrides prefers-color-scheme: dark", async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      // "cirque.theme" is the legacy key read by both the inline theme init script and the
+      // user-state migration, so it holds before and after hydration.
+      await page.addInitScript(() => {
+        window.localStorage.setItem("cirque.theme", "light");
+      });
+      await page.goto("/forecast/alta");
+
+      const html = page.locator("html");
+      await expect(html).toHaveClass(/\blight\b/);
+      await expect(html).not.toHaveClass(/\bdark\b/);
+      await expect(html).toHaveAttribute("data-theme", "light");
+
+      await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await expect(settingsDialog).toBeVisible();
+      await expect(settingsDialog.getByRole("button", { name: "Light" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(html).toHaveClass(/\blight\b/);
+      await expect(html).not.toHaveClass(/\bdark\b/);
+    });
+  });
+});

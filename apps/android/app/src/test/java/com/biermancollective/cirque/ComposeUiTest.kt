@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -72,6 +76,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -83,6 +88,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -208,7 +214,7 @@ class ComposeUiTest {
     }
 
     @Test
-    fun compareScreenDisplaysErrorAndRetryAndEmptySavedState() {
+    fun compareScreenDisplaysErrorAndRetryInsteadOfEmptySavedState() {
         var retried = false
         composeRule.setContent {
             CirqueTheme {
@@ -229,6 +235,9 @@ class ComposeUiTest {
         }
 
         composeRule.onNodeWithText("Cirque weather service is temporarily unavailable (HTTP 503)").assertIsDisplayed()
+        // The error card replaces the empty-saved copy rather than stacking with it.
+        composeRule.onNodeWithText("No saved resorts to compare").assertDoesNotExist()
+        assertFalse(retried)
         composeRule.onNodeWithText("Retry").performClick()
         assertTrue(retried)
     }
@@ -289,6 +298,7 @@ class ComposeUiTest {
             }
         }
 
+        composeRule.onNodeWithText("Winter (Snow & Powder)").assertIsSelected()
         composeRule.onNodeWithText("Summer (Alpine Trails & Lightning)").performClick()
         assertEquals(SeasonMode.SUMMER, chosenSeason)
     }
@@ -368,7 +378,7 @@ class ComposeUiTest {
     }
 
     @Test
-    fun accuracyScreenDisplaysLiveVerificationScorecardAndErrorState() {
+    fun accuracyScreenDisplaysLiveVerificationAndOfflineScorecard() {
         val live = CirqueApiClient.json.decodeFromString<LiveVerificationSummary>(
             loadFixture("live-verification-summary.json"),
         )
@@ -389,8 +399,18 @@ class ComposeUiTest {
             }
         }
 
+        val list = composeRule.onAllNodes(hasScrollAction())[0]
         composeRule.onNodeWithText("How Cirque Measures Up").assertIsDisplayed()
+        list.performScrollToNode(hasText("Live D1 Verification"))
         composeRule.onNodeWithText("Live D1 Verification").assertIsDisplayed()
+        composeRule.onNodeWithText("${live.sampleCount} samples").assertIsDisplayed()
+        list.performScrollToNode(hasText("Offline Holdouts vs Raw NWP"))
+        composeRule.onNodeWithText("Offline Holdouts vs Raw NWP").assertIsDisplayed()
+        val benchmarkLine = "${scorecard.benchmarkName} • ${scorecard.evaluationPeriod}"
+        list.performScrollToNode(hasText(benchmarkLine))
+        composeRule.onNodeWithText(benchmarkLine).assertIsDisplayed()
+        // With data on screen the error state must not render.
+        composeRule.onNodeWithText("Verification metrics unavailable").assertDoesNotExist()
     }
 
     @Test
@@ -527,9 +547,17 @@ class ComposeUiTest {
         composeRule.onNodeWithTag("weather_alerts_panel").assertIsDisplayed()
         composeRule.onNodeWithText("2 Active Weather Alerts").assertIsDisplayed()
         composeRule.onNodeWithText("Avalanche Warning").assertIsDisplayed()
+        // Collapsed by default: alert bodies appear only after tapping the panel.
+        composeRule.onNodeWithText("Backcountry travel not recommended.").assertDoesNotExist()
+        composeRule.onNodeWithTag("weather_alerts_panel").performClick()
+        composeRule.onNodeWithText("Backcountry travel not recommended.").assertExists()
+        composeRule.onNodeWithText("Breezy ridge winds").assertExists()
 
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("summer_conditions_card"))
         composeRule.onNodeWithTag("summer_conditions_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Trail 8.6/10").assertExists()
+        composeRule.onNodeWithText("Dry Alpine").assertExists()
+        composeRule.onNodeWithText("Convective window: 14:00–17:00 MDT", substring = true).assertExists()
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("hourly_forecast_section"))
         composeRule.onNodeWithTag("hourly_forecast_section").assertIsDisplayed()
     }
@@ -555,6 +583,12 @@ class ComposeUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("forecast_loading").assertIsDisplayed()
+        assertTrue(
+            "A refresh with no forecast yet must show a progress indicator",
+            composeRule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
         composeRule.onNodeWithTag("forecast_empty_fallback").assertDoesNotExist()
         composeRule.onNodeWithText("Forecast not loaded").assertDoesNotExist()
     }
@@ -581,6 +615,12 @@ class ComposeUiTest {
             }
         }
 
+        // The search field stays on screen with a progress bar in place of the results header.
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Search Results").assertDoesNotExist()
         composeRule.onNodeWithText("No matching mountains found for \"alta\".").assertDoesNotExist()
     }
 
@@ -752,6 +792,170 @@ class ComposeUiTest {
             ShadowLooper.idleMainLooper()
             composeRule.onAllNodesWithText("Mountains").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    /** One `/v1/compare` row: the dashboard fixture's leader re-labelled as another resort. */
+    private fun compareJsonFor(slug: String, name: String): String {
+        val leader = CirqueApiClient.json.decodeFromString<DashboardResponse>(loadFixture("dashboard.json"))
+            .leaders.first()
+        return """
+            [
+              {
+                "slug": "$slug",
+                "name": "$name",
+                "region": "${leader.region}",
+                "country": "${leader.country}",
+                "midElevationM": 2900.0,
+                "snow24h": { "p10Cm": 1.0, "p50Cm": 2.0, "p90Cm": 3.0 },
+                "snow48h": { "p10Cm": 2.0, "p50Cm": 4.0, "p90Cm": 6.0 },
+                "snow7d": { "p10Cm": 5.0, "p50Cm": 10.0, "p90Cm": 15.0 },
+                "avgSlr24h": 12.0,
+                "snowQuality": "dry_powder",
+                "powderScore": 4.2,
+                "confidencePct": 70.0,
+                "currentTempC": -3.0,
+                "windHoldRisk": "low"
+              }
+            ]
+        """.trimIndent()
+    }
+
+    @Test
+    fun cirqueAppMapKeepsDashboardSnowDataAfterCompareLoadsASubset() {
+        val resorts = CirqueApiClient.json.decodeFromString<List<Resort>>(loadFixture("resorts.json"))
+        val viewModel = makeAppViewModel(
+            routes = mapOf(
+                "/v1/resorts" to (200 to loadFixture("resorts.json")),
+                "/v1/dashboard" to (200 to loadFixture("dashboard.json")),
+                // Compare knows only the second resort; the dashboard leads with the first.
+                "/v1/compare" to (200 to compareJsonFor(resorts[1].slug, resorts[1].name)),
+            ),
+            autoLoad = true,
+        )
+        composeRule.setContent { CirqueApp(viewModel = viewModel) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.mountainsState.value.dashboard != null &&
+                viewModel.mountainsState.value.resorts.isNotEmpty()
+        }
+
+        composeRule.onNodeWithText("Compare").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.compareState.value.items.isNotEmpty()
+        }
+        assertEquals(listOf(resorts[1].slug), viewModel.compareState.value.items.map { it.slug })
+
+        composeRule.onNodeWithText("Map").performClick()
+        waitForNode(hasTestTag("map_screen"))
+
+        // The map opens on the first resort, whose snow line only the dashboard can supply.
+        composeRule.onNodeWithText(resorts[0].name).assertIsDisplayed()
+        composeRule.onNodeWithText("Score 9.1", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun cirqueAppMapShowsLoadErrorWithRetryThatReloadsResorts() {
+        val routes = ConcurrentHashMap<String, Pair<Int, String>>()
+        routes["/v1/resorts"] = 503 to """{"error":"down"}"""
+        routes["/v1/dashboard"] = 503 to """{"error":"down"}"""
+        val viewModel = makeAppViewModel(routes = routes, autoLoad = true)
+        composeRule.setContent { CirqueApp(viewModel = viewModel) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.mountainsState.value.errorMessage != null
+        }
+
+        composeRule.onNodeWithText("Map").performClick()
+        waitForNode(hasText("Could not load mountains"))
+        composeRule.onNodeWithText("Could not load mountains").assertIsDisplayed()
+        composeRule.onNodeWithText("Forecast").assertDoesNotExist()
+
+        routes["/v1/resorts"] = 200 to singleAltaResortJson()
+        composeRule.onNodeWithText("Retry").performClick()
+
+        waitForNode(hasText("1 resorts"))
+        composeRule.onNodeWithText("Alta").assertIsDisplayed()
+        composeRule.onNodeWithText("Forecast").assertIsDisplayed()
+        composeRule.onNodeWithText("Could not load mountains").assertDoesNotExist()
+    }
+
+    @Test
+    fun cirqueAppKeepsMapRegionFilterAcrossTabSwitches() {
+        val viewModel = makeAppViewModel(
+            routes = mapOf("/v1/resorts" to (200 to loadFixture("resorts.json"))),
+            autoLoad = true,
+        )
+        composeRule.setContent { CirqueApp(viewModel = viewModel) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            viewModel.mountainsState.value.resorts.isNotEmpty()
+        }
+        val resorts = viewModel.mountainsState.value.resorts
+        val region = resorts.map { it.region }.distinct().sorted().first()
+        val inRegion = resorts.count { it.region == region }
+
+        composeRule.onNodeWithText("Map").performClick()
+        waitForNode(hasText("${resorts.size} resorts"))
+        composeRule.onNodeWithText(region).performScrollTo().performClick()
+        waitForNode(hasText("$inRegion resorts"))
+        composeRule.onNodeWithText(region).assertIsSelected()
+
+        composeRule.onNodeWithText("Settings").performClick()
+        waitForNode(hasText("Season Mode"))
+        composeRule.onNodeWithTag("map_screen").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Map").performClick()
+        waitForNode(hasTestTag("map_screen"))
+        composeRule.onNodeWithText(region).assertIsSelected()
+        composeRule.onNodeWithText("$inRegion resorts").assertIsDisplayed()
+    }
+
+    @Test
+    fun cirqueAppSearchErrorRetryReRunsTheSearch() {
+        val searchJson = """
+            [
+              {
+                "name": "Mount Hood",
+                "region": "Oregon",
+                "country": "US",
+                "latitude": 45.373,
+                "longitude": -121.696,
+                "elevationM": 3429.0,
+                "timezone": "America/Los_Angeles",
+                "isCurated": false
+              }
+            ]
+        """.trimIndent()
+        val routes = ConcurrentHashMap<String, Pair<Int, String>>()
+        routes["/v1/resorts"] = 200 to singleAltaResortJson()
+        routes["/v1/resorts/search"] = 503 to """{"error":"down"}"""
+        val viewModel = makeAppViewModel(routes = routes, autoLoad = true)
+        composeRule.setContent { CirqueApp(viewModel = viewModel) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText("Alta").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // "hood" matches no tracked resort, so the failed search has no offline fallback rows.
+        composeRule.onNode(hasSetTextAction()).performTextInput("hood")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
+            viewModel.mountainsState.value.searchError != null
+        }
+        waitForNode(hasText("Retry"))
+        composeRule.onNodeWithText("Mount Hood").assertDoesNotExist()
+
+        routes["/v1/resorts/search"] = 200 to searchJson
+        composeRule.onNodeWithText("Retry").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
+            composeRule.onAllNodesWithText("Mount Hood").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Mount Hood").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertDoesNotExist()
+        assertNull(viewModel.mountainsState.value.searchError)
     }
 
     private fun waitForNode(matcher: SemanticsMatcher) {

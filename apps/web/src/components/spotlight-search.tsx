@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Bookmark, Loader2, MapPin, Search, X } from "lucide-react";
+import { Bookmark, Loader2, MapPin, RefreshCw, Search, X } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 export interface SpotlightSearchProps {
@@ -65,6 +65,7 @@ function SpotlightResultsBody({
   virtualizer,
   onSelectSaved,
   onChooseResult,
+  onRetry,
 }: {
   listboxId: string;
   optionIdPrefix: string;
@@ -82,6 +83,7 @@ function SpotlightResultsBody({
   virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
   onSelectSaved: (m: SavedMountain) => void;
   onChooseResult: (loc: SearchLocationResult) => void;
+  onRetry: () => void;
 }) {
   if (!hasSearchQuery) {
     if (savedMountains.length === 0) {
@@ -132,8 +134,19 @@ function SpotlightResultsBody({
   if (isError) {
     return (
       <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
-        <div className="px-3 py-3 text-xs text-rose">
-          {error instanceof Error ? error.message : "Search failed"}
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+          <span className="min-w-0 text-rose">
+            {error instanceof Error ? error.message : "Search failed"}
+          </span>
+          <button
+            type="button"
+            aria-label="Retry search"
+            onClick={onRetry}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -479,6 +492,12 @@ export function SpotlightSearch({
               closeSpotlight(false);
             }}
             onChooseResult={handleChooseResult}
+            onRetry={() => {
+              void searchQuery.refetch();
+              // The Retry button unmounts while the request is in flight; keep focus in
+              // the combobox so keyboard users are not dropped to <body>.
+              searchInputRef.current?.focus();
+            }}
           />
         </dialog>
       )}

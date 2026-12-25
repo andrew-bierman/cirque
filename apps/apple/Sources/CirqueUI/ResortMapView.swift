@@ -56,7 +56,7 @@ public struct ResortMapView: View {
     }
 
     private var allPins: [ResortMapPin] {
-        let compareBySlug = Dictionary(uniqueKeysWithValues: store.compareItems.map { ($0.slug, $0) })
+        let compareBySlug = Dictionary(store.compareItems.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         return store.resorts.map { resort -> ResortMapPin in
             let compare = compareBySlug[resort.slug]
             let forecastBand = store.forecasts[resort.slug]?.bands[store.selectedBand]
@@ -159,7 +159,7 @@ public struct ResortMapView: View {
         .onChange(of: store.selectedResortSlug) { _, _ in
             animateCameraToSelection()
         }
-        .onChange(of: store.activePointLocation?.name) { _, _ in
+        .onChange(of: store.activePointLocation?.id) { _, _ in
             animateCameraToSelection()
         }
         .navigationTitle("Resort Map")

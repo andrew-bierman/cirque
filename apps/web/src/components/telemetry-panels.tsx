@@ -3,6 +3,7 @@ import { ElevationProfileChart } from "@/components/elevation-profile-chart";
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
@@ -28,7 +29,25 @@ import type {
   ObservationsResponse,
   WeatherAlert,
 } from "@cirque/contracts";
-import { AlertTriangle, CheckCircle2, ShieldAlert, Wind } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  Wind,
+} from "lucide-react";
+
+/**
+ * Fetch state of the NWS alerts feed for the active location.
+ * - `loading`: first request still in flight (nothing cached)
+ * - `error`: request failed and nothing is cached
+ * - `unavailable`: alerts are not offered for this location (global point forecasts)
+ * - `ok`: `alerts` is authoritative, including the genuine empty case
+ */
+export type AlertsStatus = "loading" | "error" | "unavailable" | "ok";
 
 export function SnowpackTelemetryPanel({
   forecast,
@@ -36,6 +55,8 @@ export function SnowpackTelemetryPanel({
   unit,
   observations,
   observationsLoading,
+  observationsError = false,
+  onRetryObservations,
   totalSwe48hMm,
 }: {
   forecast: ForecastResponse;
@@ -43,6 +64,8 @@ export function SnowpackTelemetryPanel({
   unit: UnitSystem;
   observations?: ObservationsResponse;
   observationsLoading: boolean;
+  observationsError?: boolean;
+  onRetryObservations?: () => void;
   totalSwe48hMm: number;
 }) {
   const extendedDays = band.daily.slice(2, 7);
@@ -57,6 +80,8 @@ export function SnowpackTelemetryPanel({
       <SnowpackCard
         observations={observations}
         isLoading={observationsLoading}
+        isError={observationsError}
+        onRetry={onRetryObservations}
         unit={unit}
         embedded
       />
@@ -121,12 +146,16 @@ export function WindTelemetryPanel({
   band,
   unit,
   alerts,
+  alertsStatus = "ok",
+  onRetryAlerts,
   peakGust48hKph,
 }: {
   forecast: ForecastResponse;
   band: BandForecast;
   unit: UnitSystem;
   alerts: WeatherAlert[];
+  alertsStatus?: AlertsStatus;
+  onRetryAlerts?: () => void;
   peakGust48hKph: number;
 }) {
   const slabAdvisory = getStormSlabAdvisory(band);
@@ -194,12 +223,56 @@ export function WindTelemetryPanel({
             Weather &amp; Avalanche Advisories
           </h3>
 
-          {alerts.length === 0 ? (
+          {alerts.length > 0 ? null : alertsStatus === "loading" ? (
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading weather advisories"
+              className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted"
+            >
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
+              <span>Checking NWS advisories…</span>
+            </div>
+          ) : alertsStatus === "error" ? (
+            <div
+              role="group"
+              aria-label="Alerts unavailable"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-4 text-xs text-ink-secondary"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold text-ink">Alerts unavailable</p>
+                  <p className="text-ink-muted">
+                    Could not reach the NWS advisory feed, so active advisories may not be shown.
+                  </p>
+                </div>
+              </div>
+              {onRetryAlerts && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Retry loading alerts"
+                  onClick={onRetryAlerts}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
+              )}
+            </div>
+          ) : alertsStatus === "unavailable" ? (
+            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
+              <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              <span>NWS advisories are not available for this location.</span>
+            </div>
+          ) : (
             <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-alpine" aria-hidden="true" />
               <span>No active NWS winter weather advisories for this forecast zone.</span>
             </div>
-          ) : (
+          )}
+
+          {alerts.length > 0 && (
             <div className="space-y-3">
               {alerts.map((alert) => {
                 const severe = isSevereAlertSeverity(alert.severity);

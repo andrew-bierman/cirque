@@ -79,4 +79,93 @@ class CirqueUnitsTest {
         assertEquals(SeasonMode.WINTER, SeasonMode.fromKey("autumn"))
         assertEquals(SeasonMode.WINTER, SeasonMode.fromKey(null))
     }
+
+    @Test
+    fun roundsHalvesUpAndNeverPrintsNegativeZeroForTemperatureWindOrElevation() {
+        // roundToInt rounds ties toward positive infinity.
+        assertEquals("1°C", CirqueUnits.formatTemp(0.5, UnitSystem.METRIC))
+        assertEquals("0°C", CirqueUnits.formatTemp(0.49, UnitSystem.METRIC))
+        assertEquals("0°C", CirqueUnits.formatTemp(-0.5, UnitSystem.METRIC))
+        assertEquals("-1°C", CirqueUnits.formatTemp(-0.51, UnitSystem.METRIC))
+        assertEquals("-1°C", CirqueUnits.formatTemp(-1.5, UnitSystem.METRIC))
+        assertEquals("0°C", CirqueUnits.formatTemp(-0.0, UnitSystem.METRIC))
+        assertEquals("0°C", CirqueUnits.formatTemp(-0.4, UnitSystem.METRIC))
+
+        // -17.5°C is exactly 0.5°F; -17.9°C is about -0.2°F and must print a plain zero.
+        assertEquals("1°F", CirqueUnits.formatTemp(-17.5, UnitSystem.IMPERIAL))
+        assertEquals("0°F", CirqueUnits.formatTemp(-17.9, UnitSystem.IMPERIAL))
+        assertEquals("-1°F", CirqueUnits.formatTemp(-18.4, UnitSystem.IMPERIAL))
+        assertEquals("32°F", CirqueUnits.formatTemp(-0.0, UnitSystem.IMPERIAL))
+
+        assertEquals("1 km/h", CirqueUnits.formatWind(0.5, UnitSystem.METRIC))
+        assertEquals("0 km/h", CirqueUnits.formatWind(0.49, UnitSystem.METRIC))
+        assertEquals("0 mph", CirqueUnits.formatWind(0.8, UnitSystem.IMPERIAL))
+        assertEquals("1 mph", CirqueUnits.formatWind(0.81, UnitSystem.IMPERIAL))
+
+        assertEquals("1,000 m", CirqueUnits.formatElevation(999.5, UnitSystem.METRIC))
+        assertEquals("999 m", CirqueUnits.formatElevation(999.49, UnitSystem.METRIC))
+        assertEquals("0 m", CirqueUnits.formatElevation(-0.0, UnitSystem.METRIC))
+        assertEquals("0 ft", CirqueUnits.formatElevation(0.1, UnitSystem.IMPERIAL))
+        assertEquals("-282 ft", CirqueUnits.formatElevation(-86.0, UnitSystem.IMPERIAL))
+    }
+
+    @Test
+    fun formatsSnowAndPrecipAtRoundingBoundaries() {
+        // Values exactly representable in binary, so the half-up rounding is unambiguous.
+        assertEquals("0.3 cm", CirqueUnits.formatSnow(0.25, UnitSystem.METRIC))
+        assertEquals("0.8 cm", CirqueUnits.formatSnow(0.75, UnitSystem.METRIC))
+        assertEquals("3 cm", CirqueUnits.formatSnow(2.5, UnitSystem.METRIC, decimals = 0))
+        assertEquals("0.0 cm", CirqueUnits.formatSnow(0.0, UnitSystem.METRIC))
+        assertEquals("10\"", CirqueUnits.formatSnow(25.4, UnitSystem.IMPERIAL, decimals = 0))
+        assertEquals("0.50\"", CirqueUnits.formatSnow(1.27, UnitSystem.IMPERIAL, decimals = 2))
+
+        assertEquals("0.50 in", CirqueUnits.formatPrecip(12.7, UnitSystem.IMPERIAL))
+        assertEquals("0.00 in", CirqueUnits.formatPrecip(0.0, UnitSystem.IMPERIAL))
+        assertEquals("0.3 mm", CirqueUnits.formatPrecip(0.25, UnitSystem.METRIC))
+        assertEquals("0.0 mm", CirqueUnits.formatPrecip(0.0, UnitSystem.METRIC))
+
+        // Questionable: negative zero (and tiny negatives) print a minus sign in the one-decimal formats.
+        assertEquals("-0.0 cm", CirqueUnits.formatSnow(-0.0, UnitSystem.METRIC))
+        assertEquals("-0.0 cm", CirqueUnits.formatSnow(-0.01, UnitSystem.METRIC))
+        assertEquals("-0.0 mm", CirqueUnits.formatPrecip(-0.0, UnitSystem.METRIC))
+    }
+
+    @Test
+    fun formatsSnowRangesWithEqualAndRoundedBounds() {
+        // Questionable: equal bounds still render as a range ("10–10 cm") rather than a single value.
+        assertEquals("10–10 cm", CirqueUnits.formatSnowRange(SnowRange(10.0, 10.0, 10.0), UnitSystem.METRIC))
+        assertEquals("0–0\"", CirqueUnits.formatSnowRange(SnowRange(0.0, 0.0, 0.0), UnitSystem.IMPERIAL))
+        // Different centimetre bounds can collapse to the same whole inch.
+        assertEquals("4–4\"", CirqueUnits.formatSnowRange(SnowRange(9.0, 10.0, 11.0), UnitSystem.IMPERIAL))
+
+        // Only p10 and p90 are shown; p50 is ignored. Ties round up.
+        assertEquals("1–3 cm", CirqueUnits.formatSnowRange(SnowRange(0.5, 99.0, 2.5), UnitSystem.METRIC))
+        assertEquals("0–2 cm", CirqueUnits.formatSnowRange(SnowRange(0.49, 1.0, 2.49), UnitSystem.METRIC))
+    }
+
+    @Test
+    fun formatShortHourHandlesMalformedInput() {
+        // No "T" separator, or fewer than five characters after it: the input comes back unchanged.
+        assertEquals("", CirqueUnits.formatShortHour(""))
+        assertEquals("T", CirqueUnits.formatShortHour("T"))
+        assertEquals("07:00:00", CirqueUnits.formatShortHour("07:00:00"))
+        assertEquals("2026-12-19 07:00:00", CirqueUnits.formatShortHour("2026-12-19 07:00:00"))
+        assertEquals("2026-12-19T7:00", CirqueUnits.formatShortHour("2026-12-19T7:00"))
+        assertEquals("2026-12-19t07:00:00z", CirqueUnits.formatShortHour("2026-12-19t07:00:00z"))
+
+        // A non-numeric hour falls back to the first five characters of the time part.
+        assertEquals("ab:cd", CirqueUnits.formatShortHour("2026-12-19Tab:cd:ef"))
+        assertEquals(" 7:00", CirqueUnits.formatShortHour("2026-12-19T 7:00:00"))
+
+        // A time-only "T07:30" still parses; minutes and offsets are ignored.
+        assertEquals("7a", CirqueUnits.formatShortHour("T07:30"))
+        assertEquals("1a", CirqueUnits.formatShortHour("2026-12-19T01:00:00"))
+        assertEquals("11a", CirqueUnits.formatShortHour("2026-12-19T11:59:59"))
+        assertEquals("1p", CirqueUnits.formatShortHour("2026-12-19T13:00:00+01:00"))
+
+        // Questionable: out-of-range hours are not rejected.
+        assertEquals("12p", CirqueUnits.formatShortHour("2026-12-19T24:00:00Z"))
+        assertEquals("87p", CirqueUnits.formatShortHour("2026-12-19T99:00:00Z"))
+        assertEquals("-1a", CirqueUnits.formatShortHour("2026-12-19T-1:00:00Z"))
+    }
 }

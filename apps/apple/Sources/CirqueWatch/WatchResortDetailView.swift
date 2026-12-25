@@ -6,6 +6,7 @@ struct WatchResortDetailView: View {
     let slug: String
 
     @State private var selectedBand: ElevationBandKey = .summit
+    @State private var hasAttemptedLoad = false
 
     private var resort: Resort? {
         store.resorts.first { $0.slug == slug }
@@ -19,10 +20,30 @@ struct WatchResortDetailView: View {
         store.observations[slug]?.stations.first
     }
 
+    /// Set when the forecast on screen is not live: the cached copy or the bundled preview.
+    private var staleStatusLabel: String? {
+        let cachedAt = store.forecastCachedAt[slug]
+        if store.usingOfflineFallback {
+            return store.offlineStatusLabel(for: cachedAt)
+        }
+        if let cachedAt {
+            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+        }
+        return nil
+    }
+
     var body: some View {
         List {
             if let forecast {
                 let band = forecast.bands[selectedBand]
+
+                if let staleStatusLabel {
+                    Section {
+                        Text(staleStatusLabel)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 Section {
                     Picker("Elevation", selection: $selectedBand) {
@@ -53,9 +74,23 @@ struct WatchResortDetailView: View {
                         LabeledContent("Best Window", value: forecast.briefing.bestWindow)
                     }
                 }
-            } else {
+            } else if store.isLoading || !hasAttemptedLoad {
                 Section {
                     ProgressView("Loading forecast…")
+                }
+            } else {
+                Section {
+                    Text("Forecast unavailable")
+                    if let lastError = store.lastError {
+                        Text(lastError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        Task { await store.selectResort(slug) }
+                    } label: {
+                        Label("Retry", systemImage: "arrow.clockwise")
+                    }
                 }
             }
 
@@ -84,6 +119,7 @@ struct WatchResortDetailView: View {
         .navigationTitle(resort?.name ?? forecast?.resortName ?? "Resort")
         .task(id: slug) {
             await store.selectResort(slug)
+            hasAttemptedLoad = true
         }
     }
 }

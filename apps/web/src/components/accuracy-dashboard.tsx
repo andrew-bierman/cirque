@@ -5,7 +5,14 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { loadRecharts } from "@/lib/recharts-loader";
-import { type UnitSystem, cmToIn, snowUnitLabel } from "@/lib/units";
+import {
+  type UnitSystem,
+  cmToIn,
+  formatBiasCm,
+  formatErrorCm,
+  formatSignedPercent,
+  snowUnitLabel,
+} from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { AccuracyScorecard, ModelMetric } from "@cirque/contracts";
 import { type SortingState } from "@tanstack/react-table";
@@ -48,21 +55,6 @@ function getColumnCellPadding(columnId: string): string {
   if (columnId === "skillScoreVsRaw") return "py-3.5 pr-6 pl-3 text-right tabular-nums";
   if (RIGHT_ALIGNED_COLUMNS.has(columnId)) return "px-3 py-3.5 text-right tabular-nums";
   return "px-3 py-3.5";
-}
-
-function formatErrorCm(cm: number, unit: UnitSystem): string {
-  if (unit === "imperial") {
-    return `${cmToIn(cm).toFixed(2)}"`;
-  }
-  return `${cm.toFixed(1)} cm`;
-}
-
-function formatBiasCm(cm: number, unit: UnitSystem): string {
-  const sign = cm > 0 ? "+" : "";
-  if (unit === "imperial") {
-    return `${sign}${cmToIn(cm).toFixed(2)}"`;
-  }
-  return `${sign}${cm.toFixed(1)} cm`;
 }
 
 function HorizonMaeChartCanvas({
@@ -297,15 +289,16 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
               {cirqueModel ? formatErrorCm(cirqueModel.maeCm, unit) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
-              Average miss on unseen storms ({cirqueModel?.sampleCount.toLocaleString()}{" "}
-              events, each tested in a region the model never trained on)
+              Average miss on unseen storms (
+              {cirqueModel ? `${cirqueModel.sampleCount.toLocaleString("en-US")} events, ` : ""}
+              each tested in a region the model never trained on)
             </p>
           </div>
 
           <div className="p-5 sm:px-6 sm:py-5">
             <p className="text-xs font-medium text-ink-muted">24h Gain vs Raw NWP</p>
             <p className="mt-1 text-3xl font-light tracking-tight text-alpine tabular-nums">
-              {h24 ? `+${h24.improvementPct.toFixed(1)}%` : "—"}
+              {h24 ? formatSignedPercent(h24.improvementPct) : "—"}
             </p>
             <p className="mt-1 text-xs text-ink-secondary">
               Closer to the snow stake than raw global weather models (MAE reduction)

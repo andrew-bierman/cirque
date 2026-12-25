@@ -184,4 +184,100 @@ class TravelVisibilityTest {
         )
         assertTrue(TravelVisibility.hasVerifiedTravelData(withAlerts))
     }
+
+    @Test
+    fun recognisesEveryVerifiedStatusAndNothingElse() {
+        val base = baseUnknownResponse()
+
+        assertTrue(TravelVisibility.hasVerifiedTravelData(base.copy(traction = base.traction.copy(status = "not_required"))))
+        assertTrue(TravelVisibility.hasVerifiedTravelData(base.copy(closure = base.closure.copy(status = "directional"))))
+
+        // Statuses are matched exactly: other casing or spelling fails closed.
+        for (status in listOf("Required", "REQUIRED", "not-required", "notRequired", " required", "")) {
+            assertFalse(
+                "traction=$status",
+                TravelVisibility.hasVerifiedTravelData(base.copy(traction = base.traction.copy(status = status))),
+            )
+        }
+        for (status in listOf("Closed", "open", "both_directions", "reported", "")) {
+            assertFalse(
+                "closure=$status",
+                TravelVisibility.hasVerifiedTravelData(base.copy(closure = base.closure.copy(status = status))),
+            )
+        }
+
+        // Content without the "reported" status does not count either.
+        val observation = TravelCorridorObservation(segment = "SR-210", condition = "Snow Packed")
+        val alert = TravelAlertItem(id = 1, message = "Avalanche control.", updatedAt = "2026-01-15T12:00:00Z")
+        val unreportedContent = base.copy(
+            road = base.road.copy(status = "unknown", observations = listOf(observation)),
+            alerts = base.alerts.copy(status = "Reported", items = listOf(alert)),
+        )
+        assertFalse(TravelVisibility.hasVerifiedTravelData(unreportedContent))
+        assertTrue(
+            TravelVisibility.hasVerifiedTravelData(
+                unreportedContent.copy(road = unreportedContent.road.copy(status = "reported")),
+            ),
+        )
+    }
+
+    @Test
+    fun verifiedCheckpointsKeepsOrderAndIgnoresTractionStatus() {
+        fun checkpoint(id: String, fresh: Boolean) = TravelCheckpoint(
+            id = id,
+            name = "Kingvale",
+            direction = "East",
+            milepost = 170.5,
+            code = "R-1",
+            fresh = fresh,
+        )
+        val checkpoints = listOf(
+            checkpoint("first-fresh", fresh = true),
+            checkpoint("stale", fresh = false),
+            checkpoint("second-fresh", fresh = true),
+        )
+        val base = baseUnknownResponse()
+        assertTrue(TravelVisibility.verifiedCheckpoints(base).isEmpty())
+
+        // The filter only looks at `fresh`; the card gate (hasVerifiedTravelData) is a separate check.
+        val unknownStatus = base.copy(traction = base.traction.copy(status = "unknown", checkpoints = checkpoints))
+        assertEquals(
+            listOf("first-fresh", "second-fresh"),
+            TravelVisibility.verifiedCheckpoints(unknownStatus).map { it.id },
+        )
+        assertFalse(TravelVisibility.hasVerifiedTravelData(unknownStatus))
+    }
+
+    @Test
+    fun agencyUrlPrefersRoadThenClosureThenAlertsThenTractionAndAcceptsAnySchemeCase() {
+        val base = baseUnknownResponse()
+        val allSources = base.copy(
+            road = base.road.copy(source = TravelCorridorSource(url = "https://road.example")),
+            closure = base.closure.copy(source = TravelCorridorSource(url = "https://closure.example")),
+            alerts = base.alerts.copy(source = TravelCorridorSource(url = "https://alerts.example")),
+            traction = base.traction.copy(source = TravelCorridorSource(url = "https://traction.example")),
+        )
+        assertEquals("https://road.example", TravelVisibility.agencyUrl(allSources))
+
+        val noRoad = allSources.copy(road = allSources.road.copy(source = TravelCorridorSource(url = "ftp://road.example")))
+        assertEquals("https://closure.example", TravelVisibility.agencyUrl(noRoad))
+
+        val noClosure = noRoad.copy(closure = noRoad.closure.copy(source = TravelCorridorSource(url = "closure.example")))
+        assertEquals("https://alerts.example", TravelVisibility.agencyUrl(noClosure))
+
+        val noAlerts = noClosure.copy(alerts = noClosure.alerts.copy(source = TravelCorridorSource(url = " https://alerts.example")))
+        assertEquals("https://traction.example", TravelVisibility.agencyUrl(noAlerts))
+
+        // The scheme check is case-insensitive and the URL is returned untouched.
+        val upperScheme = noAlerts.copy(traction = noAlerts.traction.copy(source = TravelCorridorSource(url = "HTTPS://TRACTION.EXAMPLE/Feed")))
+        assertEquals("HTTPS://TRACTION.EXAMPLE/Feed", TravelVisibility.agencyUrl(upperScheme))
+        val mixedHttp = noAlerts.copy(traction = noAlerts.traction.copy(source = TravelCorridorSource(url = "Http://traction.example")))
+        assertEquals("Http://traction.example", TravelVisibility.agencyUrl(mixedHttp))
+
+        // A scheme without "//" or a look-alike prefix is rejected.
+        val lookAlikes = noAlerts.copy(traction = noAlerts.traction.copy(source = TravelCorridorSource(url = "https:traction.example")))
+        assertNull(TravelVisibility.agencyUrl(lookAlikes))
+        val httpsx = noAlerts.copy(traction = noAlerts.traction.copy(source = TravelCorridorSource(url = "httpsx://traction.example")))
+        assertNull(TravelVisibility.agencyUrl(httpsx))
+    }
 }

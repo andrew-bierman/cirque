@@ -13,7 +13,7 @@ public struct DashboardView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if store.usingOfflineFallback {
+                if store.usingOfflineFallback || store.dashboardCachedAt != nil {
                     offlineBanner
                 }
 
@@ -58,11 +58,19 @@ public struct DashboardView: View {
         #endif
     }
 
+    /// Offline wording when nothing is reachable; otherwise only the dashboard failed to refresh.
+    private var staleStatusLabel: String {
+        if !store.usingOfflineFallback, let cachedAt = store.dashboardCachedAt {
+            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+        }
+        return store.offlineStatusLabel(for: store.dashboardCachedAt)
+    }
+
     private var offlineBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: store.usingOfflineFallback ? "icloud.slash" : "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
-            Text(store.offlineStatusLabel(for: store.dashboardCachedAt))
+            Text(staleStatusLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -305,6 +313,7 @@ public struct DashboardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("dashboard-leader-\(item.slug)")
 
             Button {
                 store.toggleFavorite(item.slug)

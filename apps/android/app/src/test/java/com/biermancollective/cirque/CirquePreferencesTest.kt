@@ -1,7 +1,10 @@
 package com.biermancollective.cirque
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.biermancollective.cirque.data.CirquePreferences
 import com.biermancollective.cirque.model.PowderAlertRule
@@ -12,15 +15,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 
@@ -114,6 +122,66 @@ class CirquePreferencesTest {
     }
 
     @Test
+    fun unknownStoredKeysFallBackToDefaults(): Unit = runBlocking {
+        val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+            )
+            val preferences = CirquePreferences(dataStore)
+            // Start from non-default values so the fallback is distinguishable from "still set".
+            preferences.setUnitSystem(UnitSystem.METRIC)
+            preferences.setThemePreference(ThemePreference.DARK)
+            preferences.setSeasonMode(SeasonMode.SUMMER)
+            assertEquals(UnitSystem.METRIC, preferences.unitSystem.first())
+            assertEquals(ThemePreference.DARK, preferences.themePreference.first())
+            assertEquals(SeasonMode.SUMMER, preferences.seasonMode.first())
+
+            // Values a newer or older build might have written under the same keys.
+            dataStore.edit {
+                it[stringPreferencesKey("unit_system")] = "kelvin"
+                it[stringPreferencesKey("theme_preference")] = "sepia"
+                it[stringPreferencesKey("season_mode")] = "autumn"
+            }
+
+            assertEquals(UnitSystem.IMPERIAL, preferences.unitSystem.first())
+            assertEquals(ThemePreference.SYSTEM, preferences.themePreference.first())
+            assertEquals(SeasonMode.WINTER, preferences.seasonMode.first())
+
+            // Keys are matched exactly: the enum name is not the stored key.
+            dataStore.edit { it[stringPreferencesKey("unit_system")] = "METRIC" }
+            assertEquals(UnitSystem.IMPERIAL, preferences.unitSystem.first())
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun secondInstanceOnTheSameDataStoreSeesSavedState(): Unit = runBlocking {
+        val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+            )
+            val writer = CirquePreferences(dataStore)
+            writer.toggleSavedResort("alta")
+            writer.toggleSavedResort("snowbird")
+            writer.setUnitSystem(UnitSystem.METRIC)
+
+            val reader = CirquePreferences(dataStore)
+            assertEquals(setOf("alta", "snowbird"), reader.savedResortSlugs.first())
+            assertEquals(UnitSystem.METRIC, reader.unitSystem.first())
+
+            reader.toggleSavedResort("alta")
+            assertEquals(setOf("snowbird"), writer.savedResortSlugs.first())
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
     fun keepsValidPowderAlertRulesWhenSomeEntriesAreCorruptOrOutOfRange(): Unit = runBlocking {
         val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
@@ -165,6 +233,55 @@ class CirquePreferencesTest {
             assertEquals("r0", kept.first().id)
         } finally {
             storeScope.cancel()
+        }
+    }
+
+    private fun dataStoreReading(source: Flow<Preferences>): DataStore<Preferences> =
+        object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = source
+
+            override suspend fun updateData(
+                transform: suspend (t: Preferences) -> Preferences,
+            ): Preferences = throw UnsupportedOperationException("read-only test store")
+        }
+
+    @Test
+    fun readIOExceptionFallsBackToDefaultsInsteadOfThrowing(): Unit = runBlocking {
+        val preferences = CirquePreferences(dataStoreReading(flow<Preferences> { throw IOException("disk read failed") }))
+
+        assertEquals(emptySet<String>(), preferences.savedResortSlugs.first())
+        assertEquals(UnitSystem.IMPERIAL, preferences.unitSystem.first())
+        assertEquals(ThemePreference.SYSTEM, preferences.themePreference.first())
+        assertEquals(SeasonMode.WINTER, preferences.seasonMode.first())
+        assertEquals(emptyList<PowderAlertRule>(), preferences.powderAlertRules.first())
+    }
+
+    @Test
+    fun readIOExceptionAfterAValueEmitsThatValueThenDefaults(): Unit = runBlocking {
+        val stored = mutablePreferencesOf().apply { this[stringPreferencesKey("unit_system")] = "metric" }
+        val preferences = CirquePreferences(
+            dataStoreReading(
+                flow<Preferences> {
+                    emit(stored)
+                    throw IOException("disk read failed")
+                },
+            ),
+        )
+
+        assertEquals(listOf(UnitSystem.METRIC, UnitSystem.IMPERIAL), preferences.unitSystem.toList())
+    }
+
+    @Test
+    fun nonIOReadFailuresStillPropagate(): Unit = runBlocking {
+        val preferences = CirquePreferences(
+            dataStoreReading(flow<Preferences> { throw IllegalStateException("programming error") }),
+        )
+
+        try {
+            preferences.unitSystem.first()
+            fail("Expected the IllegalStateException to propagate")
+        } catch (e: IllegalStateException) {
+            assertEquals("programming error", e.message)
         }
     }
 }

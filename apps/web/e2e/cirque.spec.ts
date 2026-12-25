@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import {
   getFixtureCompare,
   getFixtureDashboard,
@@ -8,6 +8,36 @@ import {
 import { installCirqueApiMocks } from "./api-mocks";
 
 const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+
+/**
+ * Starts waiting for a travel-corridor response. Call before the navigation that triggers
+ * the request, then pass the result to `expectCorridorCardHiddenAfter`.
+ */
+function waitForCorridorResponse(page: Page, corridorId: string) {
+  return page.waitForResponse((res) =>
+    res.url().includes(`/v1/travel/corridors/${corridorId}`),
+  );
+}
+
+/**
+ * Asserts the corridor card is absent only after the corridor response has settled, so the
+ * check cannot pass just because the request was still in flight.
+ */
+async function expectCorridorCardHiddenAfter(
+  page: Page,
+  corridorResponse: ReturnType<typeof waitForCorridorResponse>,
+) {
+  const res = await corridorResponse;
+  expect(res.status()).toBe(200);
+  await res.finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+}
 
 test.describe("Cirque Web E2E", () => {
   let pageErrors: Error[] = [];
@@ -1431,13 +1461,25 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByText("No Active Traction Order")).toBeVisible();
     await expect(page.getByText("Sampled checkpoints only")).toBeVisible();
 
+    // Brighton maps to Big Cottonwood Canyon, which answers all-unknown: wait for that
+    // response to settle before asserting the card stays hidden.
+    const brightonCorridor = waitForCorridorResponse(page, "big-cottonwood-canyon");
     await page.goto("/forecast/brighton");
     await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
-    await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+    await expectCorridorCardHiddenAfter(page, brightonCorridor);
 
+    // Jackson Hole has no mapped corridor, so no corridor request may be issued at all.
+    const corridorRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/v1/travel/corridors/")) {
+        corridorRequests.push(req.url());
+      }
+    });
     await page.goto("/forecast/jackson-hole");
     await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Model Spread" })).toBeVisible();
     await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+    expect(corridorRequests).toEqual([]);
   });
 
   test("/forecast/point renders forecast with valid coords, toggles units, and rejects invalid coords", async ({
@@ -1465,7 +1507,9 @@ test.describe("Cirque Web E2E", () => {
     await page.keyboard.press("Escape");
     await expect(settingsDialog).toBeHidden();
 
-    await expect(bandGroup).toContainText(/m/);
+    // Mid band of the 3,000 m point: metric elevations, and no leftover imperial labels.
+    await expect(bandGroup).toContainText("3,000 m");
+    await expect(bandGroup).not.toContainText(/\bft\b/);
 
     await page.goto("/forecast/point");
     await expect(
@@ -1655,9 +1699,12 @@ test.describe("Cirque Web E2E", () => {
       });
     });
 
+    // Snowbird shares Little Cottonwood Canyon, now answering all-unknown: wait for the
+    // new response to settle before asserting the card is suppressed.
+    const snowbirdCorridor = waitForCorridorResponse(page, "little-cottonwood-canyon");
     await page.goto("/forecast/snowbird");
     await expect(page.getByRole("heading", { level: 1, name: "Snowbird" })).toBeVisible();
-    await expect(page.getByText(/Ski-Access Road Status/)).toHaveCount(0);
+    await expectCorridorCardHiddenAfter(page, snowbirdCorridor);
   });
 
   test("AlertsBanner expands and collapses alert details", async ({ page }) => {
@@ -1721,11 +1768,14 @@ test.describe("Cirque Web E2E", () => {
     await page.goto("/forecast/alta");
     await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
 
-    await page.keyboard.press("Control+k");
     const spotlightDialog = page.getByRole("dialog", { name: "Mountain Spotlight Search" });
-    await expect(spotlightDialog).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(spotlightDialog).toHaveCount(0);
+    // Both modifiers are bound (metaKey || ctrlKey), so exercise each one.
+    for (const shortcut of ["Control+k", "Meta+k"]) {
+      await page.keyboard.press(shortcut);
+      await expect(spotlightDialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(spotlightDialog).toHaveCount(0);
+    }
 
     const hourButtons = page.locator("[data-hour-time]");
     const count = await hourButtons.count();

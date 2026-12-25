@@ -1,6 +1,7 @@
 import { ModelComparison } from "@/components/model-comparison";
 import { SnowfallChart } from "@/components/snowfall-chart";
 import {
+  type AlertsStatus,
   PhysicsTelemetryPanel,
   SnowpackTelemetryPanel,
   WindTelemetryPanel,
@@ -25,7 +26,11 @@ export interface ForecastTelemetryTabsProps {
   unit: UnitSystem;
   observations?: ObservationsResponse;
   observationsLoading: boolean;
+  observationsError?: boolean;
+  onRetryObservations?: () => void;
   alerts: WeatherAlert[];
+  alertsStatus?: AlertsStatus;
+  onRetryAlerts?: () => void;
   horizon: ForecastHorizon;
   onHorizonChange: (horizon: ForecastHorizon) => void;
 }
@@ -66,7 +71,11 @@ export function ForecastTelemetryTabs({
   unit,
   observations,
   observationsLoading,
+  observationsError = false,
+  onRetryObservations,
   alerts,
+  alertsStatus = "ok",
+  onRetryAlerts,
   horizon,
   onHorizonChange,
 }: ForecastTelemetryTabsProps) {
@@ -145,6 +154,8 @@ export function ForecastTelemetryTabs({
               unit={unit}
               observations={observations}
               observationsLoading={observationsLoading}
+              observationsError={observationsError}
+              onRetryObservations={onRetryObservations}
               totalSwe48hMm={totalSwe48hMm}
             />
           </TabsContent>
@@ -155,6 +166,8 @@ export function ForecastTelemetryTabs({
               band={band}
               unit={unit}
               alerts={alerts}
+              alertsStatus={alertsStatus}
+              onRetryAlerts={onRetryAlerts}
               peakGust48hKph={peakGust48hKph}
             />
           </TabsContent>
