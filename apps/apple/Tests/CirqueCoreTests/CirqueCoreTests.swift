@@ -1469,7 +1469,7 @@ struct CirqueCoreTests {
         #expect(store.isSearching == false)
         #expect(!store.searchResults.isEmpty)
         #expect(store.searchResults == store.catalogSearchResults(limit: store.filteredResorts.count))
-        #expect(store.searchResults.allSatisfy(\.isCurated))
+        #expect(store.searchResults.allSatisfy { $0.isCurated })
         // Catalog rows are merged by id, never listed twice.
         let ids = store.suggestedSearchResults.map(\.id)
         #expect(Set(ids).count == ids.count)
@@ -1488,7 +1488,7 @@ struct CirqueCoreTests {
         store.searchQuery = "Alta"
 
         await store.performSearch()
-        #expect(store.searchResults.allSatisfy(\.isCurated))
+        #expect(store.searchResults.allSatisfy { $0.isCurated })
         #expect(!store.searchResults.contains(remote))
 
         Self.install(routes: [Self.searchPath: .ok(try JSONEncoder().encode([remote]))])

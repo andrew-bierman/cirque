@@ -50,7 +50,7 @@ struct ResortStorePreferencesTests {
         #expect(store.alertRules.map(\.preferredBand) == [.mid, .summit])
         #expect(store.alertRules.map(\.minSnow24hCm) == [15.0, 20.0])
         #expect(store.alertRules.map(\.minPowderScore) == [8.0, 8.5])
-        #expect(store.alertRules.allSatisfy(\.isEnabled))
+        #expect(store.alertRules.allSatisfy { $0.isEnabled })
     }
 
     @Test("Unit system, band, selected resort and favourites persist to the next store")
