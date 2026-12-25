@@ -8,6 +8,7 @@ import {
   type CompareResortItem,
   DEFAULT_POWDER_ALERT_SCORE,
   DEFAULT_POWDER_ALERT_SNOW_CM,
+  MAX_POWDER_ALERT_RULES,
   type PowderAlertRule,
   type Resort,
   evaluatePowderAlerts,
@@ -17,6 +18,7 @@ import { useAtom } from "jotai";
 import { BellRing, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 
+const LIMIT_MESSAGE_ID = "powder-alerts-limit";
 const NO_RULES: PowderAlertRule[] = [];
 
 function AddPowderAlertForm({
@@ -76,7 +78,7 @@ function AddPowderAlertForm({
           value={minSnow24hCm}
           aria-valuetext={formatSnow(minSnow24hCm, unit)}
           onChange={(event) => setMinSnow24hCm(Number(event.target.value))}
-          className="block w-full accent-glacier"
+          className="block w-full accent-glacier max-sm:py-2.5"
         />
       </label>
       <label className="block space-y-1 text-xs font-medium text-ink-secondary">
@@ -88,14 +90,14 @@ function AddPowderAlertForm({
           step={0.5}
           value={minPowderScore}
           onChange={(event) => setMinPowderScore(Number(event.target.value))}
-          className="block w-full accent-glacier"
+          className="block w-full accent-glacier max-sm:py-2.5"
         />
       </label>
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+        <Button variant="ghost" size="sm" className="max-sm:h-11" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="sm">
+        <Button type="submit" variant="primary" size="sm" className="max-sm:h-11">
           Save alert
         </Button>
       </div>
@@ -115,6 +117,7 @@ export function PowderAlertsCard({
   const [storedRules, setRules] = useAtom(powderAlertRulesAtom);
   const [isAdding, setIsAdding] = useState(false);
   const rules = useIsHydrated() ? storedRules : NO_RULES;
+  const isAtLimit = rules.length >= MAX_POWDER_ALERT_RULES;
   const matches = useMemo(() => evaluatePowderAlerts(items, rules), [items, rules]);
 
   return (
@@ -127,13 +130,27 @@ export function PowderAlertsCard({
           </CardDescription>
         </div>
         {!isAdding && (
-          <Button variant="outline" size="sm" className="shrink-0" onClick={() => setIsAdding(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-disabled={isAtLimit || undefined}
+            aria-describedby={isAtLimit ? LIMIT_MESSAGE_ID : undefined}
+            className="shrink-0 max-sm:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => {
+              if (!isAtLimit) setIsAdding(true);
+            }}
+          >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add alert
           </Button>
         )}
       </CardHeader>
       <CardContent className="space-y-4">
+        {isAtLimit && (
+          <p id={LIMIT_MESSAGE_ID} className="text-xs text-ink-muted">
+            Limit of {MAX_POWDER_ALERT_RULES} rules reached
+          </p>
+        )}
         {isAdding && (
           <AddPowderAlertForm
             resorts={resorts}
@@ -191,7 +208,7 @@ export function PowderAlertsCard({
                 const thresholds = `≥ ${formatSnow(rule.minSnow24hCm, unit)} / 24h · score ≥ ${rule.minPowderScore.toFixed(1)}`;
                 return (
                   <li key={rule.id} className="flex items-center justify-between gap-3">
-                    <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
+                    <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 sm:min-h-0">
                       <input
                         type="checkbox"
                         checked={rule.isEnabled}
@@ -216,6 +233,7 @@ export function PowderAlertsCard({
                     <Button
                       variant="ghost"
                       size="icon"
+                      className="shrink-0 max-sm:h-11 max-sm:w-11"
                       aria-label={`Delete alert: ${name}, ${thresholds}`}
                       onClick={() =>
                         setRules((prev) => prev.filter((entry) => entry.id !== rule.id))

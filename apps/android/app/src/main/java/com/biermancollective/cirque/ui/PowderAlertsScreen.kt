@@ -39,7 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -138,7 +140,24 @@ fun PowderAlertsScreen(
                         onCancel = { isAdding = false },
                     )
                 } else {
-                    Button(onClick = { isAdding = true }) { Text("Add alert") }
+                    val isAtLimit = rules.size >= PowderAlertRule.MAX_RULES
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            onClick = { isAdding = true },
+                            enabled = !isAtLimit,
+                            modifier = Modifier.testTag("powder_alert_add_button"),
+                        ) { Text("Add alert") }
+                        if (isAtLimit) {
+                            Text(
+                                text = "Limit of ${PowderAlertRule.MAX_RULES} rules reached",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .testTag("powder_alert_limit_message")
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    }
                 }
             }
 
