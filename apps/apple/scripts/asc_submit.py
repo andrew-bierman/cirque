@@ -648,6 +648,28 @@ def select_build_for_version(
     return selected[0], target_version
 
 
+def next_build_number(builds_resp: dict[str, Any], min_build: int = 1) -> str:
+    """Return the next monotonic integer CFBundleVersion above all existing builds."""
+    highest = 0
+    for build in builds_resp.get("data", []):
+        version = build.get("attributes", {}).get("version")
+        parts = _numeric_parts(version)
+        if parts:
+            highest = max(highest, parts[0])
+    return str(max(highest + 1, min_build))
+
+
+def fetch_all_builds(client: ASCClient, app_id: str) -> dict[str, Any]:
+    """Fetch all builds for an app, following ASC pagination links."""
+    data: list[dict[str, Any]] = []
+    next_path: str | None = f"/builds?filter[app]={app_id}&limit=200"
+    while next_path:
+        resp = client.request("GET", next_path)
+        data.extend(resp.get("data", []))
+        next_path = (resp.get("links") or {}).get("next")
+    return {"data": data}
+
+
 def version_string_drift(versions: list[dict[str, Any]]) -> dict[str, str] | None:
     """Return {platform: versionString} of each platform's newest appStoreVersion when they differ."""
     latest: dict[str, str] = {}
@@ -957,6 +979,17 @@ def main() -> int:
         help="Target App Store Connect platform(s): ios, macos, or both (default: ios)",
     )
     parser.add_argument("--status-only", action="store_true", help="Inspect ASC state without mutating")
+    parser.add_argument(
+        "--next-build-number",
+        action="store_true",
+        help="Print the next monotonic CFBundleVersion above all uploaded ASC builds and exit",
+    )
+    parser.add_argument(
+        "--min-build-number",
+        type=int,
+        default=1,
+        help="Minimum build number floor when computing --next-build-number",
+    )
     parser.add_argument("--submit", action="store_true", help="Submit version for App Review")
     parser.add_argument(
         "--upload-screenshots",
@@ -983,6 +1016,11 @@ def main() -> int:
         return 1
     app_resource = apps["data"][0]
     app_id = app_resource["id"]
+
+    if args.next_build_number:
+        print(next_build_number(fetch_all_builds(client, app_id), min_build=args.min_build_number))
+        return 0
+
     print(f"Found app {BUNDLE_ID}: {app_id}")
 
     if args.status_only:

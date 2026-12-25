@@ -34,6 +34,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
       - name: Prepare TestFlight credentials and build number
         env:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
@@ -56,12 +59,18 @@ jobs:
           KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
           echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
           printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEY_PATH"
+          export ASC_KEY_PATH="$KEY_PATH"
 
-          BUILD_NUM="${INPUT_BUILD_NUMBER:-$GITHUB_RUN_NUMBER}"
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUM="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUM="$(uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --next-build-number --min-build-number "$GITHUB_RUN_NUMBER")"
+          fi
           if ! [[ "$BUILD_NUM" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
-            echo "::error::Expected a numeric CFBundleVersion"
+            echo "::error::Expected a numeric CFBundleVersion (got: $BUILD_NUM)"
             exit 1
           fi
+          echo "Resolved CFBundleVersion: $BUILD_NUM"
           echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
 
