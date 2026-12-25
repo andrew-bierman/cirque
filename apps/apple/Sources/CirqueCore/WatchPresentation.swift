@@ -1,0 +1,116 @@
+import Foundation
+
+/// Which resorts the watch dashboard lists, and in what order.
+public struct WatchDashboardContent: Sendable, Equatable {
+    public static let topSnowLimit = 5
+
+    public let topSnow: [CompareResortItem]
+    public let favorites: [Resort]
+    public let others: [Resort]
+
+    public init(
+        dashboard: DashboardResponse?,
+        compareItems: [CompareResortItem],
+        resorts: [Resort],
+        favoriteSlugs: Set<String>
+    ) {
+        topSnow = Self.topSnow(dashboard: dashboard, compareItems: compareItems)
+        favorites = resorts.filter { favoriteSlugs.contains($0.slug) }
+        others = resorts.filter { !favoriteSlugs.contains($0.slug) }
+    }
+
+    public var isEmpty: Bool {
+        topSnow.isEmpty && favorites.isEmpty && others.isEmpty
+    }
+
+    /// The dashboard's own leaders, in server order. `compareItems` arrives in catalog order and can
+    /// be bundled sample rows, so it is ranked here and only used when there is no dashboard at all.
+    private static func topSnow(
+        dashboard: DashboardResponse?,
+        compareItems: [CompareResortItem]
+    ) -> [CompareResortItem] {
+        if let dashboard {
+            return Array(dashboard.leaders.prefix(topSnowLimit))
+        }
+        let ranked = compareItems.sorted { lhs, rhs in
+            if lhs.snow7d.p50Cm != rhs.snow7d.p50Cm {
+                return lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
+            }
+            if lhs.powderScore != rhs.powderScore {
+                return lhs.powderScore > rhs.powderScore
+            }
+            return lhs.slug < rhs.slug
+        }
+        return Array(ranked.prefix(topSnowLimit))
+    }
+}
+
+/// Text that tells the wearer when the numbers on screen are not live.
+@MainActor
+public enum WatchDataStatus {
+    /// Nil only for live data. Sample data is always labeled, including while a refresh runs.
+    public static func label(
+        for source: ForecastSource,
+        isRefreshing: Bool,
+        now: Date = Date()
+    ) -> String? {
+        switch source {
+        case .live:
+            return nil
+        case .cached(let date):
+            let age = "Cached \(ResortStore.formatCachedAge(since: date, now: now))"
+            return isRefreshing ? "\(age) · Updating…" : "Couldn't refresh · \(age)"
+        case .bundledPreview:
+            return isRefreshing ? "Sample data · Updating…" : "Sample data · Not a live forecast"
+        }
+    }
+
+    /// Nil when there is no dashboard to describe.
+    public static func dashboardSource(
+        hasDashboard: Bool,
+        isSample: Bool,
+        cachedAt: Date?
+    ) -> ForecastSource? {
+        guard hasDashboard else { return nil }
+        if isSample { return .bundledPreview }
+        if let cachedAt { return .cached(cachedAt) }
+        return .live
+    }
+}
+
+/// Tracks the loads one detail screen started. `ResortStore.isLoading` is shared by every
+/// refresh, so it cannot say whether this resort is the one loading.
+public struct WatchDetailLoad: Sendable, Equatable {
+    private var latestAttempt = 0
+    private var loadingSlug: String?
+    private var finishedSlug: String?
+
+    public init() {}
+
+    /// Returns the attempt to pass to `end`. A newer attempt supersedes any still in flight.
+    public mutating func begin(_ slug: String) -> Int {
+        latestAttempt += 1
+        loadingSlug = slug
+        finishedSlug = nil
+        return latestAttempt
+    }
+
+    /// Superseded attempts are ignored. A cancelled attempt does not count as finished, so the
+    /// screen never reports a failure for it.
+    public mutating func end(_ attempt: Int, cancelled: Bool) {
+        guard attempt == latestAttempt, let slug = loadingSlug else { return }
+        loadingSlug = nil
+        if !cancelled {
+            finishedSlug = slug
+        }
+    }
+
+    public func isRefreshing(_ slug: String) -> Bool {
+        loadingSlug == slug
+    }
+
+    /// Without a forecast to show, false means "still loading" and true means "unavailable".
+    public func hasFinished(_ slug: String) -> Bool {
+        finishedSlug == slug
+    }
+}

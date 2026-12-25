@@ -27,6 +27,13 @@ public enum UnitSystem: String, Codable, Sendable, CaseIterable, Identifiable {
 }
 
 public enum CirqueUnits: Sendable {
+    /// Shown for values that are not a displayable number (NaN, infinity, or beyond `Int`).
+    private static let unavailable = "—"
+
+    private static func whole(_ value: Double) -> Int? {
+        Int(exactly: value.rounded())
+    }
+
     public static func cmToInches(_ cm: Double) -> Double {
         cm / 2.54
     }
@@ -63,6 +70,7 @@ public enum CirqueUnits: Sendable {
 
     public static func formatSnow(_ cm: Double, unit: UnitSystem, decimals: Int = 1) -> String {
         let value = snowValue(cm, unit: unit)
+        guard value.isFinite else { return unavailable }
         let format = "%.\(decimals)f"
         let formatted = String(format: format, value)
         switch unit {
@@ -74,8 +82,10 @@ public enum CirqueUnits: Sendable {
     }
 
     public static func formatSnowRange(_ range: SnowRange, unit: UnitSystem) -> String {
-        let low = Int(snowValue(range.p10Cm, unit: unit).rounded())
-        let high = Int(snowValue(range.p90Cm, unit: unit).rounded())
+        guard let low = whole(snowValue(range.p10Cm, unit: unit)),
+              let high = whole(snowValue(range.p90Cm, unit: unit)) else {
+            return unavailable
+        }
         switch unit {
         case .imperial:
             return "\(low)–\(high)\""
@@ -85,33 +95,34 @@ public enum CirqueUnits: Sendable {
     }
 
     public static func formatTemp(_ tempC: Double, unit: UnitSystem) -> String {
-        switch unit {
-        case .imperial:
-            return "\(Int(celsiusToFahrenheit(tempC).rounded()))°F"
-        case .metric:
-            return "\(Int(tempC.rounded()))°C"
+        guard let degrees = whole(unit == .imperial ? celsiusToFahrenheit(tempC) : tempC) else {
+            return unavailable
         }
+        return unit == .imperial ? "\(degrees)°F" : "\(degrees)°C"
     }
 
     public static func formatWind(_ windKph: Double, unit: UnitSystem) -> String {
-        switch unit {
-        case .imperial:
-            return "\(Int(kphToMph(windKph).rounded())) mph"
-        case .metric:
-            return "\(Int(windKph.rounded())) km/h"
+        guard let speed = whole(unit == .imperial ? kphToMph(windKph) : windKph) else {
+            return unavailable
         }
+        return unit == .imperial ? "\(speed) mph" : "\(speed) km/h"
     }
 
     public static func formatElevation(_ meters: Double, unit: UnitSystem) -> String {
-        switch unit {
-        case .imperial:
-            let feet = Int(metersToFeet(meters).rounded())
-            return "\(feet.formatted(.number.grouping(.automatic))) ft"
-        case .metric:
-            let m = Int(meters.rounded())
-            return "\(m.formatted(.number.grouping(.automatic))) m"
+        guard let height = whole(unit == .imperial ? metersToFeet(meters) : meters) else {
+            return unavailable
         }
+        return "\(height.formatted(.number.grouping(.automatic))) \(unit == .imperial ? "ft" : "m")"
     }
+}
+
+/// Where the forecast held for a resort came from.
+public enum ForecastSource: Sendable, Equatable {
+    case live
+    /// Real data from an earlier fetch, shown because the latest refresh failed.
+    case cached(Date)
+    /// The sample shipped in the app. Never real conditions.
+    case bundledPreview
 }
 
 @MainActor
@@ -171,6 +182,19 @@ public final class ResortStore {
     /// Slugs whose `forecasts` entry is the bundled preview fixture, not live or disk-cached data.
     /// Powder alerts never evaluate these.
     private var bundledForecastSlugs: Set<String> = []
+    private var sampleObservationSlugs: Set<String> = []
+    private var compareItemsAreSample = false
+    private var dashboardIsSample = false
+    /// When the real forecast or dashboard held in memory was fetched.
+    private var forecastFetchedAt: [String: Date] = [:]
+    private var dashboardFetchedAt: Date?
+    /// Count of live results applied, so a failure that started earlier can tell it has been superseded.
+    private var liveForecastRevisions: [String: Int] = [:]
+    private var liveDashboardRevision = 0
+    /// Loads overlap (launch plus a resort tap), so `isLoading` clears only when the last one ends.
+    private var activeLoads = 0 {
+        didSet { isLoading = activeLoads > 0 }
+    }
 
     private let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
@@ -252,8 +276,26 @@ public final class ResortStore {
         return forecastCachedAt[selectedResortSlug]
     }
 
+    /// Nil when no forecast is held for `slug`.
+    public func forecastSource(for slug: String) -> ForecastSource? {
+        guard forecasts[slug] != nil else { return nil }
+        if bundledForecastSlugs.contains(slug) { return .bundledPreview }
+        if let cachedAt = forecastCachedAt[slug] { return .cached(cachedAt) }
+        return .live
+    }
+
+    /// True while `observations[slug]` is the bundled sample, not station data.
+    public func hasSampleObservations(for slug: String) -> Bool {
+        observations[slug] != nil && sampleObservationSlugs.contains(slug)
+    }
+
+    /// True while `dashboard` is built from the bundled sample compare items.
+    public var isDashboardSample: Bool {
+        dashboard != nil && dashboardIsSample
+    }
+
     public static func formatCachedAge(since date: Date, now: Date = Date()) -> String {
-        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        let elapsed = max(0, Int(exactly: now.timeIntervalSince(date).rounded(.down)) ?? 0)
         if elapsed < 60 {
             return "<1m ago"
         } else if elapsed < 3600 {
@@ -320,15 +362,17 @@ public final class ResortStore {
     }
 
     public func loadInitialData() async {
-        isLoading = true
+        activeLoads += 1
         lastError = nil
-        defer { isLoading = false }
+        defer { activeLoads -= 1 }
 
         // Independent fetches run in a task group (not `async let`, whose stack-allocated
         // children abort on Swift 6.1: "freed pointer was not the last allocation").
         // Each child returns a tagged outcome so one failure never affects the others.
         let client = apiClient
         let slug = selectedResortSlug
+        let forecastRevision = liveForecastRevisions[slug, default: 0]
+        let dashboardRevision = liveDashboardRevision
         var resortsResult: Result<[Resort], Error> = .failure(CancellationError())
         var compareResult: Result<[CompareResortItem], Error> = .failure(CancellationError())
         var accuracyResult: Result<AccuracyScorecard, Error> = .failure(CancellationError())
@@ -369,6 +413,8 @@ public final class ResortStore {
             }
         }
 
+        // A cancelled load is not an outage: live results still apply, failures change nothing.
+        let wasCancelled = Task.isCancelled
         var anyCoreSucceeded = false
         var firstError: Error?
 
@@ -386,6 +432,7 @@ public final class ResortStore {
         switch compareResult {
         case .success(let liveCompare):
             self.compareItems = liveCompare
+            self.compareItemsAreSample = false
             anyCoreSucceeded = true
         case .failure(let error):
             firstError = firstError ?? error
@@ -402,26 +449,21 @@ public final class ResortStore {
         switch forecastResult {
         // Store under the slug that was fetched: the selection can change while the load is in flight.
         case .success(let liveForecast):
-            self.forecasts[slug] = liveForecast
-            self.forecastCachedAt[slug] = nil
-            self.bundledForecastSlugs.remove(slug)
             anyCoreSucceeded = true
-            try? await diskCache.saveForecast(liveForecast, for: slug)
+            await applyLiveForecast(liveForecast, for: slug)
         case .failure(let error):
             firstError = firstError ?? error
-            if let cachedForecast = await diskCache.loadForecast(for: slug) {
-                self.forecasts[slug] = cachedForecast.forecast
-                self.forecastCachedAt[slug] = cachedForecast.cachedAt
-                self.bundledForecastSlugs.remove(slug)
+            if !wasCancelled, !Self.isCancellation(error) {
+                await applyForecastFallback(for: slug, since: forecastRevision)
             }
         }
 
         if case .success(let liveObservations) = observationsResult {
-            self.observations[slug] = liveObservations
+            applyLiveObservations(liveObservations, for: slug)
         }
 
         // `alerts` is global, so it only takes this resort's alerts while this resort is still shown.
-        if slug == selectedResortSlug, activePointLocation == nil {
+        if !wasCancelled, slug == selectedResortSlug, activePointLocation == nil {
             self.alerts = liveAlerts
         }
         if let (corridorId, travel) = liveTravel {
@@ -429,20 +471,15 @@ public final class ResortStore {
         }
 
         if let liveDashboard {
-            self.dashboard = liveDashboard
-            self.dashboardCachedAt = nil
             anyCoreSucceeded = true
-            try? await diskCache.saveDashboard(liveDashboard)
-        } else if let cachedDashboard = await diskCache.loadDashboard() {
-            self.dashboard = cachedDashboard.dashboard
-            self.dashboardCachedAt = cachedDashboard.cachedAt
-        } else if self.dashboard == nil, !self.compareItems.isEmpty {
-            self.dashboard = CirqueFixtures.sampleDashboard(from: self.compareItems)
+            await applyLiveDashboard(liveDashboard)
+        } else if !wasCancelled {
+            await applyDashboardFallback(since: dashboardRevision)
         }
 
         if anyCoreSucceeded {
             self.usingOfflineFallback = false
-        } else {
+        } else if !wasCancelled {
             self.usingOfflineFallback = true
             self.lastError = firstError?.localizedDescription
         }
@@ -457,9 +494,9 @@ public final class ResortStore {
     }
 
     public func refreshCurrentResort() async {
-        isLoading = true
+        activeLoads += 1
         lastError = nil
-        defer { isLoading = false }
+        defer { activeLoads -= 1 }
 
         if let pointLocation = activePointLocation {
             alerts = []
@@ -478,6 +515,7 @@ public final class ResortStore {
         }
 
         let slug = selectedResortSlug
+        let forecastRevision = liveForecastRevisions[slug, default: 0]
         let client = apiClient
         var forecastResult: Result<ForecastResponse, Error> = .failure(CancellationError())
         var obsResult: Result<ObservationsResponse, Error> = .failure(CancellationError())
@@ -507,12 +545,9 @@ public final class ResortStore {
 
         switch forecastResult {
         case .success(let liveForecast):
-            forecasts[slug] = liveForecast
-            forecastCachedAt[slug] = nil
-            bundledForecastSlugs.remove(slug)
-            // A failed observations fetch leaves the entry as it was; sample data is never shown as live.
+            // A failed observations fetch keeps earlier station data; sample data is never shown as live.
             if case .success(let liveObs) = obsResult {
-                observations[slug] = liveObs
+                applyLiveObservations(liveObs, for: slug)
             }
             if let (corridorId, travel) = liveTravel {
                 travelCorridors[corridorId] = travel
@@ -523,10 +558,12 @@ public final class ResortStore {
                 alerts = liveAlerts
                 usingOfflineFallback = false
             }
-            try? await diskCache.saveForecast(liveForecast, for: slug)
+            await applyLiveForecast(liveForecast, for: slug)
         case .failure(let error):
             // A cancelled refresh is not an outage: keep the current state.
             if Task.isCancelled || Self.isCancellation(error) { return }
+            // A newer overlapping refresh already delivered live data for this resort.
+            guard liveForecastRevisions[slug, default: 0] == forecastRevision else { return }
             if isCurrent {
                 usingOfflineFallback = true
                 lastError = error.localizedDescription
@@ -535,37 +572,109 @@ public final class ResortStore {
             if let corridorId = TravelVisibility.corridorId(forResort: slug) {
                 travelCorridors[corridorId] = nil
             }
-            if let cached = await diskCache.loadForecast(for: slug) {
-                forecasts[slug] = cached.forecast
-                forecastCachedAt[slug] = cached.cachedAt
-                bundledForecastSlugs.remove(slug)
-            }
+            await applyForecastFallback(for: slug, since: forecastRevision)
         }
     }
 
     public func refreshDashboard() async {
-        isLoading = true
+        activeLoads += 1
         lastError = nil
-        defer { isLoading = false }
+        defer { activeLoads -= 1 }
 
+        let dashboardRevision = liveDashboardRevision
         do {
             let liveDashboard = try await apiClient.fetchDashboard(limit: DashboardRequest.leaderLimit)
-            self.dashboard = liveDashboard
-            self.dashboardCachedAt = nil
             self.usingOfflineFallback = false
-            try? await diskCache.saveDashboard(liveDashboard)
+            await applyLiveDashboard(liveDashboard)
         } catch {
             if Task.isCancelled || Self.isCancellation(error) { return }
+            guard liveDashboardRevision == dashboardRevision else { return }
             self.usingOfflineFallback = true
             self.lastError = error.localizedDescription
-            if let cached = await diskCache.loadDashboard() {
-                self.dashboard = cached.dashboard
-                self.dashboardCachedAt = cached.cachedAt
-            } else if self.dashboard == nil, !compareItems.isEmpty {
-                self.dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
-                self.dashboardCachedAt = nil
-            }
+            await applyDashboardFallback(since: dashboardRevision)
         }
+    }
+
+    // MARK: - Applying live and cached results
+
+    private func applyLiveForecast(_ forecast: ForecastResponse, for slug: String) async {
+        let fetchedAt = Date()
+        forecasts[slug] = forecast
+        forecastFetchedAt[slug] = fetchedAt
+        forecastCachedAt[slug] = nil
+        liveForecastRevisions[slug, default: 0] += 1
+        markForecastReal(slug)
+        try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
+    }
+
+    /// Shows the newest real forecast after a failed fetch: the disk copy, or the one in memory if that is newer.
+    private func applyForecastFallback(for slug: String, since revision: Int) async {
+        let cached = await diskCache.loadForecast(for: slug)
+        // A live result can land while the disk is read.
+        guard liveForecastRevisions[slug, default: 0] == revision else { return }
+        if forecasts[slug] != nil, let fetchedAt = forecastFetchedAt[slug],
+           Self.isMemoryNewer(fetchedAt: fetchedAt, than: cached?.cachedAt) {
+            forecastCachedAt[slug] = fetchedAt
+        } else if let cached {
+            forecasts[slug] = cached.forecast
+            forecastFetchedAt[slug] = cached.cachedAt
+            forecastCachedAt[slug] = cached.cachedAt
+            markForecastReal(slug)
+        }
+    }
+
+    /// Sample stations go away with the sample forecast, so they never sit beside real numbers.
+    private func markForecastReal(_ slug: String) {
+        bundledForecastSlugs.remove(slug)
+        if sampleObservationSlugs.remove(slug) != nil {
+            observations[slug] = nil
+        }
+    }
+
+    private func applyLiveObservations(_ response: ObservationsResponse, for slug: String) {
+        observations[slug] = response
+        sampleObservationSlugs.remove(slug)
+    }
+
+    private func applyLiveDashboard(_ live: DashboardResponse) async {
+        let fetchedAt = Date()
+        dashboard = live
+        dashboardFetchedAt = fetchedAt
+        dashboardCachedAt = nil
+        dashboardIsSample = false
+        liveDashboardRevision += 1
+        try? await diskCache.saveDashboard(live, cachedAt: fetchedAt)
+    }
+
+    private func applyDashboardFallback(since revision: Int) async {
+        let cached = await diskCache.loadDashboard()
+        guard liveDashboardRevision == revision else { return }
+        if dashboard != nil, let fetchedAt = dashboardFetchedAt,
+           Self.isMemoryNewer(fetchedAt: fetchedAt, than: cached?.cachedAt) {
+            dashboardCachedAt = fetchedAt
+        } else if let cached {
+            dashboard = cached.dashboard
+            dashboardFetchedAt = cached.cachedAt
+            dashboardCachedAt = cached.cachedAt
+            dashboardIsSample = false
+        } else if dashboard == nil || dashboardIsSample {
+            showDashboardFromCompareItems()
+        }
+    }
+
+    private func showDashboardFromCompareItems() {
+        guard !compareItems.isEmpty else { return }
+        dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
+        dashboardFetchedAt = nil
+        dashboardCachedAt = nil
+        dashboardIsSample = compareItemsAreSample
+    }
+
+    /// Disk dates are whole seconds, so a sub-second lead is the same entry.
+    /// A disk date in the future comes from a clock change and cannot be trusted over memory.
+    private static func isMemoryNewer(fetchedAt: Date, than diskDate: Date?) -> Bool {
+        guard let diskDate else { return true }
+        return fetchedAt.timeIntervalSince(diskDate) >= 1 || diskDate > Date()
     }
 
     /// Curated catalog rows for the current query. Empty when the query is blank.
@@ -641,9 +750,9 @@ public final class ResortStore {
         activePointLocation = location
         activePointForecast = nil
         alerts = []
-        isLoading = true
+        activeLoads += 1
         lastError = nil
-        defer { isLoading = false }
+        defer { activeLoads -= 1 }
 
         do {
             let forecast = try await apiClient.fetchPointForecast(location: location)
@@ -739,28 +848,34 @@ public final class ResortStore {
 
     // MARK: - Private
 
+    /// Fills only what is missing. It also runs after a failed load, when live data may already be held.
     private func seedBundledFixtures() {
-        if let loadedResorts = try? CirqueFixtures.loadResorts() {
+        if resorts.isEmpty, let loadedResorts = try? CirqueFixtures.loadResorts() {
             self.resorts = loadedResorts
         }
         if let altaForecast = try? CirqueFixtures.loadAltaForecast() {
-            self.forecasts[altaForecast.resortSlug] = altaForecast
-            self.bundledForecastSlugs.insert(altaForecast.resortSlug)
+            if forecasts[altaForecast.resortSlug] == nil {
+                self.forecasts[altaForecast.resortSlug] = altaForecast
+                self.bundledForecastSlugs.insert(altaForecast.resortSlug)
+            }
             if !resorts.isEmpty, compareItems.isEmpty {
                 self.compareItems = CirqueFixtures.sampleCompareItems(resorts: resorts, altaForecast: altaForecast)
+                self.compareItemsAreSample = true
             }
         }
-        if dashboard == nil, !compareItems.isEmpty {
-            self.dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
+        if dashboard == nil {
+            showDashboardFromCompareItems()
         }
-        if let scorecard = try? CirqueFixtures.loadAccuracyScorecard() {
+        if accuracyScorecard == nil, let scorecard = try? CirqueFixtures.loadAccuracyScorecard() {
             self.accuracyScorecard = scorecard
         }
         if liveVerificationSummary == nil, let liveSummary = try? CirqueFixtures.loadLiveVerificationSummary() {
             self.liveVerificationSummary = liveSummary
         }
-        if let alta = resorts.first(where: { $0.slug == "alta" }), observations["alta"] == nil {
+        if observations["alta"] == nil, bundledForecastSlugs.contains("alta"),
+           let alta = resorts.first(where: { $0.slug == "alta" }) {
             self.observations["alta"] = CirqueFixtures.sampleObservations(for: alta)
+            self.sampleObservationSlugs.insert("alta")
         }
     }
 
