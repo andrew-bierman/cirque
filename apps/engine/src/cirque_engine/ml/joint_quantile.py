@@ -23,15 +23,21 @@ from cirque_engine.eval.metrics import (
 from cirque_engine.ml.slr_model import (
     _eval_forest,
     _export_lgbm_node,
+    _require_exact_feature_names,
     _require_finite_scalar,
     _validate_forest,
 )
+from cirque_engine.ml.tracking import atomic_write_text
 from cirque_engine.physics.snow_quality import kuchera_slr
 
 THRESHOLD_6IN_CM = 15.24
 THRESHOLD_12IN_CM = 30.48
 DEFAULT_EDGE_R2_KEY = "models/edge_model_v3.json"
 MAX_EDGE_MODEL_BYTES = 400 * 1024
+
+# Input width of the distilled quantile MLP evaluated by packages/weather-core/src/edge-ml.ts.
+EDGE_MLP_INPUT_DIM = 14
+_QUANTILE_LABELS: tuple[str, ...] = ("p10", "p50", "p90")
 
 SWE_FEATURE_NAMES: tuple[str, ...] = (
     "nwp_p10_swe_mm",
@@ -464,6 +470,25 @@ class EdgeModelV3:
         X_swe = np.vstack([extract_swe_feature_vector(f) for f in features])
         if not np.all(np.isfinite(X_swe)):
             raise ValueError("features must contain only finite values")
+        for knob, value in (
+            ("n_estimators", n_estimators),
+            ("max_depth", max_depth),
+            ("num_leaves", num_leaves),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"EdgeModelV3.fit {knob} must be a positive int, got {value!r}")
+        if num_leaves < 2:
+            raise ValueError("EdgeModelV3.fit num_leaves must be >= 2")
+        if not np.any(np.ptp(X_swe, axis=0) > 0.0):
+            raise ValueError(
+                f"EdgeModelV3 features are all constant across the {len(features)} training rows"
+            )
+        for target_name, target in (("observed_swe_mm", y_swe), ("observed_slr", y_slr)):
+            if float(np.ptp(target)) <= 0.0:
+                raise ValueError(
+                    f"EdgeModelV3 target {target_name} is constant ({float(target[0])!r}) after "
+                    "clipping; nothing to learn from a single-valued training target"
+                )
         phys_swe_triplets = [_physics_swe_quantiles(f) for f in features]
         phys_swe_p50 = np.array([t[1] for t in phys_swe_triplets], dtype=np.float64)
         swe_residuals = y_swe - phys_swe_p50
@@ -623,29 +648,16 @@ class EdgeModelV3:
             raise ValueError("EdgeModelV3 'calibration' must be a mapping")
         cal: Mapping[str, Any] = raw_cal or {}
 
-        raw_swe_feats = data.get("sweFeatures", SWE_FEATURE_NAMES)
-        if (
-            not isinstance(raw_swe_feats, Sequence)
-            or isinstance(raw_swe_feats, (str, bytes))
-            or not all(isinstance(f, str) for f in raw_swe_feats)
-            or len(raw_swe_feats) != len(SWE_FEATURE_NAMES)
-        ):
-            raise ValueError(
-                f"EdgeModelV3 'sweFeatures' must contain {len(SWE_FEATURE_NAMES)} feature names"
-            )
-        swe_features = tuple(raw_swe_feats)
-
-        raw_slr_feats = data.get("slrFeatures", SLR_FEATURE_NAMES)
-        if (
-            not isinstance(raw_slr_feats, Sequence)
-            or isinstance(raw_slr_feats, (str, bytes))
-            or not all(isinstance(f, str) for f in raw_slr_feats)
-            or len(raw_slr_feats) != len(SLR_FEATURE_NAMES)
-        ):
-            raise ValueError(
-                f"EdgeModelV3 'slrFeatures' must contain {len(SLR_FEATURE_NAMES)} feature names"
-            )
-        slr_features = tuple(raw_slr_feats)
+        swe_features = _require_exact_feature_names(
+            data.get("sweFeatures", SWE_FEATURE_NAMES),
+            SWE_FEATURE_NAMES,
+            "EdgeModelV3 'sweFeatures'",
+        )
+        slr_features = _require_exact_feature_names(
+            data.get("slrFeatures", SLR_FEATURE_NAMES),
+            SLR_FEATURE_NAMES,
+            "EdgeModelV3 'slrFeatures'",
+        )
 
         raw_swe_trees = data.get("sweTrees")
         if raw_swe_trees is not None and not isinstance(raw_swe_trees, Mapping):
@@ -668,6 +680,27 @@ class EdgeModelV3:
                 n_features=len(slr_features),
                 forest_label=f"slrTrees[{q_key!r}]",
             )
+
+        # A forest set that is only partly present would make ``is_trained`` False and silently
+        # downgrade every prediction to the physics prior.
+        populated = [
+            f"{block}[{q!r}]"
+            for block, forests in (("sweTrees", swe_trees), ("slrTrees", slr_trees))
+            for q in _QUANTILE_LABELS
+            if forests.get(q)
+        ]
+        if populated and len(populated) != 2 * len(_QUANTILE_LABELS):
+            raise ValueError(
+                "EdgeModelV3 tree weights are incomplete: need non-empty p10/p50/p90 forests in "
+                f"both 'sweTrees' and 'slrTrees', found only {populated}"
+            )
+
+        raw_mlp = data.get("mlp")
+        if raw_mlp is not None and not isinstance(raw_mlp, Mapping):
+            raise ValueError("EdgeModelV3 'mlp' must be a mapping")
+        raw_meta = data.get("metadata")
+        if raw_meta is not None and not isinstance(raw_meta, Mapping):
+            raise ValueError("EdgeModelV3 'metadata' must be a mapping")
 
         return cls(
             version=str(data.get("version", "cirque-joint-quantile-v3")),
@@ -715,8 +748,170 @@ class EdgeModelV3:
 
     @classmethod
     def from_json_file(cls, path: Path | str) -> EdgeModelV3:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_dict(raw)
+        target = Path(path)
+
+        def _reject_constant(token: str) -> float:
+            raise ValueError(f"non-finite JSON constant {token!r}")
+
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"), parse_constant=_reject_constant)
+        except ValueError as exc:
+            raise ValueError(f"EdgeModelV3 file {target} is not valid JSON: {exc}") from exc
+        try:
+            return cls.from_dict(raw)
+        except ValueError as exc:
+            raise ValueError(f"Invalid EdgeModelV3 weights in {target}: {exc}") from exc
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_number_list(
+    value: Any,
+    label: str,
+    *,
+    length: int | None = None,
+    min_length: int = 0,
+    minimum: float | None = None,
+) -> list[float]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise ValueError(f"{label} must be a list of numbers")
+    if length is not None and len(value) != length:
+        raise ValueError(f"{label} must contain exactly {length} numbers, got {len(value)}")
+    if len(value) < min_length:
+        raise ValueError(f"{label} must contain at least {min_length} numbers, got {len(value)}")
+    out: list[float] = []
+    for i, item in enumerate(value):
+        if not _is_number(item):
+            raise ValueError(f"{label}[{i}] must be a number, got {item!r}")
+        if not math.isfinite(item):
+            raise ValueError(f"{label}[{i}] is not JSON compliant (non-finite value {item!r})")
+        if minimum is not None and item < minimum:
+            raise ValueError(f"{label}[{i}] must be >= {minimum}, got {item!r}")
+        out.append(float(item))
+    return out
+
+
+def _validate_edge_mlp_payload(mlp: Any) -> None:
+    """Mirror ``QuantileMlpWeightsSchema`` plus the shape invariants its forward pass assumes.
+
+    ``evaluateQuantileMlp`` indexes weights positionally without bounds checks, so a layer
+    whose width disagrees with its neighbours yields NaN (or a silently-zero quantile head)
+    at the edge instead of an error.
+    """
+    if not isinstance(mlp, Mapping):
+        raise ValueError("mlp must be a mapping")
+    _check_number_list(mlp.get("inputMean"), "mlp.inputMean", length=EDGE_MLP_INPUT_DIM)
+    _check_number_list(
+        mlp.get("inputStd"), "mlp.inputStd", length=EDGE_MLP_INPUT_DIM, minimum=0.0
+    )
+    offset = mlp.get("conformalOffsetCm")
+    if not _is_number(offset):
+        raise ValueError(f"mlp.conformalOffsetCm must be a number, got {offset!r}")
+    if not math.isfinite(offset):
+        raise ValueError(
+            f"mlp.conformalOffsetCm is not JSON compliant (non-finite value {offset!r})"
+        )
+
+    layers = mlp.get("layers")
+    if not isinstance(layers, Sequence) or isinstance(layers, (str, bytes)) or len(layers) < 2:
+        raise ValueError("mlp.layers must be a list of at least 2 layers")
+    width = EDGE_MLP_INPUT_DIM
+    for idx, layer in enumerate(layers):
+        label = f"mlp.layers[{idx}]"
+        if not isinstance(layer, Mapping):
+            raise ValueError(f"{label} must be a mapping")
+        bias = _check_number_list(layer.get("bias"), f"{label}.bias", min_length=1)
+        weight = layer.get("weight")
+        if not isinstance(weight, Sequence) or isinstance(weight, (str, bytes)):
+            raise ValueError(f"{label}.weight must be a 2D list of numbers")
+        if len(weight) != len(bias):
+            raise ValueError(
+                f"{label}.weight has {len(weight)} rows but {label}.bias has {len(bias)} values"
+            )
+        for r, row in enumerate(weight):
+            _check_number_list(row, f"{label}.weight[{r}]", length=width)
+        for ln_key in ("lnWeight", "lnBias"):
+            if layer.get(ln_key) is not None:
+                _check_number_list(layer[ln_key], f"{label}.{ln_key}", length=len(bias))
+        width = len(bias)
+    if width < len(_QUANTILE_LABELS):
+        raise ValueError(
+            f"mlp output layer must emit at least {len(_QUANTILE_LABELS)} values "
+            f"(p10/p50/p90 heads), got {width}"
+        )
+
+    mondrian = mlp.get("mondrianConformal")
+    if mondrian is None:
+        return
+    if not isinstance(mondrian, Mapping):
+        raise ValueError("mlp.mondrianConformal must be a mapping")
+    feat_idx = mondrian.get("featureIndex")
+    if (
+        isinstance(feat_idx, bool)
+        or not isinstance(feat_idx, int)
+        or not 0 <= feat_idx < EDGE_MLP_INPUT_DIM
+    ):
+        raise ValueError(
+            "mlp.mondrianConformal.featureIndex must be an int in "
+            f"[0, {EDGE_MLP_INPUT_DIM - 1}], got {feat_idx!r}"
+        )
+    _check_number_list(mondrian.get("binEdges"), "mlp.mondrianConformal.binEdges")
+    for key in ("lowerOffsetsCm", "upperOffsetsCm"):
+        _check_number_list(mondrian.get(key), f"mlp.mondrianConformal.{key}", min_length=1)
+    counts = mondrian.get("binCounts")
+    if counts is not None:
+        if not isinstance(counts, Sequence) or isinstance(counts, (str, bytes)):
+            raise ValueError("mlp.mondrianConformal.binCounts must be a list of ints")
+        for i, count in enumerate(counts):
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ValueError(
+                    f"mlp.mondrianConformal.binCounts[{i}] must be a non-negative int, "
+                    f"got {count!r}"
+                )
+    alpha = mondrian.get("alpha")
+    if alpha is not None and (
+        not _is_number(alpha) or not math.isfinite(alpha) or not 0.0 < alpha <= 1.0
+    ):
+        raise ValueError(f"mlp.mondrianConformal.alpha must be in (0, 1], got {alpha!r}")
+
+
+def validate_edge_model_payload(payload: Any) -> None:
+    """Apply the structural checks the TypeScript edge reader applies to a weights payload.
+
+    Mirrors ``CirqueEdgeModelWeightsSchema`` in ``packages/weather-core/src/edge-ml.ts``. The
+    edge loader swallows a failed parse and silently serves the next fallback model, so a
+    payload that fails here would never be used in production. Raises ``ValueError`` naming
+    the offending key.
+    """
+    if not isinstance(payload, Mapping):
+        raise ValueError("Edge model payload must be a JSON object")
+    version = payload.get("version")
+    if not isinstance(version, str) or not version:
+        raise ValueError(f"Edge model 'version' must be a non-empty string, got {version!r}")
+    for key, strictly_positive in (
+        ("sweBiasSlope", True),
+        ("sweSpreadScale", True),
+        ("slrBase", True),
+        ("slrDgzBoost", False),
+        ("slrWindPenalty", False),
+        ("slrLakeEffectBoost", False),
+        ("windwardOrographicGain", False),
+    ):
+        value = payload.get(key)
+        if not _is_number(value):
+            raise ValueError(f"Edge model '{key}' must be a number, got {value!r}")
+        if not math.isfinite(value):
+            raise ValueError(
+                f"Edge model '{key}' is not JSON compliant (non-finite value {value!r})"
+            )
+        if strictly_positive and value <= 0:
+            raise ValueError(f"Edge model '{key}' must be > 0, got {value!r}")
+        if not strictly_positive and value < 0:
+            raise ValueError(f"Edge model '{key}' must be >= 0, got {value!r}")
+    if payload.get("mlp") is not None:
+        _validate_edge_mlp_payload(payload["mlp"])
 
 
 def export_edge_model_v3(
@@ -725,12 +920,18 @@ def export_edge_model_v3(
     *,
     max_bytes: int = MAX_EDGE_MODEL_BYTES,
 ) -> Path:
-    """Serialize EdgeModelV3 to compact JSON (< 400 KB) for Cloudflare R2 edge deployment."""
+    """Serialize EdgeModelV3 to compact JSON (< 400 KB) for Cloudflare R2 edge deployment.
+
+    The payload is validated against the edge reader's schema and round-tripped through
+    ``EdgeModelV3.from_dict`` before anything touches disk, then written atomically; a failed
+    export leaves any existing file at ``output_path`` untouched.
+    """
     out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
     target = model if model is not None else EdgeModelV3()
+    document = target.to_dict()
+    validate_edge_model_payload(document)
     payload = json.dumps(
-        target.to_dict(),
+        document,
         separators=(",", ":"),
         ensure_ascii=True,
         allow_nan=False,
@@ -740,7 +941,11 @@ def export_edge_model_v3(
         raise ValueError(
             f"Exported EdgeModelV3 JSON ({size_bytes} bytes) exceeds {max_bytes} byte limit"
         )
-    out.write_text(payload, encoding="utf-8")
+    try:
+        EdgeModelV3.from_dict(json.loads(payload))
+    except ValueError as exc:
+        raise ValueError(f"Refusing to export EdgeModelV3 that cannot be reloaded: {exc}") from exc
+    atomic_write_text(out, payload)
     return out
 
 
@@ -751,6 +956,9 @@ def predict_joint_quantile_snow(
     """Predict calibrated monotonic SWE, conditioned SLR, and snowfall quantiles (p10/p50/p90)."""
     feat = _coerce_features(features)
     model = weights
+    # Validate up front: the physics priors clamp with max()/min(), which would otherwise turn
+    # a NaN ensemble input into a confident "0 cm" forecast.
+    extract_swe_feature_vector(feat)
 
     phys_swe_p10, phys_swe_p50, phys_swe_p90 = _physics_swe_quantiles(feat)
     if model is not None and model.is_trained and phys_swe_p90 > 0.0:
@@ -916,6 +1124,14 @@ def evaluate_probabilistic_skill(
         [_extract_record_field(r, "snow_p90_cm", "p90_cm", "p90") for r in records],
         dtype=np.float64,
     )
+
+    for name, arr in (("observed", obs), ("p10", p10), ("p50", p50), ("p90", p90)):
+        if not np.all(np.isfinite(arr)):
+            bad = int(np.flatnonzero(~np.isfinite(arr))[0])
+            raise ValueError(
+                f"Cannot evaluate probabilistic skill: {name} snow value at record {bad} is "
+                "not finite"
+            )
 
     p_6in = np.empty(len(records), dtype=np.float64)
     p_12in = np.empty(len(records), dtype=np.float64)

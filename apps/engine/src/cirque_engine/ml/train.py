@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import json
+import math
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +23,8 @@ from cirque_engine.ml.bias_blend import (
     fit_bias_blend_config,
 )
 from cirque_engine.ml.features import StormFeatureInput, extract_feature_matrix
-from cirque_engine.ml.slr_model import SlrEnsembleModel
+from cirque_engine.ml.slr_model import SlrEnsembleModel, read_weights_json
+from cirque_engine.ml.tracking import atomic_write_text
 from cirque_engine.physics.snow_quality import kuchera_slr
 
 
@@ -66,8 +69,52 @@ REAL_VAL_START = datetime(2023, 10, 1, tzinfo=UTC)
 REAL_TEST_START = datetime(2024, 10, 1, tzinfo=UTC)
 
 
+WEIGHTS_SCHEMA_VERSION = 1
+SYNTHETIC_DATA_SOURCE = "synthetic-wasatch-benchmark"
+
+
 def default_weights_path() -> Path:
+    """Return the model weights artifact path (``CIRQUE_WEIGHTS_PATH`` overrides the checkout).
+
+    The in-repo default only resolves inside a source checkout; an installed wheel has no
+    ``artifacts/`` directory next to it, so deployments point the env var at their copy.
+    """
+    env_override = os.environ.get("CIRQUE_WEIGHTS_PATH")
+    if env_override:
+        return Path(env_override).expanduser()
     return Path(__file__).resolve().parents[3] / "artifacts" / "model_weights.json"
+
+
+def validate_weights_artifact(artifact: Any) -> tuple[SlrEnsembleModel, BiasBlendConfig]:
+    """Validate a ``model_weights.json`` payload and return the models it describes.
+
+    Raises ``ValueError`` on a missing block, an unsupported ``schemaVersion``, mis-ordered
+    feature names, malformed trees, or non-finite weights.
+    """
+    if not isinstance(artifact, dict):
+        raise ValueError("Model weights artifact must be a JSON object")
+    version = artifact.get("schemaVersion")
+    if isinstance(version, bool) or version != WEIGHTS_SCHEMA_VERSION:
+        raise ValueError(
+            f"Model weights artifact has unsupported schemaVersion {version!r}; "
+            f"expected {WEIGHTS_SCHEMA_VERSION}"
+        )
+    for block in ("slrModel", "biasBlend"):
+        if not isinstance(artifact.get(block), dict):
+            raise ValueError(f"Model weights artifact is missing the '{block}' object")
+    return (
+        SlrEnsembleModel.from_dict(artifact["slrModel"]),
+        BiasBlendConfig.from_dict(artifact["biasBlend"]),
+    )
+
+
+def load_weights_artifact(path: Path | str) -> tuple[SlrEnsembleModel, BiasBlendConfig]:
+    """Read and validate a ``model_weights.json`` file written by :func:`train_pipeline`."""
+    raw = read_weights_json(path)
+    try:
+        return validate_weights_artifact(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid model weights file {path}: {exc}") from exc
 
 
 def chronological_split(
@@ -85,6 +132,24 @@ def chronological_split(
     """
     if len(records) < 20:
         raise ValueError("Need at least 20 storm records for chronological splitting")
+    if not (0.0 < train_frac < 1.0 and 0.0 < val_frac < 1.0 and train_frac + val_frac < 1.0):
+        raise ValueError(
+            "train_frac and val_frac must each be in (0, 1) and sum to < 1, got "
+            f"train_frac={train_frac!r}, val_frac={val_frac!r}"
+        )
+    aware = {r.timestamp.tzinfo is not None for r in records}
+    if len(aware) > 1:
+        raise ValueError(
+            "Storm records mix timezone-aware and naive timestamps; they cannot be ordered "
+            "chronologically"
+        )
+    for name, bound in (("val_start", val_start), ("test_start", test_start)):
+        if bound is not None and (bound.tzinfo is not None) not in aware:
+            raise ValueError(
+                f"{name} timezone-awareness does not match the storm record timestamps"
+            )
+    if val_start is not None and test_start is not None and val_start >= test_start:
+        raise ValueError(f"val_start ({val_start}) must be before test_start ({test_start})")
 
     ordered = sorted(records, key=lambda r: r.timestamp)
 
@@ -93,9 +158,7 @@ def chronological_split(
         val_s = [r for r in ordered if val_start <= r.timestamp < test_start]
         test_s = [r for r in ordered if r.timestamp >= test_start]
         if len(train_s) >= 10 and val_s and test_s:
-            assert train_s[-1].timestamp < val_s[0].timestamp, "Train/val temporal leakage detected"
-            assert val_s[-1].timestamp < test_s[0].timestamp, "Val/test temporal leakage detected"
-            return ChronologicalSplit(train=train_s, val=val_s, test=test_s)
+            return _checked_split(train_s, val_s, test_s)
 
     n = len(ordered)
     i_train = max(1, int(n * train_frac))
@@ -114,10 +177,23 @@ def chronological_split(
         val.append(test.pop(0))
 
     if not train or not val or not test:
-        raise ValueError("Chronological split produced an empty partition")
+        raise ValueError(
+            "Chronological split produced an empty partition (too few distinct timestamps: "
+            f"train={len(train)}, val={len(val)}, test={len(test)})"
+        )
+    return _checked_split(train, val, test)
 
-    assert train[-1].timestamp < val[0].timestamp, "Train/val temporal leakage detected"
-    assert val[-1].timestamp < test[0].timestamp, "Val/test temporal leakage detected"
+
+def _checked_split(
+    train: list[StormRecord],
+    val: list[StormRecord],
+    test: list[StormRecord],
+) -> ChronologicalSplit:
+    """Build a split, enforcing strict temporal ordering even under ``python -O``."""
+    if not train[-1].timestamp < val[0].timestamp:
+        raise ValueError("Train/val temporal leakage detected")
+    if not val[-1].timestamp < test[0].timestamp:
+        raise ValueError("Val/test temporal leakage detected")
     return ChronologicalSplit(train=train, val=val, test=test)
 
 
@@ -259,88 +335,107 @@ def generate_wasatch_benchmark_dataset(
     return records
 
 
+_REQUIRED_CSV_COLUMNS: tuple[str, ...] = ("date", "temp_c", "precip_mm", "observed_slr")
+
+
+def _csv_number(row: Any, col: str, where: str, default: float | None = None) -> float:
+    """Parse one CSV cell as a finite float; blank cells take ``default`` when one is given."""
+    raw_val = row.get(col)
+    if raw_val is None or str(raw_val).strip() == "":
+        if default is None:
+            raise ValueError(f"{where}: missing value for '{col}'")
+        return default
+    try:
+        parsed = float(raw_val)
+    except ValueError as exc:
+        raise ValueError(f"{where}: '{col}' is not a number: {raw_val!r}") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"{where}: '{col}' must be finite, got {raw_val!r}")
+    return parsed
+
+
 def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
-    """Load historical Alta-Collins / SNOTEL CSV observations into StormRecord items."""
+    """Load historical Alta-Collins / SNOTEL CSV observations into StormRecord items.
+
+    Raises ``FileNotFoundError`` for a missing file and ``ValueError`` (naming the CSV line
+    and column) for missing required columns, unparseable values, or NaN/inf values, so bad
+    rows cannot leak silently into training targets or metrics.
+    """
+    path = Path(csv_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Storm CSV not found: {path}")
     records: list[StormRecord] = []
-    with Path(csv_path).open("r", encoding="utf-8", newline="") as f:
+    with path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
+        missing_cols = [c for c in _REQUIRED_CSV_COLUMNS if c not in (reader.fieldnames or [])]
+        if missing_cols:
+            raise ValueError(f"Storm CSV {path} is missing required column(s): {missing_cols}")
         for row in reader:
-            ts_raw = row["date"]
-            ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+            where = f"Storm CSV {path} line {reader.line_num}"
+
+            def _num(
+                col: str, default: float | None = None, _row: Any = row, _at: str = where
+            ) -> float:
+                return _csv_number(_row, col, _at, default)
+
+            def _int(col: str, default: int, _row: Any = row, _at: str = where) -> int:
+                value = _csv_number(_row, col, _at, float(default))
+                if value != int(value):
+                    raise ValueError(f"{_at}: '{col}' must be an integer, got {value!r}")
+                return int(value)
+
+            ts_raw = (row.get("date") or "").strip()
+            try:
+                ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{where}: 'date' is not an ISO timestamp: {ts_raw!r}") from exc
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
-            precip = float(row["precip_mm"])
-            obs_precip = (
-                float(row["observed_precip_mm"]) if row.get("observed_precip_mm") else precip
-            )
-            obs_slr = float(row["observed_slr"])
-            obs_snow = (
-                float(row["observed_snow_cm"])
-                if row.get("observed_snow_cm")
-                else (obs_precip * obs_slr) / 10.0
-            )
+            precip = _num("precip_mm")
+            obs_precip = _num("observed_precip_mm", precip)
+            obs_slr = _num("observed_slr")
+            obs_snow = _num("observed_snow_cm", (obs_precip * obs_slr) / 10.0)
+            has_t500 = bool((row.get("temp_500hpa_proxy") or "").strip())
             feat = StormFeatureInput(
-                temp_c=float(row["temp_c"]),
-                rh_pct=float(row["rh_pct"]) if row.get("rh_pct") else 85.0,
-                wind_kph=float(row["wind_kph"]) if row.get("wind_kph") else 20.0,
+                temp_c=_num("temp_c"),
+                rh_pct=_num("rh_pct", 85.0),
+                wind_kph=_num("wind_kph", 20.0),
                 precip_mm=precip,
-                lapse_rate=float(row["lapse_rate"]) if row.get("lapse_rate") else 6.1,
-                elevation_m=float(row["elevation_m"]) if row.get("elevation_m") else 2945.0,
-                aspect_deg=float(row["aspect_deg"]) if row.get("aspect_deg") else 340.0,
-                slope_deg=float(row["slope_deg"]) if row.get("slope_deg") else 24.0,
-                temp_500hpa_proxy=(
-                    float(row["temp_500hpa_proxy"]) if row.get("temp_500hpa_proxy") else None
-                ),
+                lapse_rate=_num("lapse_rate", 6.1),
+                elevation_m=_num("elevation_m", 2945.0),
+                aspect_deg=_num("aspect_deg", 340.0),
+                slope_deg=_num("slope_deg", 24.0),
+                temp_500hpa_proxy=_num("temp_500hpa_proxy") if has_t500 else None,
             )
             model_precips: dict[str, float] = {
-                "ecmwf_ifs": (
-                    float(row["ecmwf_ifs_precip_mm"])
-                    if row.get("ecmwf_ifs_precip_mm")
-                    else precip * 0.92
-                ),
-                "noaa_hrrr": (
-                    float(row["noaa_hrrr_precip_mm"])
-                    if row.get("noaa_hrrr_precip_mm")
-                    else precip * 0.96
-                ),
-                "noaa_nbm": (
-                    float(row["noaa_nbm_precip_mm"])
-                    if row.get("noaa_nbm_precip_mm")
-                    else precip * 0.94
-                ),
-                "noaa_gfs": (
-                    float(row["noaa_gfs_precip_mm"])
-                    if row.get("noaa_gfs_precip_mm")
-                    else precip * 0.86
-                ),
+                "ecmwf_ifs": _num("ecmwf_ifs_precip_mm", precip * 0.92),
+                "noaa_hrrr": _num("noaa_hrrr_precip_mm", precip * 0.96),
+                "noaa_nbm": _num("noaa_nbm_precip_mm", precip * 0.94),
+                "noaa_gfs": _num("noaa_gfs_precip_mm", precip * 0.86),
             }
             for extra_mid in ("ecmwf_aifs", "dwd_icon"):
                 col = f"{extra_mid}_precip_mm"
-                raw_extra = row.get(col)
-                if raw_extra is not None and raw_extra.strip() != "":
-                    model_precips[extra_mid] = float(raw_extra)
-            model_slrs = {
-                mid: float(row[f"{mid}_slr"]) if row.get(f"{mid}_slr") else 11.5
-                for mid in model_precips
-            }
+                if (row.get(col) or "").strip() != "":
+                    model_precips[extra_mid] = _num(col)
+            model_slrs = {mid: _num(f"{mid}_slr", 11.5) for mid in model_precips}
             default_season = ts.year + 1 if ts.month >= 11 else ts.year
             records.append(
                 StormRecord(
                     timestamp=ts,
-                    season=int(row["season"]) if row.get("season") else default_season,
+                    season=_int("season", default_season),
                     resort_slug=row.get("resort_slug") or "alta",
-                    horizon_hours=int(row["horizon_hours"]) if row.get("horizon_hours") else 24,
+                    horizon_hours=_int("horizon_hours", 24),
                     features=feat,
                     observed_slr=obs_slr,
                     observed_precip_mm=obs_precip,
                     observed_snow_cm=obs_snow,
                     model_precips_mm=model_precips,
                     model_slrs=model_slrs,
-                    nws_snow_cm=(
-                        float(row["nws_snow_cm"]) if row.get("nws_snow_cm") else obs_snow * 0.9
-                    ),
+                    nws_snow_cm=_num("nws_snow_cm", obs_snow * 0.9),
                 )
             )
+    if not records:
+        raise ValueError(f"Storm CSV {path} contains no data rows")
     return records
 
 
@@ -363,13 +458,26 @@ def train_pipeline(
     data_csv: Path | str | None = None,
     weights_out: Path | str | None = None,
     real_csv: Path | str | None = None,
+    random_state: int = 42,
 ) -> TrainResult:
-    """Run chronological train/val/test pipeline and export lightweight JSON weights."""
-    real_path = Path(real_csv) if real_csv is not None else None
-    if real_path is not None and real_path.exists():
-        csv_source: Path | str | None = real_path
-    else:
-        csv_source = data_csv
+    """Run chronological train/val/test pipeline and export lightweight JSON weights.
+
+    ``real_csv`` takes precedence over ``data_csv``. A CSV path that was requested but does
+    not exist raises ``FileNotFoundError`` instead of silently training on the synthetic
+    benchmark, which is only used when no CSV is requested at all. ``random_state`` seeds the
+    tree ensembles; the same inputs and seed reproduce the same weights.
+    """
+    csv_source: Path | None = None
+    for label, candidate in (("real_csv", real_csv), ("data_csv", data_csv)):
+        if candidate is None:
+            continue
+        if not Path(candidate).is_file():
+            raise FileNotFoundError(
+                f"{label} {str(candidate)!r} does not exist; refusing to fall back to the "
+                "synthetic benchmark dataset"
+            )
+        if csv_source is None:
+            csv_source = Path(candidate)
 
     if csv_source is not None:
         records = load_storm_csv(csv_source)
@@ -387,7 +495,7 @@ def train_pipeline(
     X_train = extract_feature_matrix([r.features for r in split.train])
     y_train_slr = np.array([r.observed_slr for r in split.train], dtype=np.float64)
 
-    slr_model = SlrEnsembleModel().fit(X_train, y_train_slr)
+    slr_model = SlrEnsembleModel().fit(X_train, y_train_slr, random_state=random_state)
 
     # Tune SLR blend weights strictly on chronological validation split (never test!)
     val_features = [r.features for r in split.val]
@@ -420,9 +528,10 @@ def train_pipeline(
             bias_config,
             horizon_hours=float(rec.horizon_hours),
         )
+        # ``weights`` only holds models with a finite forecast for this record.
         corr_vals = {
-            mid: apply_precip_bias_correction(mid, raw_p, bias_config)
-            for mid, raw_p in rec.model_precips_mm.items()
+            mid: apply_precip_bias_correction(mid, rec.model_precips_mm[mid], bias_config)
+            for mid in weights
         }
         var = sum(weights[mid] * (corr_vals[mid] - p50_mm) ** 2 for mid in weights)
         val_p50_list.append(p50_mm)
@@ -474,10 +583,14 @@ def train_pipeline(
 
     out_path: Path | None = Path(weights_out) if weights_out is not None else None
     if out_path is not None:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
         artifact: dict[str, Any] = {
-            "schemaVersion": 1,
+            "schemaVersion": WEIGHTS_SCHEMA_VERSION,
             "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            # Provenance: synthetic-benchmark weights must never be mistaken for real ones.
+            "dataSource": (
+                f"csv:{csv_source.name}" if csv_source is not None else SYNTHETIC_DATA_SOURCE
+            ),
+            "randomState": random_state,
             "trainingRange": {
                 "trainStart": split.train[0].timestamp.isoformat(),
                 "trainEnd": split.train[-1].timestamp.isoformat(),
@@ -492,7 +605,13 @@ def train_pipeline(
             "slrModel": slr_model.to_dict(),
             "biasBlend": bias_config.to_dict(),
         }
-        out_path.write_text(json.dumps(artifact, indent=2, allow_nan=False), encoding="utf-8")
+        payload = json.dumps(artifact, indent=2, allow_nan=False)
+        # Validate exactly what will be read back before replacing any existing weights file.
+        try:
+            validate_weights_artifact(json.loads(payload))
+        except ValueError as exc:
+            raise ValueError(f"Refusing to export invalid model weights: {exc}") from exc
+        atomic_write_text(out_path, payload)
 
     # Sanity reference check on helper import
     _ = apply_precip_bias_correction("ecmwf_ifs", 10.0, bias_config)
@@ -514,7 +633,13 @@ def train_and_export(
     data_csv: Path | str | None = None,
     weights_out: Path | str | None = None,
     real_csv: Path | str | None = None,
+    random_state: int = 42,
 ) -> TrainResult:
     """Train SLR and bias-blend models chronologically and export model_weights.json."""
     target_out = weights_out if weights_out is not None else default_weights_path()
-    return train_pipeline(data_csv=data_csv, weights_out=target_out, real_csv=real_csv)
+    return train_pipeline(
+        data_csv=data_csv,
+        weights_out=target_out,
+        real_csv=real_csv,
+        random_state=random_state,
+    )

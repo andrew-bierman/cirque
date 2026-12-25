@@ -23,7 +23,8 @@ export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
     maeCm: CIRQUE_BENCHMARKS.conus2026Unseen.maeCm,
     crpsCm: CIRQUE_BENCHMARKS.conus2026Unseen.crpsCm,
     coverage80Pct: Number((CIRQUE_BENCHMARKS.conus2026Unseen.coverage80pct * 100).toFixed(1)),
-    brier12In: 0.0214,
+    // scientific_benchmark_conus_c30.json -> cirque_3_0_conus.brier_12in (n = 11,654)
+    brier12In: 0.0241,
     bestMetric: "both",
   },
   {
@@ -45,7 +46,8 @@ export const ML_HOLDOUT_LEADERBOARD: ReadonlyArray<MlHoldoutEntry> = [
     maeCm: CIRQUE_BENCHMARKS.globalV4.maeCm,
     crpsCm: CIRQUE_BENCHMARKS.globalV4.crpsCm,
     coverage80Pct: Number((CIRQUE_BENCHMARKS.globalV4.coverage80pct * 100).toFixed(1)),
-    brier12In: 0.0328,
+    // scientific_benchmark_global_v6_c30.json -> v5.cirque_3_0_global.brier_12in (n = 15,074)
+    brier12In: 0.0349,
     bestMetric: "coverage",
   },
   {

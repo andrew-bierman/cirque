@@ -100,23 +100,24 @@ def build_powderbench_scorecard(
     reference_station: str = "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)",
     region: str = "Utah Wasatch",
     baseline_model_id: str = "ecmwf_ifs",
+    extra_notes: list[str] | None = None,
 ) -> AccuracyScorecard:
-    """Convert PowderBench verification records into a schema-validated AccuracyScorecard."""
+    """Convert PowderBench verification records into a schema-validated AccuracyScorecard.
+
+    ``skill_score_vs_raw`` for each model is paired: the raw-NWP reference RMSE is computed
+    on exactly the records that carry that model, so models with partial coverage are not
+    scored against a reference drawn from a different (easier or harder) set of storms.
+    ``extra_notes`` are prepended to the scorecard notes (e.g. a synthetic-data disclaimer).
+    """
     if not records:
         raise ValueError("Cannot build AccuracyScorecard from empty records")
 
     for idx, rec in enumerate(records):
         _validate_record(rec, idx)
 
-    obs_snow = np.array([r.observed_snow_cm for r in records], dtype=np.float64)
-    obs_slr = np.array([r.observed_slr for r in records], dtype=np.float64)
-
-    # Compute raw NWP ensemble reference RMSE/MAE for skill score baseline
-    raw_mean_pred = np.array(
-        [_raw_nwp_mean(r, baseline_model_id) for r in records],
-        dtype=np.float64,
-    )
-    raw_ref_rmse = rmse(obs_snow, raw_mean_pred)
+    # Validate up front that every record can supply the raw NWP reference forecast.
+    for r in records:
+        _raw_nwp_mean(r, baseline_model_id)
 
     model_metrics: list[ModelMetric] = []
     for mid, (display_name, category) in MODEL_METADATA.items():
@@ -140,6 +141,11 @@ def build_powderbench_scorecard(
             dtype=np.float64,
         )
         model_rmse = rmse(y_true, y_pred)
+        # Paired reference: raw NWP mean RMSE over the same records this model covers.
+        raw_ref_rmse = rmse(
+            y_true,
+            np.array([_raw_nwp_mean(r, baseline_model_id) for r in matching], dtype=np.float64),
+        )
         model_metrics.append(
             ModelMetric(
                 model_id=mid,
@@ -194,7 +200,6 @@ def build_powderbench_scorecard(
             )
         )
 
-    _ = obs_slr  # referenced above per model
     return AccuracyScorecard(
         benchmark_name=benchmark_name,
         powder_bench_compatible=True,
@@ -205,6 +210,7 @@ def build_powderbench_scorecard(
         models=model_metrics,
         horizons=horizon_rows,
         notes=[
+            *(extra_notes or []),
             (
                 "Evaluated strictly on out-of-sample chronological cool-season windows "
                 "with zero future observation leakage."

@@ -102,6 +102,22 @@ def _fetch_nbm_asnow_quantiles(ymd: str, station_latlon: np.ndarray) -> np.ndarr
     return np.sort(totals, axis=1)
 
 
+def _known_station_coords(
+    station_ids: list[Any], coord_map: dict[str, tuple[float, float]]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Boolean keep-mask plus ``(n_kept, 2)`` lat/lon for stations with known coordinates.
+
+    Stations missing from ``coord_map`` are excluded rather than scored against NBM at a
+    placeholder location.
+    """
+    keep = np.array([sid in coord_map for sid in station_ids], dtype=bool)
+    coords = np.array(
+        [coord_map[sid] for sid, ok in zip(station_ids, keep, strict=True) if ok],
+        dtype=np.float64,
+    ).reshape(-1, 2)
+    return keep, coords
+
+
 async def _fetch_snotel_2026(max_stations: int = 520) -> tuple[list[Any], list[dict[str, Any]]]:
     from datetime import date
 
@@ -209,17 +225,26 @@ def main() -> None:
     top_days = df_2026["date"].astype(str).value_counts().head(15).index.tolist()
     nbm_indices: list[int] = []
     nbm_preds_list: list[np.ndarray] = []
+    n_unknown_coords = 0
     for d_str in sorted(top_days):
         day_mask = df_2026["date"].astype(str) == d_str
         sub = df_2026[day_mask]
-        coords = np.array(
-            [station_latlon_map.get(sid, (40.5, -111.6)) for sid in sub["station_id"]]
-        )
+        keep, coords = _known_station_coords(sub["station_id"].tolist(), station_latlon_map)
+        if not keep.all():
+            n_unknown_coords += int((~keep).sum())
+            sub = sub[keep]
+        if len(sub) == 0:
+            continue
         nbm_q = _fetch_nbm_asnow_quantiles(d_str.replace("-", ""), coords)
         if nbm_q is not None:
             nbm_indices.extend(sub.index.tolist())
             nbm_preds_list.append(nbm_q)
 
+    if n_unknown_coords:
+        print(
+            f"Excluded {n_unknown_coords} rows with unknown station coordinates from NBM scoring",
+            flush=True,
+        )
     nbm_eval: dict[str, Any] = {"status": "unavailable"}
     if nbm_preds_list:
         idx_arr = np.array(nbm_indices, dtype=int)

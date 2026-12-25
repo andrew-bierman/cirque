@@ -173,7 +173,16 @@ async def _fetch_snotel_and_era5(
                     r.raise_for_status()
                     payload = r.json()
                     items = payload if isinstance(payload, list) else [payload]
-                    for st, item in zip(batch, items, strict=False):
+                    if len(items) != len(batch):
+                        # Never zip a short response: it would attach one station's ERA5
+                        # series to a different station's SNOTEL observations.
+                        print(
+                            f"  Batch {start} skipped: {len(items)} ERA5 series for "
+                            f"{len(batch)} stations",
+                            flush=True,
+                        )
+                        break
+                    for st, item in zip(batch, items, strict=True):
                         archive_by_id[st.station_id] = item
                     break
                 except httpx.HTTPStatusError as exc:
@@ -181,6 +190,14 @@ async def _fetch_snotel_and_era5(
                         await asyncio.sleep(4.0 * (attempt + 1))
                         continue
                     print(f"  Batch {start} failed ({exc.response.status_code})", flush=True)
+                    break
+                except (httpx.TransportError, ValueError) as exc:
+                    # Timeouts / connection resets / truncated JSON: retry, then skip the
+                    # batch instead of losing every station fetched so far.
+                    if attempt < 2:
+                        await asyncio.sleep(4.0 * (attempt + 1))
+                        continue
+                    print(f"  Batch {start} failed ({type(exc).__name__}: {exc})", flush=True)
                     break
             print(
                 f"  Fetched batched ERA5-Land for {len(archive_by_id)}/{len(stations)} stations",

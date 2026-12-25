@@ -40,6 +40,7 @@ if Path("src").exists():
     sys.path.insert(0, str(Path("src").resolve()))
 
 import colab_train_conus_cirque30 as c30  # noqa: E402
+import colab_train_global_cirque30 as g30  # noqa: E402
 
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
@@ -52,6 +53,7 @@ def _eval_split(df: pd.DataFrame, mlp_dict: dict[str, Any]) -> dict[str, float]:
 
 
 def main() -> None:
+    base_g30 = g30.load_edge_model("cirque-3.0-global.json")
     v4 = pd.read_parquet("global_mountain_arco_era5_v4.parquet")
     v5 = pd.read_parquet("global_mountain_arco_era5_v5.parquet")
     v6 = pd.read_parquet("global_mountain_arco_era5_v6_10yr.parquet")
@@ -61,6 +63,9 @@ def main() -> None:
     ev_v4 = v4[v4["season"] == 2025].reset_index(drop=True)
     ev_v5 = v5[v5["season"] == 2025].reset_index(drop=True)
     ev_v6 = v6[v6["season"] == 2025].reset_index(drop=True)
+    g30.require_rows(
+        train=tr_g, calibration=cal_g, holdout_v4=ev_v4, holdout_v5=ev_v5, holdout_v6=ev_v6
+    )
 
     x_tr = se.extract_14_feature_matrix(tr_g)
     y_tr = np.maximum(0.0, tr_g["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -88,12 +93,12 @@ def main() -> None:
             best_mlp = mlp_dict
             best_seed = seed
 
-    assert best_mlp is not None
-    base_g30 = json.loads(Path("cirque-3.0-global.json").read_text(encoding="utf-8"))
+    if best_mlp is None:
+        raise RuntimeError("No student seed produced a finite calibration pinball loss")
     model_g32 = copy.deepcopy(base_g30)
     model_g32["version"] = "cirque-3.2-global"
     model_g32["mlp"] = best_mlp
-    Path("cirque-3.2-global.json").write_text(json.dumps(model_g32), encoding="utf-8")
+    g30.save_edge_model("cirque-3.2-global.json", model_g32)
 
     s4_30 = _eval_split(ev_v4, base_g30["mlp"])
     s4_32 = _eval_split(ev_v4, model_g32["mlp"])
@@ -132,9 +137,7 @@ def main() -> None:
         "v6": {"cirque_3_0_global": s6_30, "cirque_3_2_global": s6_32},
         "v6_by_region": by_region,
     }
-    Path("scientific_benchmark_global_v8_c32.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    g30.atomic_write_text("scientific_benchmark_global_v8_c32.json", json.dumps(report, indent=2))
 
     md_lines = [
         "# Cirque-3.2-Edge-Global (3-Family Teacher on 10-Winter v6) vs Cirque-3.0-Edge-Global",
@@ -164,7 +167,7 @@ def main() -> None:
         ),
         "",
     ]
-    Path("scientific_benchmark_global_v8_c32.md").write_text("\n".join(md_lines), encoding="utf-8")
+    g30.atomic_write_text("scientific_benchmark_global_v8_c32.md", "\n".join(md_lines))
     print(json.dumps(report, indent=2), flush=True)
 
 

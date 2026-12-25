@@ -21,8 +21,14 @@ def evaluate_holdout_records(
     bias_config: BiasBlendConfig,
     evaluation_period: str = "2023-2025 Cool Seasons (Chronological Holdout)",
     reference_station: str = "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)",
+    extra_notes: list[str] | None = None,
 ) -> AccuracyScorecard:
     """Evaluate trained Cirque ML models vs raw NWP baselines on chronological holdout."""
+    if not test_records:
+        raise ValueError(
+            "Cannot evaluate holdout: the chronological test split is empty "
+            "(check the CSV date range against the train/val/test season boundaries)."
+        )
     bench_records: list[PowderBenchRecord] = []
 
     for rec in test_records:
@@ -64,7 +70,18 @@ def evaluate_holdout_records(
         bench_records,
         evaluation_period=evaluation_period,
         reference_station=reference_station,
+        extra_notes=extra_notes,
     )
+
+
+SYNTHETIC_EVALUATION_PERIOD = "Synthetic Wasatch benchmark storms (simulated, not observed)"
+SYNTHETIC_REFERENCE_STATION = "None (simulated storms; no real station observations)"
+SYNTHETIC_NOTE = (
+    "SYNTHETIC DATA: this scorecard was computed on simulated storms from "
+    "generate_wasatch_benchmark_dataset(), not on SNOTEL observations or real NWP forecasts. "
+    "It is a pipeline smoke test and must not be published as verification. "
+    "Pass a real storm CSV (--csv / --real) for an observational backtest."
+)
 
 
 def run_chronological_backtest(
@@ -73,7 +90,12 @@ def run_chronological_backtest(
     csv_path: Path | str | None = None,
     output_path: Path | str | None = None,
 ) -> AccuracyScorecard:
-    """Train chronologically on earlier seasons and backtest strictly on holdout seasons."""
+    """Train chronologically on earlier seasons and backtest strictly on holdout seasons.
+
+    Without a CSV the pipeline trains and scores on the built-in synthetic storm generator;
+    the resulting scorecard is labelled as synthetic so it cannot be mistaken for (or
+    published as) real SNOTEL verification.
+    """
     source_csv = csv_path if csv_path is not None else data_csv
     train_res = train_pipeline(data_csv=source_csv, weights_out=weights_out)
 
@@ -82,9 +104,16 @@ def run_chronological_backtest(
         end_yr = max(r.timestamp.year for r in train_res.split.test)
         eval_period = f"{start_yr}-{end_yr} Real SNOTEL Cool-Season Holdout"
         ref_station = "Wasatch SNOTEL (1308, 766, 366, 814, 689) + ERA5"
+        extra_notes: list[str] | None = None
+    elif source_csv is not None:
+        raise ValueError(
+            f"Backtest CSV {source_csv} produced an empty chronological test split; "
+            "it needs storms on/after the holdout season start."
+        )
     else:
-        eval_period = "2023-2025 Cool Seasons (Chronological Holdout)"
-        ref_station = "Alta-Collins & Wasatch SNOTEL (1308, 766, 366)"
+        eval_period = SYNTHETIC_EVALUATION_PERIOD
+        ref_station = SYNTHETIC_REFERENCE_STATION
+        extra_notes = [SYNTHETIC_NOTE]
 
     scorecard = evaluate_holdout_records(
         test_records=train_res.split.test,
@@ -92,6 +121,7 @@ def run_chronological_backtest(
         bias_config=train_res.bias_config,
         evaluation_period=eval_period,
         reference_station=ref_station,
+        extra_notes=extra_notes,
     )
     if output_path is not None:
         out = Path(output_path)

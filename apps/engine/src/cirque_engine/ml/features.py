@@ -45,6 +45,21 @@ class StormFeatureInput:
     storm_intensity: float | None = None
 
 
+def _finite(value: object, name: str) -> float:
+    """Coerce a feature input to float, rejecting NaN/inf/None/bool with the field name."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"StormFeatureInput.{name} must be a finite number, got {value!r}")
+    try:
+        parsed = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"StormFeatureInput.{name} must be a finite number, got {value!r}"
+        ) from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"StormFeatureInput.{name} must be finite, got {value!r}")
+    return parsed
+
+
 def estimate_temp_500hpa_proxy(
     temp_c: float,
     elevation_m: float,
@@ -65,38 +80,49 @@ def compute_storm_intensity(precip_mm: float, wind_kph: float, rh_pct: float) ->
 
 def extract_feature_vector(sample: StormFeatureInput) -> np.ndarray:
     """Convert a StormFeatureInput into a 1D float64 vector matching FEATURE_NAMES."""
-    aspect_rad = math.radians(sample.aspect_deg % 360.0)
+    temp_c = _finite(sample.temp_c, "temp_c")
+    rh_pct = _finite(sample.rh_pct, "rh_pct")
+    wind_kph = _finite(sample.wind_kph, "wind_kph")
+    precip_mm = _finite(sample.precip_mm, "precip_mm")
+    lapse_rate = _finite(sample.lapse_rate, "lapse_rate")
+    elevation_m = _finite(sample.elevation_m, "elevation_m")
+    aspect_deg = _finite(sample.aspect_deg, "aspect_deg")
+    slope_deg = _finite(sample.slope_deg, "slope_deg")
+
+    aspect_rad = math.radians(aspect_deg % 360.0)
     t500 = (
-        sample.temp_500hpa_proxy
+        _finite(sample.temp_500hpa_proxy, "temp_500hpa_proxy")
         if sample.temp_500hpa_proxy is not None
-        else estimate_temp_500hpa_proxy(sample.temp_c, sample.elevation_m, sample.lapse_rate)
+        else estimate_temp_500hpa_proxy(temp_c, elevation_m, lapse_rate)
     )
     intensity = (
-        sample.storm_intensity
+        _finite(sample.storm_intensity, "storm_intensity")
         if sample.storm_intensity is not None
-        else compute_storm_intensity(sample.precip_mm, sample.wind_kph, sample.rh_pct)
+        else compute_storm_intensity(precip_mm, wind_kph, rh_pct)
     )
-    wet_bulb_c = wet_bulb_temp_c(sample.temp_c, sample.rh_pct)
-    dgz_proximity = math.exp(-(((sample.temp_c + 14.0) / 4.5) ** 2))
-    wind_compaction = max(0.0, sample.wind_kph - 18.0) * (1.0 + max(0.0, -sample.temp_c) / 20.0)
-    dewpoint_depression_c = max(0.0, (100.0 - sample.rh_pct) / 5.0)
+    wet_bulb_c = wet_bulb_temp_c(temp_c, rh_pct)
+    # z * z (not z ** 2) so absurd temperatures give 0.0 instead of OverflowError.
+    dgz_z = (temp_c + 14.0) / 4.5
+    dgz_proximity = math.exp(-(dgz_z * dgz_z))
+    wind_compaction = max(0.0, wind_kph - 18.0) * (1.0 + max(0.0, -temp_c) / 20.0)
+    dewpoint_depression_c = max(0.0, (100.0 - rh_pct) / 5.0)
     kuchera_prior = kuchera_slr(
-        temp_c=sample.temp_c,
-        rh_pct=sample.rh_pct,
-        wind_kph=sample.wind_kph,
+        temp_c=temp_c,
+        rh_pct=rh_pct,
+        wind_kph=wind_kph,
         temp_500hpa_proxy_c=t500,
     )
-    return np.array(
+    vector = np.array(
         [
-            float(sample.temp_c),
-            float(sample.rh_pct),
-            float(sample.wind_kph),
-            float(sample.precip_mm),
-            float(sample.lapse_rate),
-            float(sample.elevation_m),
+            temp_c,
+            rh_pct,
+            wind_kph,
+            precip_mm,
+            lapse_rate,
+            elevation_m,
             math.sin(aspect_rad),
             math.cos(aspect_rad),
-            float(sample.slope_deg),
+            slope_deg,
             float(t500),
             float(intensity),
             float(wet_bulb_c),
@@ -107,6 +133,15 @@ def extract_feature_vector(sample: StormFeatureInput) -> np.ndarray:
         ],
         dtype=np.float64,
     )
+    if vector.shape != (len(FEATURE_NAMES),):
+        raise RuntimeError(
+            f"Feature vector has {vector.shape[0]} values but FEATURE_NAMES lists "
+            f"{len(FEATURE_NAMES)}"
+        )
+    if not np.all(np.isfinite(vector)):
+        bad = [FEATURE_NAMES[i] for i in np.flatnonzero(~np.isfinite(vector))]
+        raise ValueError(f"Derived storm features are non-finite (overflow?): {bad}")
+    return vector
 
 
 def extract_feature_matrix(samples: Sequence[StormFeatureInput]) -> np.ndarray:

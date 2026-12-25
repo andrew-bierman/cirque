@@ -34,6 +34,7 @@ from cirque_engine.ml.bias_blend import (
 from cirque_engine.ml.features import FEATURE_NAMES, StormFeatureInput, extract_feature_matrix
 from cirque_engine.ml.slr_model import SlrEnsembleModel
 from cirque_engine.ml.train import (
+    SYNTHETIC_DATA_SOURCE,
     chronological_split,
     generate_wasatch_benchmark_dataset,
     train_pipeline,
@@ -163,6 +164,8 @@ def test_train_pipeline_and_chronological_backtest(tmp_path: Path) -> None:
     raw = json.loads(weights_path.read_text(encoding="utf-8"))
     assert raw["schemaVersion"] == 1
     assert "slrModel" in raw and "biasBlend" in raw
+    # Weights trained without a CSV must be labelled synthetic so they are never shipped as real.
+    assert raw["dataSource"] == SYNTHETIC_DATA_SOURCE
     assert res.test_slr_mae < 2.5
 
     scorecard = run_chronological_backtest(weights_out=weights_path)

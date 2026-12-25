@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -131,14 +132,23 @@ def main() -> None:
     station_rows = stations_df.to_dict(orient="records")
 
     print(f"Fetching GHCN-Daily snow observations for {len(station_rows)} stations...", flush=True)
+    # phase7 only reads observations >= DEFAULT_MIN_DATE unless told otherwise; widen it when an
+    # earlier --start-season is requested so those seasons are not silently empty.
+    min_date = min(phase7.DEFAULT_MIN_DATE, f"{args.start_season - 1}0501")
     all_events: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futs = {pool.submit(phase7._fetch_station_storms, st): st for st in station_rows}
-        for fut in as_completed(futs):
-            evs = fut.result()
+        # pool.map keeps station order, so the output parquet does not depend on thread timing.
+        for evs in pool.map(
+            lambda st: phase7._fetch_station_storms(st, min_date=min_date), station_rows
+        ):
             for ev in evs:
                 if args.start_season <= int(ev["season"]) <= args.end_season:
                     all_events.append(ev)
+    phase7._check_station_failures(len(station_rows))
+    if not all_events:
+        raise RuntimeError(
+            f"No GHCN storm events found for seasons {args.start_season}-{args.end_season}"
+        )
 
     ev_df = pd.DataFrame(all_events)
     print(
@@ -165,10 +175,12 @@ def main() -> None:
 
     active_sids = sorted(ev_df["station_id"].unique().tolist())
     st_meta = stations_df.set_index("station_id").loc[active_sids]
-    st_lats = st_meta["latitude"].to_numpy(dtype=np.float64)
-    st_lons = st_meta["longitude"].to_numpy(dtype=np.float64) % 360.0
-    lat_idx = np.array([int(np.argmin(np.abs(lats_grid - lat))) for lat in st_lats])
-    lon_idx = np.array([int(np.argmin(np.abs(lons_grid - lon))) for lon in st_lons])
+    lat_idx, lon_idx = phase7._nearest_grid_indices(
+        lats_grid,
+        lons_grid,
+        st_meta["latitude"].to_numpy(dtype=np.float64),
+        st_meta["longitude"].to_numpy(dtype=np.float64),
+    )
     era5_elevs = sfc_z[lat_idx, lon_idx]
     sid_to_pos = {sid: idx for idx, sid in enumerate(active_sids)}
 
@@ -206,11 +218,22 @@ def main() -> None:
                 for d_str, arrays in daily_records.items()
             ]
             if cache_rows:
-                pd.concat(cache_rows, ignore_index=True).to_parquet(daily_cache_path, index=False)
+                # Write-then-rename so an interrupted checkpoint never corrupts the cache.
+                tmp_cache = daily_cache_path.with_name(daily_cache_path.name + ".tmp")
+                pd.concat(cache_rows, ignore_index=True).to_parquet(tmp_cache, index=False)
+                os.replace(tmp_cache, daily_cache_path)
 
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futs = {
-                pool.submit(_fetch_era5_day_grid, ds, d_str, lat_idx, lon_idx): d_str
+                pool.submit(
+                    phase7._retry_call,
+                    _fetch_era5_day_grid,
+                    ds,
+                    d_str,
+                    lat_idx,
+                    lon_idx,
+                    label=f"ARCO-ERA5 {d_str}",
+                ): d_str
                 for d_str in missing_dates
             }
             for done_cnt, fut in enumerate(as_completed(futs), start=1):
@@ -224,6 +247,7 @@ def main() -> None:
 
     # Assemble multi-horizon training rows matching global_mountain_era5_v3 schema
     out_rows: list[dict[str, Any]] = []
+    n_nonfinite = 0
     for row in ev_df.itertuples(index=False):
         sid = str(row.station_id)
         pos = sid_to_pos.get(sid)
@@ -248,6 +272,12 @@ def main() -> None:
 
         st_elev = float(row.elevation_m)
         era5_elev = float(era5_elevs[pos])
+        if not all(
+            math.isfinite(v)
+            for v in (precip_sum, t2m, rh, w10, t700, t500, w700, wdir, st_elev, era5_elev)
+        ):
+            n_nonfinite += 1  # NaN < 0.5 is False, so NaN precip would otherwise be kept
+            continue
         elev_anom = st_elev - era5_elev
         # Lapse-rate elevation adjustment (~6.2 C/km)
         temp_adj = t2m - 6.2 * (elev_anom / 1000.0)
@@ -293,8 +323,14 @@ def main() -> None:
             }
         )
 
+    if n_nonfinite:
+        print(f"Dropped {n_nonfinite} rows with non-finite ERA5 fields", flush=True)
+    if not out_rows:
+        raise RuntimeError("ARCO-ERA5 pairing produced zero rows; nothing written")
     out_df = pd.DataFrame(out_rows)
-    out_df.to_parquet(parquet_path, index=False)
+    tmp_parquet = parquet_path.with_name(parquet_path.name + ".tmp")
+    out_df.to_parquet(tmp_parquet, index=False)
+    os.replace(tmp_parquet, parquet_path)
     print(
         f"Saved {len(out_df)} rows across {out_df['station_id'].nunique()} stations "
         f"and {out_df['macro_region'].nunique()} macro-regions -> {parquet_path}",
@@ -305,7 +341,7 @@ def main() -> None:
 
     manifest = DatasetManifest(
         dataset_id="global_mountain_era5_v5",
-        created_at_utc=datetime.now(tz=None).astimezone().isoformat(),
+        created_at_utc=datetime.now(UTC).isoformat(),
         source="noaa-ghcn-daily+gcp-public-data-arco-era5-zarr",
         station_count=int(out_df["station_id"].nunique()),
         states=sorted(out_df["macro_region"].unique().tolist()),

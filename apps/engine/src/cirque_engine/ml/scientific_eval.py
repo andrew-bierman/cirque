@@ -230,21 +230,57 @@ def evaluate_exported_mlp(
     *,
     apply_conformal: bool = True,
 ) -> np.ndarray:
-    """Run vectorized forward pass of exported Quantile MLP matching edge-ml.ts."""
+    """Run vectorized forward pass of exported Quantile MLP matching edge-ml.ts.
+
+    The exported dict is validated before use (feature count, layer shapes, three output
+    heads, finite inputs) so a truncated or mismatched artifact raises a clear ``ValueError``
+    instead of a numpy broadcasting error or silently NaN quantiles.
+    """
+    if not isinstance(mlp_dict, Mapping):
+        raise ValueError("mlp_dict must be a mapping with inputMean/inputStd/layers")
+    missing = [k for k in ("inputMean", "inputStd", "layers") if k not in mlp_dict]
+    if missing:
+        raise ValueError(f"mlp_dict is missing required keys: {missing}")
+
     x_arr = np.asarray(x_matrix, dtype=np.float64)
     mean_x = np.asarray(mlp_dict["inputMean"], dtype=np.float64)
-    std_x = np.maximum(1e-6, np.asarray(mlp_dict["inputStd"], dtype=np.float64))
+    raw_std = np.asarray(mlp_dict["inputStd"], dtype=np.float64)
+    if mean_x.ndim != 1 or raw_std.shape != mean_x.shape or mean_x.size == 0:
+        raise ValueError("mlp_dict inputMean and inputStd must be equal-length 1D arrays")
+    if not (np.all(np.isfinite(mean_x)) and np.all(np.isfinite(raw_std))):
+        raise ValueError("mlp_dict inputMean and inputStd must contain only finite values")
+    if x_arr.ndim != 2 or x_arr.shape[1] != mean_x.shape[0]:
+        raise ValueError(
+            f"x_matrix must have shape (N, {mean_x.shape[0]}) to match the exported MLP, "
+            f"got {x_arr.shape}"
+        )
+    if not np.all(np.isfinite(x_arr)):
+        raise ValueError("x_matrix must contain only finite values")
+    layers = mlp_dict["layers"]
+    if not isinstance(layers, Sequence) or len(layers) == 0:
+        raise ValueError("mlp_dict layers must be a non-empty list")
+
+    std_x = np.maximum(1e-6, raw_std)
     h = (x_arr - mean_x) / std_x
 
-    layers = mlp_dict["layers"]
     for idx, layer in enumerate(layers):
         w = np.asarray(layer["weight"], dtype=np.float64)
         b = np.asarray(layer["bias"], dtype=np.float64)
+        if w.ndim != 2 or b.ndim != 1 or w.shape != (b.shape[0], h.shape[1]):
+            raise ValueError(
+                f"mlp_dict layer {idx} has weight shape {w.shape} and bias shape {b.shape}; "
+                f"expected weight (out, {h.shape[1]}) and bias (out,)"
+            )
+        if not (np.all(np.isfinite(w)) and np.all(np.isfinite(b))):
+            raise ValueError(f"mlp_dict layer {idx} contains non-finite weights")
         h = h @ w.T + b
         if idx < len(layers) - 1:
             ln_w = np.asarray(layer["lnWeight"], dtype=np.float64) if "lnWeight" in layer else None
             ln_b = np.asarray(layer["lnBias"], dtype=np.float64) if "lnBias" in layer else None
             h = _gelu_np(_layernorm_np(h, ln_w, ln_b))
+
+    if h.shape[1] != 3:
+        raise ValueError(f"mlp_dict final layer must emit 3 quantile heads, got {h.shape[1]}")
 
     q10 = _softplus_np(h[:, 0])
     q50 = q10 + _softplus_np(h[:, 1])
@@ -254,6 +290,11 @@ def evaluate_exported_mlp(
     if apply_conformal and "mondrianConformal" in mlp_dict and mlp_dict["mondrianConformal"]:
         mondrian = mlp_dict["mondrianConformal"]
         feat_idx = int(mondrian.get("featureIndex", 2))
+        if not 0 <= feat_idx < x_arr.shape[1]:
+            raise ValueError(
+                f"mondrianConformal featureIndex {feat_idx} is out of range for "
+                f"{x_arr.shape[1]} input features"
+            )
         return apply_mondrian_conformal(raw_q, x_arr[:, feat_idx], mondrian)
 
     offset = float(mlp_dict.get("conformalOffsetCm", 0.0)) if apply_conformal else 0.0
@@ -496,7 +537,12 @@ def fit_predict_emos(
         return x_loc, x_scale
 
     x_loc_tr, x_sc_tr = _design(df_train)
-    y_tr = np.maximum(0.0, np.asarray(df_train["obs_snow_cm"], dtype=np.float64))
+    raw_y_tr = np.asarray(df_train["obs_snow_cm"], dtype=np.float64)
+    if len(raw_y_tr) == 0:
+        raise ValueError("fit_predict_emos requires a non-empty training frame")
+    if not all(np.all(np.isfinite(a)) for a in (x_loc_tr, x_sc_tr, raw_y_tr)):
+        raise ValueError("fit_predict_emos training inputs must contain only finite values")
+    y_tr = np.maximum(0.0, raw_y_tr)
 
     def _obj(theta: np.ndarray) -> float:
         beta = theta[:4]
@@ -518,8 +564,12 @@ def fit_predict_emos(
     ]
     res = minimize(_obj, init, method="L-BFGS-B", bounds=bounds, options={"maxiter": 250})
     theta = res.x
+    if not (np.all(np.isfinite(theta)) and math.isfinite(float(res.fun))):
+        raise ValueError(f"fit_predict_emos optimisation did not converge: {res.message!r}")
 
     x_loc_ev, x_sc_ev = _design(df_eval)
+    if not (np.all(np.isfinite(x_loc_ev)) and np.all(np.isfinite(x_sc_ev))):
+        raise ValueError("fit_predict_emos evaluation inputs must contain only finite values")
     mu_ev = x_loc_ev @ theta[:4]
     sigma_ev = np.exp(np.clip(x_sc_ev @ theta[4:], -2.0, 4.0))
     z_vals = (norm.ppf(0.10), 0.0, norm.ppf(0.90))
@@ -536,6 +586,20 @@ def fit_predict_lqr(
     seed: int = 42,
 ) -> np.ndarray:
     """Fit Linear Quantile Regression baselines for {0.10, 0.50, 0.90}."""
+    x_train = np.asarray(x_train, dtype=np.float64)
+    y_train = np.asarray(y_train, dtype=np.float64)
+    x_eval = np.asarray(x_eval, dtype=np.float64)
+    if x_train.ndim != 2 or x_eval.ndim != 2 or y_train.ndim != 1:
+        raise ValueError("fit_predict_lqr expects 2D feature matrices and a 1D target")
+    if len(x_train) == 0 or len(x_train) != len(y_train):
+        raise ValueError("fit_predict_lqr requires non-empty, equal-length x_train and y_train")
+    if x_train.shape[1] != x_eval.shape[1]:
+        raise ValueError("fit_predict_lqr x_train and x_eval must have the same feature count")
+    if not all(np.all(np.isfinite(a)) for a in (x_train, y_train, x_eval)):
+        raise ValueError("fit_predict_lqr inputs must contain only finite values")
+    if max_train_rows < 1:
+        raise ValueError(f"max_train_rows must be >= 1, got {max_train_rows}")
+
     scaler = StandardScaler()
     x_tr_s = scaler.fit_transform(x_train)
     x_ev_s = scaler.transform(x_eval)

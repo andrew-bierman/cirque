@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import copy
+import functools
 import json
+import math
 import os
 import subprocess
 import sys
@@ -50,6 +52,12 @@ from cirque_engine.ml import scientific_eval as se  # noqa: E402
 from cirque_engine.ml.tracking import DatasetManifest, sha256_file  # noqa: E402
 
 ARCO_ERA5_URL = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
+
+# Backfill window. phase7._fetch_station_storms defaults to observations >= 2018-10-01, which
+# silently truncated this "2016-2020" backfill to seasons 2019-2020; request the real start.
+BACKFILL_FIRST_SEASON = 2016
+BACKFILL_LAST_SEASON = 2020
+BACKFILL_MIN_DATE = f"{BACKFILL_FIRST_SEASON - 1}0501"  # covers SH May-Oct and NH Nov-Apr
 
 V6_REGION_RULES: dict[str, tuple[str, str, float, int]] = {
     "AU": ("Europe", "AT", 700.0, 50),
@@ -130,21 +138,45 @@ def _fetch_era5_day_fast(
     }
 
 
+def _collect_backfill_events(
+    station_rows: list[dict[str, Any]],
+    *,
+    first_season: int = BACKFILL_FIRST_SEASON,
+    last_season: int = BACKFILL_LAST_SEASON,
+    min_date: str = BACKFILL_MIN_DATE,
+    max_workers: int = 12,
+) -> list[dict[str, Any]]:
+    """GHCN storm events for ``first_season..last_season`` in deterministic order."""
+    fetch = functools.partial(phase7._fetch_station_storms, min_date=min_date)
+    events: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        # pool.map keeps station order, so the output parquet does not depend on thread timing.
+        for station_events in pool.map(fetch, station_rows):
+            events.extend(
+                ev for ev in station_events if first_season <= int(ev["season"]) <= last_season
+            )
+    return events
+
+
 def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.DataFrame:
     ghcn_cache = Path("ghcn_cache")
     ghcn_cache.mkdir(parents=True, exist_ok=True)
     phase7.GLOBAL_REGION_RULES = V6_REGION_RULES
     stations_df = phase7._discover_global_stations(ghcn_cache)
     station_rows = stations_df.to_dict(orient="records")
-    print(f"Discovered {len(station_rows)} global stations for 2016-2020 backfill...", flush=True)
+    print(
+        f"Discovered {len(station_rows)} global stations for "
+        f"{BACKFILL_FIRST_SEASON}-{BACKFILL_LAST_SEASON} backfill...",
+        flush=True,
+    )
 
-    all_events: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        futs = {pool.submit(phase7._fetch_station_storms, st): st for st in station_rows}
-        for fut in as_completed(futs):
-            for ev in fut.result():
-                if 2016 <= int(ev["season"]) <= 2020:
-                    all_events.append(ev)
+    all_events = _collect_backfill_events(station_rows)
+    phase7._check_station_failures(len(station_rows))
+    if not all_events:
+        raise RuntimeError(
+            f"No GHCN storm events found for seasons {BACKFILL_FIRST_SEASON}-"
+            f"{BACKFILL_LAST_SEASON}; refusing to write a v6 parquet that is only v5."
+        )
 
     ev_df = pd.DataFrame(all_events)
     print(
@@ -168,14 +200,11 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
 
     active_sids = sorted(ev_df["station_id"].unique().tolist())
     st_meta = stations_df.set_index("station_id").loc[active_sids]
-    lat_idx = np.array(
-        [int(np.argmin(np.abs(lats_grid - lat))) for lat in st_meta["latitude"].to_numpy(float)]
-    )
-    lon_idx = np.array(
-        [
-            int(np.argmin(np.abs(lons_grid - lon)))
-            for lon in (st_meta["longitude"].to_numpy(float) % 360.0)
-        ]
+    lat_idx, lon_idx = phase7._nearest_grid_indices(
+        lats_grid,
+        lons_grid,
+        st_meta["latitude"].to_numpy(float),
+        st_meta["longitude"].to_numpy(float),
     )
     era5_elevs = sfc_z[lat_idx, lon_idx]
     sid_to_pos = {sid: idx for idx, sid in enumerate(active_sids)}
@@ -183,7 +212,15 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
     daily_records: dict[str, dict[str, np.ndarray]] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = {
-            pool.submit(_fetch_era5_day_fast, ds, d_str, lat_idx, lon_idx): d_str
+            pool.submit(
+                phase7._retry_call,
+                _fetch_era5_day_fast,
+                ds,
+                d_str,
+                lat_idx,
+                lon_idx,
+                label=f"ARCO-ERA5 {d_str}",
+            ): d_str
             for d_str in sorted_dates
         }
         for done_cnt, fut in enumerate(as_completed(futs), start=1):
@@ -192,6 +229,7 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
                 print(f"  ARCO-ERA5 progress: {done_cnt}/{len(sorted_dates)} dates", flush=True)
 
     out_rows: list[dict[str, Any]] = []
+    n_nonfinite = 0
     for row in ev_df.itertuples(index=False):
         sid = str(row.station_id)
         pos = sid_to_pos.get(sid)
@@ -216,6 +254,12 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
 
         st_elev = float(row.elevation_m)
         era5_elev = float(era5_elevs[pos])
+        if not all(
+            math.isfinite(v)
+            for v in (precip_sum, t2m, rh, w10, t700, t500, w700, wdir, st_elev, era5_elev)
+        ):
+            n_nonfinite += 1  # NaN < 0.5 is False, so NaN precip would otherwise be kept
+            continue
         elev_anom = st_elev - era5_elev
         temp_adj = t2m - 6.2 * (elev_anom / 1000.0)
         ridge_wind = max(w10, w700 * 0.75)
@@ -262,9 +306,22 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
             }
         )
 
+    if n_nonfinite:
+        print(f"Dropped {n_nonfinite} backfill rows with non-finite ERA5 fields", flush=True)
+    if not out_rows:
+        raise RuntimeError("ARCO-ERA5 pairing produced zero backfill rows")
     early_df = pd.DataFrame(out_rows)
+    if set(early_df.columns) != set(v5.columns):
+        raise ValueError(
+            "Backfill/v5 schema mismatch (would fill features with NaN): "
+            f"only_backfill={sorted(set(early_df.columns) - set(v5.columns))}, "
+            f"only_v5={sorted(set(v5.columns) - set(early_df.columns))}"
+        )
     out_df = pd.concat([early_df, v5], ignore_index=True)
-    out_df.to_parquet(out_parquet, index=False)
+    # Write-then-rename: main() treats an existing parquet as a finished build.
+    tmp_parquet = out_parquet.with_name(out_parquet.name + ".tmp")
+    out_df.to_parquet(tmp_parquet, index=False)
+    os.replace(tmp_parquet, out_parquet)
     manifest = DatasetManifest(
         dataset_id="global_mountain_era5_v6_10yr",
         created_at_utc=datetime.now(UTC).isoformat(),
@@ -277,8 +334,8 @@ def _build_v6_10yr(v5: pd.DataFrame, out_parquet: Path, workers: int = 6) -> pd.
         sha256=sha256_file(out_parquet),
         r2_key="datasets/global_mountain_era5_v6_10yr.parquet",
     )
-    Path("global_mountain_era5_v6_10yr.json").write_text(
-        json.dumps(asdict(manifest), indent=2), encoding="utf-8"
+    g30.atomic_write_text(
+        "global_mountain_era5_v6_10yr.json", json.dumps(asdict(manifest), indent=2)
     )
     return out_df
 
@@ -291,6 +348,7 @@ def _eval_split(df: pd.DataFrame, model_dict: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    base_g30 = g30.load_edge_model("cirque-3.0-global.json")
     v4 = pd.read_parquet("global_mountain_arco_era5_v4.parquet")
     v5 = pd.read_parquet("global_mountain_arco_era5_v5.parquet")
     v6_path = Path("global_mountain_arco_era5_v6_10yr.parquet")
@@ -301,6 +359,9 @@ def main() -> None:
     ev_v6 = v6[v6["season"] == 2025].reset_index(drop=True)
     ev_v5 = v5[v5["season"] == 2025].reset_index(drop=True)
     ev_v4 = v4[v4["season"] == 2025].reset_index(drop=True)
+    g30.require_rows(
+        train=tr_g, calibration=cal_g, holdout_v4=ev_v4, holdout_v5=ev_v5, holdout_v6=ev_v6
+    )
 
     x_tr = se.extract_14_feature_matrix(tr_g)
     y_tr = np.maximum(0.0, tr_g["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -325,12 +386,12 @@ def main() -> None:
             best_mlp = mlp_dict
             best_seed = seed
 
-    assert best_mlp is not None
-    base_g30 = json.loads(Path("cirque-3.0-global.json").read_text(encoding="utf-8"))
+    if best_mlp is None:
+        raise RuntimeError("No student seed produced a finite calibration pinball loss")
     model_g31 = copy.deepcopy(base_g30)
     model_g31["version"] = "cirque-3.1-global"
     model_g31["mlp"] = best_mlp
-    Path("cirque-3.1-global.json").write_text(json.dumps(model_g31), encoding="utf-8")
+    g30.save_edge_model("cirque-3.1-global.json", model_g31)
 
     s4_30 = _eval_split(ev_v4, base_g30["mlp"])
     s4_31 = _eval_split(ev_v4, model_g31["mlp"])
@@ -367,9 +428,7 @@ def main() -> None:
         "v6": {"cirque_3_0_global": s6_30, "cirque_3_1_global": s6_31},
         "v6_by_region": by_region,
     }
-    Path("scientific_benchmark_global_v7_c31.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    g30.atomic_write_text("scientific_benchmark_global_v7_c31.json", json.dumps(report, indent=2))
 
     md_lines = [
         "# Cirque-3.1-Edge-Global (10-Winter ARCO-ERA5 v6) vs Cirque-3.0-Edge-Global",
@@ -399,7 +458,7 @@ def main() -> None:
         ),
         "",
     ]
-    Path("scientific_benchmark_global_v7_c31.md").write_text("\n".join(md_lines), encoding="utf-8")
+    g30.atomic_write_text("scientific_benchmark_global_v7_c31.md", "\n".join(md_lines))
     print(json.dumps(report, indent=2), flush=True)
 
 

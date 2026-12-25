@@ -26,6 +26,13 @@ from backfill_winter_2026_and_nbm import (  # noqa: E402
 from calibrate_cirque2_mondrian import _storm_breakdown  # noqa: E402
 from run_scientific_benchmark import _col_to_quantiles  # noqa: E402
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
+from cirque_engine.ingest._coords import stations_with_coords  # noqa: E402
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     apply_mondrian_conformal,
     block_bootstrap_ci,
@@ -65,7 +72,21 @@ def _fetch_one_day(
     )
 
 
+def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
+    """Checkpoint the NBM cache without ever leaving a truncated parquet behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        df.to_parquet(tmp, index=False)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def main() -> None:
+    overwrite = overwrite_requested()
+    ensure_writable([OUT_JSON, OUT_MD], overwrite=overwrite)
+    require_inputs([BACKFILL_PARQUET, CONUS_V3_PARQUET, EDGE_V4_PATH, EDGE_V5_PATH])
     df_2026 = pd.read_parquet(BACKFILL_PARQUET)
     station_latlon_map = asyncio.run(_fetch_station_coords(max_stations=520))
 
@@ -77,25 +98,53 @@ def main() -> None:
 
     parts: list[pd.DataFrame] = [cached_df] if not cached_df.empty else []
     if missing_dates:
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        all_sids = set(df_2026["station_id"].astype(str))
+        no_coords = sorted(s for s in all_sids if s not in station_latlon_map)
+        if no_coords:
+            print(
+                f"  Excluding {len(no_coords)}/{len(all_sids)} stations without coordinates "
+                f"from the NBM match (e.g. {no_coords[:5]})",
+                flush=True,
+            )
+        with ThreadPoolExecutor(max_workers=3) as pool:
             futs = {}
             for d_str in missing_dates:
                 sub = df_2026[df_2026["date"].astype(str) == d_str]
-                sids = sub["station_id"].astype(str).tolist()
-                coords = np.array([station_latlon_map.get(s, (40.5, -111.6)) for s in sids])
+                sids, coords = stations_with_coords(
+                    sub["station_id"].astype(str).tolist(), station_latlon_map
+                )
+                if not sids:
+                    continue
                 futs[pool.submit(_fetch_one_day, d_str, sids, coords)] = d_str
 
             for cnt, fut in enumerate(as_completed(futs), start=1):
                 res = fut.result()
                 if res is not None:
                     parts.append(res)
-                if cnt % 25 == 0 or cnt == len(missing_dates):
+                if cnt % 25 == 0 or cnt == len(futs):
                     if parts:
-                        pd.concat(parts, ignore_index=True).to_parquet(NBM_CACHE, index=False)
-                    print(f"  NBM progress: {cnt}/{len(missing_dates)} days", flush=True)
+                        _write_parquet_atomic(pd.concat(parts, ignore_index=True), NBM_CACHE)
+                    print(f"  NBM progress: {cnt}/{len(futs)} days", flush=True)
 
     nbm_df = pd.read_parquet(NBM_CACHE) if NBM_CACHE.exists() else pd.DataFrame()
+    if nbm_df.empty:
+        raise RuntimeError(
+            f"No NBM quantiles available (cache {NBM_CACHE} is empty and every fetch failed)"
+        )
+    df_2026 = df_2026.assign(
+        date=df_2026["date"].astype(str), station_id=df_2026["station_id"].astype(str)
+    )
+    nbm_df = nbm_df.assign(
+        date=nbm_df["date"].astype(str), station_id=nbm_df["station_id"].astype(str)
+    ).drop_duplicates(subset=["date", "station_id"], keep="last")
     merged = df_2026.merge(nbm_df, on=["date", "station_id"], how="inner")
+    nbm_cols = ["nbm_p10_cm", "nbm_p50_cm", "nbm_p90_cm"]
+    finite_nbm = np.isfinite(merged[nbm_cols].to_numpy(dtype=np.float64)).all(axis=1)
+    if not finite_nbm.all():
+        print(f"  Dropping {int((~finite_nbm).sum())} rows with non-finite NBM quantiles")
+        merged = merged[finite_nbm].reset_index(drop=True)
+    if merged.empty:
+        raise RuntimeError("NBM cache has no (date, station_id) rows matching the 2025-26 backfill")
     print(
         f"Matched NBM rows: {len(merged)}/{len(df_2026)} across {merged['date'].nunique()} days",
         flush=True,
@@ -195,7 +244,7 @@ def main() -> None:
         },
         "extreme_tail_alpha10_pareto": tail_study,
     }
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     md_lines = [
         "# Cirque Scientific Benchmark v2 (Full-Season 2025-26 & Operational NOAA NBM 2.5km)",
@@ -211,31 +260,36 @@ def main() -> None:
     for name, info in models_out.items():
         s = info["summary"]
         ci = info["ci95"]["crps_cm"]
-        heavy_cov = info["by_storm_size"].get("heavy_ge30cm", {}).get("coverage_80pct", 0.0)
+        heavy_cov = info["by_storm_size"].get("heavy_ge30cm", {}).get("coverage_80pct")
+        heavy_str = "—" if heavy_cov is None else f"{heavy_cov * 100:.1f}%"
         dm = info["dm_vs_cirque_2_0"]
         dm_str = "—" if dm is None else f"`DM={dm['dm_stat']}, p={dm['p_value']:.2e}`"
         md_lines.append(
             f"| `{name}` | {s['crps_cm']:.2f} [{ci['ci_low']:.2f}, {ci['ci_high']:.2f}] | "
             f"{s['mae_cm']:.2f} | {s['coverage_80pct'] * 100:.1f}% | "
-            f"{heavy_cov * 100:.1f}% | {dm_str} |"
+            f"{heavy_str} | {dm_str} |"
         )
 
     s25_v5 = tail_study["season_2025_v5"]
     s25_t10 = tail_study["season_2025_tail_alpha10"]
-    v5_heavy = s25_v5["heavy_ge30cm"].get("coverage_80pct", 0) * 100
-    t10_heavy = s25_t10["heavy_ge30cm"].get("coverage_80pct", 0) * 100
+    def _heavy_pct(entry: dict[str, Any]) -> str:
+        cov = entry["heavy_ge30cm"].get("coverage_80pct")
+        return "n/a (no >=30 cm storms)" if cov is None else f"{cov * 100:.1f}%"
+
+    v5_heavy = _heavy_pct(s25_v5)
+    t10_heavy = _heavy_pct(s25_t10)
     md_lines += [
         "",
         "## 2. Extreme-Storm Tail Tradeoff (alpha=0.20 vs alpha=0.10 on Season 2025)",
         "",
         f"- `Cirque-2.0 (alpha=0.20)`: CRPS `{s25_v5['summary']['crps_cm']:.3f} cm`, "
         f"80% Cov `{s25_v5['summary']['coverage_80pct'] * 100:.1f}%`, "
-        f"`>=30 cm` Cov `{v5_heavy:.1f}%`",
+        f"`>=30 cm` Cov `{v5_heavy}`",
         f"- `Tail Alpha=0.10`: CRPS `{s25_t10['summary']['crps_cm']:.3f} cm`, "
         f"Overall Cov `{s25_t10['summary']['coverage_80pct'] * 100:.1f}%`, "
-        f"`>=30 cm` Cov `{t10_heavy:.1f}%`",
+        f"`>=30 cm` Cov `{t10_heavy}`",
     ]
-    OUT_MD.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines) + "\n", overwrite=overwrite)
     print("\n".join(md_lines), flush=True)
 
 

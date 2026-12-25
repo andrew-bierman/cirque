@@ -16,6 +16,12 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "apps/engine/src"))
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
 CACHE_DIR = Path.home() / ".cache/cirque"
@@ -80,6 +86,13 @@ def run_aci_region_stream(
 ) -> tuple[np.ndarray, float]:
     """Run zero-leakage per-date ACI over a chronologically sorted regional stream."""
     n = len(y)
+    if not (len(dates) == len(raw_q) == len(static_q) == n):
+        raise ValueError("dates, raw_q, static_q, and y must have equal length")
+    if n > 1 and np.any(dates[1:] < dates[:-1]):
+        raise ValueError(
+            "ACI stream must be sorted chronologically by date; unsorted input would let "
+            "later observations calibrate earlier predictions"
+        )
     preds = np.empty_like(raw_q)
     alpha_t = alpha_target
     lo_buf: deque[float] = deque(maxlen=score_window)
@@ -194,6 +207,8 @@ def _benchmark_domain(
                 reg_metrics = dict(overall_metrics)
             else:
                 mask = (df_sorted[region_col] == reg).to_numpy()
+                if not np.any(mask):
+                    continue
                 reg_metrics = _evaluate_stream(y_all[mask], preds_all[mask])
                 if reg in final_alphas:
                     reg_metrics["final_alpha"] = final_alphas[reg]
@@ -203,12 +218,15 @@ def _benchmark_domain(
 
 
 def _build_markdown(report: dict[str, Any]) -> str:
+    def _n(domain: str) -> int:
+        return int(next(iter(report[domain]["overall"].values()))["n"])
+
     lines: list[str] = [
         "# Online Adaptive Conformal Inference (ACI) Regional Benchmark",
         "",
         f"Generated: `{report['generated_at']}`",
         "",
-        "## CONUS `2025–26` Unseen Holdout (`US`, `n=11,654`)",
+        f"## CONUS `2025–26` Unseen Holdout (`US`, `n={_n('conus_2025_26'):,}`)",
         "",
         "| Method | CRPS (cm) | MAE (cm) | 80% Cov | Roll Cov Std | Roll Cov MAD |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
@@ -222,7 +240,7 @@ def _build_markdown(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "## Global `2024–25` Holdout (`v6_10yr`, `n=15,074`)",
+            f"## Global `2024–25` Holdout (`v6_10yr`, `n={_n('global_2024_25'):,}`)",
             "",
             "| Method | CRPS (cm) | MAE (cm) | 80% Cov | Roll Cov Std | Roll Cov MAD |",
             "| --- | ---: | ---: | ---: | ---: | ---: |",
@@ -246,6 +264,8 @@ def _build_markdown(report: dict[str, Any]) -> str:
     lines.append("| --- | ---: | --- | ---: | ---: | ---: | ---: |")
     for reg, reg_dict in report["global_2024_25"]["by_region"].items():
         for m in ("static_mondrian", "aci_sym_g0.05", "aci_asym_g0.05"):
+            if m not in reg_dict:
+                continue
             v = reg_dict[m]
             lines.append(
                 f"| {reg} | {v['n']} | `{m}` | {v['crps_cm']:.4f} | {v['mae_cm']:.4f} "
@@ -257,12 +277,22 @@ def _build_markdown(report: dict[str, Any]) -> str:
 
 
 def main() -> None:
-    conus_df = pd.read_parquet(CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet")
-    global_df = pd.read_parquet(CACHE_DIR / "cirque31/global_mountain_arco_era5_v6_10yr.parquet")
+    overwrite = overwrite_requested()
+    json_path = EXPERIMENTS_DIR / "scientific_benchmark_aci_regional.json"
+    md_path = EXPERIMENTS_DIR / "scientific_benchmark_aci_regional.md"
+    ensure_writable([json_path, md_path], overwrite=overwrite)
+    conus_parquet = CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet"
+    global_parquet = CACHE_DIR / "cirque31/global_mountain_arco_era5_v6_10yr.parquet"
+    conus_model = CACHE_DIR / "cirque30/cirque-3.0-conus.json"
+    global_model = CACHE_DIR / "cirque30/cirque-3.0-global.json"
+    require_inputs([conus_parquet, global_parquet, conus_model, global_model])
+
+    conus_df = pd.read_parquet(conus_parquet)
+    global_df = pd.read_parquet(global_parquet)
     global_holdout = global_df[global_df["season"] == 2025].reset_index(drop=True)
 
-    c30_conus = json.loads((CACHE_DIR / "cirque30/cirque-3.0-conus.json").read_text())["mlp"]
-    c30_global = json.loads((CACHE_DIR / "cirque30/cirque-3.0-global.json").read_text())["mlp"]
+    c30_conus = json.loads(conus_model.read_text(encoding="utf-8"))["mlp"]
+    c30_global = json.loads(global_model.read_text(encoding="utf-8"))["mlp"]
 
     conus_res = _benchmark_domain(conus_df, c30_conus, region_col=None, region_names=["US"])
     global_res = _benchmark_domain(
@@ -284,11 +314,8 @@ def main() -> None:
         "global_2024_25": global_res,
     }
 
-    EXPERIMENTS_DIR.mkdir(parents=True, exist_ok=True)
-    json_path = EXPERIMENTS_DIR / "scientific_benchmark_aci_regional.json"
-    md_path = EXPERIMENTS_DIR / "scientific_benchmark_aci_regional.md"
-    json_path.write_text(json.dumps(report, indent=2) + "\n")
-    md_path.write_text(_build_markdown(report))
+    write_record(json_path, report, overwrite=overwrite)
+    write_record(md_path, _build_markdown(report), overwrite=overwrite)
     print(f"Wrote {json_path} and {md_path}")
 
 

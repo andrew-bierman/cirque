@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,9 +17,31 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "apps/engine/src"))
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    first_existing,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
 CACHE_DIR = Path.home() / ".cache/cirque"
+
+
+MIN_PIVOTAL_BIN_SAMPLES = 25
+
+
+def _conformal_quantile(scores: np.ndarray, alpha_tail: float) -> float:
+    """Finite-sample split-conformal quantile: the ceil((n+1)(1-alpha))-th order statistic.
+
+    Falls back to the largest score when the corrected rank exceeds ``n`` (tiny samples).
+    """
+    n = len(scores)
+    if n == 0:
+        raise ValueError("Cannot take a conformal quantile of an empty score array")
+    level = min(1.0, math.ceil((n + 1) * (1.0 - alpha_tail)) / n)
+    return float(np.quantile(scores, level, method="inverted_cdf"))
 
 
 def _fit_pivotal_mondrian(
@@ -26,24 +49,34 @@ def _fit_pivotal_mondrian(
     cal_y: np.ndarray,
     raw_cal_preds: np.ndarray,
     eps: float = 0.5,
+    min_bin_samples: int = MIN_PIVOTAL_BIN_SAMPLES,
 ) -> dict[str, Any]:
+    """Fit spread-normalised (pivotal) Mondrian offsets over SWE quintiles.
+
+    Uses the finite-sample (n+1) conformal quantile like the additive Mondrian fit it is
+    compared against. Quintile bins that are empty or under-sampled (possible when the
+    conditioning feature has heavy ties) fall back to the pooled calibration scores.
+    """
+    if len(cal_y) == 0:
+        raise ValueError("Pivotal Mondrian calibration set is empty")
     cond = cal_x[:, 2]
     edges = np.quantile(cond, [0.2, 0.4, 0.6, 0.8]).tolist()
     s_lo_bins: list[float] = []
     s_hi_bins: list[float] = []
     w_lo = np.maximum(eps, raw_cal_preds[:, 1] - raw_cal_preds[:, 0])
     w_hi = np.maximum(eps, raw_cal_preds[:, 2] - raw_cal_preds[:, 1])
+    s_lo_all = (raw_cal_preds[:, 0] - cal_y) / w_lo
+    s_hi_all = (cal_y - raw_cal_preds[:, 2]) / w_hi
+    # Same bin assignment as _apply_pivotal_mondrian (count of edges <= value).
+    bin_idx = np.searchsorted(np.asarray(edges, dtype=np.float64), cond, side="right")
 
     for b in range(5):
-        lo_e = -float("inf") if b == 0 else edges[b - 1]
-        hi_e = float("inf") if b == 4 else edges[b]
-        mask = (cond >= lo_e) & (cond < hi_e)
+        mask = bin_idx == b
         alpha_b = 0.12 if b == 4 else 0.20
-        q_level = 1.0 - alpha_b / 2.0
-        s_lo = (raw_cal_preds[mask, 0] - cal_y[mask]) / w_lo[mask]
-        s_hi = (cal_y[mask] - raw_cal_preds[mask, 2]) / w_hi[mask]
-        s_lo_bins.append(round(max(0.0, float(np.quantile(s_lo, q_level))), 4))
-        s_hi_bins.append(round(max(0.0, float(np.quantile(s_hi, q_level))), 4))
+        if int(np.sum(mask)) < min_bin_samples:
+            mask = np.ones(len(cond), dtype=bool)
+        s_lo_bins.append(round(max(0.0, _conformal_quantile(s_lo_all[mask], alpha_b / 2.0)), 4))
+        s_hi_bins.append(round(max(0.0, _conformal_quantile(s_hi_all[mask], alpha_b / 2.0)), 4))
 
     return {"edges": edges, "s_lo": s_lo_bins, "s_hi": s_hi_bins, "eps": eps}
 
@@ -79,22 +112,36 @@ def _eval_with_group_std(
     preds: np.ndarray,
     group_col: str,
 ) -> dict[str, Any]:
-    summary = se.compute_skill_summary(y, preds)
+    summary: dict[str, Any] = se.compute_skill_summary(y, preds)
     heavy = y >= 30.0
+    # None (not 0.0) when the slice has no >= 30 cm storms: zero events is "undefined".
     summary["heavy_30cm_coverage"] = (
-        round(float(np.mean((y[heavy] >= preds[heavy, 0]) & (y[heavy] <= preds[heavy, 2]))), 4)
-        if int(np.sum(heavy)) > 0
-        else 0.0
+        round(
+            float(
+                np.mean((y[heavy] >= preds[heavy, 0] - 1e-9) & (y[heavy] <= preds[heavy, 2] + 1e-9))
+            ),
+            4,
+        )
+        if np.any(heavy)
+        else None
     )
     group_covs: list[float] = []
     for _, grp in df.groupby(group_col):
         if len(grp) < 30:
             continue
         idx = grp.index.to_numpy()
-        cov = float(np.mean((y[idx] >= preds[idx, 0]) & (y[idx] <= preds[idx, 2])))
+        cov = float(np.mean((y[idx] >= preds[idx, 0] - 1e-9) & (y[idx] <= preds[idx, 2] + 1e-9)))
         group_covs.append(cov)
-    summary["group_cov_std"] = round(float(np.std(group_covs)), 4) if group_covs else 0.0
+    summary["group_cov_std"] = round(float(np.std(group_covs)), 4) if group_covs else None
     return summary
+
+
+def _pct(value: float | None) -> str:
+    return "—" if value is None else f"{value * 100:.2f}%"
+
+
+def _num(value: float | None) -> str:
+    return "—" if value is None else f"{value:.4f}"
 
 
 def _apply_trace_clamp(x: np.ndarray, preds: np.ndarray) -> np.ndarray:
@@ -105,12 +152,30 @@ def _apply_trace_clamp(x: np.ndarray, preds: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
-    conus_v3 = pd.read_parquet(CACHE_DIR / "phase6/snotel_hrrr_3km_v3.parquet")
-    conus_26 = pd.read_parquet(CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet")
-    global_v5 = pd.read_parquet(CACHE_DIR / "arco_era5/global_mountain_arco_era5_v5.parquet")
+    overwrite = overwrite_requested()
+    out_dir = REPO_ROOT / "apps/engine/experiments"
+    json_path = out_dir / "scientific_benchmark_pivotal_hurdle.json"
+    md_path = out_dir / "scientific_benchmark_pivotal_hurdle.md"
+    ensure_writable([json_path, md_path], overwrite=overwrite)
+    # The v3 parquet has lived at both locations across phases; accept either.
+    v3_path = first_existing(
+        [
+            CACHE_DIR / "phase6/snotel_hrrr_3km_v3.parquet",
+            CACHE_DIR / "phase6/artifacts/snotel_hrrr_3km_v3.parquet",
+        ]
+    )
+    backfill_path = CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet"
+    global_v5_path = CACHE_DIR / "arco_era5/global_mountain_arco_era5_v5.parquet"
+    conus_model = CACHE_DIR / "cirque30/cirque-3.0-conus.json"
+    global_model = CACHE_DIR / "cirque30/cirque-3.0-global.json"
+    require_inputs([v3_path, backfill_path, global_v5_path, conus_model, global_model])
 
-    c30_conus = json.loads((CACHE_DIR / "cirque30/cirque-3.0-conus.json").read_text())["mlp"]
-    c30_global = json.loads((CACHE_DIR / "cirque30/cirque-3.0-global.json").read_text())["mlp"]
+    conus_v3 = pd.read_parquet(v3_path)
+    conus_26 = pd.read_parquet(backfill_path)
+    global_v5 = pd.read_parquet(global_v5_path)
+
+    c30_conus = json.loads(conus_model.read_text(encoding="utf-8"))["mlp"]
+    c30_global = json.loads(global_model.read_text(encoding="utf-8"))["mlp"]
 
     # 1. CONUS Pivotal CQR vs Additive Mondrian
     cal_c = conus_v3[conus_v3["season"] == 2025].reset_index(drop=True)
@@ -197,10 +262,7 @@ def main() -> None:
         "zero_inflated_hurdle": zero_eval,
     }
 
-    out_dir = REPO_ROOT / "apps/engine/experiments"
-    (out_dir / "scientific_benchmark_pivotal_hurdle.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    write_record(json_path, report, overwrite=overwrite)
 
     c_add = report["conus_pivotal_vs_additive"]["additive"]
     c_piv = report["conus_pivotal_vs_additive"]["pivotal"]
@@ -227,22 +289,22 @@ def main() -> None:
         (
             f"| CONUS `2025-26` (n={len(ev_c):,}) | Additive Mondrian (`Cirque-3.0`) | "
             f"{c_add['crps_cm']:.4f} | {c_add['coverage_80pct'] * 100:.2f}% | "
-            f"{c_add['heavy_30cm_coverage'] * 100:.2f}% | {c_add['group_cov_std']:.4f} |"
+            f"{_pct(c_add['heavy_30cm_coverage'])} | {_num(c_add['group_cov_std'])} |"
         ),
         (
             f"| CONUS `2025-26` (n={len(ev_c):,}) | Pivotal-Score Mondrian | "
             f"{c_piv['crps_cm']:.4f} | {c_piv['coverage_80pct'] * 100:.2f}% | "
-            f"{c_piv['heavy_30cm_coverage'] * 100:.2f}% | {c_piv['group_cov_std']:.4f} |"
+            f"{_pct(c_piv['heavy_30cm_coverage'])} | {_num(c_piv['group_cov_std'])} |"
         ),
         (
             f"| Global `v5` `2024-25` (n={len(ev_g):,}) | Additive Mondrian (`Cirque-3.0`) | "
             f"{g_add['crps_cm']:.4f} | {g_add['coverage_80pct'] * 100:.2f}% | "
-            f"{g_add['heavy_30cm_coverage'] * 100:.2f}% | {g_add['group_cov_std']:.4f} |"
+            f"{_pct(g_add['heavy_30cm_coverage'])} | {_num(g_add['group_cov_std'])} |"
         ),
         (
             f"| Global `v5` `2024-25` (n={len(ev_g):,}) | Pivotal-Score Mondrian | "
             f"{g_piv['crps_cm']:.4f} | {g_piv['coverage_80pct'] * 100:.2f}% | "
-            f"{g_piv['heavy_30cm_coverage'] * 100:.2f}% | {g_piv['group_cov_std']:.4f} |"
+            f"{_pct(g_piv['heavy_30cm_coverage'])} | {_num(g_piv['group_cov_std'])} |"
         ),
         "",
         "## 2. Zero-Inflated Hurdle & Trace `p10 = 0` Clamp (CONUS `2025-26`)",
@@ -257,9 +319,7 @@ def main() -> None:
         ),
         "",
     ]
-    (out_dir / "scientific_benchmark_pivotal_hurdle.md").write_text(
-        "\n".join(md_lines), encoding="utf-8"
-    )
+    write_record(md_path, "\n".join(md_lines), overwrite=overwrite)
     print(json.dumps(report, indent=2), flush=True)
 
 

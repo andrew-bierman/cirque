@@ -19,13 +19,17 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 import io
 import json
 import math
+import os
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -93,14 +97,97 @@ def _season_for_date(date_str: str) -> int:
     return year + 1 if month >= 10 else year
 
 
+def _cirque_cache_dir() -> Path:
+    """Root of the persistent download cache (``CIRQUE_CACHE_DIR`` or ``~/.cache/cirque``)."""
+    override = os.environ.get("CIRQUE_CACHE_DIR", "").strip()
+    return Path(override).expanduser() if override else Path.home() / ".cache" / "cirque"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write via a sibling temp file + rename so a crash never leaves a truncated file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{time.monotonic_ns()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _retry_call(
+    fn: Callable[..., Any],
+    *args: Any,
+    attempts: int = 4,
+    base_delay_s: float = 2.0,
+    label: str = "",
+    sleep: Callable[[float], None] | None = None,
+    fatal: tuple[type[BaseException], ...] = (),
+) -> Any:
+    """Call ``fn(*args)`` with exponential backoff; re-raise the last error when exhausted."""
+    if attempts < 1:
+        raise ValueError(f"attempts must be >= 1, got {attempts}")
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn(*args)
+        except fatal:
+            raise
+        except Exception as err:
+            if attempt == attempts:
+                raise
+            wait_s = min(60.0, base_delay_s * (2 ** (attempt - 1)))
+            print(
+                f"  retry {attempt}/{attempts - 1} for {label or getattr(fn, '__name__', 'call')} "
+                f"after {type(err).__name__}: {err} (sleeping {wait_s:.0f}s)",
+                file=sys.stderr,
+                flush=True,
+            )
+            (sleep or time.sleep)(wait_s)
+    raise AssertionError("unreachable")
+
+
+def _nearest_grid_indices(
+    grid_lats: np.ndarray,
+    grid_lons: np.ndarray,
+    lats: np.ndarray,
+    lons: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Nearest regular-grid cell per station; longitude is matched on the circle.
+
+    Works for 0..360 and -180..180 grids and station longitudes alike, and picks the
+    0 deg column for stations just west of Greenwich instead of the 359.75 deg one.
+    """
+    g_lat = np.asarray(grid_lats, dtype=np.float64)
+    g_lon = np.asarray(grid_lons, dtype=np.float64) % 360.0
+    st_lat = np.atleast_1d(np.asarray(lats, dtype=np.float64))
+    st_lon = np.atleast_1d(np.asarray(lons, dtype=np.float64))
+    if g_lat.ndim != 1 or g_lon.ndim != 1 or g_lat.size == 0 or g_lon.size == 0:
+        raise ValueError("grid latitude/longitude must be non-empty 1D arrays")
+    if st_lat.shape != st_lon.shape:
+        raise ValueError("station latitude and longitude arrays must have equal shape")
+    if not (np.all(np.isfinite(st_lat)) and np.all(np.isfinite(st_lon))):
+        raise ValueError("station coordinates must be finite")
+    if np.any(np.abs(st_lat) > 90.0) or np.any(np.abs(st_lon) > 360.0):
+        raise ValueError("station coordinates out of range (lat in [-90, 90], |lon| <= 360)")
+    lat_idx = np.array([int(np.argmin(np.abs(g_lat - lat))) for lat in st_lat], dtype=np.int64)
+    lon_idx = np.empty(st_lon.shape, dtype=np.int64)
+    for i, lon in enumerate(st_lon % 360.0):
+        d = np.abs(g_lon - lon)
+        lon_idx[i] = int(np.argmin(np.minimum(d, 360.0 - d)))
+    return lat_idx, lon_idx
+
+
 def _download_cached_text(url: str, cache_path: Path) -> str:
     if cache_path.exists() and cache_path.stat().st_size > 1000:
         return cache_path.read_text(encoding="utf-8", errors="replace")
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url}...", flush=True)
-    with urllib.request.urlopen(url, timeout=90) as resp:
-        text = resp.read().decode("utf-8", errors="replace")
-    cache_path.write_text(text, encoding="utf-8")
+
+    def _get() -> str:
+        with urllib.request.urlopen(url, timeout=90) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+    text = _retry_call(_get, label=url)
+    _atomic_write_text(cache_path, text)
     return text
 
 
@@ -158,12 +245,20 @@ def _discover_global_stations(cache_dir: Path) -> pd.DataFrame:
             }
         )
 
+    if not rows:
+        raise RuntimeError(
+            "No GHCN stations matched GLOBAL_REGION_RULES; check that "
+            f"{cache_dir / 'ghcnd-stations.txt'} and ghcnd-inventory.txt are complete downloads "
+            "(delete them to re-fetch)."
+        )
     df = pd.DataFrame(rows)
     selected: list[pd.DataFrame] = []
     for fips, (_, _, _, cap) in GLOBAL_REGION_RULES.items():
         sub = df[df["fips"] == fips].sort_values("elevation_m", ascending=False).head(cap)
         if not sub.empty:
             selected.append(sub)
+    if not selected:
+        raise RuntimeError("GLOBAL_REGION_RULES selected zero stations")
     out = pd.concat(selected, ignore_index=True)
     print(
         f"Discovered {len(out)} inventory-verified stations (>=2022 SNOW/SNWD) across "
@@ -173,51 +268,150 @@ def _discover_global_stations(cache_dir: Path) -> pd.DataFrame:
     return out
 
 
-def _fetch_station_storms(station: dict[str, Any]) -> list[dict[str, Any]]:
-    """Fetch GHCN CSV for one station and extract 24h/48h/72h winter storm events."""
-    sid = str(station["station_id"])
+DEFAULT_MIN_DATE = "20181001"
+
+# Station ids whose GHCN download failed after retries in this process (never silently dropped).
+FAILED_STATION_IDS: list[str] = []
+
+
+def _station_cache_path(sid: str) -> Path | None:
+    """Per-station SNOW/SNWD cache file, or None when ``CIRQUE_GHCN_STATION_CACHE=0``."""
+    if os.environ.get("CIRQUE_GHCN_STATION_CACHE", "1").strip().lower() in ("0", "false", "no"):
+        return None
+    return _cirque_cache_dir() / "ghcn" / "by_station" / f"{sid}.csv"
+
+
+def _parse_ghcn_snow_rows(raw: str) -> list[tuple[str, float | None, float | None]]:
+    """Reduce a GHCN by-station CSV to date-sorted ``(YYYYMMDD, SNOW, SNWD)`` in raw 1/10 units.
+
+    Rows with a quality flag are dropped; the first unflagged value per (date, element) wins.
+    """
+    by_date: dict[str, dict[str, float]] = {}
+    for rec in csv.DictReader(io.StringIO(raw)):
+        element = (rec.get("ELEMENT") or "").strip()
+        if element not in ("SNOW", "SNWD") or (rec.get("Q_FLAG") or "").strip():
+            continue
+        date = (rec.get("DATE") or "").strip()
+        if len(date) != 8 or not date.isdigit():
+            continue
+        try:
+            value = float(rec.get("DATA_VALUE") or "")
+        except ValueError:
+            continue
+        if not math.isfinite(value):
+            continue
+        by_date.setdefault(date, {}).setdefault(element, value)
+    return [(d, v.get("SNOW"), v.get("SNWD")) for d, v in sorted(by_date.items())]
+
+
+def _rows_to_cache_text(rows: Iterable[tuple[str, float | None, float | None]]) -> str:
+    out = ["DATE,SNOW,SNWD"]
+    for date, snow, snwd in rows:
+        out.append(
+            f"{date},{'' if snow is None else repr(float(snow))},"
+            f"{'' if snwd is None else repr(float(snwd))}"
+        )
+    return "\n".join(out) + "\n"
+
+
+def _rows_from_cache_text(text: str) -> list[tuple[str, float | None, float | None]]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "DATE,SNOW,SNWD":
+        raise ValueError("unrecognized GHCN station cache header")
+    rows: list[tuple[str, float | None, float | None]] = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        date, snow, snwd = line.split(",")
+        rows.append((date, float(snow) if snow else None, float(snwd) if snwd else None))
+    return rows
+
+
+def _load_station_snow_rows(sid: str) -> list[tuple[str, float | None, float | None]] | None:
+    """Cached-or-downloaded SNOW/SNWD rows for one station; None if the download failed.
+
+    Set ``CIRQUE_GHCN_REFRESH=1`` to ignore (and overwrite) existing cache entries.
+    """
+    cache_path = _station_cache_path(sid)
+    refresh = os.environ.get("CIRQUE_GHCN_REFRESH", "").strip().lower() in ("1", "true", "yes")
+    if cache_path is not None and cache_path.exists() and not refresh:
+        try:
+            return _rows_from_cache_text(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            print(f"  WARNING: ignoring corrupt GHCN cache {cache_path}: {err}", file=sys.stderr)
+
     url = GHCN_STATION_CSV.format(sid=sid)
+
+    def _get() -> str:
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            if err.code == 404:  # station has no by_station CSV: a real, cacheable "no data"
+                return ""
+            raise
+
     try:
-        with urllib.request.urlopen(url, timeout=20) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except Exception:
-        return []
+        raw = _retry_call(_get, attempts=3, base_delay_s=1.5, label=f"GHCN {sid}")
+    except Exception as err:
+        FAILED_STATION_IDS.append(sid)
+        print(
+            f"  WARNING: GHCN download failed for {sid}: {type(err).__name__}: {err}",
+            file=sys.stderr,
+        )
+        return None
 
-    df = pd.read_csv(
-        io.StringIO(raw),
-        usecols=lambda c: c in {"DATE", "ELEMENT", "DATA_VALUE", "Q_FLAG"},
-        dtype={"DATE": str, "ELEMENT": str, "Q_FLAG": str},
-        low_memory=False,
+    rows = _parse_ghcn_snow_rows(raw) if raw else []
+    if cache_path is not None:
+        try:
+            _atomic_write_text(cache_path, _rows_to_cache_text(rows))
+        except OSError as err:
+            print(f"  WARNING: could not write GHCN cache {cache_path}: {err}", file=sys.stderr)
+    return rows
+
+
+def _check_station_failures(n_stations: int, *, max_failed_fraction: float = 0.02) -> None:
+    """Abort a dataset build when too many station downloads failed (re-runs reuse the cache)."""
+    failed = sorted(set(FAILED_STATION_IDS))
+    if not failed:
+        return
+    print(
+        f"WARNING: {len(failed)}/{n_stations} GHCN station downloads failed: {failed[:10]}"
+        f"{' ...' if len(failed) > 10 else ''}",
+        file=sys.stderr,
+        flush=True,
     )
-    if df.empty:
-        return []
-    df = df[df["Q_FLAG"].isna() | (df["Q_FLAG"] == "")]
-    df = df[df["DATE"] >= "20181001"]
-    df = df[df["ELEMENT"].isin(["SNOW", "SNWD"])]
-    if df.empty:
-        return []
+    if len(failed) > max_failed_fraction * max(1, n_stations):
+        raise RuntimeError(
+            f"{len(failed)}/{n_stations} GHCN station downloads failed (> "
+            f"{max_failed_fraction:.0%}); the dataset would silently lose stations. "
+            "Re-run: stations already downloaded are served from the on-disk cache."
+        )
 
-    piv = df.pivot_table(index="DATE", columns="ELEMENT", values="DATA_VALUE", aggfunc="first").sort_index()
-    is_sh = float(station["latitude"]) < 0
+
+def _daily_snow_from_rows(
+    rows: Iterable[tuple[str, float | None, float | None]],
+    *,
+    is_sh: bool,
+    min_date: str = DEFAULT_MIN_DATE,
+) -> dict[str, float]:
+    """24h new snow (cm) per ISO date from date-sorted raw GHCN ``(date, SNOW mm, SNWD mm)``."""
     winter_months = (5, 6, 7, 8, 9, 10) if is_sh else (11, 12, 1, 2, 3, 4)
 
     daily_snow: dict[str, float] = {}
     prev_snwd_cm: float | None = None
     prev_date: datetime | None = None
-    for date_raw, row in piv.iterrows():
-        ds = str(date_raw)
+    for ds, snow_raw, snwd_raw in rows:
+        if ds < min_date:
+            continue
         dt = datetime.strptime(ds, "%Y%m%d")
         if dt.month not in winter_months:
             prev_snwd_cm = None
             prev_date = dt
             continue
 
-        snow_cm: float | None = None
-        if "SNOW" in piv.columns and pd.notna(row.get("SNOW")):
-            snow_cm = float(row["SNOW"]) / 10.0
-        snwd_cm: float | None = None
-        if "SNWD" in piv.columns and pd.notna(row.get("SNWD")):
-            snwd_cm = float(row["SNWD"]) / 10.0
+        snow_cm: float | None = None if snow_raw is None else float(snow_raw) / 10.0
+        snwd_cm: float | None = None if snwd_raw is None else float(snwd_raw) / 10.0
 
         obs_24h: float | None = None
         if snow_cm is not None and 0.0 <= snow_cm <= 150.0:
@@ -236,7 +430,32 @@ def _fetch_station_storms(station: dict[str, Any]) -> list[dict[str, Any]]:
         prev_date = dt
         if obs_24h is not None:
             daily_snow[dt.strftime("%Y-%m-%d")] = obs_24h
+    return daily_snow
 
+
+def _fetch_station_storms(
+    station: dict[str, Any], *, min_date: str = DEFAULT_MIN_DATE
+) -> list[dict[str, Any]]:
+    """Fetch GHCN CSV for one station and extract 24h/48h/72h winter storm events.
+
+    ``min_date`` (``YYYYMMDD``) is the earliest observation used; callers that backfill
+    seasons before 2019 must lower it explicitly.
+    """
+    sid = str(station["station_id"])
+    rows = _load_station_snow_rows(sid)
+    if not rows:
+        return []
+    daily_snow = _daily_snow_from_rows(
+        rows, is_sh=float(station["latitude"]) < 0, min_date=min_date
+    )
+    return _events_from_daily_snow(station, daily_snow)
+
+
+def _events_from_daily_snow(
+    station: dict[str, Any], daily_snow: dict[str, float]
+) -> list[dict[str, Any]]:
+    """Expand per-day new snow into 24h/48h/72h storm events ending on each date."""
+    sid = str(station["station_id"])
     events: list[dict[str, Any]] = []
     for iso_date, val_24h in sorted(daily_snow.items()):
         dt = datetime.strptime(iso_date, "%Y-%m-%d")
@@ -467,7 +686,7 @@ def _enrich_with_open_meteo_era5(
             if not isinstance(payload, dict) or "daily" not in payload:
                 continue
             sid = str(st["station_id"])
-            (om_cache / f"{sid}.json").write_text(json.dumps(payload), encoding="utf-8")
+            _atomic_write_text(om_cache / f"{sid}.json", json.dumps(payload))
             station_weather[sid] = _parse_payload(st, payload)
         print(
             f"  Open-Meteo ERA5 progress: {len(station_weather)}/{len(unique_stations)} stations",
@@ -574,6 +793,7 @@ def fetch_global_dataset(
         for fut in as_completed(futs):
             all_events.extend(fut.result())
 
+    _check_station_failures(len(stations))
     events_df = pd.DataFrame(all_events)
     if events_df.empty:
         raise RuntimeError("No GHCN global storm events fetched.")

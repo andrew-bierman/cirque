@@ -8,9 +8,17 @@ from typing import Any
 
 import httpx
 
+from cirque_engine.ingest._http import get_json
 from cirque_engine.schemas import ObservationsResponse, Resort, SnotelObservation, StationRef
 
 AWDB_DATA_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
+
+# AWDB reports missing/failed sensor readings as large negative sentinels (-99.9, -9999).
+# Depth/SWE/precip (inches) can dip slightly below zero from sensor noise; air temperature
+# (deg F) has never legitimately been below -90 F or above 140 F at a SNOTEL site.
+MIN_VALID_DEPTH_IN = -5.0
+MIN_VALID_TOBS_F = -90.0
+MAX_VALID_TOBS_F = 140.0
 
 
 def _inches_to_cm(val: float) -> float:
@@ -41,12 +49,22 @@ def _extract_element_series(
     element_code: str,
     *,
     min_valid: float | None = None,
+    max_valid: float | None = None,
 ) -> list[tuple[str, float]]:
-    for data_entry in station_payload.get("data", []):
-        elem = data_entry.get("stationElement", {})
-        if elem.get("elementCode") == element_code:
+    """Return ``(date, value)`` pairs for one element, dropping nulls, blanks and sentinels."""
+    if not isinstance(station_payload, dict):
+        return []
+    data_entries = station_payload.get("data")
+    for data_entry in data_entries if isinstance(data_entries, list) else []:
+        if not isinstance(data_entry, dict):
+            continue
+        elem = data_entry.get("stationElement")
+        if isinstance(elem, dict) and elem.get("elementCode") == element_code:
             pairs: list[tuple[str, float]] = []
-            for row in data_entry.get("values", []):
+            values = data_entry.get("values")
+            for row in values if isinstance(values, list) else []:
+                if not isinstance(row, dict):
+                    continue
                 v = row.get("value")
                 d = row.get("date")
                 if v is None or d is None or isinstance(v, bool):
@@ -58,6 +76,8 @@ def _extract_element_series(
                 if not math.isfinite(parsed):
                     continue
                 if min_valid is not None and parsed < min_valid:
+                    continue
+                if max_valid is not None and parsed > max_valid:
                     continue
                 pairs.append((str(d), parsed))
             return pairs
@@ -114,10 +134,12 @@ class SnotelClient:
         client: httpx.AsyncClient | None = None,
         base_url: str = AWDB_DATA_URL,
         timeout_s: float = 20.0,
+        retries: int = 1,
     ) -> None:
         self._external_client = client
         self._base_url = base_url
         self._timeout_s = timeout_s
+        self._retries = retries
 
     async def fetch_station_data(
         self,
@@ -139,9 +161,9 @@ class SnotelClient:
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=self._timeout_s)
         try:
-            resp = await client.get(self._base_url, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
+            payload = await get_json(
+                client, self._base_url, params=params, retries=self._retries
+            )
             return payload if isinstance(payload, list) else []
         finally:
             if owns_client:
@@ -152,7 +174,9 @@ class SnotelClient:
         stations: list[StationRef],
         raw_payload: list[dict[str, Any]],
     ) -> list[SnotelObservation]:
-        by_triplet = {str(item.get("stationTriplet")): item for item in raw_payload}
+        by_triplet = {
+            str(item.get("stationTriplet")): item for item in raw_payload if isinstance(item, dict)
+        }
         results: list[SnotelObservation] = []
 
         for ref in stations:
@@ -162,9 +186,11 @@ class SnotelClient:
             if not item:
                 continue
 
-            snwd = _extract_element_series(item, "SNWD", min_valid=-5.0)
-            wteq = _extract_element_series(item, "WTEQ", min_valid=-5.0)
-            tobs = _extract_element_series(item, "TOBS")
+            snwd = _extract_element_series(item, "SNWD", min_valid=MIN_VALID_DEPTH_IN)
+            wteq = _extract_element_series(item, "WTEQ", min_valid=MIN_VALID_DEPTH_IN)
+            tobs = _extract_element_series(
+                item, "TOBS", min_valid=MIN_VALID_TOBS_F, max_valid=MAX_VALID_TOBS_F
+            )
 
             if not snwd and not wteq and not tobs:
                 continue

@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from cirque_engine import __version__
+from cirque_engine.ingest._http import get_json
 from cirque_engine.schemas import Resort
 
 NWS_API_BASE = "https://api.weather.gov"
@@ -57,6 +58,7 @@ class NwsClient:
         base_url: str = NWS_API_BASE,
         user_agent: str = DEFAULT_USER_AGENT,
         timeout_s: float = 20.0,
+        retries: int = 1,
     ) -> None:
         self._external_client = client
         self._base_url = base_url.rstrip("/")
@@ -65,6 +67,7 @@ class NwsClient:
             "Accept": "application/geo+json",
         }
         self._timeout_s = timeout_s
+        self._retries = retries
 
     async def resolve_grid_hourly_url(self, resort: Resort) -> str | None:
         if resort.country != "US":
@@ -78,9 +81,9 @@ class NwsClient:
         )
         try:
             url = f"{self._base_url}/points/{resort.latitude:.4f},{resort.longitude:.4f}"
-            resp = await client.get(url, headers=self._headers)
-            resp.raise_for_status()
-            props: dict[str, Any] = resp.json().get("properties", {})
+            payload = await get_json(client, url, headers=self._headers, retries=self._retries)
+            raw_props = payload.get("properties") if isinstance(payload, dict) else None
+            props: dict[str, Any] = raw_props if isinstance(raw_props, dict) else {}
             hourly_url = props.get("forecastHourly")
             return str(hourly_url) if hourly_url else None
         finally:
@@ -99,15 +102,21 @@ class NwsClient:
             timeout=self._timeout_s, headers=self._headers
         )
         try:
-            resp = await client.get(hourly_url, headers=self._headers)
-            resp.raise_for_status()
-            periods = resp.json().get("properties", {}).get("periods", [])
+            payload = await get_json(
+                client, hourly_url, headers=self._headers, retries=self._retries
+            )
         finally:
             if owns_client:
                 await client.aclose()
 
+        raw_props = payload.get("properties") if isinstance(payload, dict) else None
+        raw_periods = raw_props.get("periods") if isinstance(raw_props, dict) else None
+        periods = raw_periods if isinstance(raw_periods, list) else []
+
         points: list[NwsHourlyPoint] = []
         for p in periods:
+            if not isinstance(p, dict):
+                continue
             raw_temp_val = p.get("temperature")
             unit = str(p.get("temperatureUnit") or "F").upper()
             if raw_temp_val is None or isinstance(raw_temp_val, bool):

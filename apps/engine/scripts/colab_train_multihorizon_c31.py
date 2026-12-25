@@ -12,7 +12,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-if Path("/snotel_hrrr_3km_v3.parquet").exists():
+# Colab bootstrap: inputs + sibling scripts are uploaded next to this file (historically "/").
+# Set CIRQUE_COLAB_WORKDIR to run from any other directory holding them.
+if os.environ.get("CIRQUE_COLAB_WORKDIR"):
+    os.chdir(os.environ["CIRQUE_COLAB_WORKDIR"])
+elif Path("/snotel_hrrr_3km_v3.parquet").exists():
     os.chdir("/")
 
 import numpy as np
@@ -20,7 +24,7 @@ import pandas as pd
 
 if not Path("src").exists() and Path("engine_src.tar.gz").exists():
     with tarfile.open("engine_src.tar.gz", "r:gz") as tf:
-        tf.extractall(".")
+        tf.extractall(".", filter="data")
 if Path("src").exists():
     sys.path.insert(0, str(Path("src").resolve()))
 
@@ -32,21 +36,86 @@ from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
 def _eval_conus(df: pd.DataFrame, mlp: dict[str, Any]) -> dict[str, Any]:
     x = se.extract_14_feature_matrix(df)
-    y = np.maximum(0.0, df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y = c30._nonneg_finite_target(df["obs_snow_cm"].to_numpy(dtype=np.float64))
     preds = se.evaluate_exported_mlp(x, mlp, apply_conformal=True)
     summary = se.compute_skill_summary(y, preds)
-    heavy = y >= 30.0
-    if int(np.sum(heavy)) > 0:
-        in_heavy = (y[heavy] >= preds[heavy, 0]) & (y[heavy] <= preds[heavy, 2])
-        summary["heavy_30cm_coverage"] = round(float(np.mean(in_heavy)), 4)
-        summary["heavy_30cm_n"] = int(np.sum(heavy))
-    else:
-        summary["heavy_30cm_coverage"] = 0.0
-        summary["heavy_30cm_n"] = 0
+    heavy_cov, heavy_n = c30._interval_coverage(y, preds, y >= 30.0)
+    summary["heavy_30cm_coverage"] = round(heavy_cov, 4)
+    summary["heavy_30cm_n"] = heavy_n
     return summary
 
 
+def _fit_quantile_bin_mondrian(
+    cal_preds: np.ndarray,
+    y_cal: np.ndarray,
+    cal_cond: np.ndarray,
+    *,
+    feature_index: int = 2,
+    alpha: float = 0.20,
+    heavy_alpha: float = 0.12,
+) -> dict[str, Any]:
+    """Fit 5-bin (quintile-edge) asymmetric Mondrian offsets; top bin uses ``heavy_alpha``.
+
+    Quintile edges collapse when the conditioning feature is tie-heavy (e.g. many zero-SWE
+    rows), leaving bins with no calibration rows. Those bins inherit the pooled offset for
+    their alpha instead of crashing ``np.quantile`` / silently exporting a 0 cm (NaN) offset.
+    """
+    preds = np.asarray(cal_preds, dtype=np.float64)
+    y = np.asarray(y_cal, dtype=np.float64)
+    cond = np.asarray(cal_cond, dtype=np.float64)
+    if preds.ndim != 2 or preds.shape[1] != 3 or len(preds) != len(y) or len(y) != len(cond):
+        raise ValueError(
+            f"Calibration shape mismatch: preds={preds.shape}, y={y.shape}, cond={cond.shape}"
+        )
+    if len(y) == 0:
+        raise ValueError("Cannot fit Mondrian conformal offsets on an empty calibration set")
+    if not (np.all(np.isfinite(preds)) and np.all(np.isfinite(y)) and np.all(np.isfinite(cond))):
+        raise ValueError("Calibration predictions, targets, and conditioning must be finite")
+
+    s_lo = preds[:, 0] - y
+    s_hi = y - preds[:, 2]
+
+    def _offsets(mask: np.ndarray, alpha_b: float) -> tuple[float, float]:
+        level = 1.0 - alpha_b / 2.0
+        q_lo = float(np.quantile(s_lo[mask], level))
+        q_hi = float(np.quantile(s_hi[mask], level))
+        return round(max(0.0, q_lo), 4), round(max(0.0, q_hi), 4)
+
+    edges = np.quantile(cond, [0.2, 0.4, 0.6, 0.8]).tolist()
+    everything = np.ones(len(y), dtype=bool)
+    lower_offs: list[float] = []
+    upper_offs: list[float] = []
+    counts: list[int] = []
+    for b in range(5):
+        lo_e = -float("inf") if b == 0 else edges[b - 1]
+        hi_e = float("inf") if b == 4 else edges[b]
+        mask = (cond >= lo_e) & (cond < hi_e)
+        n_b = int(np.sum(mask))
+        counts.append(n_b)
+        lo_off, hi_off = _offsets(mask if n_b > 0 else everything, heavy_alpha if b == 4 else alpha)
+        lower_offs.append(lo_off)
+        upper_offs.append(hi_off)
+
+    return {
+        "featureIndex": feature_index,
+        "binEdges": [round(float(e), 4) for e in edges],
+        "lowerOffsetsCm": lower_offs,
+        "upperOffsetsCm": upper_offs,
+        "binCounts": counts,
+        "alpha": alpha,
+    }
+
+
 def main() -> None:
+    c30._require_inputs(
+        "snotel_hrrr_3km_v3.parquet",
+        "snotel_hrrr_3km_2026_backfill.parquet",
+        "cirque-3.0-conus.json",
+    )
+    c30._teacher_libs()
+    base_30 = json.loads(Path("cirque-3.0-conus.json").read_text(encoding="utf-8"))
+    c30._validate_edge_model(base_30)
+
     df_v3 = pd.read_parquet("snotel_hrrr_3km_v3.parquet")
     df_26 = pd.read_parquet("snotel_hrrr_3km_2026_backfill.parquet")
     mh_v3 = p8.build_multihorizon_hrrr_dataset(df_v3)
@@ -56,6 +125,9 @@ def main() -> None:
     cal_df = mh_v3[mh_v3["season"] == 2025].reset_index(drop=True)
     ev_24 = df_26.reset_index(drop=True)
     ev_mh = mh_26.reset_index(drop=True)
+    c30._require_rows(
+        train=len(tr_df), cal=len(cal_df), holdout_24h=len(ev_24), holdout_mh=len(ev_mh)
+    )
 
     print(
         f"Multi-horizon CONUS: train={len(tr_df):,}, cal={len(cal_df):,}, "
@@ -65,11 +137,11 @@ def main() -> None:
 
     x_tr_18 = c30._extract_18_conus_features(tr_df)
     x_tr_14 = se.extract_14_feature_matrix(tr_df)
-    y_tr = np.maximum(0.0, tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_tr = c30._nonneg_finite_target(tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
     g_tr = tr_df["station_id"].astype(str).to_numpy()
 
     x_cal_14 = se.extract_14_feature_matrix(cal_df)
-    y_cal = np.maximum(0.0, cal_df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_cal = c30._nonneg_finite_target(cal_df["obs_snow_cm"].to_numpy(dtype=np.float64))
 
     oof = c30._oof_3family_teacher(x_tr_18, y_tr, g_tr, seed=42)
 
@@ -86,38 +158,20 @@ def main() -> None:
             best_mlp = mlp_dict
             best_seed = seed
 
-    assert best_mlp is not None
-    base_30 = json.loads(Path("cirque-3.0-conus.json").read_text(encoding="utf-8"))
+    if best_mlp is None:
+        raise RuntimeError(
+            "Every distillation seed diverged (no finite calibration pinball loss); "
+            "refusing to export an untrained MLP."
+        )
     cal_preds = se.evaluate_exported_mlp(x_cal_14, best_mlp, apply_conformal=False)
-    cal_cond = x_cal_14[:, 2]
-    edges = np.quantile(cal_cond, [0.2, 0.4, 0.6, 0.8]).tolist()
-    lower_offs: list[float] = []
-    upper_offs: list[float] = []
-    counts: list[int] = []
-    for b in range(5):
-        lo_e = -float("inf") if b == 0 else edges[b - 1]
-        hi_e = float("inf") if b == 4 else edges[b]
-        mask = (cal_cond >= lo_e) & (cal_cond < hi_e)
-        counts.append(int(np.sum(mask)))
-        alpha_b = 0.12 if b == 4 else 0.20
-        q_lo = float(np.quantile(cal_preds[mask, 0] - y_cal[mask], 1.0 - alpha_b / 2.0))
-        q_hi = float(np.quantile(y_cal[mask] - cal_preds[mask, 2], 1.0 - alpha_b / 2.0))
-        lower_offs.append(round(max(0.0, q_lo), 4))
-        upper_offs.append(round(max(0.0, q_hi), 4))
-
-    best_mlp["mondrianConformal"] = {
-        "featureIndex": 2,
-        "binEdges": [round(float(e), 4) for e in edges],
-        "lowerOffsetsCm": lower_offs,
-        "upperOffsetsCm": upper_offs,
-        "binCounts": counts,
-        "alpha": 0.20,
-    }
+    best_mlp["mondrianConformal"] = _fit_quantile_bin_mondrian(
+        cal_preds, y_cal, x_cal_14[:, 2], feature_index=2, alpha=0.20, heavy_alpha=0.12
+    )
 
     model_mh = copy.deepcopy(base_30)
     model_mh["version"] = "cirque-3.1-conus-mh"
     model_mh["mlp"] = best_mlp
-    Path("cirque-3.1-conus-mh.json").write_text(json.dumps(model_mh), encoding="utf-8")
+    c30._save_edge_model("cirque-3.1-conus-mh.json", model_mh)
 
     s24_30 = _eval_conus(ev_24, base_30["mlp"])
     s24_mh = _eval_conus(ev_24, model_mh["mlp"])
@@ -148,10 +202,10 @@ def main() -> None:
         "holdout_mh": {"cirque_3_0_conus": smh_30, "cirque_3_1_conus_mh": smh_mh},
         "by_horizon": by_h,
     }
-    Path("scientific_benchmark_conus_mh_c31.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
+    report_path = c30._write_json_atomic(
+        "scientific_benchmark_conus_mh_c31.json", report, indent=2, nan_to_null=True
     )
-    print(json.dumps(report, indent=2), flush=True)
+    print(report_path.read_text(encoding="utf-8"), flush=True)
 
 
 if __name__ == "__main__":

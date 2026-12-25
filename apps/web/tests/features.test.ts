@@ -236,7 +236,7 @@ describe("Dashboard preferences and rankings", () => {
       maeCm: 4.29,
       crpsCm: 2.70,
       coverage80Pct: 80.4,
-      brier12In: 0.0214,
+      brier12In: 0.0241,
     });
     expect(byId.get("catboost-multiquantile")).toMatchObject({
       tag: "Tree Ensemble",

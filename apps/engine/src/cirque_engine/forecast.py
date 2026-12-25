@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -51,25 +52,121 @@ from cirque_engine.schemas import (
 )
 
 
+class WeightsLoadError(ValueError):
+    """Raised when a model_weights.json artifact exists but cannot be used."""
+
+
+SUPPORTED_WEIGHTS_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
+
+
+def _first_non_finite_path(node: object, path: str = "$") -> str | None:
+    """Return the JSON path of the first NaN/Infinity number in ``node``, if any."""
+    if isinstance(node, bool):
+        return None
+    if isinstance(node, float):
+        return None if math.isfinite(node) else path
+    if isinstance(node, dict):
+        for key, val in node.items():
+            hit = _first_non_finite_path(val, f"{path}.{key}")
+            if hit is not None:
+                return hit
+    elif isinstance(node, list):
+        for idx, val in enumerate(node):
+            hit = _first_non_finite_path(val, f"{path}[{idx}]")
+            if hit is not None:
+                return hit
+    return None
+
+
 def load_ml_artifacts(
     weights_path: Path | str | None = None,
 ) -> tuple[SlrEnsembleModel, BiasBlendConfig]:
-    """Load trained JSON model weights if present, else fall back to priors."""
+    """Load trained JSON model weights, validating the artifact before use.
+
+    Fallback contract:
+
+    * ``weights_path=None`` and the packaged default artifact is absent -> physics/prior
+      models (``SlrEnsembleModel()`` + ``default_bias_blend_config()``).
+    * An explicit ``weights_path`` that does not exist -> ``FileNotFoundError`` (a typo must
+      not silently downgrade the forecast to priors).
+    * A file that exists but is unreadable, not JSON, not a weights object, an unsupported
+      ``schemaVersion``, or contains NaN/Infinity -> ``WeightsLoadError`` naming the path.
+    """
+    explicit = weights_path is not None
     target = Path(weights_path) if weights_path is not None else default_weights_path()
-    if target.exists():
+    if not target.exists():
+        if explicit:
+            raise FileNotFoundError(f"Model weights file not found: {target}")
+        return SlrEnsembleModel(), default_bias_blend_config()
+    if not target.is_file():
+        raise WeightsLoadError(f"Model weights path is not a file: {target}")
+
+    try:
         raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WeightsLoadError(f"Model weights file {target} is not readable JSON: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise WeightsLoadError(
+            f"Model weights file {target} must contain a JSON object, got {type(raw).__name__}"
+        )
+    if "slrModel" not in raw and "biasBlend" not in raw:
+        raise WeightsLoadError(
+            f"Model weights file {target} has neither 'slrModel' nor 'biasBlend'; "
+            "is this a cirque-engine model_weights.json artifact?"
+        )
+    version = raw.get("schemaVersion")
+    if version is not None and (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in SUPPORTED_WEIGHTS_SCHEMA_VERSIONS
+    ):
+        raise WeightsLoadError(
+            f"Model weights file {target} has unsupported schemaVersion {version!r} "
+            f"(supported: {sorted(SUPPORTED_WEIGHTS_SCHEMA_VERSIONS)})"
+        )
+    for key in ("slrModel", "biasBlend"):
+        if key in raw and not isinstance(raw[key], dict):
+            raise WeightsLoadError(f"Model weights file {target}: '{key}' must be a JSON object")
+    bad_path = _first_non_finite_path(raw)
+    if bad_path is not None:
+        raise WeightsLoadError(
+            f"Model weights file {target} contains a non-finite number at {bad_path}"
+        )
+
+    try:
         slr_model = SlrEnsembleModel.from_dict(raw.get("slrModel", {}))
         bias_cfg = BiasBlendConfig.from_dict(raw.get("biasBlend", {}))
-        return slr_model, bias_cfg
-    return SlrEnsembleModel(), default_bias_blend_config()
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+        raise WeightsLoadError(f"Model weights file {target} is invalid: {exc}") from exc
+    return slr_model, bias_cfg
 
 
-def build_offline_model_runs(resort: Resort, hours: int = 360) -> list[OpenMeteoModelRun]:
-    """Deterministic fallback NWP runs when offline or upstream APIs are unavailable."""
+def _resolve_now(now: datetime | None, tz: ZoneInfo) -> datetime:
+    if now is None:
+        return datetime.now(tz)
+    return now.replace(tzinfo=tz) if now.tzinfo is None else now.astimezone(tz)
+
+
+def build_offline_model_runs(
+    resort: Resort,
+    hours: int = 360,
+    now: datetime | None = None,
+) -> list[OpenMeteoModelRun]:
+    """Deterministic synthetic NWP runs when offline or upstream APIs are unavailable.
+
+    These are NOT weather data: the output is a fixed storm-shaped waveform that only depends
+    on the resort and the start hour (``now``, default wall-clock). Forecasts built from it
+    are marked ``cacheStatus="fallback"`` with data source "Cirque Offline NWP Fallback".
+    """
     tz = ZoneInfo(resort.timezone)
-    start = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
-    init_ts = datetime.now(UTC).replace(minute=0, second=0, microsecond=0).isoformat().replace(
-        "+00:00", "Z"
+    now_local = _resolve_now(now, tz)
+    start = now_local.replace(minute=0, second=0, microsecond=0)
+    init_ts = (
+        now_local.astimezone(UTC)
+        .replace(minute=0, second=0, microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
     )
     specs = select_models_for_resort(resort.latitude, resort.longitude, country=resort.country)
     runs: list[OpenMeteoModelRun] = []
@@ -151,6 +248,41 @@ def _parse_iso_sort_key(ts: str) -> tuple[int, float, str]:
         return (0, dt.timestamp(), ts)
     except ValueError:
         return (1, 0.0, ts)
+
+
+def anchor_runs_to_now(
+    runs: list[OpenMeteoModelRun],
+    timezone: str,
+    now: datetime | None = None,
+) -> list[OpenMeteoModelRun]:
+    """Drop hourly points that are already in the past so hour 0 is the current hour.
+
+    Open-Meteo returns each forecast day from local midnight, so without anchoring the
+    "next 24h" window, ``current_temp_c`` and the best-window pick would cover hours that
+    have already happened. Mirrors ``findAnchorHourIndex`` in packages/weather-core
+    (30-minute grace; keep the untrimmed series if fewer than 24 future hours remain).
+    Naive timestamps are interpreted in the resort ``timezone``.
+    """
+    tz = ZoneInfo(timezone)
+    cutoff = _resolve_now(now, tz) - timedelta(minutes=30)
+
+    def _is_current(ts: str) -> bool:
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=tz)
+        return dt >= cutoff
+
+    anchored: list[OpenMeteoModelRun] = []
+    for run in runs:
+        kept = [pt for pt in run.hourly if _is_current(pt.time)]
+        if kept:
+            anchored.append(replace(run, hourly=kept))
+    if max((len(r.hourly) for r in anchored), default=0) < 24:
+        return runs
+    return anchored
 
 
 def _circular_mean_deg(angles_deg: list[float]) -> float:
@@ -383,8 +515,22 @@ async def generate_resort_forecast(
     resort: Resort,
     offline: bool = False,
     weights_path: Path | str | None = None,
+    now: datetime | None = None,
 ) -> ForecastResponse:
-    """Ingest live (or offline fallback) NWP runs and build a complete ForecastResponse."""
+    """Ingest live (or offline fallback) NWP runs and build a complete ForecastResponse.
+
+    Degraded paths:
+
+    * Weights: see ``load_ml_artifacts`` (missing default artifact -> priors; an explicit
+      missing or corrupt ``weights_path`` raises before any network call).
+    * Open-Meteo unavailable (HTTP error, timeout, malformed JSON, no usable hours) or
+      ``offline=True`` -> synthetic ``build_offline_model_runs`` waveform, flagged with
+      ``provenance.cache_status == "fallback"`` and data source "Cirque Offline NWP Fallback".
+      Callers that publish forecasts must check that flag.
+    * SNOTEL / NWS failures are non-fatal; they only affect ``provenance.data_sources``.
+
+    ``now`` pins the forecast anchor hour (and ``generated_at``) for reproducible runs.
+    """
     slr_model, bias_cfg = load_ml_artifacts(weights_path)
     data_sources = ["Open-Meteo"]
     cache_status: CacheStatus = "live"
@@ -403,6 +549,8 @@ async def generate_resort_forecast(
             )
         except Exception:
             runs = []
+        if runs:
+            runs = anchor_runs_to_now(runs, resort.timezone, now)
 
         if resort.stations:
             try:
@@ -420,10 +568,9 @@ async def generate_resort_forecast(
                 pass
 
     if not runs:
-        runs = build_offline_model_runs(resort)
+        runs = build_offline_model_runs(resort, now=now)
         cache_status = "fallback"
-        if "Offline NWP Synthetic Fallback" not in data_sources:
-            data_sources = ["Cirque Offline NWP Fallback"]
+        data_sources = ["Cirque Offline NWP Fallback"]
 
     # Compute model breakdown at mid-mountain elevation
     mid_24_totals: list[float] = []
@@ -506,7 +653,10 @@ async def generate_resort_forecast(
         bands=ForecastBands(base=base_fc, mid=mid_fc, summit=summit_fc),
         models=model_breakdowns,
         provenance=Provenance(
-            generated_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            generated_at=_resolve_now(now, ZoneInfo(resort.timezone))
+            .astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
             engine_version=__version__,
             ml_model_version=slr_model.version,
             models_used=[r.model_id for r in runs],

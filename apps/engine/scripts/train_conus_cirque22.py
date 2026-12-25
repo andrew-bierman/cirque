@@ -41,6 +41,15 @@ OUT_JSON = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque22.js
 OUT_MD = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque22.md"
 
 
+def _nonneg_finite(values: Any, name: str = "obs_snow_cm") -> np.ndarray:
+    """Clamp at zero, refusing NaN/inf instead of training or scoring on them."""
+    arr = np.asarray(values, dtype=np.float64)
+    bad = int(np.sum(~np.isfinite(arr)))
+    if bad:
+        raise ValueError(f"{name} has {bad} non-finite value(s) out of {arr.size}; clean the data")
+    return np.maximum(0.0, arr)
+
+
 class MonotonicConusQuantileMLP(nn.Module):
     """14 -> 128 -> 64 -> 32 -> 3 monotonic quantile MLP matching CirqueEdgeModel runtime."""
 
@@ -108,11 +117,11 @@ def main() -> None:
     cal_df = v3[v3["season"] == 2025].reset_index(drop=True)
 
     x_tr = extract_14_feature_matrix(tr_df)
-    y_tr = np.maximum(0.0, tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_tr = _nonneg_finite(tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
     x_cal = extract_14_feature_matrix(cal_df)
-    y_cal = np.maximum(0.0, cal_df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_cal = _nonneg_finite(cal_df["obs_snow_cm"].to_numpy(dtype=np.float64))
     x_ev = extract_14_feature_matrix(ev_df)
-    y_ev = np.maximum(0.0, ev_df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_ev = _nonneg_finite(ev_df["obs_snow_cm"].to_numpy(dtype=np.float64))
 
     mean_x = x_tr.mean(axis=0)
     std_x = np.maximum(1e-6, x_tr.std(axis=0))

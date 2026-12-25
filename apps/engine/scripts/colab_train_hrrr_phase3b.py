@@ -373,7 +373,11 @@ def _train_distilled_quantile_mlp(
             flush=True,
         )
 
-    assert best_overall_state is not None
+    if best_overall_state is None:
+        raise RuntimeError(
+            f"Distilled MLP (residual={residual}) never reached a finite validation CRPS for "
+            f"seeds {seeds}; training diverged, refusing to export initial weights."
+        )
     best_model.load_state_dict(best_overall_state)
     best_model.eval()
     with torch.no_grad():
