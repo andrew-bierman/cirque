@@ -8,9 +8,6 @@ struct CirqueTVApp: App {
     var body: some Scene {
         WindowGroup {
             TVDashboardView(store: store)
-                .task {
-                    await store.loadInitialData()
-                }
         }
     }
 }
