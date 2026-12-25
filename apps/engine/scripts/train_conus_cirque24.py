@@ -41,6 +41,15 @@ OUT_JSON = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque24.js
 OUT_MD = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque24.md"
 
 
+def _nonneg_finite(values: Any, name: str = "obs_snow_cm") -> np.ndarray:
+    """Clamp at zero, refusing NaN/inf instead of training or scoring on them."""
+    arr = np.asarray(values, dtype=np.float64)
+    bad = int(np.sum(~np.isfinite(arr)))
+    if bad:
+        raise ValueError(f"{name} has {bad} non-finite value(s) out of {arr.size}; clean the data")
+    return np.maximum(0.0, arr)
+
+
 def _oof_ensemble_teacher(
     x_teacher: np.ndarray,
     y: np.ndarray,
@@ -83,14 +92,14 @@ def main() -> None:
 
     x_tr_14 = extract_14_feature_matrix(tr_conus)
     x_tr_18 = _extract_18_conus_features(tr_conus)
-    y_tr = np.maximum(0.0, tr_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_tr = _nonneg_finite(tr_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
     g_tr = tr_conus["station_id"].astype(str).to_numpy()
 
     x_cal = extract_14_feature_matrix(cal_conus)
-    y_cal = np.maximum(0.0, cal_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_cal = _nonneg_finite(cal_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
 
     x_ev = extract_14_feature_matrix(ev_conus)
-    y_ev = np.maximum(0.0, ev_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
+    y_ev = _nonneg_finite(ev_conus["obs_snow_cm"].to_numpy(dtype=np.float64))
 
     print(
         f"Training 5-fold LGBM+HGBR 18f teacher (train={len(tr_conus)}, cal={len(cal_conus)})...",
@@ -112,7 +121,8 @@ def main() -> None:
             best_mlp = mlp_dict
             best_seed = seed
 
-    assert best_mlp is not None
+    if best_mlp is None:
+        raise RuntimeError("Every distillation seed diverged; refusing to export an untrained MLP")
     # Heavy-bin (40-65 mm & >=65 mm SWE) conformal calibration at alpha=0.12 on season==2025 cal set
     q_cal_raw = evaluate_exported_mlp(x_cal, best_mlp, apply_conformal=False)
     heavy_mondrian = fit_mondrian_conformal(

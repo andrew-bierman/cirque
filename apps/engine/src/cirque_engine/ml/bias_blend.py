@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,6 +11,30 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.stats import norm
 from sklearn.linear_model import HuberRegressor
+
+
+def _finite_field(value: Any, name: str, *, minimum: float | None = None) -> float:
+    """Parse a serialized bias-blend number, rejecting NaN/inf/bool/non-numeric values."""
+    if isinstance(value, bool):
+        raise ValueError(f"biasBlend {name} must be a finite number, got {value!r}")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"biasBlend {name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"biasBlend {name} must be finite, got {value!r}")
+    if minimum is not None and parsed < minimum:
+        raise ValueError(f"biasBlend {name} must be >= {minimum}, got {value!r}")
+    return parsed
+
+
+def _mapping_field(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    raw = data.get(key)
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"biasBlend '{key}' must be a mapping, got {type(raw).__name__}")
+    return raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,32 +89,62 @@ class BiasBlendConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BiasBlendConfig:
+        """Load a serialized config, raising ValueError on malformed or non-finite fields.
+
+        Missing keys keep their legacy defaults so v1 payloads (no ``horizonWeights`` /
+        ``snowCalibration``) still load.
+        """
+        if not isinstance(data, Mapping):
+            raise ValueError("BiasBlendConfig payload must be a mapping")
         models: dict[str, ModelBiasParams] = {}
-        for mid, m in (data.get("models") or {}).items():
-            models[mid] = ModelBiasParams(
+        for mid, m in _mapping_field(data, "models").items():
+            if not isinstance(m, Mapping):
+                raise ValueError(f"biasBlend models[{mid!r}] must be a mapping")
+            label = f"models[{mid!r}]"
+            models[str(mid)] = ModelBiasParams(
                 model_id=str(m.get("modelId", mid)),
-                scale=float(m.get("scale", 1.0)),
-                offset_mm=float(m.get("offsetMm", 0.0)),
-                base_weight=float(m.get("baseWeight", 0.15)),
-                rmse_mm=float(m.get("rmseMm", 2.5)),
+                scale=_finite_field(m.get("scale", 1.0), f"{label}.scale", minimum=0.0),
+                offset_mm=_finite_field(m.get("offsetMm", 0.0), f"{label}.offsetMm"),
+                base_weight=_finite_field(
+                    m.get("baseWeight", 0.15), f"{label}.baseWeight", minimum=0.0
+                ),
+                rmse_mm=_finite_field(m.get("rmseMm", 2.5), f"{label}.rmseMm", minimum=0.0),
             )
-        raw_hw = data.get("horizonWeights") or {}
-        horizon_weights: dict[str, dict[str, float]] = {
-            str(bucket): {str(mid): float(w) for mid, w in weights.items()}
-            for bucket, weights in raw_hw.items()
-            if isinstance(weights, dict)
-        }
-        snow_cal = data.get("snowCalibration") or {}
+        horizon_weights: dict[str, dict[str, float]] = {}
+        for bucket, weights in _mapping_field(data, "horizonWeights").items():
+            if not isinstance(weights, Mapping):
+                raise ValueError(f"biasBlend horizonWeights[{bucket!r}] must be a mapping")
+            horizon_weights[str(bucket)] = {
+                str(mid): _finite_field(w, f"horizonWeights[{bucket!r}][{mid!r}]", minimum=0.0)
+                for mid, w in weights.items()
+            }
+        snow_cal = _mapping_field(data, "snowCalibration")
+        quantile_z10 = _finite_field(data.get("quantileZ10", -1.2816), "quantileZ10")
+        quantile_z90 = _finite_field(data.get("quantileZ90", 1.2816), "quantileZ90")
+        if quantile_z10 > quantile_z90:
+            raise ValueError(
+                f"biasBlend quantileZ10 ({quantile_z10}) must be <= quantileZ90 ({quantile_z90})"
+            )
         return cls(
             models=models,
-            quantile_z10=float(data.get("quantileZ10", -1.2816)),
-            quantile_z90=float(data.get("quantileZ90", 1.2816)),
-            spread_scale=float(data.get("spreadScale", 1.05)),
-            min_rel_uncertainty=float(data.get("minRelUncertainty", 0.22)),
+            quantile_z10=quantile_z10,
+            quantile_z90=quantile_z90,
+            spread_scale=_finite_field(data.get("spreadScale", 1.05), "spreadScale", minimum=0.0),
+            min_rel_uncertainty=_finite_field(
+                data.get("minRelUncertainty", 0.22), "minRelUncertainty", minimum=0.0
+            ),
             horizon_weights=horizon_weights,
-            snow_calibration_scale=float(snow_cal.get("scale", 1.0)),
-            snow_calibration_offset=float(snow_cal.get("offsetCm", 0.0)),
-            slr_rel_uncertainty=float(snow_cal.get("slrRelUncertainty", 0.12)),
+            snow_calibration_scale=_finite_field(
+                snow_cal.get("scale", 1.0), "snowCalibration.scale", minimum=0.0
+            ),
+            snow_calibration_offset=_finite_field(
+                snow_cal.get("offsetCm", 0.0), "snowCalibration.offsetCm"
+            ),
+            slr_rel_uncertainty=_finite_field(
+                snow_cal.get("slrRelUncertainty", 0.12),
+                "snowCalibration.slrRelUncertainty",
+                minimum=0.0,
+            ),
         )
 
 
@@ -172,6 +228,24 @@ def fit_bias_blend_config(
     corrected_by_model: dict[str, np.ndarray] = {}
 
     obs_raw = np.asarray(observed_precip_mm, dtype=np.float64)
+    if obs_raw.ndim != 1:
+        raise ValueError("observed_precip_mm must be a 1D array")
+    if not model_ids:
+        raise ValueError("fit_bias_blend_config needs at least one model precipitation series")
+    for mid in model_ids:
+        pred_shape = np.asarray(model_precips[mid], dtype=np.float64).shape
+        if pred_shape != obs_raw.shape:
+            raise ValueError(
+                f"model_precips[{mid!r}] has shape {pred_shape} but observed_precip_mm has "
+                f"shape {obs_raw.shape}"
+            )
+    if horizons is not None and np.asarray(horizons).shape != obs_raw.shape:
+        raise ValueError(
+            f"horizons has shape {np.asarray(horizons).shape} but observed_precip_mm has "
+            f"shape {obs_raw.shape}"
+        )
+    if not np.any(np.isfinite(obs_raw)):
+        raise ValueError("observed_precip_mm has no finite values to fit bias correction against")
     obs_clean = np.where(np.isfinite(obs_raw), np.maximum(0.0, obs_raw), np.nan)
     if model_ids:
         finite_matrix = np.column_stack(
@@ -318,6 +392,30 @@ def calibrate_snow_on_validation(
     val_obs_slr: np.ndarray | None = None,
 ) -> BiasBlendConfig:
     """Fit Huber-shrunk snow calibration and empirical uncertainty strictly on validation split."""
+    val_p50_mm = np.asarray(val_p50_mm, dtype=np.float64)
+    val_inter_model_std_mm = np.asarray(val_inter_model_std_mm, dtype=np.float64)
+    val_slr = np.asarray(val_slr, dtype=np.float64)
+    val_horizons_h = np.asarray(val_horizons_h, dtype=np.float64)
+    obs_snow_cm = np.asarray(obs_snow_cm, dtype=np.float64)
+    named = {
+        "val_p50_mm": val_p50_mm,
+        "val_inter_model_std_mm": val_inter_model_std_mm,
+        "val_slr": val_slr,
+        "val_horizons_h": val_horizons_h,
+        "obs_snow_cm": obs_snow_cm,
+    }
+    if val_obs_slr is not None:
+        val_obs_slr = np.asarray(val_obs_slr, dtype=np.float64)
+        named["val_obs_slr"] = val_obs_slr
+    for name, arr in named.items():
+        if arr.shape != obs_snow_cm.shape or arr.ndim != 1:
+            raise ValueError(
+                f"calibrate_snow_on_validation: {name} has shape {arr.shape}, expected 1D "
+                f"shape {(len(obs_snow_cm),)} matching obs_snow_cm"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"calibrate_snow_on_validation: {name} contains non-finite values")
+
     n = len(obs_snow_cm)
     if n < 15:
         return config
@@ -408,6 +506,9 @@ def apply_precip_bias_correction(
     config: BiasBlendConfig,
 ) -> float:
     """Apply learned multiplicative/additive precipitation bias correction for a model."""
+    if not math.isfinite(precip_mm):
+        # max(0.0, nan) evaluates to 0.0, which would turn a missing forecast into "dry".
+        raise ValueError(f"precip_mm for model {model_id!r} must be finite, got {precip_mm!r}")
     if precip_mm <= 0.02:
         return 0.0
     params = config.models.get(model_id)
@@ -421,7 +522,18 @@ def blend_model_precip(
     config: BiasBlendConfig,
     horizon_hours: float = 24.0,
 ) -> tuple[float, float, float, dict[str, float]]:
-    """Compute horizon-aware skill-weighted consensus precip (p10, p50, p90) and weights."""
+    """Compute horizon-aware skill-weighted consensus precip (p10, p50, p90) and weights.
+
+    Models whose precipitation is missing (``None``) or non-finite are left out of the
+    consensus and of the returned weights rather than being counted as a 0 mm forecast.
+    """
+    if not math.isfinite(horizon_hours):
+        raise ValueError(f"horizon_hours must be finite, got {horizon_hours!r}")
+    model_precips_mm = {
+        mid: float(raw_p)
+        for mid, raw_p in model_precips_mm.items()
+        if raw_p is not None and math.isfinite(raw_p)
+    }
     if not model_precips_mm:
         return 0.0, 0.0, 0.0, {}
 

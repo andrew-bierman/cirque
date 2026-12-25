@@ -65,6 +65,16 @@ PHYSICS_EXTRA_COLS: tuple[str, ...] = (
 )
 
 
+def _nonneg_or_nan(value: float) -> float:
+    """Clamp at zero but keep NaN/inf visible.
+
+    ``max(0.0, nan)`` is ``0.0`` in Python, which used to turn a missing HRRR precipitation
+    cell into a confident "0 mm" forecast that then passed the ``math.isfinite`` row filter.
+    """
+    v = float(value)
+    return max(0.0, v) if math.isfinite(v) else math.nan
+
+
 def _select_stations(awdb_rows: list[dict[str, Any]], max_stations: int) -> list[HistoricalStation]:
     """Select up to 25 active :SNTL stations per state across elevation & sub-regions."""
     per_state_cap = max(1, math.ceil(max_stations / len(TARGET_STATES)))
@@ -261,7 +271,8 @@ def _read_hrrr_day(
         u700_a = _arr("700mb/UGRD/700mb")
         v700_a = _arr("700mb/VGRD/700mb")
         t500_a = _arr("500mb/TMP/500mb")
-    except Exception:
+    except Exception as exc:
+        print(f"  HRRR {ymd}: day skipped ({type(exc).__name__}: {exc})", flush=True)
         return []
 
     rows: list[dict[str, Any]] = []
@@ -273,8 +284,8 @@ def _read_hrrr_day(
         iy, ix = iy_list[s_idx], ix_list[s_idx]
         st = stations[s_idx]
         try:
-            apcp_24 = max(0.0, float(apcp_a[23, iy, ix]))
-            apcp_12 = max(0.0, float(apcp_a[11, iy, ix]))
+            apcp_24 = _nonneg_or_nan(float(apcp_a[23, iy, ix]))
+            apcp_12 = _nonneg_or_nan(float(apcp_a[11, iy, ix]))
             asnow_24_cm = max(0.0, float(asnow_a[23, iy, ix]) * 100.0)
             t2m_c = float(t2m_a[12, iy, ix]) - 273.15
             rh_pct = float(np.clip(float(rh_a[12, iy, ix]), 15.0, 100.0))
@@ -285,7 +296,8 @@ def _read_hrrr_day(
         except Exception:
             continue
         if not all(
-            math.isfinite(v) for v in (apcp_24, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
+            math.isfinite(v)
+            for v in (apcp_24, apcp_12, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
         ):
             continue
 

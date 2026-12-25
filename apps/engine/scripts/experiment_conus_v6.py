@@ -82,8 +82,46 @@ BIN_LAYOUTS: dict[str, tuple[int, list[float], float]] = {
 }
 
 
+def _nonneg_finite(values: Any, name: str = "obs_snow_cm") -> np.ndarray:
+    """Clamp at zero, refusing NaN/inf instead of training or scoring on them."""
+    arr = np.asarray(values, dtype=np.float64)
+    bad = int(np.sum(~np.isfinite(arr)))
+    if bad:
+        raise ValueError(f"{name} has {bad} non-finite value(s) out of {arr.size}; clean the data")
+    return np.maximum(0.0, arr)
+
+
 def _target(df: pd.DataFrame) -> np.ndarray:
-    return np.maximum(0.0, df["obs_snow_cm"].to_numpy(dtype=np.float64))
+    return _nonneg_finite(df["obs_snow_cm"].to_numpy(dtype=np.float64))
+
+
+def _load_cached_teacher(path: Path, n_rows: int) -> np.ndarray | None:
+    """Return the cached OOF teacher only if it still matches the current training frame.
+
+    The cache key is just the teacher kind, so a rebuilt parquet would otherwise distil the
+    student against rows from a different dataset (same length) or die deep inside torch.
+    """
+    if not path.exists():
+        return None
+    try:
+        oof = np.load(path, allow_pickle=False)
+    except (OSError, ValueError) as exc:
+        print(f"  Ignoring unreadable teacher cache {path} ({exc}); retraining.", flush=True)
+        return None
+    if oof.shape != (n_rows, 4) or not np.all(np.isfinite(oof)):
+        print(
+            f"  Ignoring stale teacher cache {path}: shape {oof.shape}, expected ({n_rows}, 4) "
+            "finite; retraining.",
+            flush=True,
+        )
+        return None
+    return oof
+
+
+def _save_npy_atomic(path: Path, arr: np.ndarray) -> None:
+    tmp = path.with_name(path.name + ".tmp.npy")
+    np.save(tmp, arr)
+    tmp.replace(path)
 
 
 def _load_conus() -> dict[str, pd.DataFrame]:
@@ -149,8 +187,9 @@ def get_teacher(kind: str, tr: pd.DataFrame, n_jobs: int) -> np.ndarray:
         return oof
 
     path = WORK_DIR / f"teacher_{kind}_4q.npy"
-    if path.exists():
-        return np.load(path)
+    cached = _load_cached_teacher(path, len(tr))
+    if cached is not None:
+        return cached
 
     x_t = _rich_features(tr)
     y_t = _target(tr)
@@ -162,7 +201,7 @@ def get_teacher(kind: str, tr: pd.DataFrame, n_jobs: int) -> np.ndarray:
     )
     print(f"  Training {kind} 24-feat 4q teacher (n={len(tr)})...", flush=True)
     oof = _oof_lgbm_4q(x_t, y_t, g_t, residual_base=res_base, seed=42, n_jobs=n_jobs)
-    np.save(path, oof)
+    _save_npy_atomic(path, oof)
     return oof
 
 
@@ -287,7 +326,10 @@ def train_student(
                 break
 
     final = AuxQ95QuantileMLP(14) if use_aux else DistilledQuantileMLP(14)
-    assert best_state is not None
+    if best_state is None:
+        raise RuntimeError(
+            f"seed={seed}: student never reached a finite calibration pinball loss (diverged)"
+        )
     final.load_state_dict(best_state)
     final.eval()
     exported = (
@@ -325,7 +367,12 @@ def _crossfit_layout(
         q_out[score] = apply_mondrian_conformal(q_raw[score], x[score, feat_idx], mond)
     s = compute_skill_summary(y, q_out)
     heavy = y >= 30.0
-    h_cov = float(np.mean((y[heavy] >= q_out[heavy, 0]) & (y[heavy] <= q_out[heavy, 2])))
+    # No >=30 cm rows -> 0.0 (fails the 0.40 gate) rather than NaN leaking into the JSONL.
+    h_cov = (
+        float(np.mean((y[heavy] >= q_out[heavy, 0]) & (y[heavy] <= q_out[heavy, 2])))
+        if bool(np.any(heavy))
+        else 0.0
+    )
     return {
         "crps_cm": s["crps_cm"],
         "mae_cm": s["mae_cm"],
@@ -386,7 +433,8 @@ def run_validate(args: argparse.Namespace) -> None:
         print(f"  seed={seed} cal_pinball={val:.5f}", flush=True)
         if best is None or val < best[0]:
             best = (val, seed, mlp)
-    assert best is not None
+    if best is None:
+        raise RuntimeError("No seeds were trained; pass at least one value to --seeds")
     val, seed, mlp = best
 
     q_raw = evaluate_exported_mlp(x_cal, mlp, apply_conformal=False)

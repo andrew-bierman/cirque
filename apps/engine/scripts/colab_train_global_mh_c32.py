@@ -40,8 +40,62 @@ if Path("src").exists():
     sys.path.insert(0, str(Path("src").resolve()))
 
 import colab_train_conus_cirque30 as c30  # noqa: E402
+import colab_train_global_cirque30 as g30  # noqa: E402
 
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
+
+MH_HORIZONS: tuple[int, ...] = (24, 48, 72)
+
+
+def _fit_quintile_mondrian(
+    cal_preds: np.ndarray,
+    y_cal: np.ndarray,
+    cal_cond: np.ndarray,
+    *,
+    feature_index: int = 2,
+) -> dict[str, Any]:
+    """Asymmetric Mondrian conformal offsets over calibration quintiles of one feature.
+
+    The heaviest quintile is calibrated at alpha=0.12, the rest at alpha=0.20. A quintile left
+    empty by tied bin edges falls back to the pooled offsets instead of a silent 0.0 (NaN).
+    """
+    q = np.asarray(cal_preds, dtype=np.float64)
+    y = np.asarray(y_cal, dtype=np.float64)
+    cond = np.asarray(cal_cond, dtype=np.float64)
+    if q.ndim != 2 or q.shape[1] != 3 or y.ndim != 1 or cond.ndim != 1:
+        raise ValueError("cal_preds must be (N, 3); y_cal and cal_cond must be 1D")
+    if len(q) == 0 or len(q) != len(y) or len(q) != len(cond):
+        raise ValueError("calibration arrays must be non-empty and of equal length")
+    if not (np.all(np.isfinite(q)) and np.all(np.isfinite(y)) and np.all(np.isfinite(cond))):
+        raise ValueError("calibration arrays must contain only finite values")
+
+    s_lo = q[:, 0] - y
+    s_hi = y - q[:, 2]
+    edges = np.quantile(cond, [0.2, 0.4, 0.6, 0.8]).tolist()
+    lower_offs: list[float] = []
+    upper_offs: list[float] = []
+    counts: list[int] = []
+    for b in range(5):
+        lo_e = -float("inf") if b == 0 else edges[b - 1]
+        hi_e = float("inf") if b == 4 else edges[b]
+        mask = (cond >= lo_e) & (cond < hi_e)
+        counts.append(int(np.sum(mask)))
+        if counts[-1] == 0:
+            mask = np.ones(len(cond), dtype=bool)
+        alpha_b = 0.12 if b == 4 else 0.20
+        q_lo = float(np.quantile(s_lo[mask], 1.0 - alpha_b / 2.0))
+        q_hi = float(np.quantile(s_hi[mask], 1.0 - alpha_b / 2.0))
+        lower_offs.append(round(max(0.0, q_lo), 4))
+        upper_offs.append(round(max(0.0, q_hi), 4))
+
+    return {
+        "featureIndex": int(feature_index),
+        "binEdges": [round(float(e), 4) for e in edges],
+        "lowerOffsetsCm": lower_offs,
+        "upperOffsetsCm": upper_offs,
+        "binCounts": counts,
+        "alpha": 0.20,
+    }
 
 
 def _extract_teacher_features(df: pd.DataFrame) -> np.ndarray:
@@ -75,12 +129,17 @@ def _eval_global(df: pd.DataFrame, mlp: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    base_30 = g30.load_edge_model("cirque-3.0-global.json")
     v6 = pd.read_parquet("global_mountain_arco_era5_v6_10yr.parquet")
-    v6 = v6[v6["horizon_hours"].isin([24, 48, 72])].reset_index(drop=True)
+    v6 = v6[v6["horizon_hours"].isin(list(MH_HORIZONS))].reset_index(drop=True)
 
     tr_df = v6[v6["season"] <= 2023].reset_index(drop=True)
     cal_df = v6[v6["season"] == 2024].reset_index(drop=True)
     ev_df = v6[v6["season"] == 2025].reset_index(drop=True)
+    g30.require_rows(train=tr_df, calibration=cal_df, holdout=ev_df)
+    missing_h = sorted(set(MH_HORIZONS) - {int(h) for h in ev_df["horizon_hours"].unique()})
+    if missing_h:
+        raise ValueError(f"2025 holdout has no rows for horizon(s) {missing_h}h; cannot gate")
 
     print(
         f"Global Multi-Horizon (v6_10yr): train={len(tr_df):,}, "
@@ -111,39 +170,16 @@ def main() -> None:
             best_mlp = mlp_dict
             best_seed = seed
 
-    assert best_mlp is not None
-    base_30 = json.loads(Path("cirque-3.0-global.json").read_text(encoding="utf-8"))
+    if best_mlp is None:
+        raise RuntimeError("No student seed produced a finite calibration pinball loss")
 
     cal_preds = se.evaluate_exported_mlp(x_cal_14, best_mlp, apply_conformal=False)
-    cal_cond = x_cal_14[:, 2]
-    edges = np.quantile(cal_cond, [0.2, 0.4, 0.6, 0.8]).tolist()
-    lower_offs: list[float] = []
-    upper_offs: list[float] = []
-    counts: list[int] = []
-    for b in range(5):
-        lo_e = -float("inf") if b == 0 else edges[b - 1]
-        hi_e = float("inf") if b == 4 else edges[b]
-        mask = (cal_cond >= lo_e) & (cal_cond < hi_e)
-        counts.append(int(np.sum(mask)))
-        alpha_b = 0.12 if b == 4 else 0.20
-        q_lo = float(np.quantile(cal_preds[mask, 0] - y_cal[mask], 1.0 - alpha_b / 2.0))
-        q_hi = float(np.quantile(y_cal[mask] - cal_preds[mask, 2], 1.0 - alpha_b / 2.0))
-        lower_offs.append(round(max(0.0, q_lo), 4))
-        upper_offs.append(round(max(0.0, q_hi), 4))
-
-    best_mlp["mondrianConformal"] = {
-        "featureIndex": 2,
-        "binEdges": [round(float(e), 4) for e in edges],
-        "lowerOffsetsCm": lower_offs,
-        "upperOffsetsCm": upper_offs,
-        "binCounts": counts,
-        "alpha": 0.20,
-    }
+    best_mlp["mondrianConformal"] = _fit_quintile_mondrian(cal_preds, y_cal, x_cal_14[:, 2])
 
     model_mh = copy.deepcopy(base_30)
     model_mh["version"] = "cirque-3.2-global-mh"
     model_mh["mlp"] = best_mlp
-    Path("cirque-3.2-global-mh.json").write_text(json.dumps(model_mh), encoding="utf-8")
+    g30.save_edge_model("cirque-3.2-global-mh.json", model_mh)
 
     smh_30 = _eval_global(ev_df, base_30["mlp"])
     smh_mh = _eval_global(ev_df, model_mh["mlp"])
@@ -180,9 +216,7 @@ def main() -> None:
         "holdout_mh": {"cirque_3_0_global": smh_30, "cirque_3_2_global_mh": smh_mh},
         "by_horizon": by_h,
     }
-    Path("scientific_benchmark_global_mh_c32.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    g30.atomic_write_text("scientific_benchmark_global_mh_c32.json", json.dumps(report, indent=2))
 
     rows_md = []
     for h_label in ("24h", "48h", "72h"):
@@ -225,9 +259,7 @@ def main() -> None:
         *rows_md,
         "",
     ]
-    Path("scientific_benchmark_global_mh_c32.md").write_text(
-        "\n".join(md_lines), encoding="utf-8"
-    )
+    g30.atomic_write_text("scientific_benchmark_global_mh_c32.md", "\n".join(md_lines))
     print(json.dumps(report, indent=2), flush=True)
 
 

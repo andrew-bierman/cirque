@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import urllib.request
 from collections import defaultdict
@@ -19,6 +20,11 @@ SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    write_record,
+)
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
 API_BASE = "https://api.cirque.ski/v1/accuracy"
@@ -32,58 +38,69 @@ def _fetch_json(url: str) -> dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _finite_or_none(value: Any) -> float | None:
+    """Parse a ledger number; missing, null, boolean, or non-finite values are ``None``."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _mean_or_none(values: list[float], digits: int) -> float | None:
+    return round(sum(values) / len(values), digits) if values else None
+
+
 def _summarize_live_scores(
     rows: list[dict[str, Any]],
     entry_by_id: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    if not rows:
-        return {
-            "n": 0,
-            "mae_cm": None,
-            "crps_cm": None,
-            "coverage_80pct": None,
-            "bias_cm": None,
-            "zero_obs_count": 0,
-            "zero_obs_misses": 0,
-            "underprediction_misses": 0,
-            "overprediction_misses": 0,
-        }
-    errs = [abs(float(r.get("cirqueErrorCm", 0.0))) for r in rows]
-    crps = [float(r.get("crpsCm", 0.0)) for r in rows]
-    cov = [1.0 if r.get("withinP10P90") else 0.0 for r in rows]
-    signed = [float(r.get("cirqueErrorCm", 0.0)) for r in rows]
+    """Aggregate live ledger scores; each metric averages only rows that report it.
+
+    Missing fields are never imputed as 0 (a missing error is not a perfect forecast, a
+    missing observation is not a zero-snow day, and an unscored row is not a miss).
+    """
+    rows = [r for r in rows if isinstance(r, dict)]
+    signed = [v for v in (_finite_or_none(r.get("cirqueErrorCm")) for r in rows) if v is not None]
+    crps = [v for v in (_finite_or_none(r.get("crpsCm")) for r in rows) if v is not None]
+    scored = [r for r in rows if isinstance(r.get("withinP10P90"), bool)]
+    cov = [1.0 if r["withinP10P90"] else 0.0 for r in scored]
 
     zero_obs = 0
     zero_obs_misses = 0
     under_misses = 0
     over_misses = 0
-    for r in rows:
-        obs = float(r.get("observedSnowCm", 0.0))
-        hit = bool(r.get("withinP10P90"))
+    for r in scored:
+        obs = _finite_or_none(r.get("observedSnowCm"))
+        hit = r["withinP10P90"]
         entry = entry_by_id.get(str(r.get("ledgerId", "")))
         if obs == 0.0:
             zero_obs += 1
-        if not hit:
-            if obs == 0.0:
-                zero_obs_misses += 1
-            if entry is not None:
-                p10 = float(entry.get("cirqueP10Cm", 0.0))
-                p90 = float(entry.get("cirqueP90Cm", 0.0))
-                if obs > p90:
-                    under_misses += 1
-                elif obs < p10:
-                    over_misses += 1
-            elif float(r.get("cirqueErrorCm", 0.0)) < 0.0:
-                under_misses += 1
-            else:
-                over_misses += 1
+        if hit:
+            continue
+        if obs == 0.0:
+            zero_obs_misses += 1
+        p10 = _finite_or_none(entry.get("cirqueP10Cm")) if entry is not None else None
+        p90 = _finite_or_none(entry.get("cirqueP90Cm")) if entry is not None else None
+        err = _finite_or_none(r.get("cirqueErrorCm"))
+        if obs is not None and p90 is not None and obs > p90:
+            under_misses += 1
+        elif obs is not None and p10 is not None and obs < p10:
+            over_misses += 1
+        elif err is not None and err < 0.0:
+            under_misses += 1
+        elif err is not None and err > 0.0:
+            over_misses += 1
 
     return {
         "n": len(rows),
-        "mae_cm": round(sum(errs) / len(errs), 3),
-        "crps_cm": round(sum(crps) / len(crps), 3),
-        "coverage_80pct": round(sum(cov) / len(cov), 4),
-        "bias_cm": round(sum(signed) / len(signed), 3),
+        "n_coverage_scored": len(scored),
+        "mae_cm": _mean_or_none([abs(v) for v in signed], 3),
+        "crps_cm": _mean_or_none(crps, 3),
+        "coverage_80pct": _mean_or_none(cov, 4),
+        "bias_cm": _mean_or_none(signed, 3),
         "zero_obs_count": zero_obs,
         "zero_obs_misses": zero_obs_misses,
         "underprediction_misses": under_misses,
@@ -143,6 +160,11 @@ def _eval_offline_ca() -> dict[str, Any]:
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    json_path = EXPERIMENTS_DIR / "canada_coverage_audit.json"
+    md_path = EXPERIMENTS_DIR / "canada_coverage_audit.md"
+    ensure_writable([json_path, md_path], overwrite=overwrite)
+
     summary = _fetch_json(f"{API_BASE}/live-summary")
     ca_region = next((r for r in summary.get("regions", []) if r.get("key") == "ca"), None)
 
@@ -194,9 +216,10 @@ def main() -> None:
         "route_ca_to_conus": route_ca_to_conus,
     }
 
-    (EXPERIMENTS_DIR / "canada_coverage_audit.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    write_record(json_path, report, overwrite=overwrite)
+
+    def _pct(value: float | None) -> str:
+        return "—" if value is None else f"{value * 100:.1f}%"
 
     md = [
         "# Canada & Coastal Mountain Live D1 Coverage Audit",
@@ -211,7 +234,7 @@ def main() -> None:
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         *(
             f"| `{slug}` | {s['n']} | {s['mae_cm']} | {s['crps_cm']} | "
-            f"{(s['coverage_80pct'] or 0) * 100:.1f}% | "
+            f"{_pct(s['coverage_80pct'])} | "
             f"{s['zero_obs_misses']}/{s['zero_obs_count']} | "
             f"{s['underprediction_misses']} | {s['overprediction_misses']} |"
             for slug, s in by_resort.items()
@@ -223,7 +246,7 @@ def main() -> None:
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         *(
             f"| `{ver}` | {s['n']} | {s['mae_cm']} | {s['crps_cm']} | "
-            f"{(s['coverage_80pct'] or 0) * 100:.1f}% | "
+            f"{_pct(s['coverage_80pct'])} | "
             f"{s['underprediction_misses']} | {s['overprediction_misses']} |"
             for ver, s in model_breakdown.items()
         ),
@@ -248,7 +271,7 @@ def main() -> None:
             ]
         )
 
-    (EXPERIMENTS_DIR / "canada_coverage_audit.md").write_text("\n".join(md), encoding="utf-8")
+    write_record(md_path, "\n".join(md), overwrite=overwrite)
     print(json.dumps(report, indent=2), flush=True)
 
 

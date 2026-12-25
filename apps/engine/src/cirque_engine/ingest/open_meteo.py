@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 
+from cirque_engine.ingest._http import get_json
+
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
 HOURLY_VARIABLES = (
@@ -224,6 +226,17 @@ def _val_at_required(series: dict[str, Any], key: str, idx: int, default: float)
     return default if val is None else val
 
 
+def _is_hourly_timestamp(ts: Any) -> bool:
+    """True for ISO-8601 timestamps that carry an hour (downstream slices ``ts[11:13]``)."""
+    if not isinstance(ts, str) or len(ts) < 13 or not ts[11:13].isdigit():
+        return False
+    try:
+        datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
 def _parse_hourly_payload(
     spec: ModelSpec,
     payload: dict[str, Any],
@@ -232,15 +245,22 @@ def _parse_hourly_payload(
 ) -> OpenMeteoModelRun:
     if not isinstance(payload, dict):
         raise ValueError(f"Open-Meteo payload must be a JSON object, got {type(payload).__name__}")
+    if payload.get("error") is True:
+        raise ValueError(f"Open-Meteo returned an error payload: {payload.get('reason')!r}")
     raw_hourly = payload.get("hourly")
     hourly_block: dict[str, Any] = raw_hourly if isinstance(raw_hourly, dict) else {}
-    times: list[str] = hourly_block.get("time", []) or []
+    raw_times = hourly_block.get("time")
+    if raw_times is not None and not isinstance(raw_times, list):
+        raise ValueError(
+            f"Open-Meteo hourly.time must be a list, got {type(raw_times).__name__}"
+        )
+    times: list[Any] = raw_times or []
     raw_elev = _finite_float_or_none(payload.get("elevation"))
     elev = fallback_elevation_m if raw_elev is None else raw_elev
 
     points: list[OpenMeteoHourlyPoint] = []
     for idx, ts in enumerate(times):
-        if not ts:
+        if not _is_hourly_timestamp(ts):
             continue
         raw_temp = _val_at_optional(hourly_block, "temperature_2m", idx)
         raw_precip = _val_at_optional(hourly_block, "precipitation", idx)
@@ -302,10 +322,12 @@ class OpenMeteoClient:
         client: httpx.AsyncClient | None = None,
         base_url: str = OPEN_METEO_FORECAST_URL,
         timeout_s: float = 20.0,
+        retries: int = 1,
     ) -> None:
         self._external_client = client
         self._base_url = base_url
         self._timeout_s = timeout_s
+        self._retries = retries
 
     async def fetch_model(
         self,
@@ -332,9 +354,9 @@ class OpenMeteoClient:
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=self._timeout_s)
         try:
-            resp = await client.get(self._base_url, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
+            payload = await get_json(
+                client, self._base_url, params=params, retries=self._retries
+            )
         finally:
             if owns_client:
                 await client.aclose()

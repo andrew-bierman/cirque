@@ -57,6 +57,12 @@ def _export_lgbm_node(node: dict[str, Any], out: list[dict[str, Any]]) -> int:
         )
         return idx
 
+    decision_type = node.get("decision_type", "<=")
+    if decision_type != "<=":
+        raise ValueError(
+            f"Unsupported LightGBM split decision_type {decision_type!r}; the portable flat-tree "
+            "format only encodes numeric '<=' splits (no categorical features)"
+        )
     # Reserve slot before recursing so indices remain valid.
     out.append({"f": 0, "t": 0.0, "l": -1, "r": -1, "v": 0.0})
     left_idx = _export_lgbm_node(node["left_child"], out)
@@ -87,6 +93,80 @@ def _require_int(value: Any, name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{name} must be an int, got {value!r}")
     return value
+
+
+def _require_unit_interval(value: Any, name: str) -> float:
+    parsed = _require_finite_scalar(value, name)
+    if not 0.0 <= parsed <= 1.0:
+        raise ValueError(f"{name} must be in [0, 1], got {value!r}")
+    return parsed
+
+
+def _require_exact_feature_names(raw: Any, expected: Sequence[str], label: str) -> tuple[str, ...]:
+    """Require a serialized feature-name list to equal ``expected`` (same names, same order).
+
+    Tree nodes address features by column index, so weights trained against a different
+    column order would load cleanly and then silently predict garbage.
+    """
+    if (
+        not isinstance(raw, Sequence)
+        or isinstance(raw, (str, bytes))
+        or not all(isinstance(f, str) for f in raw)
+    ):
+        raise ValueError(f"{label} must be a list of feature-name strings")
+    if len(raw) != len(expected):
+        raise ValueError(f"{label} must contain {len(expected)} feature names, got {len(raw)}")
+    names = tuple(raw)
+    if names != tuple(expected):
+        mismatches = [
+            f"[{i}] {got!r} != {want!r}"
+            for i, (got, want) in enumerate(zip(names, expected, strict=True))
+            if got != want
+        ]
+        raise ValueError(
+            f"{label} do not match the feature order this engine extracts "
+            f"({'; '.join(mismatches[:4])}); refusing to load mis-ordered weights"
+        )
+    return names
+
+
+def _validate_training_arrays(
+    X: Any,
+    y: Any,
+    *,
+    n_features: int,
+    min_samples: int,
+    model_label: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Validate a regression design matrix/target pair before fitting tree ensembles."""
+    X_arr = np.asarray(X, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    if X_arr.ndim != 2:
+        raise ValueError(f"{model_label} X must be a 2D (n_samples, n_features) array")
+    if y_arr.ndim != 1:
+        raise ValueError(f"{model_label} y must be a 1D array")
+    if X_arr.shape[0] < min_samples:
+        raise ValueError(f"Need at least {min_samples} training samples to fit {model_label}")
+    if X_arr.shape[1] != n_features:
+        raise ValueError(
+            f"{model_label} expects {n_features} feature columns, got {X_arr.shape[1]}"
+        )
+    if y_arr.shape[0] != X_arr.shape[0]:
+        raise ValueError(
+            f"{model_label} X has {X_arr.shape[0]} rows but y has {y_arr.shape[0]} values"
+        )
+    if not (np.all(np.isfinite(X_arr)) and np.all(np.isfinite(y_arr))):
+        raise ValueError(f"{model_label} training arrays X and y must contain only finite values")
+    if float(np.ptp(y_arr)) <= 0.0:
+        raise ValueError(
+            f"{model_label} target is constant ({float(y_arr[0])!r}); nothing to learn from a "
+            "single-valued training target"
+        )
+    if not np.any(np.ptp(X_arr, axis=0) > 0.0):
+        raise ValueError(
+            f"{model_label} features are all constant across the {X_arr.shape[0]} training rows"
+        )
+    return X_arr, y_arr
 
 
 def _validate_flat_tree(
@@ -245,12 +325,13 @@ class SlrEnsembleModel:
         max_depth_lgbm: int = 3,
     ) -> SlrEnsembleModel:
         """Fit Random Forest and L1-regularized LightGBM regressors and serialize trees."""
-        if X.shape[0] < 10:
-            raise ValueError("Need at least 10 training samples to fit SlrEnsembleModel")
-        if not (np.all(np.isfinite(X)) and np.all(np.isfinite(y))):
-            raise ValueError(
-                "SlrEnsembleModel training arrays X and y must contain only finite values"
-            )
+        X, y = _validate_training_arrays(
+            X,
+            y,
+            n_features=len(FEATURE_NAMES),
+            min_samples=10,
+            model_label="SlrEnsembleModel",
+        )
 
         rf = RandomForestRegressor(
             n_estimators=n_estimators_rf,
@@ -301,6 +382,13 @@ class SlrEnsembleModel:
             return self
 
         y_true = np.asarray(val_y, dtype=np.float64)
+        if y_true.shape != (len(val_samples),):
+            raise ValueError(
+                f"tune_blend_weights got {len(val_samples)} validation samples but val_y has "
+                f"shape {y_true.shape}"
+            )
+        if not np.all(np.isfinite(y_true)):
+            raise ValueError("tune_blend_weights val_y must contain only finite values")
         X_val = extract_feature_matrix(val_samples)
         rf_preds = np.array(
             [_eval_forest(self.rf_trees, X_val[i], reduce="mean") for i in range(X_val.shape[0])],
@@ -364,6 +452,12 @@ class SlrEnsembleModel:
         """Predict pure ML ensemble SLR using JSON-serialized trees."""
         if not self.is_trained:
             raise RuntimeError("SlrEnsembleModel has no trained weights loaded.")
+        X = np.asarray(X, dtype=np.float64)
+        if X.ndim != 2 or X.shape[1] != len(FEATURE_NAMES):
+            raise ValueError(
+                f"SlrEnsembleModel expects a 2D matrix with {len(FEATURE_NAMES)} feature "
+                f"columns, got shape {X.shape}"
+            )
 
         out = np.empty(X.shape[0], dtype=np.float64)
         for i in range(X.shape[0]):
@@ -432,21 +526,13 @@ class SlrEnsembleModel:
             raise ValueError("SlrEnsembleModel payload must be a mapping")
         raw_features = data.get("features")
         if raw_features is not None:
-            if (
-                not isinstance(raw_features, Sequence)
-                or isinstance(raw_features, (str, bytes))
-                or not all(isinstance(f, str) for f in raw_features)
-            ):
-                raise ValueError("SlrEnsembleModel 'features' must be a list of strings")
-            if len(raw_features) != len(FEATURE_NAMES):
-                raise ValueError(
-                    f"SlrEnsembleModel expected {len(FEATURE_NAMES)} features, "
-                    f"got {len(raw_features)}"
-                )
+            _require_exact_feature_names(
+                raw_features, FEATURE_NAMES, "SlrEnsembleModel 'features'"
+            )
 
-        rf_weight = _require_finite_scalar(data.get("rfWeight", 0.45), "rfWeight")
-        lgbm_weight = _require_finite_scalar(data.get("lgbmWeight", 0.55), "lgbmWeight")
-        physics_blend_weight = _require_finite_scalar(
+        rf_weight = _require_unit_interval(data.get("rfWeight", 0.45), "rfWeight")
+        lgbm_weight = _require_unit_interval(data.get("lgbmWeight", 0.55), "lgbmWeight")
+        physics_blend_weight = _require_unit_interval(
             data.get("physicsBlendWeight", 0.15), "physicsBlendWeight"
         )
         rf_trees = _validate_forest(
@@ -459,6 +545,12 @@ class SlrEnsembleModel:
             n_features=len(FEATURE_NAMES),
             forest_label="lgbmTrees",
         )
+        if bool(rf_trees) != bool(lgbm_trees):
+            raise ValueError(
+                "SlrEnsembleModel weights are incomplete: 'rfTrees' has "
+                f"{len(rf_trees)} trees but 'lgbmTrees' has {len(lgbm_trees)}; both forests are "
+                "required (or both empty for the physics-only fallback)"
+            )
         return cls(
             version=str(data.get("version", "slr-rf-lgbm-v1")),
             rf_weight=rf_weight,
@@ -470,6 +562,44 @@ class SlrEnsembleModel:
 
     @classmethod
     def from_weights_file(cls, path: Path | str) -> SlrEnsembleModel:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = read_weights_json(path)
         slr_block = raw.get("slrModel", raw)
-        return cls.from_dict(slr_block)
+        try:
+            return cls.from_dict(slr_block)
+        except ValueError as exc:
+            raise ValueError(f"Invalid SLR model weights in {path}: {exc}") from exc
+
+
+SUPPORTED_WEIGHTS_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
+
+
+def read_weights_json(path: Path | str) -> dict[str, Any]:
+    """Read a ``model_weights.json`` artifact, rejecting non-JSON, non-object, or NaN payloads.
+
+    A top-level ``schemaVersion`` (when present) must be one this engine understands; files
+    without it are treated as bare legacy blocks.
+    """
+    target = Path(path)
+
+    def _reject_constant(token: str) -> float:
+        raise ValueError(f"non-finite JSON constant {token!r}")
+
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"), parse_constant=_reject_constant)
+    except ValueError as exc:
+        raise ValueError(f"Model weights file {target} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"Model weights file {target} must contain a JSON object, got {type(raw).__name__}"
+        )
+    version = raw.get("schemaVersion")
+    if version is not None and (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in SUPPORTED_WEIGHTS_SCHEMA_VERSIONS
+    ):
+        raise ValueError(
+            f"Model weights file {target} has unsupported schemaVersion {version!r}; "
+            f"this engine reads {sorted(SUPPORTED_WEIGHTS_SCHEMA_VERSIONS)}"
+        )
+    return raw

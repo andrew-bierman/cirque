@@ -16,6 +16,13 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "apps/engine/src"))
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    first_existing,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 from cirque_engine.physics.elevation import wet_bulb_temp_c  # noqa: E402
 
@@ -90,11 +97,22 @@ def fit_2d_mondrian_conformal(
     heavy_tail_bins: int = 2,
     min_bin_samples: int = 25,
 ) -> dict[str, Any]:
-    """Fit 2D (SWE bin x wet-bulb regime) Mondrian conformal offsets with 1D SWE fallback."""
+    """Fit 2D (SWE bin x wet-bulb regime) Mondrian conformal offsets with hierarchical fallback.
+
+    A cell with fewer than ``min_bin_samples`` calibration rows falls back to its 1D SWE bin;
+    a SWE bin that is itself under-sampled (or empty) falls back to the pooled calibration
+    set, so no regime ever ships a zero / max-of-three-scores offset.
+    """
     q = np.asarray(q_preds, dtype=np.float64)
     y = np.asarray(obs, dtype=np.float64)
     swe = np.asarray(swe_vals, dtype=np.float64)
     wb = np.asarray(wet_bulb_vals, dtype=np.float64)
+    if q.ndim != 2 or q.shape[1] != 3 or len(q) == 0:
+        raise ValueError(f"q_preds must be a non-empty (N, 3) array, got {q.shape}")
+    if not (len(q) == len(y) == len(swe) == len(wb)):
+        raise ValueError("q_preds, obs, swe_vals, and wet_bulb_vals must have equal length")
+    if not all(np.all(np.isfinite(a)) for a in (q, y, swe, wb)):
+        raise ValueError("2D Mondrian calibration inputs must contain only finite values")
 
     s_lo = q[:, 0] - y
     s_hi = y - q[:, 2]
@@ -112,8 +130,12 @@ def fit_2d_mondrian_conformal(
     for sb in range(n_swe):
         alpha = alpha_heavy if sb >= n_swe - heavy_tail_bins else alpha_base
         swe_mask = swe_idx == sb
-        fb_lo = _quantile_offset(s_lo[swe_mask], alpha)
-        fb_hi = _quantile_offset(s_hi[swe_mask], alpha)
+        if int(np.sum(swe_mask)) >= min_bin_samples:
+            fb_lo = _quantile_offset(s_lo[swe_mask], alpha)
+            fb_hi = _quantile_offset(s_hi[swe_mask], alpha)
+        else:
+            fb_lo = _quantile_offset(s_lo, alpha)
+            fb_hi = _quantile_offset(s_hi, alpha)
         row_lo: list[float] = []
         row_hi: list[float] = []
         row_cnt: list[int] = []
@@ -173,39 +195,78 @@ def _evaluate_split(
     wet_bulb: np.ndarray,
     preds: np.ndarray,
 ) -> dict[str, Any]:
+    """Skill summary plus warm-regime and heavy-storm slices.
+
+    Slices with no rows report ``None`` (not 0.0): a zero-event denominator is "undefined",
+    and a fabricated 0 % heavy-storm coverage would silently fail the promotion gate.
+    """
     summary = se.compute_skill_summary(y, preds)
     warm_mask = wet_bulb >= -2.0
     heavy_mask = y >= 30.0
-    warm_summary = se.compute_skill_summary(y[warm_mask], preds[warm_mask])
+    warm_summary: dict[str, Any] = (
+        se.compute_skill_summary(y[warm_mask], preds[warm_mask]) if np.any(warm_mask) else {}
+    )
     heavy_cov = (
         round(
             float(
                 np.mean(
-                    (y[heavy_mask] >= preds[heavy_mask, 0])
-                    & (y[heavy_mask] <= preds[heavy_mask, 2])
+                    (y[heavy_mask] >= preds[heavy_mask, 0] - 1e-9)
+                    & (y[heavy_mask] <= preds[heavy_mask, 2] + 1e-9)
                 )
             ),
             4,
         )
-        if int(np.sum(heavy_mask)) > 0
-        else 0.0
+        if np.any(heavy_mask)
+        else None
     )
     return {
         **summary,
         "n_samples": int(len(y)),
         "warm_n": int(np.sum(warm_mask)),
-        "warm_crps_cm": warm_summary["crps_cm"],
-        "warm_mae_cm": warm_summary["mae_cm"],
-        "warm_coverage_80pct": warm_summary["coverage_80pct"],
+        "warm_crps_cm": warm_summary.get("crps_cm"),
+        "warm_mae_cm": warm_summary.get("mae_cm"),
+        "warm_coverage_80pct": warm_summary.get("coverage_80pct"),
         "heavy_n": int(np.sum(heavy_mask)),
         "heavy_30cm_coverage": heavy_cov,
     }
 
 
+def _fmt(value: float | None, spec: str = ".4f", scale: float = 1.0, suffix: str = "") -> str:
+    """Format an optional metric for Markdown; undefined slices render as an em dash."""
+    return "—" if value is None else f"{value * scale:{spec}}{suffix}"
+
+
+def _promotion_verdict(candidate: dict[str, Any], live_crps_cm: float) -> str:
+    heavy = candidate["heavy_30cm_coverage"]
+    promote = (
+        candidate["crps_cm"] < live_crps_cm
+        and 0.78 <= candidate["coverage_80pct"] <= 0.83
+        and heavy is not None
+        and heavy >= 0.40
+    )
+    return "PROMOTE" if promote else "HOLD"
+
+
 def main() -> None:
-    conus_v3 = pd.read_parquet(CACHE_DIR / "phase6/snotel_hrrr_3km_v3.parquet")
-    conus_26 = pd.read_parquet(CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet")
-    c30_mlp = json.loads((CACHE_DIR / "cirque30/cirque-3.0-conus.json").read_text())["mlp"]
+    overwrite = overwrite_requested()
+    out_dir = REPO_ROOT / "apps/engine/experiments"
+    json_path = out_dir / "scientific_benchmark_conus_2d_mondrian.json"
+    md_path = out_dir / "scientific_benchmark_conus_2d_mondrian.md"
+    ensure_writable([json_path, md_path], overwrite=overwrite)
+    # The v3 parquet has lived at both locations across phases; accept either.
+    v3_path = first_existing(
+        [
+            CACHE_DIR / "phase6/snotel_hrrr_3km_v3.parquet",
+            CACHE_DIR / "phase6/artifacts/snotel_hrrr_3km_v3.parquet",
+        ]
+    )
+    backfill_path = CACHE_DIR / "cirque2/snotel_hrrr_3km_2026_backfill.parquet"
+    model_path = CACHE_DIR / "cirque30/cirque-3.0-conus.json"
+    require_inputs([v3_path, backfill_path, model_path])
+
+    conus_v3 = pd.read_parquet(v3_path)
+    conus_26 = pd.read_parquet(backfill_path)
+    c30_mlp = json.loads(model_path.read_text(encoding="utf-8"))["mlp"]
 
     cal_df = conus_v3[conus_v3["season"] == 2024].reset_index(drop=True)
     ev25_df = conus_v3[conus_v3["season"] == 2025].reset_index(drop=True)
@@ -289,12 +350,7 @@ def main() -> None:
     }
 
     cand_26 = results["val24_2d_swe_wetbulb"]["2025_26"]
-    promote = (
-        cand_26["crps_cm"] < LIVE_C30_CRPS_2026_CM
-        and 0.78 <= cand_26["coverage_80pct"] <= 0.83
-        and cand_26["heavy_30cm_coverage"] >= 0.40
-    )
-    verdict = "PROMOTE" if promote else "HOLD"
+    verdict = _promotion_verdict(cand_26, LIVE_C30_CRPS_2026_CM)
 
     report = {
         "generated_at": datetime.now(UTC).isoformat(),
@@ -311,10 +367,7 @@ def main() -> None:
         "methods": results,
     }
 
-    out_dir = REPO_ROOT / "apps/engine/experiments"
-    (out_dir / "scientific_benchmark_conus_2d_mondrian.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    write_record(json_path, report, overwrite=overwrite)
 
     md_lines = [
         "# CONUS 2D Regime Mondrian Conformal Benchmark (`SWE x Wet-Bulb Temp`)",
@@ -341,8 +394,9 @@ def main() -> None:
         r = results[key]["2024_25"]
         md_lines.append(
             f"| {results[key]['label']} | {r['crps_cm']:.4f} | {r['mae_cm']:.4f} | "
-            f"{r['coverage_80pct'] * 100:.2f}% | {r['warm_crps_cm']:.4f} | "
-            f"{r['warm_coverage_80pct'] * 100:.2f}% | {r['heavy_30cm_coverage'] * 100:.2f}% |"
+            f"{r['coverage_80pct'] * 100:.2f}% | {_fmt(r['warm_crps_cm'])} | "
+            f"{_fmt(r['warm_coverage_80pct'], '.2f', 100.0, '%')} | "
+            f"{_fmt(r['heavy_30cm_coverage'], '.2f', 100.0, '%')} |"
         )
 
     md_lines.extend(
@@ -364,33 +418,42 @@ def main() -> None:
         r = results[key]["2025_26"]
         md_lines.append(
             f"| {results[key]['label']} | {r['crps_cm']:.4f} | {r['mae_cm']:.4f} | "
-            f"{r['coverage_80pct'] * 100:.2f}% | {r['warm_crps_cm']:.4f} | "
-            f"{r['warm_coverage_80pct'] * 100:.2f}% | {r['heavy_30cm_coverage'] * 100:.2f}% |"
+            f"{r['coverage_80pct'] * 100:.2f}% | {_fmt(r['warm_crps_cm'])} | "
+            f"{_fmt(r['warm_coverage_80pct'], '.2f', 100.0, '%')} | "
+            f"{_fmt(r['heavy_30cm_coverage'], '.2f', 100.0, '%')} |"
         )
 
+    ref_26 = results["val24_1d_swe"]["2025_26"]
+    beats_live = cand_26["crps_cm"] < LIVE_C30_CRPS_2026_CM
     md_lines.extend(
         [
             "",
             "## 3. Summary",
             "",
             f"- Relative to `val=2023–24` 1D SWE Mondrian on unseen `2025–26`, 2D `SWE x Wet-Bulb` "
-            f"Mondrian nudged CRPS from `{results['val24_1d_swe']['2025_26']['crps_cm']:.4f} cm` "
+            f"Mondrian moved CRPS from `{ref_26['crps_cm']:.4f} cm` "
             f"to `{cand_26['crps_cm']:.4f} cm`, warm (`Tw >= -2°C`) CRPS from "
-            f"`{results['val24_1d_swe']['2025_26']['warm_crps_cm']:.4f} cm` to "
-            f"`{cand_26['warm_crps_cm']:.4f} cm`, and `>= 30 cm` heavy coverage from "
-            f"`{results['val24_1d_swe']['2025_26']['heavy_30cm_coverage'] * 100:.2f}%` to "
-            f"`{cand_26['heavy_30cm_coverage'] * 100:.2f}%`.",
-            f"- However, `{cand_26['crps_cm']:.4f} cm` does not beat live "
-            f"`Cirque-3.0-Edge-CONUS` (`{LIVE_C30_CRPS_2026_CM:.4f} cm`), "
-            f"so verdict is **`{verdict}`** "
-            "(keep `models/cirque-3.0-conus.json` unchanged).",
+            f"`{_fmt(ref_26['warm_crps_cm'])} cm` to "
+            f"`{_fmt(cand_26['warm_crps_cm'])} cm`, and `>= 30 cm` heavy coverage from "
+            f"`{_fmt(ref_26['heavy_30cm_coverage'], '.2f', 100.0, '%')}` to "
+            f"`{_fmt(cand_26['heavy_30cm_coverage'], '.2f', 100.0, '%')}`.",
+            f"- `{cand_26['crps_cm']:.4f} cm` "
+            f"{'beats' if beats_live else 'does not beat'} live "
+            f"`Cirque-3.0-Edge-CONUS` (`{LIVE_C30_CRPS_2026_CM:.4f} cm`); with the coverage "
+            f"gates applied the verdict is **`{verdict}`**"
+            + (
+                "."
+                if verdict == "PROMOTE"
+                else " (keep `models/cirque-3.0-conus.json` unchanged)."
+            ),
+            "- Note: the live `Cirque-3.0-Edge-CONUS` row was conformally calibrated on season "
+            "2025, so its `2024–25` column is in-sample for calibration and is not a held-out "
+            "comparison; only the `2025–26` column is.",
             "",
         ]
     )
 
-    (out_dir / "scientific_benchmark_conus_2d_mondrian.md").write_text(
-        "\n".join(md_lines), encoding="utf-8"
-    )
+    write_record(md_path, "\n".join(md_lines), overwrite=overwrite)
     print(f"Benchmark complete. Verdict={verdict} (2025-26 CRPS={cand_26['crps_cm']:.4f} cm)")
 
 

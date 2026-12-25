@@ -136,6 +136,15 @@ def build_multihorizon_hrrr_dataset(df: pd.DataFrame) -> pd.DataFrame:
     return mh
 
 
+def _require_finite(values: Any, name: str) -> np.ndarray:
+    """Reject NaN/inf up front: they otherwise surface as a silent untrained-MLP export."""
+    arr = np.asarray(values, dtype=np.float64)
+    bad = int(np.sum(~np.isfinite(arr)))
+    if bad:
+        raise ValueError(f"{name}: {bad} non-finite value(s) out of {arr.size}; clean the data")
+    return arr
+
+
 def _df_to_features(df: pd.DataFrame) -> list[JointQuantileFeatures]:
     cols = [
         "nwp_p10_swe_mm",
@@ -162,6 +171,7 @@ def _extract_14_features(feats: list[JointQuantileFeatures]) -> np.ndarray:
 def _extract_18_features(df: pd.DataFrame, feats_14: list[JointQuantileFeatures]) -> np.ndarray:
     x14 = _extract_14_features(feats_14)
     extra = df[list(PHYSICS_EXTRA_COLS)].to_numpy(dtype=np.float64)
+    _require_finite(extra, "physics extra features " + ", ".join(PHYSICS_EXTRA_COLS))
     return np.hstack([x14, extra])
 
 
@@ -474,7 +484,11 @@ def _train_distilled_quantile_mlp(
             flush=True,
         )
 
-    assert best_overall_state is not None
+    if best_overall_state is None:
+        raise RuntimeError(
+            f"Distilled MLP (residual={residual}) never reached a finite validation CRPS for "
+            f"seeds {seeds}; training diverged, refusing to export initial weights."
+        )
     best_model.load_state_dict(best_overall_state)
     best_model.eval()
     with torch.no_grad():
@@ -543,9 +557,15 @@ def main() -> None:
     val_feats = _df_to_features(val_df)
     holdout_feats = _df_to_features(holdout_df)
 
-    y_tr = train_df["obs_snow_cm"].to_numpy()
-    y_va = val_df["obs_snow_cm"].to_numpy()
-    obs_holdout = holdout_df["obs_snow_cm"].to_numpy()
+    y_tr = _require_finite(train_df["obs_snow_cm"].to_numpy(), "train obs_snow_cm")
+    y_va = _require_finite(val_df["obs_snow_cm"].to_numpy(), "val obs_snow_cm")
+    obs_holdout = _require_finite(holdout_df["obs_snow_cm"].to_numpy(), "holdout obs_snow_cm")
+    n_holdout_24h = int((holdout_df["horizon_hours"] == 24).sum())
+    if n_holdout_24h < 20:
+        raise RuntimeError(
+            f"Only {n_holdout_24h} 24h holdout rows (need >= 20) for the v4 promotion gate; "
+            "check the 'season' range of --parquet."
+        )
 
     X_tr_14 = _extract_14_features(train_feats)
     X_va_14 = _extract_14_features(val_feats)

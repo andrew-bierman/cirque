@@ -448,13 +448,14 @@ def test_cli_fetch_history_train_and_evaluate_real(
     assert no_write_res.weights_path is None
     assert default_weights_path().read_bytes() == default_before
 
-    # Verify train_pipeline fallback when real_csv does not exist
-    missing_csv_res = train_pipeline(
-        real_csv=tmp_path / "does_not_exist.csv",
-        weights_out=tmp_path / "fallback_weights.json",
-    )
-    assert missing_csv_res.weights_path is not None
-    assert missing_csv_res.weights_path.exists()
+    # A requested-but-missing real_csv must fail loudly, never silently train (and export
+    # weights) on the synthetic benchmark dataset.
+    with pytest.raises(FileNotFoundError, match="does_not_exist.csv"):
+        train_pipeline(
+            real_csv=tmp_path / "does_not_exist.csv",
+            weights_out=tmp_path / "fallback_weights.json",
+        )
+    assert not (tmp_path / "fallback_weights.json").exists()
 
     # Verify sparse optional NWP columns (e.g. ecmwf_aifs_precip_mm present on only some rows)
     sparse_csv = tmp_path / "sparse_real_storms.csv"

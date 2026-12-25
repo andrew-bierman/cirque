@@ -13,6 +13,7 @@ import httpx
 import numpy as np
 import pandas as pd
 
+from cirque_engine.eval.records import ensure_writable, require_inputs, write_record
 from cirque_engine.ml.scientific_eval import (
     SNOTEL_QC_BOUNDS,
     block_bootstrap_ci,
@@ -390,6 +391,7 @@ def run_global_benchmark(
             "total_rows": int(len(df)),
             "total_stations": int(df["station_id"].nunique()),
             "holdout_rows": int(len(test_df)),
+            "holdout_stations": int(test_df["station_id"].nunique()),
             "holdout_days": int(test_df["date"].nunique()),
         },
         "leaderboard": leaderboard,
@@ -407,7 +409,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
         "",
         f"Generated: `{report['generated_at']}`",
         "",
-        "## 1. CONUS Chronological Holdout (Season 2025, 487 SNOTEL Stations)",
+        "## 1. CONUS Chronological Holdout (Season 2025, "
+        f"{conus['dataset']['holdout_stations']} SNOTEL Stations)",
         "",
         '| Model | CRPS (cm) [95% CI] | MAE (cm) | 80% Cov | Brier 12" | DM vs Edge v4 (p-value) |',
         "|---|---|---|---|---|---|",
@@ -447,7 +450,9 @@ def _render_markdown(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "## 3. Global Multi-Horizon Holdout (Season 2025, 65 Stations)",
+            "## 3. Global Multi-Horizon Holdout (Season 2025, "
+            f"{glob['dataset'].get('holdout_stations', glob['dataset']['total_stations'])} "
+            "Stations)",
             "",
             "| Model | CRPS (cm) | MAE (cm) | 80% Cov | DM vs Global v6 |",
             "|---|---|---|---|---|",
@@ -483,11 +488,28 @@ def main() -> None:
         type=Path,
         default=Path(__file__).resolve().parents[1] / "experiments",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace existing scientific_benchmark_v1.{json,md} in --out-dir.",
+    )
+    parser.add_argument(
+        "--skip-live",
+        action="store_true",
+        help="Do not fetch the live operational ledger (keeps the run offline/reproducible).",
+    )
     args = parser.parse_args()
+    if args.n_boot < 1:
+        parser.error("--n-boot must be >= 1")
+
+    json_path = args.out_dir / "scientific_benchmark_v1.json"
+    md_path = args.out_dir / "scientific_benchmark_v1.md"
+    ensure_writable([json_path, md_path], overwrite=args.overwrite)
+    require_inputs([args.conus_parquet, args.conus_model, args.global_parquet, args.global_model])
 
     conus = run_conus_benchmark(args.conus_parquet, args.conus_model, args.n_boot)
     glob = run_global_benchmark(args.global_parquet, args.global_model, args.n_boot)
-    live = _fetch_live_summary()
+    live = {"status": "skipped"} if args.skip_live else _fetch_live_summary()
 
     report = {
         "schema_version": 1,
@@ -497,11 +519,8 @@ def main() -> None:
         "live_operational_ledger": live,
     }
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    json_path = args.out_dir / "scientific_benchmark_v1.json"
-    md_path = args.out_dir / "scientific_benchmark_v1.md"
-    json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    md_path.write_text(_render_markdown(report) + "\n", encoding="utf-8")
+    write_record(json_path, report, overwrite=args.overwrite)
+    write_record(md_path, _render_markdown(report) + "\n", overwrite=args.overwrite)
     print(f"Wrote {json_path} and {md_path}")
 
 

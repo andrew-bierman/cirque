@@ -11,6 +11,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from cirque_engine.eval.records import (
+    dumps_record,
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_text_atomic,
+)
 from cirque_engine.ml.scientific_eval import (
     compute_skill_summary,
     evaluate_exported_mlp,
@@ -66,6 +73,11 @@ def _calibrate_region(
 
     cal_df = df[df["season"] == 2024].reset_index(drop=True)
     eval_df = df[df["season"] == 2025].reset_index(drop=True)
+    if cal_df.empty or eval_df.empty:
+        raise ValueError(
+            f"{name}: {parquet_path} needs both season 2024 (calibration, {len(cal_df)} rows) "
+            f"and season 2025 (evaluation, {len(eval_df)} rows)"
+        )
 
     x_cal = extract_14_feature_matrix(cal_df)
     y_cal = np.maximum(0.0, cal_df["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -83,8 +95,7 @@ def _calibrate_region(
     new_model = copy.deepcopy(base_model)
     new_model["version"] = version_tag
     new_model["mlp"]["mondrianConformal"] = mondrian
-    out_model_path.parent.mkdir(parents=True, exist_ok=True)
-    out_model_path.write_text(json.dumps(new_model), encoding="utf-8")
+    write_text_atomic(out_model_path, dumps_record(new_model, indent=None))
 
     x_eval = extract_14_feature_matrix(eval_df)
     y_eval = np.maximum(0.0, eval_df["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -109,6 +120,16 @@ def _calibrate_region(
 
 
 def main() -> None:
+    # edge_model_v5.json / edge_model_global_v7.json are the artifacts publish_hf.py uploads,
+    # so replacing previously calibrated weights must be an explicit choice.
+    report_path = OUT_DIR / "calibration_report.json"
+    ensure_writable(
+        [OUT_DIR / "edge_model_v5.json", OUT_DIR / "edge_model_global_v7.json", report_path],
+        overwrite=overwrite_requested(),
+    )
+    require_inputs(
+        [DEFAULT_CONUS_PARQUET, DEFAULT_CONUS_MODEL, DEFAULT_GLOBAL_PARQUET, DEFAULT_GLOBAL_MODEL]
+    )
     conus = _calibrate_region(
         "CONUS",
         DEFAULT_CONUS_PARQUET,
@@ -126,8 +147,8 @@ def main() -> None:
         bin_edges=[8.0, 20.0, 40.0, 65.0],
     )
     report = {"conus": conus, "global": global_res}
-    (OUT_DIR / "calibration_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    write_text_atomic(report_path, dumps_record(report))
+    print(dumps_record(report))
 
 
 if __name__ == "__main__":

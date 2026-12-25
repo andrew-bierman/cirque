@@ -8,6 +8,7 @@ import asyncio
 import copy
 import math
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -63,6 +64,49 @@ PHYSICS_EXTRA_COLS: tuple[str, ...] = (
     "ivt_proxy",
     "lapse_rate_c_per_km",
 )
+
+
+def _nonneg_or_nan(value: float) -> float:
+    """Clamp at zero but keep NaN/inf visible.
+
+    ``max(0.0, nan)`` is ``0.0`` in Python, which used to turn a missing HRRR precipitation
+    cell into a confident "0 mm" forecast that then passed the ``math.isfinite`` row filter.
+    """
+    v = float(value)
+    return max(0.0, v) if math.isfinite(v) else math.nan
+
+
+def _retry(
+    fn: Any,
+    *,
+    attempts: int = 3,
+    base_delay_s: float = 1.0,
+    label: str = "",
+    sleep: Any = time.sleep,
+) -> Any:
+    """Call ``fn`` with exponential backoff so one throttled S3 read does not drop a storm day.
+
+    A missing archive object (``FileNotFoundError`` / ``KeyError``) is permanent, so it is
+    re-raised immediately; the final failure is always re-raised for the caller to log.
+    """
+    if attempts < 1:
+        raise ValueError(f"attempts must be >= 1, got {attempts}")
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except (FileNotFoundError, KeyError):
+            raise
+        except Exception as exc:
+            if attempt == attempts:
+                raise
+            delay = base_delay_s * (2 ** (attempt - 1))
+            print(
+                f"  {label}: attempt {attempt}/{attempts} failed "
+                f"({type(exc).__name__}: {exc}); retrying in {delay:.1f}s",
+                flush=True,
+            )
+            sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def _select_stations(awdb_rows: list[dict[str, Any]], max_stations: int) -> list[HistoricalStation]:
@@ -268,7 +312,7 @@ def _read_hrrr_day(
                 out[(iy, ix)] = float(block[iy - y0, ix - x0])
         return out
 
-    try:
+    def _load_fields() -> tuple[dict[tuple[int, int], float], ...]:
         apcp_a = _arr("surface/APCP_acc_fcst/surface")
         asnow_a = _arr("surface/ASNOW_acc_fcst/surface")
         t2m_a = _arr("2m_above_ground/TMP/2m_above_ground")
@@ -279,16 +323,32 @@ def _read_hrrr_day(
         t500_a = _arr("500mb/TMP/500mb")
 
         pts = list({(iy_list[ev[0]], ix_list[ev[0]]) for ev in events})
-        apcp_24_m = _sample_points(apcp_a, 23, pts)
-        apcp_12_m = _sample_points(apcp_a, 11, pts)
-        asnow_24_m = _sample_points(asnow_a, 23, pts)
-        t2m_m = _sample_points(t2m_a, 12, pts)
-        rh_m = _sample_points(rh_a, 12, pts)
-        t700_m = _sample_points(t700_a, 12, pts)
-        u700_m = _sample_points(u700_a, 12, pts)
-        v700_m = _sample_points(v700_a, 12, pts)
-        t500_m = _sample_points(t500_a, 12, pts)
-    except Exception:
+        return (
+            _sample_points(apcp_a, 23, pts),
+            _sample_points(apcp_a, 11, pts),
+            _sample_points(asnow_a, 23, pts),
+            _sample_points(t2m_a, 12, pts),
+            _sample_points(rh_a, 12, pts),
+            _sample_points(t700_a, 12, pts),
+            _sample_points(u700_a, 12, pts),
+            _sample_points(v700_a, 12, pts),
+            _sample_points(t500_a, 12, pts),
+        )
+
+    try:
+        (
+            apcp_24_m,
+            apcp_12_m,
+            asnow_24_m,
+            t2m_m,
+            rh_m,
+            t700_m,
+            u700_m,
+            v700_m,
+            t500_m,
+        ) = _retry(_load_fields, label=f"HRRR {ymd}")
+    except Exception as exc:
+        print(f"  HRRR {ymd}: day skipped ({type(exc).__name__}: {exc})", flush=True)
         return []
 
     rows: list[dict[str, Any]] = []
@@ -300,8 +360,8 @@ def _read_hrrr_day(
         iy, ix = iy_list[s_idx], ix_list[s_idx]
         st = stations[s_idx]
         try:
-            apcp_24 = max(0.0, apcp_24_m[(iy, ix)])
-            apcp_12 = max(0.0, apcp_12_m[(iy, ix)])
+            apcp_24 = _nonneg_or_nan(apcp_24_m[(iy, ix)])
+            apcp_12 = _nonneg_or_nan(apcp_12_m[(iy, ix)])
             asnow_24_cm = max(0.0, asnow_24_m[(iy, ix)] * 100.0)
             t2m_c = t2m_m[(iy, ix)] - 273.15
             rh_pct = float(np.clip(rh_m[(iy, ix)], 15.0, 100.0))
@@ -312,7 +372,8 @@ def _read_hrrr_day(
         except Exception:
             continue
         if not all(
-            math.isfinite(v) for v in (apcp_24, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
+            math.isfinite(v)
+            for v in (apcp_24, apcp_12, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
         ):
             continue
 
@@ -846,7 +907,11 @@ def _train_distilled_quantile_mlp(
             flush=True,
         )
 
-    assert best_overall_state is not None
+    if best_overall_state is None:
+        raise RuntimeError(
+            f"Distilled MLP (residual={residual}) never reached a finite validation CRPS for "
+            f"seeds {seeds}; training diverged, refusing to export initial weights."
+        )
     best_model.load_state_dict(best_overall_state)
     best_model.eval()
     with torch.no_grad():

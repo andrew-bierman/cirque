@@ -16,6 +16,12 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "apps/engine/src"))
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml import scientific_eval as se  # noqa: E402
 
 CACHE_DIR = Path.home() / ".cache/cirque"
@@ -273,11 +279,21 @@ def _build_markdown(report: dict[str, Any]) -> str:
 
 
 def main() -> None:
-    c30_global = json.loads((CACHE_DIR / "cirque30/cirque-3.0-global.json").read_text())["mlp"]
+    overwrite = overwrite_requested()
+    json_path = EXPERIMENTS_DIR / "scientific_benchmark_lcmqr_global.json"
+    md_path = EXPERIMENTS_DIR / "scientific_benchmark_lcmqr_global.md"
+    ensure_writable([json_path, md_path], overwrite=overwrite)
+    model_path = CACHE_DIR / "cirque30/cirque-3.0-global.json"
+    v4_path = CACHE_DIR / "arco_era5/global_mountain_arco_era5_v4.parquet"
+    v5_path = CACHE_DIR / "arco_era5/global_mountain_arco_era5_v5.parquet"
+    v6_path = CACHE_DIR / "cirque31/global_mountain_arco_era5_v6_10yr.parquet"
+    require_inputs([model_path, v4_path, v5_path, v6_path])
 
-    v4_df = pd.read_parquet(CACHE_DIR / "arco_era5/global_mountain_arco_era5_v4.parquet")
-    v5_df = pd.read_parquet(CACHE_DIR / "arco_era5/global_mountain_arco_era5_v5.parquet")
-    v6_df = pd.read_parquet(CACHE_DIR / "cirque31/global_mountain_arco_era5_v6_10yr.parquet")
+    c30_global = json.loads(model_path.read_text(encoding="utf-8"))["mlp"]
+
+    v4_df = pd.read_parquet(v4_path)
+    v5_df = pd.read_parquet(v5_path)
+    v6_df = pd.read_parquet(v6_path)
 
     # Fit strictly on val = 2023-24 (season == 2024) of v6_10yr.
     val_df = v6_df[v6_df["season"] == 2024].reset_index(drop=True)
@@ -324,11 +340,8 @@ def main() -> None:
         "datasets": datasets,
     }
 
-    EXPERIMENTS_DIR.mkdir(parents=True, exist_ok=True)
-    json_path = EXPERIMENTS_DIR / "scientific_benchmark_lcmqr_global.json"
-    md_path = EXPERIMENTS_DIR / "scientific_benchmark_lcmqr_global.md"
-    json_path.write_text(json.dumps(report, indent=2) + "\n")
-    md_path.write_text(_build_markdown(report))
+    write_record(json_path, report, overwrite=overwrite)
+    write_record(md_path, _build_markdown(report), overwrite=overwrite)
     print(f"Wrote {json_path} and {md_path} (verdict={verdict})")
 
 
