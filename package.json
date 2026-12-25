@@ -1,6 +1,6 @@
 {
   "name": "cirque",
-  "version": "1.5.35",
+  "version": "1.5.36",
   "private": true,
   "license": "GPL-3.0-or-later",
   "packageManager": "bun@1.4.4",
