@@ -34,6 +34,7 @@ import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,13 +48,7 @@ fun CompareScreen(
     onSelectResort: (String) -> Unit,
 ) {
     val sortedItems = remember(state.items, state.sortBy) {
-        when (state.sortBy) {
-            CompareSort.SNOW_24H -> state.items.sortedByDescending { it.snow24h.p50Cm }
-            CompareSort.SNOW_48H -> state.items.sortedByDescending { it.snow48h.p50Cm }
-            CompareSort.SNOW_7D -> state.items.sortedByDescending { it.snow7d.p50Cm }
-            CompareSort.POWDER_SCORE -> state.items.sortedByDescending { it.powderScore }
-            CompareSort.TEMPERATURE -> state.items.sortedBy { it.currentTempC }
-        }
+        sortCompareItems(state.items, state.sortBy)
     }
 
     PullToRefreshBox(
@@ -177,6 +172,18 @@ fun CompareScreen(
     }
 }
 
+/** Stable sorts: resorts that tie keep the order the API returned them in. */
+internal fun sortCompareItems(
+    items: List<CompareResortItem>,
+    sort: CompareSort,
+): List<CompareResortItem> = when (sort) {
+    CompareSort.SNOW_24H -> items.sortedByDescending { it.snow24h.p50Cm }
+    CompareSort.SNOW_48H -> items.sortedByDescending { it.snow48h.p50Cm }
+    CompareSort.SNOW_7D -> items.sortedByDescending { it.snow7d.p50Cm }
+    CompareSort.POWDER_SCORE -> items.sortedByDescending { it.powderScore }
+    CompareSort.TEMPERATURE -> items.sortedBy { it.currentTempC }
+}
+
 @Composable
 private fun CompareResortCard(
     item: CompareResortItem,
@@ -243,7 +250,7 @@ private fun CompareResortCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Wind: ${item.windHoldRisk.replaceFirstChar { it.uppercase() }} · ${item.confidencePct.toInt()}% conf",
+                    text = "Wind: ${item.windHoldRisk.replaceFirstChar { it.uppercase() }} · ${item.confidencePct.roundToInt()}% conf",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -8,6 +8,14 @@ struct TVDashboardView: View {
         GridItem(.adaptive(minimum: 340, maximum: 440), spacing: 32)
     ]
 
+    /// Server-ranked 7-day leaders; `compareItems` arrives in catalog order, so it is sorted here.
+    private var powderLeaders: [CompareResortItem] {
+        if let leaders = store.dashboard?.leaders, !leaders.isEmpty {
+            return Array(leaders.prefix(12))
+        }
+        return Array(store.compareItems.sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }.prefix(12))
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -26,12 +34,12 @@ struct TVDashboardView: View {
                         }
                     }
 
-                    if !store.compareItems.isEmpty {
+                    if !powderLeaders.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Text("Powder Leaders")
                                 .font(.title2)
                             LazyVGrid(columns: columns, spacing: 24) {
-                                ForEach(store.compareItems.prefix(12)) { item in
+                                ForEach(powderLeaders) { item in
                                     NavigationLink(value: item.slug) {
                                         VStack(alignment: .leading, spacing: 10) {
                                             HStack {

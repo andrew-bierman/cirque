@@ -128,7 +128,7 @@ export function CompareView({
 
   if (isLoading) {
     return (
-      <Card>
+      <Card role="status" aria-busy="true" aria-label="Loading resort comparison">
         <CardHeader>
           <Skeleton className="h-6 w-56 max-w-full" />
           <Skeleton className="h-4 w-full max-w-80" />

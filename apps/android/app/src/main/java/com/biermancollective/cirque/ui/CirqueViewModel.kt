@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.biermancollective.cirque.data.CirqueApiClient
+import com.biermancollective.cirque.data.CirqueApiException
 import com.biermancollective.cirque.data.CirquePreferences
 import com.biermancollective.cirque.data.ForecastDiskCache
 import com.biermancollective.cirque.model.AccuracyScorecard
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Locale
 
 data class MountainsUiState(
@@ -326,14 +328,23 @@ class CirqueViewModel internal constructor(
                         searchResults = localMatches,
                         searchError = if (localMatches.isEmpty()) {
                             t.message ?: "Unable to search mountains"
+                        } else if (isConnectivityFailure(t)) {
+                            OFFLINE_SEARCH_MESSAGE
                         } else {
-                            "Offline search • Showing matching tracked resorts"
+                            SEARCH_UNAVAILABLE_MESSAGE
                         },
                     )
                 }
             }
         }
     }
+
+    /**
+     * True only when the request never got an answer from the API. [CirqueApiException]
+     * also extends [IOException] but means the API replied (HTTP error or bad payload).
+     */
+    private fun isConnectivityFailure(t: Throwable): Boolean =
+        t is IOException && t !is CirqueApiException
 
     private fun localResortMatches(query: String): List<SearchLocationResult> {
         val needle = query.lowercase(Locale.US)
@@ -764,5 +775,10 @@ class CirqueViewModel internal constructor(
         viewModelScope.launch {
             preferences.updatePowderAlertRules(transform)
         }
+    }
+
+    internal companion object {
+        const val OFFLINE_SEARCH_MESSAGE = "Offline search • Showing matching tracked resorts"
+        const val SEARCH_UNAVAILABLE_MESSAGE = "Search unavailable • Showing matching tracked resorts"
     }
 }

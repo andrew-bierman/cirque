@@ -52,9 +52,20 @@ export function convertSnowNumber(cm: number, unit: UnitSystem): number {
   return unit === "imperial" ? cmToIn(cm) : cm;
 }
 
+/** Placeholder rendered for missing or non-finite measurements. */
+export const MISSING_VALUE_LABEL = "—";
+
+/** Strips the sign from a fixed-point string that rounds to zero ("-0.0" → "0.0"). */
+function normalizeNegativeZero(fixed: string): string {
+  return fixed.startsWith("-") && Number(fixed) === 0 ? fixed.slice(1) : fixed;
+}
+
 function formatSnowAmount(value: number, unit: UnitSystem, decimals?: number): string {
+  if (!Number.isFinite(value)) {
+    return MISSING_VALUE_LABEL;
+  }
   if (decimals !== undefined) {
-    return value.toFixed(decimals);
+    return normalizeNegativeZero(value.toFixed(decimals));
   }
   if (value <= 0.04) {
     return "0";
@@ -81,15 +92,26 @@ export function formatSnow(
 ): string {
   const converted = convertSnowNumber(cm, unit);
   const formatted = formatSnowAmount(converted, unit, options?.decimals);
-  if (options?.includeUnit === false) {
+  if (options?.includeUnit === false || formatted === MISSING_VALUE_LABEL) {
     return formatted;
   }
   return unit === "imperial" ? `${formatted}"` : `${formatted} cm`;
 }
 
+/**
+ * Formats a snow amount that is already in display units (inches or cm) with the
+ * same precision rules as `formatSnow`, without a unit suffix.
+ */
+export function formatSnowDisplayValue(value: number, unit: UnitSystem): string {
+  return formatSnowAmount(value, unit);
+}
+
 export function formatSnowInterval(range: SnowRange, unit: UnitSystem): string {
   const low = formatSnowAmount(convertSnowNumber(range.p10Cm, unit), unit);
   const high = formatSnowAmount(convertSnowNumber(range.p90Cm, unit), unit);
+  if (low === MISSING_VALUE_LABEL || high === MISSING_VALUE_LABEL) {
+    return MISSING_VALUE_LABEL;
+  }
   return unit === "imperial" ? `${low}–${high}"` : `${low}–${high} cm`;
 }
 
@@ -100,6 +122,10 @@ export function formatSnowRange(range: SnowRange, unit: UnitSystem): string {
 }
 
 export function formatTemp(c: number, unit: UnitSystem): string {
+  // `null` would otherwise coerce to 0 °C and render a plausible-looking "32°F".
+  if (c == null || !Number.isFinite(c)) {
+    return MISSING_VALUE_LABEL;
+  }
   const value = unit === "imperial" ? Math.round(cToF(c)) : Math.round(c);
   return `${value}${tempUnitLabel(unit)}`;
 }
@@ -118,17 +144,56 @@ export function formatElevation(m: number, unit: UnitSystem, exactFt?: number): 
 }
 
 export function formatSwe(mm: number, unit: UnitSystem): string {
+  if (!Number.isFinite(mm)) {
+    return MISSING_VALUE_LABEL;
+  }
   if (unit === "imperial") {
-    return `${mmToIn(mm).toFixed(1)} in`;
+    return `${normalizeNegativeZero(mmToIn(mm).toFixed(1))} in`;
   }
   return `${Math.round(mm)} mm`;
 }
 
 export function formatSlr(slr: number): string {
-  if (slr <= 0) {
-    return "—";
+  if (!Number.isFinite(slr) || slr <= 0) {
+    return MISSING_VALUE_LABEL;
   }
   return `${Math.round(slr)}:1`;
+}
+
+/** Formats a verification error magnitude (MAE, RMSE) stored in centimetres. */
+export function formatErrorCm(cm: number, unit: UnitSystem): string {
+  if (!Number.isFinite(cm)) {
+    return MISSING_VALUE_LABEL;
+  }
+  if (unit === "imperial") {
+    return `${normalizeNegativeZero(cmToIn(cm).toFixed(2))}"`;
+  }
+  return `${normalizeNegativeZero(cm.toFixed(1))} cm`;
+}
+
+/**
+ * Formats a signed verification bias stored in centimetres. The sign is derived
+ * from the rounded value, so a bias that rounds to zero renders unsigned.
+ */
+export function formatBiasCm(cm: number, unit: UnitSystem): string {
+  if (!Number.isFinite(cm)) {
+    return MISSING_VALUE_LABEL;
+  }
+  const fixed = normalizeNegativeZero(
+    unit === "imperial" ? cmToIn(cm).toFixed(2) : cm.toFixed(1),
+  );
+  const sign = Number(fixed) > 0 ? "+" : "";
+  return `${sign}${fixed}${unit === "imperial" ? '"' : " cm"}`;
+}
+
+/** Formats a percentage with an explicit sign: "+12.5%", "-3.2%", "0.0%". */
+export function formatSignedPercent(value: number, decimals = 1): string {
+  if (!Number.isFinite(value)) {
+    return MISSING_VALUE_LABEL;
+  }
+  const fixed = normalizeNegativeZero(value.toFixed(decimals));
+  const sign = Number(fixed) > 0 ? "+" : "";
+  return `${sign}${fixed}%`;
 }
 
 export interface SnowQualityMeta {

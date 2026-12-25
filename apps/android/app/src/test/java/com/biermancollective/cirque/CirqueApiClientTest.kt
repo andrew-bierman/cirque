@@ -31,6 +31,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -175,7 +176,7 @@ class CirqueApiClientTest {
         assertEquals("alta", search[0].slug)
 
         val dashboard = client.fetchDashboard(slugs = listOf("alta", "snowbird"), limit = 25)
-        assertTrue(dashboard.totalResortsTracked > 0)
+        assertEquals(42, dashboard.totalResortsTracked)
 
         val forecast = client.fetchForecast("alta")
         assertEquals("alta", forecast.resortSlug)
@@ -203,7 +204,7 @@ class CirqueApiClientTest {
         assertTrue(accuracy.models.isNotEmpty())
 
         val liveSummary = client.fetchLiveVerificationSummary()
-        assertTrue(liveSummary.sampleCount >= 0)
+        assertEquals(148, liveSummary.sampleCount)
 
         val alerts = client.fetchAlerts("alta")
         assertEquals(1, alerts.alerts.size)
@@ -475,6 +476,165 @@ class CirqueApiClientTest {
             assertEquals(503, e.statusCode)
             assertFalse("Must not read error body bytes on non-2xx response", bodyBytesRead.get())
             assertTrue("Must still close non-2xx response body", bodyClosed.get())
+        }
+    }
+
+    private suspend fun expectApiException(block: suspend () -> Unit): CirqueApiException {
+        try {
+            block()
+        } catch (e: CirqueApiException) {
+            return e
+        }
+        throw AssertionError("Expected CirqueApiException")
+    }
+
+    @Test
+    fun mapsHttpStatusCodesToUserFacingMessages() = runTest {
+        val client = clientWithHandler { req ->
+            when (req.url.encodedPath) {
+                "/v1/resorts" -> 429 to """{"error":"rate limited"}"""
+                "/v1/dashboard" -> 400 to """{"error":"bad request"}"""
+                "/v1/compare" -> 403 to """{"error":"forbidden"}"""
+                "/v1/accuracy" -> 503 to """{"error":"unavailable"}"""
+                else -> 404 to """{"error":"Not found"}"""
+            }
+        }
+
+        val rateLimited = expectApiException { client.fetchResorts() }
+        assertEquals(429, rateLimited.statusCode)
+        assertEquals("Too many requests to Cirque API. Please try again shortly (HTTP 429)", rateLimited.message)
+
+        val badRequest = expectApiException { client.fetchDashboard() }
+        assertEquals(400, badRequest.statusCode)
+        assertEquals("Cirque API request failed (HTTP 400)", badRequest.message)
+
+        val forbidden = expectApiException { client.fetchCompare() }
+        assertEquals(403, forbidden.statusCode)
+        assertEquals("Cirque API request failed (HTTP 403)", forbidden.message)
+
+        val unavailable = expectApiException { client.fetchAccuracy() }
+        assertEquals(503, unavailable.statusCode)
+        assertEquals("Cirque weather service is temporarily unavailable (HTTP 503)", unavailable.message)
+
+        val notFound = expectApiException { client.fetchObservations("alta") }
+        assertEquals(404, notFound.statusCode)
+        assertEquals("Requested mountain data was not found (HTTP 404)", notFound.message)
+    }
+
+    @Test
+    fun connectivityFailurePropagatesAsPlainIOExceptionNotCirqueApiException() = runTest {
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { throw UnknownHostException("api.cirque.test") }
+            .build()
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+
+        try {
+            client.fetchResorts()
+            fail("Expected an IOException for a connectivity failure")
+        } catch (e: IOException) {
+            // The ViewModel tells "offline" from "API answered with an error" by this distinction.
+            assertFalse("Connectivity failures must not be wrapped: $e", e is CirqueApiException)
+            assertTrue("Expected the original exception type, got $e", e is UnknownHostException)
+            assertEquals("api.cirque.test", e.message)
+        }
+    }
+
+    @Test
+    fun rejectsUnexpectedTopLevelPayloadShapes() = runTest {
+        val searchBody = java.util.concurrent.atomic.AtomicReference("{}")
+        val client = clientWithHandler { req ->
+            when (req.url.encodedPath) {
+                "/v1/resorts/search" -> 200 to searchBody.get()
+                "/v1/resorts" -> 200 to "\"resorts\""
+                "/v1/compare" -> 200 to "42"
+                else -> 404 to "{}"
+            }
+        }
+
+        // An object carrying neither `results` nor `items`, then bodies that are neither object nor array.
+        for (body in listOf("{}", """{"data":[]}""", "\"alta\"", "42", "  true")) {
+            searchBody.set(body)
+            val error = expectApiException { client.searchLocations("alta") }
+            assertEquals(
+                "Body $body",
+                "Unexpected search response format from Cirque API",
+                error.message,
+            )
+            assertNull("A payload error is not an HTTP error", error.statusCode)
+        }
+
+        assertEquals(
+            "Unexpected resorts response format from Cirque API",
+            expectApiException { client.fetchResorts() }.message,
+        )
+        assertEquals(
+            "Unexpected compare response format from Cirque API",
+            expectApiException { client.fetchCompare() }.message,
+        )
+    }
+
+    @Test
+    fun omitsOptionalQueryParametersAndAppliesDashboardDefaultLimit() = runTest {
+        val recordedUrls = CopyOnWriteArrayList<HttpUrl>()
+        val client = clientWithRoutes(
+            routes = mapOf(
+                "/v1/dashboard" to (200 to loadFixture("dashboard.json")),
+                "/v1/compare" to (200 to "[]"),
+            ),
+            recordedUrls = recordedUrls,
+        )
+
+        client.fetchDashboard()
+        client.fetchDashboard(slugs = emptyList())
+        client.fetchCompare(null)
+        client.fetchCompare(emptyList())
+        client.fetchCompare(listOf("alta"))
+
+        assertEquals(5, recordedUrls.size)
+        for (dashboardUrl in recordedUrls.take(2)) {
+            assertEquals("/v1/dashboard", dashboardUrl.encodedPath)
+            assertEquals(setOf("limit"), dashboardUrl.queryParameterNames)
+            assertEquals("100", dashboardUrl.queryParameter("limit"))
+        }
+        for (compareUrl in recordedUrls.subList(2, 4)) {
+            assertEquals("/v1/compare", compareUrl.encodedPath)
+            assertNull("Expected no query string, got ${compareUrl.query}", compareUrl.query)
+        }
+        assertEquals("slugs=alta", recordedUrls[4].query)
+    }
+
+    @Test
+    fun sendsJsonAcceptHeaderAndToleratesTrailingSlashesInBaseUrl() = runTest {
+        val recordedRequests = CopyOnWriteArrayList<Request>()
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(loadFixture("forecast-alta.json").toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        CirqueApiClient(baseUrl = "https://api.cirque.test/v1/", client = okHttp).fetchForecast("alta")
+        CirqueApiClient(baseUrl = "https://api.cirque.test/v1///", client = okHttp).fetchForecast("snowbird")
+        CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp).fetchForecast("brighton")
+
+        assertEquals(
+            listOf(
+                "https://api.cirque.test/v1/resorts/alta/forecast",
+                "https://api.cirque.test/v1/resorts/snowbird/forecast",
+                "https://api.cirque.test/v1/resorts/brighton/forecast",
+            ),
+            recordedRequests.map { it.url.toString() },
+        )
+        for (request in recordedRequests) {
+            assertEquals("GET", request.method)
+            assertEquals(listOf("application/json"), request.headers("Accept"))
         }
     }
 }

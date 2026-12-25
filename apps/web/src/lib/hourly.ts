@@ -56,6 +56,14 @@ export function getDayShortLabel(isoTime: string, timezone: string, isFirstDay: 
   }
 }
 
+/** UTC ISO string for `isoTime`, or `null` when it is not a parseable date. */
+function toUtcIsoOrNull(isoTime: string): string | null {
+  const ms = new Date(isoTime).getTime();
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+const UNKNOWN_TIME_LABEL = "—";
+
 export function formatHourShort(isoTime: string, timezone: string): string {
   try {
     return new Intl.DateTimeFormat("en-US", {
@@ -63,7 +71,7 @@ export function formatHourShort(isoTime: string, timezone: string): string {
       timeZone: timezone,
     }).format(new Date(isoTime));
   } catch {
-    return new Date(isoTime).toISOString().slice(11, 16);
+    return toUtcIsoOrNull(isoTime)?.slice(11, 16) ?? UNKNOWN_TIME_LABEL;
   }
 }
 
@@ -76,7 +84,7 @@ export function formatHourWithDay(isoTime: string, timezone: string): string {
       timeZone: timezone,
     }).format(new Date(isoTime));
   } catch {
-    return new Date(isoTime).toISOString().slice(0, 16).replace("T", " ");
+    return toUtcIsoOrNull(isoTime)?.slice(0, 16).replace("T", " ") ?? UNKNOWN_TIME_LABEL;
   }
 }
 

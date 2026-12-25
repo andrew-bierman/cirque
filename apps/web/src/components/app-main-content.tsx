@@ -3,10 +3,11 @@ import { CompareView } from "@/components/compare-view";
 import { DashboardView } from "@/components/dashboard-view";
 import { ForecastView } from "@/components/forecast-view";
 import { QueryErrorCard, StaleDataRetryBanner } from "@/components/query-error-card";
+import type { AlertsStatus } from "@/components/telemetry-panels";
 import type { AppTab } from "@/components/top-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isChunkLoadError, tryChunkReload } from "@/lib/chunk-reload";
-import type { SavedMountain } from "@/lib/store";
+import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
 import type { useAppQueries } from "@/lib/use-app-queries";
@@ -42,7 +43,7 @@ const LazyMapView = lazyWithReload<MapViewProps>(() =>
 
 function MapSkeleton() {
   return (
-    <div className="space-y-4">
+    <div role="status" aria-busy="true" aria-label="Loading map" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Skeleton className="h-10 w-64 rounded-full" />
         <Skeleton className="h-10 w-48 rounded-full" />
@@ -85,18 +86,19 @@ function AppDashboardTab({
 }: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
   const allowPreHydrationData = isHydrated || ssrHasData;
-  const isFatalError =
-    allowPreHydrationData && dashboardQuery.isError && compareQuery.isError;
-  const isRefreshError =
-    allowPreHydrationData && (dashboardQuery.isError || compareQuery.isError);
+  const anyPending = dashboardQuery.isPending || compareQuery.isPending;
+  const anyError = dashboardQuery.isError || compareQuery.isError;
+  // DashboardView only honors isLoading / isError while it has no rows to show, so a
+  // half-failed load keeps the skeleton until the other request settles, and the error
+  // card appears only once nothing is in flight and there is still nothing to rank.
+  const isFatalError = allowPreHydrationData && anyError && !anyPending;
+  const isRefreshError = allowPreHydrationData && anyError;
   return (
     <DashboardView
       resorts={resorts}
       dashboard={allowPreHydrationData ? dashboardQuery.data?.data : undefined}
       compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? []) : []}
-      isLoading={
-        !allowPreHydrationData || (dashboardQuery.isPending && compareQuery.isPending)
-      }
+      isLoading={!allowPreHydrationData || anyPending}
       isError={isFatalError}
       isRefreshError={isRefreshError}
       errorMessage={
@@ -142,9 +144,23 @@ function AppForecastTab(props: AppMainContentProps) {
   } = queries;
   const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
+  // Cached alerts stay authoritative through a failed background refresh; only a load
+  // with nothing to show is reported as loading / error instead of "all clear".
+  const alertsStatus: AlertsStatus = pointLocation
+    ? "unavailable"
+    : alertsQuery.data
+      ? "ok"
+      : alertsQuery.isError
+        ? "error"
+        : "loading";
+  // Remount per location so selected day / horizon / telemetry tab never leak from one
+  // mountain to the next. Band is a search param and is deliberately not part of the key,
+  // and the key is stable across refetches for the same location.
+  const locationKey = getSavedMountainId(activeSavedTarget);
 
   return (
     <ForecastView
+      key={locationKey}
       resort={displayResort}
       activeResortSlug={activeResort.slug}
       activeResortName={activeResort.name}
@@ -163,8 +179,14 @@ function AppForecastTab(props: AppMainContentProps) {
       isSaved={isCurrentSaved}
       onToggleSave={() => onToggleSaveMountain(activeSavedTarget)}
       alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
+      alertsStatus={alertsStatus}
+      onRetryAlerts={() => void alertsQuery.refetch()}
       observations={pointLocation ? undefined : observationsQuery.data?.data}
       observationsLoading={!pointLocation && observationsQuery.isPending}
+      observationsError={
+        !pointLocation && observationsQuery.isError && !observationsQuery.data
+      }
+      onRetryObservations={() => void observationsQuery.refetch()}
     />
   );
 }
@@ -269,6 +291,7 @@ function AppAccuracyTab({ isHydrated, queries, effectiveUnit }: AppMainContentPr
   const effectiveScorecard = isHydrated ? accuracyQuery.data?.data : undefined;
   const hasCachedAccuracy = Boolean(effectiveScorecard);
   const effectiveIsError = isHydrated && accuracyQuery.isError;
+  const isLoading = (!isHydrated || accuracyQuery.isPending) && !hasCachedAccuracy;
   if (effectiveIsError && !hasCachedAccuracy) {
     return (
       <QueryErrorCard
@@ -286,11 +309,19 @@ function AppAccuracyTab({ isHydrated, queries, effectiveUnit }: AppMainContentPr
           onRetry={() => accuracyQuery.refetch()}
         />
       )}
-      <AccuracyDashboard
-        scorecard={effectiveScorecard}
-        isLoading={(!isHydrated || accuracyQuery.isPending) && !hasCachedAccuracy}
-        unit={effectiveUnit}
-      />
+      {/* The wrapper stays mounted so AccuracyDashboard keeps its state; it only carries
+          the loading semantics while the skeleton is showing. */}
+      <div
+        role={isLoading ? "status" : undefined}
+        aria-busy={isLoading || undefined}
+        aria-label={isLoading ? "Loading accuracy scorecard" : undefined}
+      >
+        <AccuracyDashboard
+          scorecard={effectiveScorecard}
+          isLoading={isLoading}
+          unit={effectiveUnit}
+        />
+      </div>
     </div>
   );
 }

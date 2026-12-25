@@ -21,6 +21,7 @@ import {
   Check,
   Compass,
   Share2,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -34,6 +35,20 @@ export interface ResortHeaderProps {
   isSaved?: boolean;
   onToggleSave?: () => void;
 }
+
+type CopyState = "idle" | "copied" | "failed";
+
+const COPY_STATE_LABEL: Record<CopyState, string> = {
+  idle: "Share",
+  copied: "Copied",
+  failed: "Copy failed",
+};
+
+const COPY_STATE_ANNOUNCEMENT: Record<CopyState, string> = {
+  idle: "",
+  copied: "Forecast link copied to clipboard",
+  failed: "Could not copy the forecast link",
+};
 
 function getPowderTier(powderScore: number): string {
   if (powderScore >= 9) return "Deep Powder";
@@ -52,7 +67,7 @@ export function ResortHeader({
   isSaved = false,
   onToggleSave,
 }: ResortHeaderProps) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<CopyState>("idle");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -66,15 +81,12 @@ export function ResortHeader({
   const handleShare = async () => {
     const href = typeof window !== "undefined" ? window.location.href : "";
     const ok = await copyForecastUrl(href);
-    if (!ok) {
-      return;
-    }
-    setCopied(true);
+    setCopyState(ok ? "copied" : "failed");
     if (copyTimerRef.current !== null) {
       clearTimeout(copyTimerRef.current);
     }
     copyTimerRef.current = setTimeout(() => {
-      setCopied(false);
+      setCopyState("idle");
       copyTimerRef.current = null;
     }, 2000);
   };
@@ -146,18 +158,26 @@ export function ResortHeader({
             title="Copy forecast link"
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-              copied
+              copyState === "copied"
                 ? "border-glacier/40 bg-glacier-soft text-glacier"
-                : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+                : copyState === "failed"
+                  ? "border-rose/40 bg-rose/10 text-rose"
+                  : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
             )}
           >
-            {copied ? (
+            {copyState === "copied" ? (
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : copyState === "failed" ? (
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{copied ? "Copied" : "Share"}</span>
+            <span>{COPY_STATE_LABEL[copyState]}</span>
           </button>
+          {/* Always mounted so assistive tech registers the live region before it changes. */}
+          <span aria-live="polite" className="sr-only">
+            {COPY_STATE_ANNOUNCEMENT[copyState]}
+          </span>
         </div>
       </div>
 

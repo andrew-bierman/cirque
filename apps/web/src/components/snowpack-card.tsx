@@ -1,34 +1,47 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type UnitSystem, formatElevation, formatSnow, formatSwe, formatTemp } from "@/lib/units";
 import type { ObservationsResponse } from "@cirque/contracts";
-import { Radio } from "lucide-react";
+import { AlertCircle, Radio, RefreshCw } from "lucide-react";
 
 export interface SnowpackCardProps {
   observations?: ObservationsResponse;
   isLoading: boolean;
+  /** True when the observations request failed and no cached stations exist. */
+  isError?: boolean;
+  onRetry?: () => void;
   unit: UnitSystem;
   embedded?: boolean;
 }
 
+const LOADING_LABEL = "Loading SNOTEL observations";
+
 export function SnowpackCard({
   observations,
   isLoading,
+  isError = false,
+  onRetry,
   unit,
   embedded = false,
 }: SnowpackCardProps) {
   if (isLoading) {
     if (embedded) {
       return (
-        <div className="space-y-3">
+        <div role="status" aria-busy="true" aria-label={LOADING_LABEL} className="space-y-3">
           <Skeleton className="h-5 w-44" />
           <Skeleton className="h-24 w-full" />
         </div>
       );
     }
     return (
-      <Card className="flex h-full flex-col">
+      <Card
+        role="status"
+        aria-busy="true"
+        aria-label={LOADING_LABEL}
+        className="flex h-full flex-col"
+      >
         <CardHeader>
           <Skeleton className="h-5 w-44" />
           <Skeleton className="h-4 w-64" />
@@ -43,7 +56,34 @@ export function SnowpackCard({
   const stations = observations?.stations ?? [];
 
   const body =
-    stations.length === 0 ? (
+    stations.length === 0 && isError ? (
+      <div
+        role="group"
+        aria-label="SNOTEL observations unavailable"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-surface-subtle/50 px-4 py-4 text-xs text-ink-secondary"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-ink">SNOTEL observations unavailable</p>
+            <p className="text-ink-muted">
+              Could not load station measurements; modeled snowpack estimates are still shown.
+            </p>
+          </div>
+        </div>
+        {onRetry && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Retry loading SNOTEL observations"
+            onClick={onRetry}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        )}
+      </div>
+    ) : stations.length === 0 ? (
       <div className="rounded-xl border border-border/60 bg-surface-subtle/50 px-4 py-6 text-center text-xs text-ink-muted">
         No USDA NRCS SNOTEL stations are linked to this mountain; tracking modeled SWE and elevation snowpack estimates.
       </div>

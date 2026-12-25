@@ -1,6 +1,7 @@
 import { PrimaryNavPill } from "@/components/primary-nav-pill";
 import { SettingsPopover } from "@/components/settings-popover";
 import { SpotlightSearch } from "@/components/spotlight-search";
+import { useOnlineStatus } from "@/lib/query-persistence";
 import type { AppTab } from "@/lib/search-params";
 import type { SavedMountain } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
@@ -36,6 +37,13 @@ export function TopBar({
   activeTab,
   isOfflinePreview,
 }: TopBarProps) {
+  // isOfflinePreview covers two different situations: the browser is offline and real
+  // cached data is on screen, or a request fell back to the bundled preview fixtures.
+  const isOnline = useOnlineStatus();
+  const offlineIndicatorLabel = isOnline
+    ? "Preview data — live API unreachable, showing sample fixtures"
+    : "Offline — showing cached data";
+
   return (
     <header className="relative z-30 border-b border-border/70 bg-surface/80 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-border dark:bg-surface/80 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_1px_12px_rgba(2,6,23,0.35)]">
       <a
@@ -67,8 +75,8 @@ export function TopBar({
               <span
                 role="img"
                 className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber sm:h-2 sm:w-2"
-                title="Offline preview fixture active"
-                aria-label="Offline preview fixture active"
+                title={offlineIndicatorLabel}
+                aria-label={offlineIndicatorLabel}
               />
             )}
           </div>

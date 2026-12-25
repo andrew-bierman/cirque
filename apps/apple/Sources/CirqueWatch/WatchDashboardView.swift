@@ -12,6 +12,14 @@ struct WatchDashboardView: View {
         store.resorts.filter { !store.isFavorite($0.slug) }
     }
 
+    /// Server-ranked 7-day leaders; `compareItems` arrives in catalog order, so it is sorted here.
+    private var topSnowItems: [CompareResortItem] {
+        if let leaders = store.dashboard?.leaders, !leaders.isEmpty {
+            return Array(leaders.prefix(5))
+        }
+        return Array(store.compareItems.sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }.prefix(5))
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -23,9 +31,9 @@ struct WatchDashboardView: View {
                     }
                 }
 
-                if !store.compareItems.isEmpty {
+                if !topSnowItems.isEmpty {
                     Section("Top Snow (7d)") {
-                        ForEach(store.compareItems.prefix(5)) { item in
+                        ForEach(topSnowItems) { item in
                             NavigationLink(value: item.slug) {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -77,7 +85,8 @@ struct WatchDashboardView: View {
                     Button {
                         Task { await store.refreshDashboard() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
                     }
                     .disabled(store.isLoading)
                 }

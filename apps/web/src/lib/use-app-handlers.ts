@@ -212,6 +212,10 @@ export function useAppHandlers({
     void navigate({
       to: ".",
       search: (prev: Record<string, unknown>) => ({ ...prev, band }),
+      // Band is a view toggle, not a destination: keep Back pointing at the previous page
+      // and keep the reader's scroll position.
+      replace: true,
+      resetScroll: false,
     });
   };
 

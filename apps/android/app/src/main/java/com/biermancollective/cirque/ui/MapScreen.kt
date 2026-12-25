@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -18,17 +20,20 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,17 +59,30 @@ fun MapScreen(
     leaders: List<CompareResortItem>,
     unitSystem: UnitSystem,
     onSelectResort: (String) -> Unit,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
 ) {
     val regions = remember(resorts) {
-        listOf("All") + resorts.map { it.region }.distinct().sorted()
+        listOf(ALL_REGIONS) + resorts.map { it.region }.distinct().sorted()
     }
-    var selectedRegion by remember { mutableStateOf("All") }
-    var selectedSlug by remember { mutableStateOf<String?>(null) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var savedRegion by rememberSaveable { mutableStateOf(ALL_REGIONS) }
+    var selectedSlug by rememberSaveable { mutableStateOf<String?>(null) }
+    var scale by rememberSaveable { mutableFloatStateOf(1f) }
+    // Offset has no built-in saver, so the pan is kept as two saveable floats.
+    var panX by rememberSaveable { mutableFloatStateOf(0f) }
+    var panY by rememberSaveable { mutableFloatStateOf(0f) }
+    val panOffset = Offset(panX, panY)
 
+    if (resorts.isEmpty()) {
+        MapEmptyState(isLoading = isLoading, errorMessage = errorMessage, onRetry = onRetry)
+        return
+    }
+
+    // A restored region can be missing from a refreshed catalog; fall back to all resorts.
+    val selectedRegion = if (savedRegion in regions) savedRegion else ALL_REGIONS
     val filteredResorts = remember(resorts, selectedRegion) {
-        if (selectedRegion == "All") resorts else resorts.filter { it.region == selectedRegion }
+        if (selectedRegion == ALL_REGIONS) resorts else resorts.filter { it.region == selectedRegion }
     }
     val leaderBySlug = remember(leaders) { leaders.associateBy { it.slug } }
     val selectedResort = remember(filteredResorts, selectedSlug) {
@@ -107,9 +125,10 @@ fun MapScreen(
                 FilterChip(
                     selected = selectedRegion == region,
                     onClick = {
-                        selectedRegion = region
+                        savedRegion = region
                         scale = 1f
-                        panOffset = Offset.Zero
+                        panX = 0f
+                        panY = 0f
                     },
                     label = { Text(region) },
                 )
@@ -140,7 +159,8 @@ fun MapScreen(
                     .pointerInput(filteredResorts, bounds) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             scale = (scale * zoom).coerceIn(1f, 5f)
-                            panOffset += pan
+                            panX += pan.x
+                            panY += pan.y
                         }
                     }
                     .pointerInput(filteredResorts, bounds, scale, panOffset, tapHitRadiusPx) {
@@ -219,7 +239,8 @@ fun MapScreen(
                 IconButton(
                     onClick = {
                         scale = 1f
-                        panOffset = Offset.Zero
+                        panX = 0f
+                        panY = 0f
                     },
                 ) {
                     Icon(Icons.Default.RestartAlt, contentDescription = "Reset map zoom")
@@ -281,6 +302,57 @@ fun MapScreen(
         }
     }
 }
+
+@Composable
+private fun MapEmptyState(
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .testTag("map_screen"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator()
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (errorMessage != null) "Could not load mountains" else "No resorts available",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = errorMessage ?: "Tap retry to reload the resort map.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = onRetry) {
+                    Text("Retry")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Snow data for the map pins. The dashboard covers the whole catalog while `/v1/compare`
+ * returns only featured or saved resorts, so dashboard rows win and compare rows only
+ * fill in resorts the dashboard lacks.
+ */
+internal fun mergeMapLeaders(
+    dashboardLeaders: List<CompareResortItem>,
+    compareItems: List<CompareResortItem>,
+): List<CompareResortItem> {
+    val dashboardSlugs = dashboardLeaders.map { it.slug }.toSet()
+    return dashboardLeaders + compareItems.filter { it.slug !in dashboardSlugs }
+}
+
+private const val ALL_REGIONS = "All"
 
 private data class GeoBounds(
     val minLon: Double,

@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { getCirqueCollections } from "@/lib/collections";
 import {
   QUERY_CACHE_MAX_AGE_MS,
   QUERY_CACHE_STORAGE_KEY,
+  QUERY_PERSIST_THROTTLE_MS,
   type SyncStorageLike,
   createCirqueQueryClient,
   createQueryPersister,
@@ -45,23 +46,85 @@ describe("query-persistence", () => {
   });
 
   test("createQueryPersister persists and restores dehydrated client state", async () => {
-    const backing = createMemoryStorage();
-    const persister = createQueryPersister(backing);
-    const sampleClient = {
-      timestamp: Date.now(),
-      buster: "",
-      clientState: {
-        mutations: [],
-        queries: [],
-      },
-    };
+    jest.useFakeTimers();
+    try {
+      const backing = createMemoryStorage();
+      const persister = createQueryPersister(backing);
+      const sampleClient = {
+        timestamp: Date.now(),
+        buster: "",
+        clientState: {
+          mutations: [],
+          queries: [],
+        },
+      };
 
-    await persister.persistClient(sampleClient);
-    // Allow throttled persister to flush if needed, or check immediate/restored value.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(backing.getItem(QUERY_CACHE_STORAGE_KEY)).not.toBeNull();
-    const restored = await persister.restoreClient();
-    expect(restored?.timestamp).toBe(sampleClient.timestamp);
+      await persister.persistClient(sampleClient);
+      // Writes are throttled: nothing reaches storage until the throttle window elapses.
+      jest.advanceTimersByTime(QUERY_PERSIST_THROTTLE_MS - 1);
+      expect(backing.getItem(QUERY_CACHE_STORAGE_KEY)).toBeNull();
+      jest.advanceTimersByTime(1);
+      expect(backing.getItem(QUERY_CACHE_STORAGE_KEY)).not.toBeNull();
+
+      const restored = await persister.restoreClient();
+      expect(restored?.timestamp).toBe(sampleClient.timestamp);
+
+      await persister.removeClient();
+      expect(backing.getItem(QUERY_CACHE_STORAGE_KEY)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("createSafeLocalStorage swallows getItem and removeItem failures", () => {
+    const fail = () => {
+      throw new Error("SecurityError: storage is disabled");
+    };
+    const safe = createSafeLocalStorage({ getItem: fail, setItem: fail, removeItem: fail });
+    expect(safe).toBeDefined();
+    expect(safe?.getItem("k")).toBeNull();
+    expect(() => safe?.removeItem("k")).not.toThrow();
+    expect(() => safe?.setItem("k", "v")).not.toThrow();
+  });
+
+  test("createSafeLocalStorage passes reads, writes, and removals through to a healthy storage", () => {
+    const backing = createMemoryStorage();
+    const safe = createSafeLocalStorage(backing);
+    safe?.setItem("k", "v");
+    expect(backing.getItem("k")).toBe("v");
+    expect(safe?.getItem("k")).toBe("v");
+    safe?.removeItem("k");
+    expect(backing.getItem("k")).toBeNull();
+  });
+
+  test("createSafeLocalStorage is undefined during SSR when no storage is injected", () => {
+    expect(typeof window).toBe("undefined");
+    expect(createSafeLocalStorage()).toBeUndefined();
+  });
+
+  test("formatCachedAgeLabel switches units exactly at the minute, hour, and day boundaries", () => {
+    const now = 1_700_000_000_000;
+    const SECOND = 1000;
+    const MINUTE = 60 * SECOND;
+    const HOUR = 60 * MINUTE;
+    expect(formatCachedAgeLabel(now, now)).toBe("Cached just now");
+    expect(formatCachedAgeLabel(now - 59 * SECOND, now)).toBe("Cached just now");
+    expect(formatCachedAgeLabel(now - 60 * SECOND, now)).toBe("Cached 1m ago");
+    expect(formatCachedAgeLabel(now - 59 * MINUTE, now)).toBe("Cached 59m ago");
+    expect(formatCachedAgeLabel(now - 60 * MINUTE, now)).toBe("Cached 1h ago");
+    expect(formatCachedAgeLabel(now - (60 * MINUTE - 1), now)).toBe("Cached 59m ago");
+    expect(formatCachedAgeLabel(now - 23 * HOUR, now)).toBe("Cached 23h ago");
+    expect(formatCachedAgeLabel(now - (24 * HOUR - 1), now)).toBe("Cached 23h ago");
+    expect(formatCachedAgeLabel(now - 24 * HOUR, now)).toBe("Cached 1d ago");
+  });
+
+  test("formatCachedAgeLabel clamps a future timestamp and rejects invalid ones", () => {
+    const now = 1_700_000_000_000;
+    // Clock skew: data "from the future" is treated as fresh rather than negative.
+    expect(formatCachedAgeLabel(now + 5 * 60_000, now)).toBe("Cached just now");
+    expect(formatCachedAgeLabel(Number.NaN, now)).toBe("Cached");
+    expect(formatCachedAgeLabel(-1, now)).toBe("Cached");
+    expect(formatCachedAgeLabel(Number.POSITIVE_INFINITY, now)).toBe("Cached");
   });
 
   test("formatCachedAgeLabel formats elapsed cache ages cleanly", () => {

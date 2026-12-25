@@ -47,6 +47,28 @@ function parseOptionalNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+// Mirrors the bounds enforced by GET /v1/forecast/point
+// (apps/api/src/routes/point-forecast.ts); values outside them are a 400 there,
+// so they are dropped here and the API defaults apply instead.
+const MIN_POINT_ELEVATION_M = -500;
+const MAX_POINT_ELEVATION_M = 9000;
+const MAX_TIMEZONE_LENGTH = 100;
+
+function isValidPointTimezone(timezone: string): boolean {
+  if (timezone === "auto") {
+    return true;
+  }
+  if (timezone.length === 0 || timezone.length > MAX_TIMEZONE_LENGTH) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: timezone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function validateCirqueSearch(
   search: Record<string, unknown>,
 ): CirqueSearchParams {
@@ -89,8 +111,17 @@ export function validateForecastSearch(
     result.lat = lat;
     result.lon = lon;
     const elevationM = parseOptionalNumber(search.elevationM);
-    if (elevationM !== undefined) {
+    if (
+      elevationM !== undefined &&
+      elevationM >= MIN_POINT_ELEVATION_M &&
+      elevationM <= MAX_POINT_ELEVATION_M
+    ) {
       result.elevationM = Math.round(elevationM);
+    } else if (search.elevationM !== undefined) {
+      // TanStack Router builds match.search as { ...rawUrlSearch, ...validated }, so a
+      // rejected value has to be overridden explicitly or Route.useSearch() still
+      // returns the raw one.
+      result.elevationM = undefined;
     }
     const name = parseOptionalString(search.name);
     if (name) result.name = name;
@@ -99,7 +130,12 @@ export function validateForecastSearch(
     const country = parseOptionalString(search.country);
     if (country) result.country = country;
     const timezone = parseOptionalString(search.timezone);
-    if (timezone) result.timezone = timezone;
+    if (timezone && isValidPointTimezone(timezone)) {
+      result.timezone = timezone;
+    } else if (search.timezone !== undefined) {
+      // Same raw-search pass-through as elevationM above.
+      result.timezone = undefined;
+    }
   }
 
   return result;

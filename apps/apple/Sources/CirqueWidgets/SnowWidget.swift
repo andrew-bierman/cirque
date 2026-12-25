@@ -12,6 +12,9 @@ public struct SnowWidgetEntry: TimelineEntry, Sendable {
     public let snowQuality: String
     public let headline: String
     public let unitSystem: UnitSystem
+    /// True when the values are the bundled sample standing in after a failed fetch.
+    /// The view redacts these so sample numbers are never read as a live forecast.
+    public let isPlaceholder: Bool
 
     public init(
         date: Date,
@@ -22,7 +25,8 @@ public struct SnowWidgetEntry: TimelineEntry, Sendable {
         powderScore: Double,
         snowQuality: String,
         headline: String,
-        unitSystem: UnitSystem = .imperial
+        unitSystem: UnitSystem = .imperial,
+        isPlaceholder: Bool = false
     ) {
         self.date = date
         self.resortName = resortName
@@ -33,6 +37,7 @@ public struct SnowWidgetEntry: TimelineEntry, Sendable {
         self.snowQuality = snowQuality
         self.headline = headline
         self.unitSystem = unitSystem
+        self.isPlaceholder = isPlaceholder
     }
 }
 
@@ -52,7 +57,8 @@ public struct SnowWidgetProvider: TimelineProvider {
     }
 
     public func getSnapshot(in context: Context, completion: @escaping (SnowWidgetEntry) -> Void) {
-        completion(Self.fallbackEntry())
+        // The widget gallery shows the snapshot, so it carries readable sample data, not redaction.
+        completion(Self.fallbackEntry(isPlaceholder: false))
     }
 
     public func getTimeline(in context: Context, completion: @escaping (Timeline<SnowWidgetEntry>) -> Void) {
@@ -75,9 +81,9 @@ public struct SnowWidgetProvider: TimelineProvider {
         return fallbackEntry()
     }
 
-    private static func fallbackEntry() -> SnowWidgetEntry {
+    private static func fallbackEntry(isPlaceholder: Bool = true) -> SnowWidgetEntry {
         if let forecast = try? CirqueFixtures.loadAltaForecast() {
-            return entry(from: forecast)
+            return entry(from: forecast, isPlaceholder: isPlaceholder)
         }
         return SnowWidgetEntry(
             date: Date(),
@@ -87,11 +93,12 @@ public struct SnowWidgetProvider: TimelineProvider {
             snow48hCm: 28.4,
             powderScore: 9.1,
             snowQuality: "Blower Powder",
-            headline: "18 cm of cold-smoke Utah powder targeting Collins Mid."
+            headline: "18 cm of cold-smoke Utah powder targeting Collins Mid.",
+            isPlaceholder: isPlaceholder
         )
     }
 
-    private static func entry(from forecast: ForecastResponse) -> SnowWidgetEntry {
+    private static func entry(from forecast: ForecastResponse, isPlaceholder: Bool = false) -> SnowWidgetEntry {
         let mid = forecast.bands.mid
         return SnowWidgetEntry(
             date: Date(),
@@ -101,7 +108,8 @@ public struct SnowWidgetProvider: TimelineProvider {
             snow48hCm: mid.snow48h.p50Cm,
             powderScore: mid.powderScore,
             snowQuality: mid.snowQuality.displayName,
-            headline: forecast.briefing.headline
+            headline: forecast.briefing.headline,
+            isPlaceholder: isPlaceholder
         )
     }
 }
@@ -115,6 +123,12 @@ public struct SnowWidgetEntryView: View {
     }
 
     public var body: some View {
+        content
+            .redacted(reason: entry.isPlaceholder ? .placeholder : [])
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch family {
         case .accessoryCircular:
             accessoryCircularView

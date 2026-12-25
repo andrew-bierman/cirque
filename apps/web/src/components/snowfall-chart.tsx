@@ -3,7 +3,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FORECAST_HORIZONS, type ForecastHorizon, getHorizonHours } from "@/lib/hourly";
 import { loadRecharts } from "@/lib/recharts-loader";
-import { type UnitSystem, cmToIn, elevationUnitLabel, mToFt, snowUnitLabel } from "@/lib/units";
+import {
+  type UnitSystem,
+  cmToIn,
+  elevationUnitLabel,
+  formatSnowDisplayValue,
+  mToFt,
+  snowUnitLabel,
+} from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
 import { Suspense, use, useMemo, useState } from "react";
 
@@ -139,7 +146,7 @@ function SnowfallChartCanvas({
               return [`${payload.cumulative} ${snowLabel}`, "Cumulative Total"];
             }
             if (name === "snowLine") {
-              return [`${Number(value).toLocaleString()} ${elevLabel}`, "Snow Line"];
+              return [`${Number(value).toLocaleString("en-US")} ${elevLabel}`, "Snow Line"];
             }
             return null;
           }}
@@ -301,7 +308,7 @@ export function SnowfallChart({
           </TabsTrigger>
         ))}
         <TabsTrigger value="daily" className="px-2 py-1 text-xs tabular-nums sm:px-2.5">
-          {band.daily.length}d Daily
+          {band.daily.length > 0 ? `${band.daily.length}d Daily` : "Daily"}
         </TabsTrigger>
       </TabsList>
     </Tabs>
@@ -343,7 +350,7 @@ export function SnowfallChart({
         </span>
         <span className="inline-flex items-center gap-2">
           <span className="h-0.5 w-4 border-t-2 border-dashed border-glacier" />
-          Cumulative ({totalCumulative} {snowLabel})
+          Cumulative ({formatSnowDisplayValue(totalCumulative, unit)} {snowLabel})
         </span>
         <span className="inline-flex items-center gap-2">
           <span className="h-2.5 w-4 rounded-xs bg-glacier/25" />
@@ -355,7 +362,7 @@ export function SnowfallChart({
         </span>
         <span className="inline-flex items-center gap-2">
           <span className="h-0.5 w-4 border-t border-dashed border-ink-muted" />
-          Selected elevation ({bandElevation.toLocaleString()} {elevLabel})
+          Selected elevation ({bandElevation.toLocaleString("en-US")} {elevLabel})
         </span>
       </div>
     </>

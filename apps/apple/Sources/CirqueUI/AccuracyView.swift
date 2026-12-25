@@ -306,7 +306,10 @@ public struct AccuracyView: View {
     }
 
     private func horizonChartCard(_ scorecard: AccuracyScorecard) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let unit = store.unitSystem
+        let axisLabel = "MAE (\(CirqueUnits.snowUnitLabel(unit)))"
+
+        return VStack(alignment: .leading, spacing: 12) {
             Label("MAE by Forecast Horizon (Lower is Better)", systemImage: "chart.bar.xaxis")
                 .font(.headline)
 
@@ -314,27 +317,27 @@ public struct AccuracyView: View {
                 ForEach(scorecard.horizons) { horizon in
                     BarMark(
                         x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE (cm)", horizon.cirqueMaeCm)
+                        y: .value("MAE", CirqueUnits.snowValue(horizon.cirqueMaeCm, unit: unit))
                     )
                     .position(by: .value("Model", "Cirque ML"))
                     .foregroundStyle(Color.cyan)
 
                     BarMark(
                         x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE (cm)", horizon.nwsMaeCm)
+                        y: .value("MAE", CirqueUnits.snowValue(horizon.nwsMaeCm, unit: unit))
                     )
                     .position(by: .value("Model", "NWS Blend"))
                     .foregroundStyle(Color.indigo)
 
                     BarMark(
                         x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE (cm)", horizon.rawNwpMaeCm)
+                        y: .value("MAE", CirqueUnits.snowValue(horizon.rawNwpMaeCm, unit: unit))
                     )
                     .position(by: .value("Model", "Raw NWP"))
                     .foregroundStyle(Color.secondary.opacity(0.6))
                 }
             }
-            .chartYAxisLabel("MAE (cm)")
+            .chartYAxisLabel(axisLabel)
             .frame(height: 210)
         }
         .padding(16)
@@ -363,9 +366,9 @@ public struct AccuracyView: View {
                     }
 
                     HStack(spacing: 14) {
-                        metricBadge("MAE", String(format: "%.1f cm", model.maeCm))
-                        metricBadge("RMSE", String(format: "%.1f cm", model.rmseCm))
-                        metricBadge("Bias", String(format: "%+.1f cm", model.biasCm))
+                        metricBadge("MAE", store.formatSnow(model.maeCm))
+                        metricBadge("RMSE", store.formatSnow(model.rmseCm))
+                        metricBadge("Bias", (model.biasCm > 0 ? "+" : "") + store.formatSnow(model.biasCm))
                         metricBadge("SLR MAE", String(format: "%.1f", model.slrMae))
                         metricBadge("Skill", String(format: "%+.0f%%", model.skillScoreVsRaw * 100))
                     }

@@ -54,7 +54,7 @@ public struct ResortDetailView: View {
                     if let forecast = store.currentForecast {
                         let band = forecast.bands[store.selectedBand]
 
-                        if store.usingOfflineFallback {
+                        if store.usingOfflineFallback || store.currentForecastCachedAt != nil {
                             offlineBanner
                         }
 
@@ -81,12 +81,20 @@ public struct ResortDetailView: View {
                         modelComparisonSection(models: forecast.models)
                         snotelObservationsSection(observations: store.currentObservations)
                         provenanceFooter(provenance: forecast.provenance)
+                    } else if store.isLoading {
+                        ProgressView("Loading forecast…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
                     } else {
-                        ContentUnavailableView(
-                            "No Forecast Available",
-                            systemImage: "cloud.snow",
-                            description: Text("Pull to refresh or check your connection.")
-                        )
+                        ContentUnavailableView {
+                            Label("No Forecast Available", systemImage: "cloud.snow")
+                        } description: {
+                            Text(store.lastError ?? "Pull to refresh or check your connection.")
+                        } actions: {
+                            Button("Retry") {
+                                Task { await store.refreshCurrentResort() }
+                            }
+                        }
                         .padding(.top, 48)
                     }
                 }
@@ -136,11 +144,19 @@ public struct ResortDetailView: View {
         #endif
     }
 
+    /// Offline wording when nothing is reachable; otherwise only this forecast failed to refresh.
+    private var staleStatusLabel: String {
+        if !store.usingOfflineFallback, let cachedAt = store.currentForecastCachedAt {
+            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+        }
+        return store.offlineStatusLabel(for: store.currentForecastCachedAt)
+    }
+
     private var offlineBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: store.usingOfflineFallback ? "icloud.slash" : "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
-            Text(store.offlineStatusLabel(for: store.currentForecastCachedAt))
+            Text(staleStatusLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -1120,6 +1136,7 @@ public struct ResortDetailView: View {
                             .padding(.vertical, 10)
                             .padding(.horizontal, 6)
                             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .accessibilityElement(children: .combine)
                             .id(hour.id)
                         }
                     }
@@ -1217,7 +1234,7 @@ public struct ResortDetailView: View {
         for hours: [HourlyPoint],
         daily: [DailySummary]
     ) -> [(dayKey: String, label: String, firstHourId: String)] {
-        let dayNamesByDate = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, $0.dayName) })
+        let dayNamesByDate = Dictionary(daily.map { ($0.date, $0.dayName) }, uniquingKeysWith: { first, _ in first })
         var seen: Set<String> = []
         var buckets: [(dayKey: String, label: String, firstHourId: String)] = []
 
@@ -1307,7 +1324,7 @@ public struct ResortDetailView: View {
                     }
                 }
                 .padding(.vertical, 6)
-                if day.id != band.daily.last?.id {
+                if day.id != days.last?.id {
                     Divider()
                 }
             }

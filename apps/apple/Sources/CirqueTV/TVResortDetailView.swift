@@ -6,6 +6,7 @@ struct TVResortDetailView: View {
     let slug: String
 
     @State private var selectedBand: ElevationBandKey = .summit
+    @State private var hasAttemptedLoad = false
 
     private var resort: Resort? {
         store.resorts.first { $0.slug == slug }
@@ -17,6 +18,18 @@ struct TVResortDetailView: View {
 
     private var observedStation: SnotelObservation? {
         store.observations[slug]?.stations.first
+    }
+
+    /// Set when the forecast on screen is not live: the cached copy or the bundled preview.
+    private var staleStatusLabel: String? {
+        let cachedAt = store.forecastCachedAt[slug]
+        if store.usingOfflineFallback {
+            return store.offlineStatusLabel(for: cachedAt)
+        }
+        if let cachedAt {
+            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+        }
+        return nil
     }
 
     var body: some View {
@@ -31,6 +44,12 @@ struct TVResortDetailView: View {
 
                 if let forecast {
                     let band = forecast.bands[selectedBand]
+
+                    if let staleStatusLabel {
+                        Label(staleStatusLabel, systemImage: "clock.arrow.circlepath")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
 
                     VStack(alignment: .leading, spacing: 12) {
                         Text(forecast.briefing.headline)
@@ -72,8 +91,18 @@ struct TVResortDetailView: View {
                             }
                         }
                     }
-                } else {
+                } else if store.isLoading || !hasAttemptedLoad {
                     ProgressView("Loading forecast…")
+                } else {
+                    ContentUnavailableView {
+                        Label("Forecast Unavailable", systemImage: "cloud.snow")
+                    } description: {
+                        Text(store.lastError ?? "Check your connection and try again.")
+                    } actions: {
+                        Button("Retry") {
+                            Task { await store.selectResort(slug) }
+                        }
+                    }
                 }
 
                 if let station = observedStation {
@@ -105,6 +134,7 @@ struct TVResortDetailView: View {
         .navigationTitle(resort?.name ?? forecast?.resortName ?? "Resort")
         .task(id: slug) {
             await store.selectResort(slug)
+            hasAttemptedLoad = true
         }
     }
 }

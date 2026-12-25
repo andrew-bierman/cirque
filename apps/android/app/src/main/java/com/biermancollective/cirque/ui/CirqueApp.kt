@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +78,12 @@ internal fun CirqueApp(
     val powderAlertMatches = remember(trackedForecasts, powderAlertRules) {
         evaluatePowderAlerts(trackedForecasts, powderAlertRules)
     }
+    val mapLeaders = remember(trackedForecasts, compareState.items) {
+        mergeMapLeaders(trackedForecasts, compareState.items)
+    }
+    // Keeps each tab's scroll position and screen-local state while another tab,
+    // a forecast or the alerts screen is on top.
+    val tabStateHolder = rememberSaveableStateHolder()
 
     var selectedTab by rememberSaveable { mutableStateOf(CirqueTab.MOUNTAINS) }
     var showingForecast by rememberSaveable { mutableStateOf(initialShowingForecast) }
@@ -220,52 +227,55 @@ internal fun CirqueApp(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    when (selectedTab) {
-                        CirqueTab.MOUNTAINS -> MountainsScreen(
-                            state = mountainsState,
-                            savedSlugs = savedSlugs,
-                            unitSystem = unitSystem,
-                            onSearchQueryChange = viewModel::onSearchQueryChange,
-                            onClearSearch = viewModel::clearSearch,
-                            onRefresh = { viewModel.loadMountains(isRefresh = true) },
-                            onToggleSave = viewModel::toggleSavedResort,
-                            onSelectResort = ::openResort,
-                            onSelectSearchResult = ::openPoint,
-                        )
+                    tabStateHolder.SaveableStateProvider(selectedTab.name) {
+                        when (selectedTab) {
+                            CirqueTab.MOUNTAINS -> MountainsScreen(
+                                state = mountainsState,
+                                savedSlugs = savedSlugs,
+                                unitSystem = unitSystem,
+                                onSearchQueryChange = viewModel::onSearchQueryChange,
+                                onClearSearch = viewModel::clearSearch,
+                                onRefresh = { viewModel.loadMountains(isRefresh = true) },
+                                onToggleSave = viewModel::toggleSavedResort,
+                                onSelectResort = ::openResort,
+                                onSelectSearchResult = ::openPoint,
+                            )
 
-                        CirqueTab.COMPARE -> CompareScreen(
-                            state = compareState,
-                            savedSlugs = savedSlugs,
-                            unitSystem = unitSystem,
-                            onRefresh = { viewModel.loadCompare(isRefresh = true) },
-                            onSelectSort = viewModel::setCompareSort,
-                            onToggleSavedOnly = viewModel::setCompareSavedOnly,
-                            onSelectResort = ::openResort,
-                        )
+                            CirqueTab.COMPARE -> CompareScreen(
+                                state = compareState,
+                                savedSlugs = savedSlugs,
+                                unitSystem = unitSystem,
+                                onRefresh = { viewModel.loadCompare(isRefresh = true) },
+                                onSelectSort = viewModel::setCompareSort,
+                                onToggleSavedOnly = viewModel::setCompareSavedOnly,
+                                onSelectResort = ::openResort,
+                            )
 
-                        CirqueTab.MAP -> MapScreen(
-                            resorts = mountainsState.resorts,
-                            leaders = compareState.items.ifEmpty {
-                                mountainsState.dashboard?.leaders.orEmpty()
-                            },
-                            unitSystem = unitSystem,
-                            onSelectResort = ::openResort,
-                        )
+                            CirqueTab.MAP -> MapScreen(
+                                resorts = mountainsState.resorts,
+                                leaders = mapLeaders,
+                                unitSystem = unitSystem,
+                                onSelectResort = ::openResort,
+                                isLoading = mountainsState.isLoading || mountainsState.isRefreshing,
+                                errorMessage = mountainsState.errorMessage,
+                                onRetry = { viewModel.loadMountains(isRefresh = true) },
+                            )
 
-                        CirqueTab.ACCURACY -> AccuracyScreen(
-                            state = accuracyState,
-                            unitSystem = unitSystem,
-                            onRefresh = { viewModel.loadAccuracy(isRefresh = true) },
-                        )
+                            CirqueTab.ACCURACY -> AccuracyScreen(
+                                state = accuracyState,
+                                unitSystem = unitSystem,
+                                onRefresh = { viewModel.loadAccuracy(isRefresh = true) },
+                            )
 
-                        CirqueTab.SETTINGS -> SettingsScreen(
-                            unitSystem = unitSystem,
-                            themePreference = themePreference,
-                            seasonMode = seasonMode,
-                            onSelectUnitSystem = viewModel::setUnitSystem,
-                            onSelectThemePreference = viewModel::setThemePreference,
-                            onSelectSeasonMode = viewModel::setSeasonMode,
-                        )
+                            CirqueTab.SETTINGS -> SettingsScreen(
+                                unitSystem = unitSystem,
+                                themePreference = themePreference,
+                                seasonMode = seasonMode,
+                                onSelectUnitSystem = viewModel::setUnitSystem,
+                                onSelectThemePreference = viewModel::setThemePreference,
+                                onSelectSeasonMode = viewModel::setSeasonMode,
+                            )
+                        }
                     }
                 }
             }

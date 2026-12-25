@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -71,7 +73,13 @@ fun MountainsScreen(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (state.isLoading && state.resorts.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // Scrollable so the pull-to-refresh gesture has a nested-scroll source.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center,
+            ) {
                 CircularProgressIndicator()
             }
         } else {
@@ -127,11 +135,22 @@ fun MountainsScreen(
                                     )
                                 },
                             ) {
-                                Text(
-                                    text = state.searchError,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(12.dp),
-                                )
+                                Column(
+                                    modifier = Modifier.padding(
+                                        start = 12.dp,
+                                        top = 12.dp,
+                                        end = 12.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = state.searchError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    TextButton(onClick = { onSearchQueryChange(state.searchQuery) }) {
+                                        Text("Retry")
+                                    }
+                                }
                             }
                         }
                     }
@@ -361,7 +380,7 @@ private fun ResortRowCard(
             IconButton(onClick = onToggleSave) {
                 Icon(
                     imageVector = if (isSaved) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = if (isSaved) "Remove from saved" else "Save mountain",
+                    contentDescription = if (isSaved) "Remove ${resort.name} from saved" else "Save ${resort.name}",
                     tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
