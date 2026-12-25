@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Custom powder alerts on Web (Dashboard) and Android (bell in the top bar): on-device rules that flag tracked resorts meeting a 24h snowfall and powder score threshold at mid-mountain, sharing `PowderAlertRuleSchema` in `packages/contracts`.
+- Powder alert parity groundwork: the MCP server gains a stateless `evaluate_powder_alerts` tool (rules in, matching resorts out), and `CirqueCore` gains `PowderAlertContractRule` / `PowderAlertContract` (Codable wire rule, evaluator with the contract's test vectors, lenient decoding of `UserStateV1.powderAlertRules`, conversion to the in-app rule). Not yet done: the Apple Powder Alerts screen still uses its own per-band rule model and `cirque.alertRules` storage, and rules do not sync across devices until an API endpoint exists.
 
 ## [1.1.2] - 2026-12-19
 
