@@ -41,7 +41,10 @@ const api = createServer((req, res) => {
       },
     }));
   } else if (req.url === "/v1/compare?slugs=alta%2Csnowbird") {
-    res.end(JSON.stringify([{ slug: "alta" }, { slug: "snowbird" }]));
+    res.end(JSON.stringify([
+      { slug: "alta", name: "Alta", snow24h: { p50Cm: 20 }, powderScore: 8.5 },
+      { slug: "snowbird", name: "Snowbird", snow24h: { p50Cm: 5 }, powderScore: 4.0 },
+    ]));
   } else if (req.url === "/v1/travel/corridors") {
     res.end(JSON.stringify({
       corridors: [{ id: "little-cottonwood-canyon", roadway: "SR-210" }],
@@ -104,12 +107,12 @@ after(async () => {
 
 const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 
-test("real Worker: SDK lists and calls the ten read-only tools through the fixture API", async () => {
+test("real Worker: SDK lists and calls the eleven read-only tools through the fixture API", async () => {
   const client = new Client({ name: "cirque-worker-test", version: "0.1.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 11);
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
     const search = await client.callTool({ name: "search_resorts", arguments: { query: "Alta" } });
 
@@ -154,6 +157,15 @@ test("real Worker: SDK lists and calls the ten read-only tools through the fixtu
     const accuracy = await client.callTool({ name: "get_accuracy_summary", arguments: {} });
     assert.equal(accuracy.structuredContent.data.scorecard.benchmarkName, "CirqueBench-CONUS-v3");
     assert.equal(accuracy.structuredContent.data.liveSummary.sampleCount, 12);
+    const powderAlerts = await client.callTool({
+      name: "evaluate_powder_alerts",
+      arguments: {
+        rules: [{ id: "alta-deep", resortSlug: "alta", minSnow24hCm: 15, minPowderScore: 7 }],
+        slugs: ["alta", "snowbird"],
+      },
+    });
+    assert.equal(powderAlerts.structuredContent.data.evaluated, 2);
+    assert.deepEqual(powderAlerts.structuredContent.data.matches.map((m) => m.slug), ["alta"]);
 
     // Exercise resource listing and hardened resources over Streamable HTTP
     const { resources } = await client.listResources();
