@@ -55,7 +55,7 @@ export function TopBar({
       <div className="mx-auto max-w-6xl px-2.5 sm:px-6">
         <div className="flex h-14 items-center justify-between gap-1.5 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 lg:gap-4">
           {/* Left: Logo + Cirque wordmark + offline indicator */}
-          <div className="flex shrink-0 items-center gap-1 sm:justify-self-start sm:gap-2">
+          <div className="relative flex shrink-0 items-center sm:justify-self-start sm:gap-2">
             <Link
               to="/"
               className="flex shrink-0 items-center gap-2 rounded-lg text-left transition-opacity duration-150 hover:opacity-90 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
@@ -74,7 +74,9 @@ export function TopBar({
             {isOfflinePreview && (
               <span
                 role="img"
-                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber sm:h-2 sm:w-2"
+                // Out of flow on mobile, where the nav is centered in the space left over, so the
+                // dot appearing after load does not shift it.
+                className="absolute left-full ml-1 h-1.5 w-1.5 rounded-full bg-amber sm:static sm:ml-0 sm:h-2 sm:w-2 sm:shrink-0"
                 title={offlineIndicatorLabel}
                 aria-label={offlineIndicatorLabel}
               />

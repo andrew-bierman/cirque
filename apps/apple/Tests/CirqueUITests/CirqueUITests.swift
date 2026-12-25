@@ -50,12 +50,32 @@ final class CirqueUITests: XCTestCase {
     private func dashboardLeaderRow(slug: String, in app: XCUIApplication) -> XCUIElement {
         let row = app.buttons["dashboard-leader-\(slug)"]
         _ = row.waitForExistence(timeout: 3)
+        // A SwiftUI List is a collection view on iOS, not a scroll view.
+        scrollUp(app.collectionViews.firstMatch, upTo: 12) { isClearOfBars(row, in: app) }
+        return row
+    }
+
+    /// Swipes up until the condition holds, giving up after `limit` swipes.
+    @MainActor
+    private func scrollUp(_ container: XCUIElement, upTo limit: Int, until condition: () -> Bool) {
         var swipes = 0
-        while !isClearOfBars(row, in: app), swipes < 12 {
-            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        while !condition(), swipes < limit {
+            container.swipeUp(velocity: .slow)
             swipes += 1
         }
-        return row
+    }
+
+    @MainActor
+    private func waitForLabel(
+        of element: XCUIElement,
+        toContain text: String,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND label CONTAINS %@", text),
+            object: element
+        )
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
     @MainActor
@@ -144,6 +164,10 @@ final class CirqueUITests: XCTestCase {
         let anyLeader = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "dashboard-leader-")
         ).firstMatch
+        // Leaders are the last section and rows are lazy, so on a short screen none exists yet.
+        if !anyLeader.waitForExistence(timeout: 3) {
+            scrollUp(app.collectionViews.firstMatch, upTo: 4) { anyLeader.exists }
+        }
         XCTAssertTrue(anyLeader.exists, "Dashboard should still list storm leaders while offline")
     }
 
@@ -252,13 +276,86 @@ final class CirqueUITests: XCTestCase {
         )
 
         // The launch arguments restore the two default rules; the first one watches Alta.
+        // Rows are lazy, so scroll if one is below the fold. Swipe the app rather than a collection
+        // view: the dashboard's list may still be in the hierarchy behind the sheet.
+        let altaToggle = app.switches["Alert rule for Alta Ski Area"].firstMatch
+        if !altaToggle.waitForExistence(timeout: 5) {
+            scrollUp(app, upTo: 4) { altaToggle.exists }
+        }
         XCTAssertTrue(
-            app.switches["Alert rule for Alta Ski Area"].firstMatch.waitForExistence(timeout: 5),
+            altaToggle.exists,
             "The default Alta rule's toggle should be reachable by its accessibility label"
         )
+        let anyResortToggle = app.switches["Alert rule for Any Watched Resort"].firstMatch
+        scrollUp(app, upTo: 4) { anyResortToggle.exists }
         XCTAssertTrue(
-            app.switches["Alert rule for Any Watched Resort"].firstMatch.exists,
+            anyResortToggle.exists,
             "The default any-resort rule's toggle should be reachable by its accessibility label"
+        )
+    }
+
+    @MainActor
+    func testCompareFilterMenuChangesRegion() throws {
+        let app = launchApp()
+        app.tabBars.firstMatch.buttons["Compare"].tap()
+        XCTAssertTrue(app.navigationBars["Resort Compare"].waitForExistence(timeout: 10))
+
+        let activeFilter = app.descendants(matching: .any)
+            .matching(identifier: "compare-active-filter").firstMatch
+        XCTAssertTrue(
+            waitForLabel(of: activeFilter, toContain: "All Regions"),
+            "Compare should show on screen that no region filter is active"
+        )
+
+        let menu = app.buttons["compare-filter-menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "Compare should offer its filter menu in the toolbar")
+        menu.tap()
+
+        let japanOption = app.buttons["Japan"].firstMatch
+        XCTAssertTrue(japanOption.waitForExistence(timeout: 5), "The filter menu should list Japan as a region")
+        japanOption.tap()
+
+        XCTAssertTrue(
+            waitForLabel(of: activeFilter, toContain: "Japan"),
+            "The on-screen filter line should name the chosen region"
+        )
+        XCTAssertTrue(
+            waitForLabel(of: menu, toContain: "Japan"),
+            "The filter menu's accessibility label should name the chosen region"
+        )
+
+        let niseko = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Niseko United")).firstMatch
+        XCTAssertTrue(niseko.waitForExistence(timeout: 5), "Japanese resorts should stay listed")
+        let alta = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Alta Ski Area")).firstMatch
+        let altaGone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: alta)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [altaGone], timeout: 5),
+            .completed,
+            "Resorts outside the chosen region should be filtered out"
+        )
+    }
+
+    @MainActor
+    func testMapOptionsMenuChangesHorizon() throws {
+        let app = launchApp()
+        app.tabBars.firstMatch.buttons["Map"].tap()
+        XCTAssertTrue(app.navigationBars["Resort Map"].waitForExistence(timeout: 10))
+
+        let menu = app.buttons["map-options-menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "Map should offer its options menu in the toolbar")
+        XCTAssertTrue(
+            waitForLabel(of: menu, toContain: "snow horizon 48h"),
+            "The map should start on the 48-hour horizon"
+        )
+        menu.tap()
+
+        let weekOption = app.buttons["7d"].firstMatch
+        XCTAssertTrue(weekOption.waitForExistence(timeout: 5), "The options menu should list the 7-day horizon")
+        weekOption.tap()
+
+        XCTAssertTrue(
+            waitForLabel(of: menu, toContain: "snow horizon 7d"),
+            "The options menu's accessibility label should name the chosen horizon"
         )
     }
 

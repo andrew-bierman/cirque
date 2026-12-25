@@ -515,6 +515,8 @@ async function renderTerrariumOverlayPng(
   const { rgba, width, height } = await decodeTerrariumBlobToRgba(blob);
   if (width < 2 || height < 2) {
     const emptyCanvas = createRenderCanvas(256, 256);
+    // An OffscreenCanvas without a rendering context throws when encoded.
+    emptyCanvas.getContext("2d");
     return canvasToPngArrayBuffer(emptyCanvas);
   }
 

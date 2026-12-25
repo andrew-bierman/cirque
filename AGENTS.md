@@ -32,6 +32,7 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 ## 4. Apple Standards (`apps/apple`)
 
 - Prefer standard SwiftUI defaults, native controls, system grouped backgrounds/materials, and Apple's Human Interface Guidelines over custom styling. Do not add custom drop shadows (`.shadow(...)`), specular border halos, scale/overflow effects, or bespoke decorative gradients outside Apple's standard SwiftUI guidance.
+- **Native SwiftUI**: Use `NavigationStack` (or `NavigationSplitView` for sidebars), `.toolbar`, `Menu`, `.sheet`, and `Form`/`List` with `Section` for navigation, actions, pickers, modals, and settings. Never pin custom headers outside the `ScrollView`/`List` (no `.safeAreaInset(edge: .top)`, top-pinned overlays, or `VStack` header above a scroll view). `bun run check:swiftui-hig` (part of `bun run lint`) catches common violations.
 - Keep `CirqueCore` `Codable` models synced with `packages/contracts`.
 - Maintain `ForecastDiskCache` offline fallback for flaky mountain service.
 - Verify `Apple SwiftUI (macOS 15)` CI passes (`swift test`, `swift build`, iOS + macOS `xcodebuild`).

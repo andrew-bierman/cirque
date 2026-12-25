@@ -4,6 +4,7 @@ import SwiftUI
 public struct DashboardView: View {
     @Bindable private var store: ResortStore
     private let onSelectResort: ((String) -> Void)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
@@ -11,26 +12,34 @@ public struct DashboardView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if store.usingOfflineFallback || store.dashboardCachedAt != nil {
-                    offlineBanner
-                }
-
-                if let dashboard = store.dashboard {
-                    stormSummaryCard(dashboard)
-                    savedMountainsSection(dashboard: dashboard)
-                    stormLeadersSection(dashboard: dashboard)
-                } else {
-                    ContentUnavailableView(
-                        "Dashboard Unavailable",
-                        systemImage: "mountain.2",
-                        description: Text("Pull to refresh to load storm leaders and saved mountains.")
-                    )
-                    .padding(.top, 48)
+        List {
+            if store.usingOfflineFallback || store.dashboardCachedAt != nil {
+                Section {
+                    offlineStatusRow
                 }
             }
-            .padding()
+
+            if let dashboard = store.dashboard {
+                stormSummarySection(dashboard)
+                savedMountainsSection(dashboard)
+                stormLeadersSection(dashboard)
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .listStyle(.inset)
+        #endif
+        .overlay {
+            if store.dashboard == nil {
+                ContentUnavailableView(
+                    "Dashboard Unavailable",
+                    systemImage: "mountain.2",
+                    description: Text("Pull to refresh to load storm leaders and saved mountains.")
+                )
+                // Let the pull-to-refresh gesture reach the list underneath.
+                .allowsHitTesting(false)
+            }
         }
         .navigationTitle("Storm Dashboard")
         #if os(iOS)
@@ -48,7 +57,7 @@ public struct DashboardView: View {
                     if store.isLoading {
                         ProgressView()
                     } else {
-                        Image(systemName: "arrow.clockwise")
+                        Label("Refresh Dashboard", systemImage: "arrow.clockwise")
                     }
                 }
                 .keyboardShortcut("r", modifiers: .command)
@@ -66,80 +75,67 @@ public struct DashboardView: View {
         return store.offlineStatusLabel(for: store.dashboardCachedAt)
     }
 
-    private var offlineBanner: some View {
-        HStack(spacing: 10) {
+    private var offlineStatusRow: some View {
+        Label {
+            Text(staleStatusLabel)
+                .foregroundStyle(.secondary)
+        } icon: {
             Image(systemName: store.usingOfflineFallback ? "icloud.slash" : "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
-            Text(staleStatusLabel)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Spacer()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .cirqueGlassCard(cornerRadius: 12)
+        .font(.subheadline)
     }
 
-    private func stormSummaryCard(_ dashboard: DashboardResponse) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("ACTIVE STORM TRACKER")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(dashboard.summaryHeadline)
-                        .font(.headline)
-                }
-                Spacer()
-                if dashboard.activeStormCount > 0 {
-                    Label("\(dashboard.activeStormCount) Active", systemImage: "snowflake")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.cyan.opacity(0.2), in: Capsule())
-                        .foregroundStyle(.cyan)
-                }
+    private func stormSummarySection(_ dashboard: DashboardResponse) -> some View {
+        // Stats sit side by side, and stack once text reaches the accessibility sizes.
+        let statLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
+        return Section {
+            VStack(alignment: .leading, spacing: 4) {
+                // Row content rather than a section header, whose text case the list style may change.
+                Text("ACTIVE STORM TRACKER")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(dashboard.summaryHeadline)
+                    .font(.headline)
             }
 
-            HStack(spacing: 12) {
-                summaryStatTile(
+            statLayout {
+                summaryStat(
                     title: "Active Storms",
                     value: "\(dashboard.activeStormCount)",
                     subtitle: "≥ 15 cm 7d"
                 )
-                summaryStatTile(
+                summaryStat(
                     title: "Peak 7d Snow",
                     value: store.formatSnow(dashboard.maxSnow7dCm),
                     subtitle: topResortName(for: dashboard)
                 )
-                summaryStatTile(
+                summaryStat(
                     title: "Resorts",
                     value: "\(dashboard.totalResortsTracked)",
                     subtitle: "Tracked"
                 )
             }
         }
-        .padding(16)
-        .cirqueGlassCard(cornerRadius: 20, tint: .cyan)
     }
 
-    private func summaryStatTile(title: String, value: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func summaryStat(title: String, value: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption2.weight(.semibold))
+                .font(.caption)
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.title3.bold().monospacedDigit())
-                .foregroundStyle(.primary)
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private func topResortName(for dashboard: DashboardResponse) -> String {
@@ -149,41 +145,26 @@ public struct DashboardView: View {
             ?? slug
     }
 
-    @ViewBuilder
-    private func savedMountainsSection(dashboard: DashboardResponse) -> some View {
+    private func savedMountainsSection(_ dashboard: DashboardResponse) -> some View {
         let savedItems = savedCompareItems(dashboard: dashboard)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Saved Mountains", systemImage: "star.fill")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text("\(savedItems.count) pinned")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
 
+        return Section {
             if savedItems.isEmpty {
                 Text("Tap the star on any mountain below to pin it for quick mountain-service checks.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .cirqueGlassCard(cornerRadius: 16)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(savedItems) { item in
-                            Button {
-                                onSelectResort?(item.slug)
-                            } label: {
-                                savedMountainCard(item)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                ForEach(savedItems) { item in
+                    mountainRow(
+                        item,
+                        rank: nil,
+                        detail: "\(item.region) • Powder \(String(format: "%.1f", item.powderScore))",
+                        identifier: "dashboard-saved-\(item.slug)"
+                    )
                 }
             }
+        } header: {
+            sectionHeader("Saved Mountains", trailing: "\(savedItems.count) pinned")
         }
     }
 
@@ -201,135 +182,117 @@ public struct DashboardView: View {
             .sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }
     }
 
-    private func savedMountainCard(_ item: CompareResortItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(item.name)
-                    .font(.subheadline.weight(.bold))
-                    .lineLimit(1)
-                Spacer()
-                Image(systemName: "star.fill")
-                    .font(.caption)
-                    .foregroundStyle(.yellow)
+    private func stormLeadersSection(_ dashboard: DashboardResponse) -> some View {
+        Section {
+            ForEach(Array(dashboard.leaders.enumerated()), id: \.element.id) { index, item in
+                mountainRow(
+                    item,
+                    rank: index + 1,
+                    detail: "\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))",
+                    identifier: "dashboard-leader-\(item.slug)"
+                )
             }
-
-            Text(item.region)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("24h")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(store.formatSnow(item.snow24h.p50Cm))
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.cyan)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("7d")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(store.formatSnow(item.snow7d.p50Cm))
-                        .font(.subheadline.bold())
-                }
-                Spacer()
-                Text(String(format: "%.1f", item.powderScore))
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.cyan.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.cyan)
-            }
-        }
-        .frame(width: 205)
-        .padding(14)
-        .cirqueGlassCard(cornerRadius: 16)
-    }
-
-    private func stormLeadersSection(dashboard: DashboardResponse) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Storm Leaders (7-Day)", systemImage: "trophy.fill")
-                    .font(.headline)
-                Spacer()
-                Text("Top \(dashboard.leaders.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            LazyVStack(spacing: 10) {
-                ForEach(Array(dashboard.leaders.enumerated()), id: \.element.id) { index, item in
-                    leaderRow(rank: index + 1, item: item)
-                }
-            }
+        } header: {
+            sectionHeader("Storm Leaders (7-Day)", trailing: "Top \(dashboard.leaders.count)")
         }
     }
 
-    private func leaderRow(rank: Int, item: CompareResortItem) -> some View {
+    private func sectionHeader(_ title: String, trailing: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(trailing)
+        }
+    }
+
+    /// Opening the forecast and saving are separate buttons in one row. Neither may use the
+    /// automatic button style: a list would then make a tap anywhere in the row trigger both.
+    private func mountainRow(
+        _ item: CompareResortItem,
+        rank: Int?,
+        detail: String,
+        identifier: String
+    ) -> some View {
         let isFavorite = store.isFavorite(item.slug)
 
         return HStack(spacing: 12) {
             Button {
                 onSelectResort?(item.slug)
             } label: {
-                HStack(spacing: 12) {
-                    Text("#\(rank)")
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .foregroundStyle(rank <= 3 ? .cyan : .secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 32, alignment: .leading)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(item.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            windBadge(item.windHoldRisk)
-                                .fixedSize()
-                        }
-                        Text("\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(store.formatSnow(item.snow7d.p50Cm))
-                            .font(.subheadline.bold().monospacedDigit())
-                            .foregroundStyle(.cyan)
-                        Text("24h \(store.formatSnow(item.snow24h.p50Cm))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .contentShape(Rectangle())
+                mountainRowLabel(item, rank: rank, detail: detail)
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("dashboard-leader-\(item.slug)")
+            .accessibilityIdentifier(identifier)
 
             Button {
-                store.toggleFavorite(item.slug)
+                toggleFavorite(item)
             } label: {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .foregroundStyle(isFavorite ? .yellow : .secondary)
-                    .padding(6)
+                    .frame(minWidth: 32, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .accessibilityLabel(isFavorite ? "Remove \(item.name) from saved" : "Save \(item.name)")
         }
-        .padding(14)
-        .cirqueGlassCard(cornerRadius: 16)
+        .swipeActions(edge: .leading) {
+            Button {
+                toggleFavorite(item)
+            } label: {
+                Label(isFavorite ? "Unsave" : "Save", systemImage: isFavorite ? "star.slash" : "star")
+            }
+            .tint(.yellow)
+        }
     }
 
-    private func windBadge(_ risk: WindHoldRisk) -> some View {
+    private func mountainRowLabel(_ item: CompareResortItem, rank: Int?, detail: String) -> some View {
+        HStack(spacing: 12) {
+            if let rank {
+                Text("#\(rank)")
+                    .font(.subheadline.weight(.bold).monospacedDigit())
+                    .foregroundStyle(rank <= 3 ? .cyan : .secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 32, alignment: .leading)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(item.name)
+                        .font(.body)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    windLabel(item.windHoldRisk)
+                        .fixedSize()
+                }
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(store.formatSnow(item.snow7d.p50Cm))
+                    .font(.body.weight(.semibold).monospacedDigit())
+                Text("24h \(store.formatSnow(item.snow24h.p50Cm))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func toggleFavorite(_ item: CompareResortItem) {
+        withAnimation {
+            store.toggleFavorite(item.slug)
+        }
+    }
+
+    private func windLabel(_ risk: WindHoldRisk) -> some View {
         let color: Color = switch risk {
         case .low: .green
         case .moderate: .orange
@@ -337,9 +300,7 @@ public struct DashboardView: View {
         }
         return Text(risk.displayName)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.16), in: Capsule())
             .foregroundStyle(color)
+            .accessibilityLabel("\(risk.displayName) wind hold risk")
     }
 }

@@ -343,7 +343,7 @@ export function MapFloatingControls({
             size="sm"
             className="h-9 rounded-full bg-surface/95 px-2.5 shadow-md backdrop-blur-md"
             onClick={onResetNorth3d}
-            aria-label="Reset North / 3D view"
+            aria-label="Reset 3D view and north"
             title="Reset North / 3D view (pitch 56°, bearing 0°)"
           >
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
@@ -359,7 +359,6 @@ export function MapFloatingControls({
           onClick={onToggleLayersOpen}
           aria-expanded={layersOpen}
           aria-controls="map-layers-drawer"
-          aria-label="Layers"
         >
           <Layers className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Layers</span>

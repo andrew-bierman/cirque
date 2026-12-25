@@ -1,13 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   getFixtureCompare,
   getFixtureDashboard,
   getFixtureForecast,
 } from "../src/lib/fixtures";
 import { installCirqueApiMocks } from "./api-mocks";
-
-const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+import { expect, isExternalBaseUrl, openSettings, test } from "./test";
 
 /**
  * Starts waiting for a travel-corridor response. Call before the navigation that triggers
@@ -40,21 +39,10 @@ async function expectCorridorCardHiddenAfter(
 }
 
 test.describe("Cirque Web E2E", () => {
-  let pageErrors: Error[] = [];
-
   test.beforeEach(async ({ page }) => {
-    pageErrors = [];
-    page.on("pageerror", (error) => {
-      pageErrors.push(error);
-    });
-
     if (!isExternalBaseUrl) {
       await installCirqueApiMocks(page);
     }
-  });
-
-  test.afterEach(async () => {
-    expect(pageErrors).toEqual([]);
   });
 
   test("forecast hero, elevation bands, telemetry switcher, and zero horizontal overflow", async ({
@@ -300,8 +288,10 @@ test.describe("Cirque Web E2E", () => {
 
     if (isMobile) {
       await expect(page.getByText("Alta Ski Area").first()).toBeVisible();
-      await page.getByRole("button", { name: "24h Snow" }).click();
-      await expect(page.getByText("Alta Ski Area").first()).toBeVisible();
+      const sortBy24h = page.getByRole("button", { name: "24h Snow" });
+      await expect(sortBy24h).toHaveAttribute("aria-pressed", "false");
+      await sortBy24h.click();
+      await expect(sortBy24h).toHaveAttribute("aria-pressed", "true");
     } else {
       const rows = page.locator("tbody tr");
       await expect(rows.first()).toBeVisible();
@@ -393,9 +383,7 @@ test.describe("Cirque Web E2E", () => {
       await expect(rows).toHaveCount(1);
       await expect(page.locator("tbody")).toContainText("Alta Ski Area");
 
-      await page.getByRole("button", { name: "Settings" }).click();
-      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-      await expect(settingsDialog).toBeVisible();
+      const settingsDialog = await openSettings(page);
       await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
       await page.keyboard.press("Escape");
       await expect(settingsDialog).toBeHidden();
@@ -425,7 +413,8 @@ test.describe("Cirque Web E2E", () => {
   test("Map tab renders 3D MapLibre terrain (or WebGL fallback), layer toggles, and global presets", async ({
     page,
   }) => {
-    test.setTimeout(60_000);
+    // Software WebGL renders every terrain overlay here, which is slow on a busy machine.
+    test.setTimeout(120_000);
     await page.goto("/forecast/alta");
     await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Map" }).click();
     await expect(page).toHaveURL(/\/map$/);
@@ -501,7 +490,12 @@ test.describe("Cirque Web E2E", () => {
     const fallbackContainer = page.getByTestId("map-webgl-fallback");
     await expect(mapContainer.or(fallbackContainer)).toBeVisible();
 
-    if (await mapContainer.isVisible()) {
+    // Only a browser without WebGL may take the fallback; otherwise the map must render.
+    const supportsWebgl = await page.evaluate(() =>
+      Boolean(document.createElement("canvas").getContext("webgl2")),
+    );
+    if (supportsWebgl) {
+      await expect(mapContainer).toBeVisible();
       const box = await mapContainer.boundingBox();
       expect(box).not.toBeNull();
       expect(box?.width ?? 0).toBeGreaterThan(200);
@@ -630,9 +624,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).toHaveClass(/\blight\b/);
     await expect(html).not.toHaveClass(/\bdark\b/);
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(settingsDialog).toBeVisible();
+    const settingsDialog = await openSettings(page);
 
     const imperialBtn = settingsDialog.getByRole("button", { name: "°F / in" });
     const metricBtn = settingsDialog.getByRole("button", { name: "°C / cm" });
@@ -663,8 +655,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(html).not.toHaveClass(/\blight\b/);
     await expect(page.getByText(/2,945 m/).first()).toBeVisible();
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    await expect(settingsDialog).toBeVisible();
+    await openSettings(page);
     await expect(
       settingsDialog.getByRole("button", { name: "°C / cm" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -857,11 +848,7 @@ test.describe("Cirque Web E2E", () => {
     await expect(ascentStage).toContainText("Wet-bulb 33.2 °F");
     await expect(ascentStage).toContainText("7,940 ft");
 
-    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(async () => {
-      await page.getByRole("button", { name: "Settings" }).click();
-      await expect(settingsDialog).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 10_000 });
+    const settingsDialog = await openSettings(page);
     await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
     await page.keyboard.press("Escape");
     await expect(settingsDialog).toBeHidden();
@@ -906,13 +893,16 @@ test.describe("Cirque Web E2E", () => {
       const response = await page.request.get(routeCase.path);
       expect(response.status()).toBe(200);
       const html = await response.text();
-      expect(html).toContain("<title>");
-      expect(html).toContain(routeCase.titleFragment);
+      // Read the <title> itself: og:title repeats the same text elsewhere in the document.
+      const title = html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1];
+      expect(title, `SSR <title> on ${routeCase.path}`).toContain(routeCase.titleFragment);
     }
 
     await page.goto("/map/jackson-hole");
     await expect(page).toHaveTitle(/Jackson Hole 3D Snow Map — Cirque/);
     await expect(page.getByRole("banner").locator("select")).toHaveCount(0);
+    // The map controls render only after hydration; an earlier click would abort module loading.
+    await expect(page.getByRole("button", { name: "North America" })).toBeVisible();
     await page.getByRole("navigation", { name: "Cirque views" }).getByRole("link", { name: "Forecast" }).click();
     await expect(page).toHaveURL(/\/forecast\/jackson-hole/);
     await expect(
@@ -1012,35 +1002,52 @@ test.describe("Cirque Web E2E", () => {
     }
   });
 
-  test("Top header is strictly single-row (<= 64px) without location dropdown at desktop (1280x800) and mobile (390x844)", async ({
+  test("Header is a single h-14 row that contains all of its controls at desktop (1280x800) and mobile (390x844)", async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     const viewports = [
       { name: "desktop", width: 1280, height: 800 },
       { name: "mobile", width: 390, height: 844 },
     ];
-    const routes = ["/", "/forecast/alta", "/dashboard", "/compare", "/accuracy"];
+    const routes = ["/", "/forecast/alta", "/dashboard", "/map", "/compare", "/accuracy"];
 
-    for (const vp of viewports) {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+    for (const routePath of routes) {
+      await page.goto(routePath);
+      const header = page.getByRole("banner");
+      await expect(header).toBeVisible();
+      await expect(header.locator("select")).toHaveCount(0);
 
-      for (const routePath of routes) {
-        await page.goto(routePath);
-        const header = page.getByRole("banner");
-        await expect(header).toBeVisible();
-        await expect(header.locator("select")).toHaveCount(0);
+      for (const vp of viewports) {
+        const label = `${vp.name} ${routePath}`;
+        await page.setViewportSize({ width: vp.width, height: vp.height });
 
-        const box = await header.boundingBox();
-        expect(box, `${vp.name} header boundingBox on ${routePath}`).not.toBeNull();
-        expect(
-          box!.height,
-          `${vp.name} header height on ${routePath} was ${box!.height}px`,
-        ).toBeLessThanOrEqual(64);
+        // clientHeight leaves out the 1px bottom border, so h-14 is exactly 56px.
+        expect(await header.evaluate((el) => el.clientHeight), `${label} header height`).toBe(56);
+
+        // A wrapped second row would overflow the fixed height rather than grow it.
+        const headerBox = (await header.boundingBox())!;
+        const controls = [
+          header.getByRole("link", { name: "Cirque", exact: true }),
+          ...(await header.getByRole("navigation").getByRole("link").all()),
+          header.getByRole("button", { name: "Settings" }),
+        ];
+        expect(controls).toHaveLength(6);
+        for (const control of controls) {
+          const box = await control.boundingBox();
+          expect(box, `${label} control has a box`).not.toBeNull();
+          expect(box!.y, `${label} control top`).toBeGreaterThanOrEqual(headerBox.y);
+          expect(box!.y + box!.height, `${label} control bottom`).toBeLessThanOrEqual(
+            headerBox.y + headerBox.height,
+          );
+          expect(box!.x, `${label} control left`).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width, `${label} control right`).toBeLessThanOrEqual(vp.width);
+        }
 
         const noHorizontalOverflow = await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth + 1,
         );
-        expect(noHorizontalOverflow).toBe(true);
+        expect(noHorizontalOverflow, `${label} horizontal overflow`).toBe(true);
       }
     }
   });
@@ -1064,10 +1071,6 @@ test.describe("Cirque Web E2E", () => {
     const homeBox = await measureNavPill("/");
     const dashboardBox = await measureNavPill("/dashboard");
     const forecastBox = await measureNavPill("/forecast/alta");
-
-    console.log(
-      `PrimaryNavPill boxes: home=(x=${homeBox.x}, h=${homeBox.height}), dashboard=(x=${dashboardBox.x}, h=${dashboardBox.height}), forecast=(x=${forecastBox.x}, h=${forecastBox.height})`,
-    );
 
     expect(Math.abs(dashboardBox.x - homeBox.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(forecastBox.x - homeBox.x)).toBeLessThanOrEqual(1);
@@ -1093,10 +1096,13 @@ test.describe("Cirque Web E2E", () => {
       .toBe(true);
 
     // Hover & focus Compare link to trigger intent preloading, then go offline and navigate.
+    const compareChunk = page.waitForResponse((res) =>
+      /\/routes\/compare\.tsx\?.*\btsr-split=|\/assets\/compare-[^/]+\.js/.test(res.url()),
+    );
     const fullMatrixLink = page.getByRole("link", { name: "Full Matrix" });
     await fullMatrixLink.hover();
     await fullMatrixLink.focus();
-    await page.waitForTimeout(400);
+    await (await compareChunk).finished();
     await context.setOffline(true);
     await page.evaluate(() => {
       window.dispatchEvent(new Event("offline"));
@@ -1262,8 +1268,7 @@ test.describe("Cirque Web E2E", () => {
     await headerSwitch.click();
     await expect(headerSwitch).toHaveAttribute("aria-checked", "true");
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    const settingsDialog = await openSettings(page);
     const settingsSwitch = settingsDialog.getByRole("switch", { name: "Start on Dashboard" });
     await expect(settingsSwitch).toHaveAttribute("aria-checked", "true");
 
@@ -1498,11 +1503,7 @@ test.describe("Cirque Web E2E", () => {
     const bandGroup = page.locator('fieldset[aria-label="Elevation band"]');
     await expect(bandGroup).toContainText(/ft/);
 
-    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(async () => {
-      await page.getByRole("button", { name: "Settings" }).click();
-      await expect(settingsDialog).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 10_000 });
+    const settingsDialog = await openSettings(page);
     await settingsDialog.getByRole("button", { name: "°C / cm" }).click();
     await page.keyboard.press("Escape");
     await expect(settingsDialog).toBeHidden();
@@ -1700,7 +1701,9 @@ test.describe("Cirque Web E2E", () => {
     });
 
     // Snowbird shares Little Cottonwood Canyon, now answering all-unknown: wait for the
-    // new response to settle before asserting the card is suppressed.
+    // new response to settle before asserting the card is suppressed. Alta's answer may already
+    // be persisted, and is still fresh, so drop it or Snowbird would never ask again.
+    await page.addInitScript(() => window.localStorage.removeItem("cirque.query-cache.v1"));
     const snowbirdCorridor = waitForCorridorResponse(page, "little-cottonwood-canyon");
     await page.goto("/forecast/snowbird");
     await expect(page.getByRole("heading", { level: 1, name: "Snowbird" })).toBeVisible();
@@ -1846,7 +1849,6 @@ test.describe("Cirque Web E2E", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Alta Ski Area" })).toBeVisible();
     await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
     await expect(page.getByTestId("stale-cache-retry-banner")).toBeVisible();
-    expect(pageErrors).toEqual([]);
 
     failRefetch = false;
     await page.getByTestId("stale-cache-retry-banner").getByRole("button", { name: "Retry" }).click();
