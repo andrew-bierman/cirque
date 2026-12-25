@@ -86,5 +86,22 @@ class VersionStringDriftTest(unittest.TestCase):
         self.assertIsNone(asc_submit.version_string_drift(versions))
 
 
+class NextBuildNumberTest(unittest.TestCase):
+    def test_increments_above_highest_existing_build(self) -> None:
+        resp = builds_resp(
+            ("b1", "24", "1.5.44", "2026-12-25T00:00:00Z"),
+            ("b2", "211", "1.5.20", "2026-12-01T00:00:00Z"),
+            ("b3", "105.2", "1.5.30", "2026-12-10T00:00:00Z"),
+        )
+        self.assertEqual(asc_submit.next_build_number(resp, min_build=24), "212")
+
+    def test_respects_min_build_floor(self) -> None:
+        resp = builds_resp(("b1", "10", "1.5.44", "2026-12-25T00:00:00Z"))
+        self.assertEqual(asc_submit.next_build_number(resp, min_build=25), "25")
+
+    def test_handles_empty_builds(self) -> None:
+        self.assertEqual(asc_submit.next_build_number({"data": []}, min_build=24), "24")
+
+
 if __name__ == "__main__":
     unittest.main()
