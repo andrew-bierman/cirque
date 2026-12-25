@@ -47,6 +47,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.weather
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Cirque uses your location to highlight nearby ski resorts on the snow map."
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -146,12 +147,32 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: Tests/CirqueUITests
+      - path: Tests/UITestSupport
+      - path: Sources/CirqueCore/Resources
+        buildPhase: resources
     dependencies:
       - target: Cirque_iOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.uitests
         TEST_TARGET_NAME: Cirque_iOS
+        GENERATE_INFOPLIST_FILE: YES
+
+  CirqueTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Tests/CirqueTVUITests
+      - path: Tests/UITestSupport
+      - path: Sources/CirqueCore/Resources
+        buildPhase: resources
+    dependencies:
+      - target: CirqueTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.biermancollective.cirque.tvuitests
+        TEST_TARGET_NAME: CirqueTV
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
@@ -205,8 +226,13 @@ schemes:
     build:
       targets:
         CirqueTV: all
+        CirqueTVUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - CirqueTVUITests
     profile:
       config: Release
     analyze:
