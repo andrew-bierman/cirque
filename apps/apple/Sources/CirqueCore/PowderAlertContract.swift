@@ -97,7 +97,7 @@ public enum PowderAlertContract: Sendable {
         }.map(\.element)
     }
 
-    /// Decodes a JSON array of rules, dropping corrupt or out-of-range entries and keeping the rest,
+    /// Decodes a JSON array of rules, dropping corrupt entries (see `sanitized`; oversized snowfall is clamped to 200) and keeping the rest,
     /// and truncating to the first `maxRules`, like `migrateUserState` does on the contract side. Non-array input yields no rules.
     public static func decodeRules(from data: Data) -> [PowderAlertContractRule] {
         guard let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
@@ -112,14 +112,24 @@ public enum PowderAlertContract: Sendable {
         return decodeRules(fromJSONArray: raw)
     }
 
+    /// Lenient migration of one stored rule: a finite snowfall above `maxSnow24hCm` is clamped to it;
+    /// negative or non-finite snowfall, out-of-range scores and bad ids are dropped (`nil`).
+    /// Fresh input is validated strictly with `isValid` instead (no clamping).
+    public static func sanitized(_ rule: PowderAlertContractRule) -> PowderAlertContractRule? {
+        var rule = rule
+        if rule.minSnow24hCm.isFinite && rule.minSnow24hCm > maxSnow24hCm {
+            rule.minSnow24hCm = maxSnow24hCm
+        }
+        return rule.isValid ? rule : nil
+    }
+
     private static func decodeRules(fromJSONArray raw: [Any]) -> [PowderAlertContractRule] {
         let decoder = JSONDecoder()
         let valid: [PowderAlertContractRule] = raw.compactMap { entry in
             guard JSONSerialization.isValidJSONObject(entry),
                   let data = try? JSONSerialization.data(withJSONObject: entry),
-                  let rule = try? decoder.decode(PowderAlertContractRule.self, from: data),
-                  rule.isValid else { return nil }
-            return rule
+                  let rule = try? decoder.decode(PowderAlertContractRule.self, from: data) else { return nil }
+            return sanitized(rule)
         }
         return Array(valid.prefix(PowderAlertContract.maxRules))
     }

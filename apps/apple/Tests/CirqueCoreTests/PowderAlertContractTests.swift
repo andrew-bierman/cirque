@@ -97,10 +97,21 @@ struct PowderAlertContractTests {
         #"{"id":"\#(id)","resortSlug":null,"minSnow24hCm":\#(snow),"minPowderScore":7.5,"isEnabled":true}"#
     }
 
-    @Test("snowfall bound is inclusive at 200 and drops 200.1")
+    @Test("lenient decode clamps snowfall above 200 to 200 and drops negatives")
     func snowBound() {
-        let data = Data("[\(ruleJSON(id: "ok", snow: "200.0")),\(ruleJSON(id: "high", snow: "200.1"))]".utf8)
-        #expect(PowderAlertContract.decodeRules(from: data).map(\.id) == ["ok"])
+        let data = Data("[\(ruleJSON(id: "ok", snow: "200.0")),\(ruleJSON(id: "just", snow: "200.1")),\(ruleJSON(id: "big", snow: "250")),\(ruleJSON(id: "neg", snow: "-1"))]".utf8)
+        let rules = PowderAlertContract.decodeRules(from: data)
+        #expect(rules.map(\.id) == ["ok", "just", "big"])
+        #expect(rules.map(\.minSnow24hCm) == [200, 200, 200])
+    }
+
+    @Test("sanitized drops NaN and infinity, and strict validation rejects above 200")
+    func sanitizedAndStrict() {
+        #expect(PowderAlertContract.sanitized(PowderAlertContractRule(id: "x", minSnow24hCm: .nan)) == nil)
+        #expect(PowderAlertContract.sanitized(PowderAlertContractRule(id: "x", minSnow24hCm: .infinity)) == nil)
+        #expect(PowderAlertContract.sanitized(PowderAlertContractRule(id: "x", minSnow24hCm: -1)) == nil)
+        #expect(PowderAlertContract.sanitized(PowderAlertContractRule(id: "x", minSnow24hCm: 250))?.minSnow24hCm == 200)
+        #expect(!PowderAlertContractRule(id: "x", minSnow24hCm: 200.1).isValid)
     }
 
     @Test("non-finite values are invalid")
