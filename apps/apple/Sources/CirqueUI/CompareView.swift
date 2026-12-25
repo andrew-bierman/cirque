@@ -8,6 +8,15 @@ public enum CompareSortOption: String, CaseIterable, Identifiable {
     case powderScore = "Score"
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .snow24h: "24h Snowfall"
+        case .snow48h: "48h Snowfall"
+        case .snow7d: "7d Snowfall"
+        case .powderScore: "Powder Score"
+        }
+    }
 }
 
 public enum CompareRegionFilter: String, CaseIterable, Identifiable {
@@ -19,6 +28,17 @@ public enum CompareRegionFilter: String, CaseIterable, Identifiable {
     case saved = "Saved"
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: "All Regions"
+        case .northAmerica: "North America"
+        case .europe: "Europe"
+        case .japan: "Japan"
+        case .southernHemisphere: "Southern Hemisphere"
+        case .saved: "Saved Mountains"
+        }
+    }
 }
 
 public struct CompareView: View {
@@ -73,47 +93,14 @@ public struct CompareView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                controlsHeader
+        let items = filteredItems
 
-                if filteredItems.isEmpty {
-                    ContentUnavailableView(
-                        "No Resorts Match Filter",
-                        systemImage: "mountain.2",
-                        description: Text("Switch regions or pull to refresh.")
-                    )
-                } else if useTwoColumnGrid {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 14),
-                            GridItem(.flexible(), spacing: 14)
-                        ],
-                        spacing: 14
-                    ) {
-                        ForEach(filteredItems) { item in
-                            Button {
-                                onSelectResort?(item.slug)
-                            } label: {
-                                compareRow(item)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(filteredItems) { item in
-                            Button {
-                                onSelectResort?(item.slug)
-                            } label: {
-                                compareRow(item)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+        Group {
+            if useTwoColumnGrid {
+                resortGrid(items)
+            } else {
+                resortList(items)
             }
-            .padding()
         }
         .navigationTitle("Resort Compare")
         #if os(iOS)
@@ -122,46 +109,123 @@ public struct CompareView: View {
         .refreshable {
             await store.loadInitialData()
         }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                filterMenu
+            }
+        }
     }
 
-    private var controlsHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(CompareRegionFilter.allCases) { region in
-                        let isSelected = regionFilter == region
-                        if isSelected {
-                            Button(region.rawValue) {
-                                regionFilter = region
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .accessibilityAddTraits(.isSelected)
-                        } else {
-                            Button(region.rawValue) {
-                                regionFilter = region
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
+    private func resortList(_ items: [CompareResortItem]) -> some View {
+        List {
+            Section {
+                if items.isEmpty {
+                    emptyState
+                } else {
+                    ForEach(items) { item in
+                        resortButton(item)
+                    }
+                }
+            } header: {
+                activeFilterLine
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #endif
+    }
+
+    private func resortGrid(_ items: [CompareResortItem]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                activeFilterLine
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                if items.isEmpty {
+                    emptyState
+                } else {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 14),
+                            GridItem(.flexible(), spacing: 14)
+                        ],
+                        spacing: 14
+                    ) {
+                        ForEach(items) { item in
+                            resortButton(item, isCard: true)
                         }
                     }
                 }
             }
+            .padding()
+        }
+        #if os(iOS)
+        // The cards use the secondary grouped colour, which needs the grouped page colour behind it.
+        .background(Color(uiColor: .systemGroupedBackground))
+        #endif
+    }
 
-            HStack {
-                Text("Sort by")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Picker("Sort by", selection: $sortBy) {
-                    ForEach(CompareSortOption.allCases) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
+    private func resortButton(_ item: CompareResortItem, isCard: Bool = false) -> some View {
+        Button {
+            onSelectResort?(item.slug)
+        } label: {
+            if isCard {
+                compareRow(item)
+                    .padding(14)
+                    .cirqueGlassCard(cornerRadius: 18)
+            } else {
+                compareRow(item)
+                    .contentShape(Rectangle())
             }
         }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView(
+            "No Resorts Match Filter",
+            systemImage: "mountain.2",
+            description: Text("Switch regions or pull to refresh.")
+        )
+    }
+
+    private var activeFilterLine: some View {
+        Text("\(regionFilter.title) · Sorted by \(sortBy.title)")
+            .textCase(nil)
+            .accessibilityIdentifier("compare-active-filter")
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Section("Region") {
+                Picker("Region", selection: $regionFilter) {
+                    ForEach(CompareRegionFilter.allCases) { region in
+                        Text(region.title).tag(region)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Section("Sort By") {
+                Picker("Sort By", selection: $sortBy) {
+                    ForEach(CompareSortOption.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            Label(
+                "Filter and Sort",
+                systemImage: regionFilter == .all
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
+        }
+        .accessibilityLabel("Filter and Sort: \(regionFilter.title), \(sortBy.title)")
+        .accessibilityIdentifier("compare-filter-menu")
     }
 
     private func compareRow(_ item: CompareResortItem) -> some View {
@@ -209,8 +273,6 @@ public struct CompareView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(14)
-        .cirqueGlassCard(cornerRadius: 18, interactive: true)
     }
 
     private func metricColumn(title: String, value: String, range: String) -> some View {

@@ -26,7 +26,6 @@ public struct ResortDetailView: View {
     @State private var alertsExpanded = false
     @State private var atmosphericChartMode: AtmosphericChartMode = .tempChill
     @State private var hourlyHorizon: HourlyHorizon = .h24
-    @State private var selectedHourlyDay: String?
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
 
@@ -170,56 +169,10 @@ public struct ResortDetailView: View {
         let primary = alerts[0]
         let tint = alertColor(primary.severity)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    alertsExpanded.toggle()
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(tint)
-                        .padding(.top, 2)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(primary.event)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text(primary.severity.displayName)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(tint.opacity(0.2), in: Capsule())
-                                .foregroundStyle(tint)
-                            if alerts.count > 1 {
-                                Text("+\(alerts.count - 1) more")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        Text(primary.headline)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(alertsExpanded ? nil : 2)
-                            .multilineTextAlignment(.leading)
-                    }
-
-                    Spacer()
-
-                    Image(systemName: alertsExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if alertsExpanded {
-                Divider()
+        return DisclosureGroup(isExpanded: $alertsExpanded) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(alerts) { alert in
+                    Divider()
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(alert.event)
@@ -236,9 +189,40 @@ public struct ResortDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    if alert.id != alerts.last?.id {
-                        Divider()
+                }
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(tint)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(primary.event)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                        Text(primary.severity.displayName)
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.2), in: Capsule())
+                            .foregroundStyle(tint)
+                        if alerts.count > 1 {
+                            Text("+\(alerts.count - 1) more")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.secondary)
+                        }
                     }
+
+                    Text(primary.headline)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(alertsExpanded ? nil : 2)
+                        .multilineTextAlignment(.leading)
                 }
             }
         }
@@ -473,17 +457,12 @@ public struct ResortDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                GeometryReader { geo in
-                    let ratio = min(1.0, max(0.0, band.powderScore / 10.0))
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.10))
-                        Capsule()
-                            .fill(Color.cyan.gradient)
-                            .frame(width: max(6, geo.size.width * ratio))
-                    }
+                Gauge(value: min(10.0, max(0.0, band.powderScore)), in: 0.0...10.0) {
+                    EmptyView()
                 }
-                .frame(height: 5)
+                .gaugeStyle(.linearCapacity)
+                .tint(.cyan)
+                .accessibilityHidden(true)
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% model consensus")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -511,39 +490,14 @@ public struct ResortDetailView: View {
 
     private func elevationPicker(resort: Resort?, forecast: ForecastResponse) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            CirqueGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(ElevationBandKey.allCases) { key in
-                        let isSelected = store.selectedBand == key
-                        let bandElevationM = resort?.bands[key].elevationM ?? forecast.bands[key].elevationM
-                        Button {
-                            withAnimation(.snappy) {
-                                store.selectedBand = key
-                            }
-                        } label: {
-                            VStack(spacing: 2) {
-                                Text(key.title)
-                                    .font(.subheadline.weight(isSelected ? .bold : .medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                Text(store.formatElevation(bandElevationM))
-                                    .font(.caption2)
-                                    .foregroundStyle(isSelected ? Color.primary.opacity(0.85) : .secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 10)
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .cirqueGlassCapsule(tint: isSelected ? .cyan : nil, interactive: true)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
+            Picker("Elevation Band", selection: $store.selectedBand.animation(.snappy)) {
+                ForEach(ElevationBandKey.allCases) { key in
+                    let bandElevationM = resort?.bands[key].elevationM ?? forecast.bands[key].elevationM
+                    Text("\(key.title) \(store.formatElevation(bandElevationM))").tag(key)
                 }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
             let bandMeta = resort?.bands[store.selectedBand]
             let bandLabel = bandMeta?.label ?? store.selectedBand.title
@@ -1072,9 +1026,6 @@ public struct ResortDetailView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: hourlyHorizon) { _, _ in
-                selectedHourlyDay = nil
-            }
 
             if let highlights = band.hourlyHighlights {
                 hourlyHighlightsStrip(highlights)
@@ -1082,30 +1033,20 @@ public struct ResortDetailView: View {
 
             ScrollViewReader { proxy in
                 if dayBuckets.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(dayBuckets, id: \.dayKey) { bucket in
-                                let isSelected = selectedHourlyDay == bucket.dayKey
-                                Button {
-                                    selectedHourlyDay = bucket.dayKey
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        proxy.scrollTo(bucket.firstHourId, anchor: .leading)
-                                    }
-                                } label: {
-                                    Text(bucket.label)
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            isSelected ? Color.cyan.opacity(0.24) : Color.primary.opacity(0.06),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(isSelected ? .cyan : .primary)
+                    // Scrolls the strip rather than filtering it, so this is a menu of actions, not a picker.
+                    Menu {
+                        ForEach(dayBuckets, id: \.dayKey) { bucket in
+                            Button(bucket.label) {
+                                withAnimation {
+                                    proxy.scrollTo(bucket.firstHourId, anchor: .leading)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+                    } label: {
+                        Label("Jump to Day", systemImage: "calendar")
                     }
+                    .menuOrder(.fixed)
+                    .fixedSize()
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1395,17 +1336,12 @@ public struct ResortDetailView: View {
                             .font(.subheadline.weight(.bold))
                     }
 
-                    GeometryReader { geo in
-                        let ratio = min(1.0, max(0.05, model.snow48hCm / maxSnow))
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.08))
-                            Capsule()
-                                .fill(Color.indigo.gradient)
-                                .frame(width: geo.size.width * ratio)
-                        }
+                    Gauge(value: min(maxSnow, max(0.0, model.snow48hCm)), in: 0.0...maxSnow) {
+                        EmptyView()
                     }
-                    .frame(height: 8)
+                    .gaugeStyle(.linearCapacity)
+                    .tint(.indigo)
+                    .accessibilityHidden(true)
                 }
             }
         }

@@ -1,4 +1,4 @@
-import { type Page, type Route, expect, test } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import {
   getFixtureAccuracy,
   getFixtureAlerts,
@@ -9,8 +9,7 @@ import {
   getFixtureSearchLocations,
 } from "../src/lib/fixtures";
 import { installCirqueApiMocks } from "./api-mocks";
-
-const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+import { expect, isExternalBaseUrl, test } from "./test";
 
 const ALL_CLEAR_ALERTS_COPY = "No active NWS winter weather advisories for this forecast zone.";
 const NO_STATIONS_COPY = /No USDA NRCS SNOTEL stations are linked to this mountain/;
@@ -60,19 +59,8 @@ async function openSpotlight(page: Page) {
 test.describe("Cirque Web loading, error, and empty states", () => {
   test.skip(isExternalBaseUrl, "Requires deterministic mocked /v1 responses");
 
-  let pageErrors: Error[] = [];
-
   test.beforeEach(async ({ page }) => {
-    pageErrors = [];
-    page.on("pageerror", (error) => {
-      pageErrors.push(error);
-    });
-
     await installCirqueApiMocks(page);
-  });
-
-  test.afterEach(async () => {
-    expect(pageErrors).toEqual([]);
   });
 
   test.describe("alerts and observations never read as all-clear when unknown", () => {

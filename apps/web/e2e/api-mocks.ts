@@ -1,4 +1,8 @@
-import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
+import {
+  type LiveVerificationSummary,
+  RESORTS_CATALOG,
+  type SearchLocationResult,
+} from "@cirque/contracts";
 import type { Page } from "@playwright/test";
 import {
   getFixtureAccuracy,
@@ -45,6 +49,13 @@ export const ALL_UNKNOWN_CORRIDOR = {
     source: { url: "https://udottraffic.utah.gov", updatedAt: null },
   },
 } as const;
+
+const EMPTY_LIVE_SUMMARY: LiveVerificationSummary = {
+  sampleCount: 0,
+  lastVerifiedAt: null,
+  source: "empty",
+  models: [],
+};
 
 export async function installCirqueApiMocks(page: Page) {
   await page.route("**/v1/**", async (route) => {
@@ -122,6 +133,27 @@ export async function installCirqueApiMocks(page: Page) {
       });
     }
 
+    if (pathname === "/v1/accuracy/live-summary") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(EMPTY_LIVE_SUMMARY),
+      });
+    }
+
+    const corridorMatch = pathname.match(/^\/v1\/travel\/corridors\/([^/]+)$/);
+    if (corridorMatch) {
+      const id = decodeURIComponent(corridorMatch[1] ?? "");
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...ALL_UNKNOWN_CORRIDOR,
+          corridor: { ...ALL_UNKNOWN_CORRIDOR.corridor, id },
+        }),
+      });
+    }
+
     if (pathname === "/v1/forecast/point") {
       const loc: SearchLocationResult = {
         name: url.searchParams.get("name") ?? "Custom Peak",
@@ -140,7 +172,8 @@ export async function installCirqueApiMocks(page: Page) {
       });
     }
 
-    return route.abort();
+    // Hand unknown endpoints to the guard in test.ts, which reports them.
+    return route.fallback();
   });
 
   await page.route("https://api.rainviewer.com/**", (route) =>

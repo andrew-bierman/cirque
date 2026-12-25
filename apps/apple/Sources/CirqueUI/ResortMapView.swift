@@ -132,24 +132,14 @@ public struct ResortMapView: View {
                 preset = followed
             }
         }
-        .overlay(alignment: .top) {
-            if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
-                Label("Snow totals unavailable", systemImage: "snowflake.slash")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 8)
-                    .accessibilityElement(children: .combine)
-            }
-        }
         .mapStyle(.hybrid(elevation: .realistic))
         .mapControls {
             MapCompass()
             MapScaleView()
         }
-        .safeAreaInset(edge: .top) {
-            presetPickerBar
+        // An inset (not an overlay) so MapKit lifts its legal label and controls clear of the legend.
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            mapLegend
         }
         .onAppear {
             let target = Self.targetCameraState(for: store)
@@ -165,72 +155,80 @@ public struct ResortMapView: View {
         .navigationTitle("Resort Map")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         #endif
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                mapOptionsMenu
+            }
+        }
     }
 
-    private var presetPickerBar: some View {
-        VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                CirqueGlassGroup(spacing: 6) {
-                    HStack(spacing: 6) {
-                        ForEach(MapCameraPreset.allCases) { option in
-                            let isSelected = preset == option
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.45)) {
-                                    preset = option
-                                    cameraPosition = Self.cameraPosition(for: option)
-                                }
-                            } label: {
-                                Text(option.rawValue)
-                                    .font(.caption.weight(isSelected ? .bold : .semibold))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .cirqueGlassCapsule(tint: isSelected ? .cyan : nil, interactive: true)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 12)
+    /// Moves the camera only for an explicit choice; `preset` also follows the user's panning.
+    private var regionSelection: Binding<MapCameraPreset> {
+        Binding(
+            get: { preset },
+            set: { option in
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    preset = option
+                    cameraPosition = Self.cameraPosition(for: option)
                 }
             }
+        )
+    }
 
-            HStack(spacing: 10) {
-                Picker("Forecast Horizon", selection: $horizon) {
+    private var mapOptionsMenu: some View {
+        Menu {
+            Section("Region") {
+                Picker("Region", selection: regionSelection) {
+                    ForEach(MapCameraPreset.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Section("Snow Horizon") {
+                Picker("Snow Horizon", selection: $horizon) {
                     ForEach(MapSnowHorizon.allCases) { option in
                         Text(option.rawValue).tag(option)
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 180)
-
-                Spacer()
-
-                legendPill
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .cirqueGlassCard(cornerRadius: 16)
-            .padding(.horizontal, 12)
+        } label: {
+            Label(horizon.rawValue, systemImage: "snowflake")
+                .labelStyle(.titleAndIcon)
         }
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+        .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(horizon.rawValue)")
+        .accessibilityIdentifier("map-options-menu")
     }
 
-    private var legendPill: some View {
-        HStack(spacing: 8) {
-            legendDot(color: .cyan, label: "8.5+")
-            legendDot(color: .green, label: "7+")
-            legendDot(color: .orange, label: "5+")
-            legendDot(color: .gray, label: "<5")
+    private var mapLegend: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
+                Label("Snow totals unavailable", systemImage: "snowflake.slash")
+                    .accessibilityElement(children: .combine)
+            }
+            HStack(spacing: 8) {
+                Text("Powder")
+                legendDot(color: .cyan, label: "8.5+")
+                legendDot(color: .green, label: "7+")
+                legendDot(color: .orange, label: "5+")
+                legendDot(color: .gray, label: "<5")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "Powder score colors: cyan 8.5 and above, green 7 and above, orange 5 and above, gray below 5 or no score"
+            )
         }
         .font(.caption2.weight(.semibold))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.06), in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .allowsHitTesting(false)
     }
 
     private func legendDot(color: Color, label: String) -> some View {

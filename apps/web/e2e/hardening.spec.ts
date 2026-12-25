@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   getFixtureAccuracy,
   getFixtureCompare,
@@ -7,8 +7,7 @@ import {
   getFixturePointForecast,
 } from "../src/lib/fixtures";
 import { ALL_UNKNOWN_CORRIDOR, installCirqueApiMocks } from "./api-mocks";
-
-const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
+import { expect, isExternalBaseUrl, test } from "./test";
 
 async function waitForPersistedCacheTokens(page: Page, tokens: readonly string[]) {
   await expect
@@ -48,21 +47,10 @@ async function agePersistedQueries(page: Page, queryKeyPrefix: readonly string[]
 }
 
 test.describe("Cirque Web Hardening E2E (#407)", () => {
-  let pageErrors: Error[] = [];
-
   test.beforeEach(async ({ page }) => {
-    pageErrors = [];
-    page.on("pageerror", (error) => {
-      pageErrors.push(error);
-    });
-
     if (!isExternalBaseUrl) {
       await installCirqueApiMocks(page);
     }
-  });
-
-  test.afterEach(async () => {
-    expect(pageErrors).toEqual([]);
   });
 
   test("/research hydrates cleanly without <figure> inside <p>, exposes unique table landmarks, and passes axe-core", async ({

@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { getFixtureDashboard } from "../src/lib/fixtures";
 import { installCirqueApiMocks } from "./api-mocks";
+import { expect, isExternalBaseUrl, test } from "./test";
 
 /** The storm count renders only from client-fetched data, so controls are hydrated once it shows. */
 async function waitForLiveDashboard(page: Page) {
@@ -9,10 +10,7 @@ async function waitForLiveDashboard(page: Page) {
 }
 
 test.describe("Powder alerts", () => {
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL),
-    "Requires deterministic mocked forecasts",
-  );
+  test.skip(isExternalBaseUrl, "Requires deterministic mocked forecasts");
 
   test.beforeEach(async ({ page }) => {
     await installCirqueApiMocks(page);

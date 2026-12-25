@@ -294,19 +294,10 @@ public struct CirqueRootView: View {
                     Button {
                         activeMoreSheet = .alerts
                     } label: {
-                        HStack {
-                            Label("Powder Alerts", systemImage: "bell.badge")
-                            Spacer()
-                            if !store.alertMatches.isEmpty {
-                                Text("\(store.alertMatches.count)")
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.18), in: Capsule())
-                            }
-                        }
+                        Label("Powder Alerts", systemImage: "bell.badge")
                     }
                     .buttonStyle(.plain)
+                    .badge(store.alertMatches.count)
                 }
 
                 if !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -466,6 +457,14 @@ public struct CirqueRootView: View {
         .contentShape(Rectangle())
     }
 
+    /// Menus draw an "on" toggle as a checked item; choosing any item selects that resort.
+    private func resortSelectionBinding(for resort: Resort) -> Binding<Bool> {
+        Binding(
+            get: { store.activePointLocation == nil && resort.slug == store.selectedResortSlug },
+            set: { _ in Task { await store.selectResort(resort.slug) } }
+        )
+    }
+
     @ToolbarContentBuilder
     private var sharedToolbarContent: some ToolbarContent {
         ToolbarItem(placement: .automatic) {
@@ -493,14 +492,15 @@ public struct CirqueRootView: View {
                 if !store.resorts.isEmpty {
                     Divider()
                     Menu("Switch Resort") {
-                        ForEach(store.resorts) { resort in
-                            Button {
-                                Task { await store.selectResort(resort.slug) }
-                            } label: {
-                                if resort.slug == store.selectedResortSlug {
-                                    Label(resort.name, systemImage: "checkmark")
-                                } else {
-                                    Text(resort.name)
+                        ForEach(ResortMacroRegion.allCases) { macroRegion in
+                            let regionResorts = store.resorts.filter {
+                                ResortMacroRegion.classify($0) == macroRegion
+                            }
+                            if !regionResorts.isEmpty {
+                                Menu(macroRegion.rawValue) {
+                                    ForEach(regionResorts) { resort in
+                                        Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
+                                    }
                                 }
                             }
                         }
@@ -509,6 +509,7 @@ public struct CirqueRootView: View {
             } label: {
                 Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
             }
+            .accessibilityHint("Units, model accuracy, powder alerts and resort options")
         }
     }
 }
