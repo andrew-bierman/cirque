@@ -8,6 +8,7 @@ import {
   type CompareResortItem,
   DEFAULT_POWDER_ALERT_SCORE,
   DEFAULT_POWDER_ALERT_SNOW_CM,
+  MAX_POWDER_ALERT_RULES,
   type PowderAlertRule,
   type Resort,
   evaluatePowderAlerts,
@@ -127,7 +128,13 @@ export function PowderAlertsCard({
           </CardDescription>
         </div>
         {!isAdding && (
-          <Button variant="outline" size="sm" className="shrink-0" onClick={() => setIsAdding(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={rules.length >= MAX_POWDER_ALERT_RULES}
+            onClick={() => setIsAdding(true)}
+          >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add alert
           </Button>
