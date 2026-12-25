@@ -1,6 +1,6 @@
 {
   "name": "@cirque/mcp",
-  "version": "1.5.38",
+  "version": "1.5.39",
   "description": "Read-only Model Context Protocol (MCP) server for Cirque mountain snow forecasts, SNOTEL observations, and canyon travel corridors.",
   "license": "GPL-3.0-or-later",
   "homepage": "https://cirque.ski",
