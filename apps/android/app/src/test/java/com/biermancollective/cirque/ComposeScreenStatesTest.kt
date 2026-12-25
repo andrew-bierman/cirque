@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.AccuracyScorecard
 import com.biermancollective.cirque.model.CompareResortItem
@@ -279,7 +281,7 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("17°F • 15 mph").assertExists()
         composeRule.onNodeWithText("Offline • Showing cached data", substring = true).assertDoesNotExist()
 
-        composeRule.onNodeWithText("Summit").performClick()
+        composeRule.onNodeWithText("Summit").performSemanticsAction(SemanticsActions.OnClick)
 
         assertEquals(listOf(ElevationBandKey.SUMMIT), picked)
         composeRule.onNodeWithText("Summit").assertIsSelected()

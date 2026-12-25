@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.evaluatePowderAlerts
+import com.biermancollective.cirque.model.mergeAlertResorts
 import com.biermancollective.cirque.ui.theme.CirqueTheme
 import kotlinx.serialization.encodeToString
 
@@ -74,7 +75,10 @@ internal fun CirqueApp(
     val compareState by viewModel.compareState.collectAsState()
     val accuracyState by viewModel.accuracyState.collectAsState()
     val powderAlertRules by viewModel.powderAlertRules.collectAsState()
-    val trackedForecasts = mountainsState.dashboard?.leaders.orEmpty()
+    val dashboardLeaders = mountainsState.dashboard?.leaders.orEmpty()
+    val trackedForecasts = remember(dashboardLeaders, compareState.items) {
+        mergeAlertResorts(dashboardLeaders, compareState.items)
+    }
     val powderAlertMatches = remember(trackedForecasts, powderAlertRules) {
         evaluatePowderAlerts(trackedForecasts, powderAlertRules)
     }
