@@ -5,7 +5,30 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    name: Detect Apple changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      apple: ${{ steps.filter.outputs.apple }}
+    steps:
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            apple:
+              - 'apps/apple/**'
+              - '.github/workflows/ci.yml'
+
   python-engine:
     name: Python ML Engine
     runs-on: ubuntu-latest
@@ -124,6 +147,9 @@ jobs:
 
   apple-swiftui:
     name: Apple SwiftUI (macOS 15)
+    needs: changes
+    # Skip only on an explicit 'false': pushes (changes skipped) and a failed changes job still run this.
+    if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-15
     steps:
       - name: Checkout repository
