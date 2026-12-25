@@ -24,7 +24,7 @@ Used on phones with weak trailhead cell service (cached offline reads via `TanSt
 
 ## Capabilities and Constraints
 
-- **Core Surfaces**: Global Storm Dashboard, Resort & Backcountry Forecast (Base / Mid / Summit bands, 24h–7d hourly explorer, 7d–14d daily outlook, SNOTEL & upper-air telemetry, and ski-access travel corridor road/traction/closure status via `/v1/travel/corridors/:id`), 3D Snow-Line Map, Multi-Resort Compare, on-device Powder Alerts (custom 24h snowfall and powder score thresholds on Web, Apple, and Android), and Model Accuracy Ledger.
+- **Core Surfaces**: Global Storm Dashboard, Resort & Backcountry Forecast (Base / Mid / Summit bands, 24h–7d hourly explorer, 7d–14d daily outlook, SNOTEL & upper-air telemetry, and ski-access travel corridor road/traction/closure status via `/v1/travel/corridors/:id`), 3D Snow-Line Map, Multi-Resort Compare, device-local Powder Alerts (in-app flags only, no push notifications: custom 24h snowfall and powder score rules on Web and Android, a separate rule model on Apple; rules are not synced across devices), and Model Accuracy Ledger.
 - **Data Sources**: Free public feeds only (`Open-Meteo`, `USDA NRCS SNOTEL AWDB`, `NOAA NWS api.weather.gov`, `NOAA GHCN-Daily`, and public DOT travel feeds from `UDOT`, `Caltrans`, and `CDOT`).
 - **Platform Parity**: Web (`apps/web`), API (`apps/api`), Shared Zod Contracts (`packages/contracts`), Shared UI Spec (`packages/ui-spec`), Weather Core (`packages/weather-core`), Python ML Engine (`apps/engine`), Native SwiftUI (`apps/apple`), Native Android (`apps/android`), and MCP Server (`apps/mcp`).
 

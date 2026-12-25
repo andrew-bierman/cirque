@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { SeasonModeSchema } from "./forecast";
-import { type PowderAlertRule, PowderAlertRuleSchema } from "./powder-alerts";
+import { MAX_POWDER_ALERT_RULES, MAX_POWDER_ALERT_SNOW_CM, type PowderAlertRule, PowderAlertRuleSchema } from "./powder-alerts";
 
 export const USER_STATE_SCHEMA_VERSION = 1 as const;
 
@@ -119,14 +119,31 @@ function parseSavedMountainsArray(raw: unknown): SavedMountain[] {
   return dedupeSavedMountains(valid);
 }
 
+/**
+ * Stored rules above the snowfall maximum are clamped instead of dropped.
+ * Negative, non-finite or non-numeric values are left alone so validation drops them.
+ */
+function clampStoredSnowThreshold(entry: unknown): unknown {
+  if (typeof entry !== "object" || entry === null) {
+    return entry;
+  }
+  const snow = (entry as Record<string, unknown>).minSnow24hCm;
+  if (typeof snow === "number" && Number.isFinite(snow) && snow > MAX_POWDER_ALERT_SNOW_CM) {
+    return { ...entry, minSnow24hCm: MAX_POWDER_ALERT_SNOW_CM };
+  }
+  return entry;
+}
+
 function parsePowderAlertRules(raw: unknown): PowderAlertRule[] {
   if (!Array.isArray(raw)) {
     return [];
   }
-  return raw.flatMap((entry) => {
-    const parsed = PowderAlertRuleSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return raw
+    .flatMap((entry) => {
+      const parsed = PowderAlertRuleSchema.safeParse(clampStoredSnowThreshold(entry));
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, MAX_POWDER_ALERT_RULES);
 }
 
 function migrateV0ToV1(
@@ -199,9 +216,11 @@ export function migrateUserState(
 ): UserStateV1 {
   const direct = UserStateV1Schema.safeParse(raw);
   if (direct.success) {
+    const { powderAlertRules, ...rest } = direct.data;
     return {
-      ...direct.data,
+      ...rest,
       savedMountains: dedupeSavedMountains(direct.data.savedMountains),
+      ...(powderAlertRules ? { powderAlertRules: powderAlertRules.slice(0, MAX_POWDER_ALERT_RULES) } : {}),
     };
   }
 

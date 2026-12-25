@@ -112,4 +112,59 @@ class CirquePreferencesTest {
             storeScope.cancel()
         }
     }
+
+    @Test
+    fun keepsValidPowderAlertRulesWhenSomeEntriesAreCorruptOrOutOfRange(): Unit = runBlocking {
+        val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+            )
+            val preferences = CirquePreferences(dataStore)
+            val raw = """
+                [
+                  {"id":"ok","resortSlug":"alta","minSnow24hCm":20.0,"minPowderScore":8.0,"isEnabled":true},
+                  {"id":"wrong-type","minSnow24hCm":"lots"},
+                  "not-an-object",
+                  {"id":"too-deep","minSnow24hCm":250.0},
+                  {"id":"bad-score","minPowderScore":10.5},
+                  {"id":"negative","minSnow24hCm":-1.0},
+                  {"id":"${"x".repeat(65)}"},
+                  {"id":"unknown-slug","resortSlug":"not-a-resort"}
+                ]
+            """.trimIndent()
+            dataStore.edit { it[stringPreferencesKey("powder_alert_rules")] = raw }
+
+            val kept = preferences.powderAlertRules.first()
+            assertEquals(listOf("ok", "too-deep", "unknown-slug"), kept.map { it.id })
+            assertEquals(PowderAlertRule.MAX_SNOW_CM, kept.first { it.id == "too-deep" }.minSnow24hCm, 0.0)
+
+            val added = PowderAlertRule(id = "new")
+            preferences.updatePowderAlertRules { it + added }
+            assertEquals(listOf("ok", "too-deep", "unknown-slug", "new"), preferences.powderAlertRules.first().map { it.id })
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun capsPowderAlertRulesAtTheContractLimit(): Unit = runBlocking {
+        val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempDir, "prefs_${UUID.randomUUID()}.preferences_pb") },
+            )
+            val preferences = CirquePreferences(dataStore)
+            preferences.updatePowderAlertRules {
+                (0 until PowderAlertRule.MAX_RULES + 3).map { PowderAlertRule(id = "r$it") }
+            }
+            val kept = preferences.powderAlertRules.first()
+            assertEquals(PowderAlertRule.MAX_RULES, kept.size)
+            assertEquals("r0", kept.first().id)
+        } finally {
+            storeScope.cancel()
+        }
+    }
 }
