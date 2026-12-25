@@ -319,3 +319,37 @@ test("upstream fetch cancels body on non-2xx, enforces Content-Length pre-check,
   expect(throwingCancelRes.isError).toBe(true);
   expect(throwingCancelRes.structuredContent.reason).toBe("response_too_large");
 });
+
+import { evaluatePowderAlerts, type PowderAlertRule } from "../src/powder-alerts";
+
+// Same vectors as packages/contracts/tests/powder-alerts.test.ts.
+const alertItem = (slug: string, p50Cm: number, powderScore: number) => ({ slug, snow24h: { p50Cm }, powderScore });
+const alertRule = (overrides: Partial<PowderAlertRule> = {}): PowderAlertRule => ({
+  id: "any",
+  resortSlug: null,
+  minSnow24hCm: 15,
+  minPowderScore: 7.5,
+  isEnabled: true,
+  ...overrides,
+});
+const alertItems = [
+  alertItem("at-threshold", 15, 7.5),
+  alertItem("deep", 30, 9),
+  alertItem("deep-but-poor", 40, 7.4),
+  alertItem("great-but-thin", 14.9, 9.5),
+];
+const alertSlugs = (...rules: PowderAlertRule[]) => evaluatePowderAlerts(alertItems, rules).map((m) => m.slug);
+
+test("evaluatePowderAlerts requires both thresholds inclusively and sorts snowiest first", () => {
+  expect(alertSlugs(alertRule())).toEqual(["deep", "at-threshold"]);
+});
+
+test("evaluatePowderAlerts respects resort scope and enabled state", () => {
+  expect(alertSlugs(alertRule({ resortSlug: "deep" }))).toEqual(["deep"]);
+  expect(alertSlugs(alertRule({ isEnabled: false }))).toEqual([]);
+  expect(alertSlugs()).toEqual([]);
+});
+
+test("evaluatePowderAlerts lists a resort once when several rules match", () => {
+  expect(alertSlugs(alertRule(), alertRule({ id: "deep", resortSlug: "deep" }))).toEqual(["deep", "at-threshold"]);
+});

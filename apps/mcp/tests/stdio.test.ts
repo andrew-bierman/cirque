@@ -284,10 +284,11 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists all ten read-only tools", async () => {
+test("stdio negotiates and lists all eleven read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
     "compare_resorts",
+    "evaluate_powder_alerts",
     "get_accuracy_summary",
     "get_point_forecast",
     "get_resort_alerts",
@@ -784,6 +785,70 @@ test("new parity tools: get_point_forecast, get_resort_alerts, compare_resorts, 
   expect(accData.models).toBe("cirque-3.0-conus / cirque-3.0-global");
   expect(accData.scorecard.benchmarkName).toBe("CirqueBench-CONUS-v3");
   expect(accData.liveSummary).toEqual({ verified: 12 });
+});
+
+test("evaluate_powder_alerts applies the shared powder alert semantics to compare results", async () => {
+  const entry = (slug: string, p50Cm: number, powderScore: number) => ({
+    slug,
+    name: slug,
+    snow24h: { p10Cm: 0, p50Cm, p90Cm: 60 },
+    powderScore,
+  });
+  const queries: string[] = [];
+  routeOverrides.clear();
+  routeOverrides.set("/v1/compare", (req) => {
+    queries.push(new URL(req.url).search);
+    return Response.json([
+      entry("at-threshold", 15, 7.5),
+      entry("deep", 30, 9),
+      entry("deep-but-poor", 40, 7.4),
+      entry("great-but-thin", 14.9, 9.5),
+      { slug: "malformed", powderScore: "high" },
+    ]);
+  });
+  try {
+    const wildcard = await client.callTool({
+      name: "evaluate_powder_alerts",
+      arguments: { rules: [{}] },
+    });
+    expect(wildcard.isError).toBeFalsy();
+    const data = (wildcard.structuredContent as { data: { evaluated: number; matches: Array<{ slug: string; matchedRuleIds: string[] }> } }).data;
+    expect(data.evaluated).toBe(4);
+    expect(data.matches.map((m) => m.slug)).toEqual(["deep", "at-threshold"]);
+    expect(data.matches[0]?.matchedRuleIds).toEqual(["rule-1"]);
+    expect(queries[0]).toBe("");
+
+    const scoped = await client.callTool({
+      name: "evaluate_powder_alerts",
+      arguments: {
+        rules: [
+          { id: "a", resortSlug: "deep" },
+          { id: "off", resortSlug: "at-threshold", isEnabled: false },
+        ],
+      },
+    });
+    const scopedData = (scoped.structuredContent as { data: { matches: Array<{ slug: string }> } }).data;
+    expect(scopedData.matches.map((m) => m.slug)).toEqual(["deep"]);
+    expect(queries[1]).toBe("?slugs=deep");
+
+    const disabled = await client.callTool({
+      name: "evaluate_powder_alerts",
+      arguments: { rules: [{ isEnabled: false }] },
+    });
+    expect((disabled.structuredContent as { data: { matches: unknown[] } }).data.matches).toEqual([]);
+
+    const invalid = await client
+      .callTool({ name: "evaluate_powder_alerts", arguments: { rules: [{ minPowderScore: 99 }] } })
+      .catch(() => ({ isError: true }));
+    expect(invalid.isError).toBe(true);
+
+    routeOverrides.set("/v1/compare", () => new Response("upstream error", { status: 503 }));
+    const down = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules: [{}] } });
+    expect(down.isError).toBe(true);
+    expect(down.structuredContent).toMatchObject({ status: "unknown", reason: "upstream_unavailable" });
+  } finally {
+    routeOverrides.clear();
+  }
 });
 
 test("parity tools handle upstream 5xx and invalid JSON across all five endpoints", async () => {
