@@ -2,212 +2,243 @@ import CirqueCore
 import SwiftUI
 import WidgetKit
 
-public struct SnowWidgetEntry: TimelineEntry, Sendable {
-    public let date: Date
-    public let content: SnowWidgetContent
-
-    public init(date: Date, content: SnowWidgetContent) {
-        self.date = date
-        self.content = content
-    }
-
-    init(_ entry: SnowWidgetTimelineEntry) {
-        self.init(date: entry.date, content: entry.content)
-    }
+struct SnowWidgetEntry: TimelineEntry {
+    let date: Date
+    let model: SnowWidgetModel
+    /// Sample numbers stand in for the layout while WidgetKit loads; the view redacts them.
+    var isLoading = false
 }
 
-private final class SendableCompletionBox<Value>: @unchecked Sendable {
-    let call: (Value) -> Void
+struct SnowWidgetProvider: AppIntentTimelineProvider {
+    private static let loader = SnowWidgetLoader()
 
-    init(_ call: @escaping (Value) -> Void) {
-        self.call = call
-    }
-}
-
-/// WidgetKit adapter. `SnowWidgetTimelineLoader` in CirqueCore decides what is shown and when.
-public struct SnowWidgetProvider: TimelineProvider {
-    public init() {}
-
-    public func placeholder(in context: Context) -> SnowWidgetEntry {
-        SnowWidgetEntry(date: Date(), content: .placeholder)
+    func placeholder(in context: Context) -> SnowWidgetEntry {
+        SnowWidgetEntry(
+            date: Date(),
+            model: .sample(band: .mid, unitSystem: SnowWidgetUnits.automatic.resolved()),
+            isLoading: true
+        )
     }
 
-    public func getSnapshot(in context: Context, completion: @escaping (SnowWidgetEntry) -> Void) {
+    func snapshot(for configuration: SnowWidgetConfigurationIntent, in context: Context) async -> SnowWidgetEntry {
+        let request = configuration.request
+        let now = Date()
         if context.isPreview {
-            // The widget gallery previews the design, so it gets readable sample data.
-            completion(SnowWidgetEntry(date: Date(), content: .gallerySample()))
-            return
+            return SnowWidgetEntry(
+                date: now,
+                model: .sample(band: request.band, unitSystem: request.unitSystem)
+            )
         }
-        let completionBox = SendableCompletionBox(completion)
-        Task {
-            completionBox.call(SnowWidgetEntry(await SnowWidgetTimelineLoader().loadSnapshot()))
-        }
+        return SnowWidgetEntry(date: now, model: await Self.loader.load(request, now: now))
     }
 
-    public func getTimeline(in context: Context, completion: @escaping (Timeline<SnowWidgetEntry>) -> Void) {
-        let completionBox = SendableCompletionBox(completion)
-        Task {
-            let timeline = await SnowWidgetTimelineLoader().loadTimeline()
-            completionBox.call(
-                Timeline(entries: timeline.entries.map { SnowWidgetEntry($0) }, policy: .after(timeline.refreshAfter))
+    func timeline(
+        for configuration: SnowWidgetConfigurationIntent,
+        in context: Context
+    ) async -> Timeline<SnowWidgetEntry> {
+        let now = Date()
+        let model = await Self.loader.load(configuration.request, now: now)
+        return Timeline(
+            entries: model.timelineDates(from: now).map { date in
+                SnowWidgetEntry(date: date, model: model.resolved(at: date))
+            },
+            policy: .after(SnowWidgetRefreshPolicy.nextRefresh(after: now, source: model.source))
+        )
+    }
+
+    #if os(watchOS)
+    func recommendations() -> [AppIntentRecommendation<SnowWidgetConfigurationIntent>] {
+        // From watchOS 26 an empty list lets people configure the widget on the watch itself.
+        if #available(watchOS 26, *) {
+            return []
+        }
+        return SnowWidgetCatalog.bundled().map { resort in
+            AppIntentRecommendation(
+                intent: SnowWidgetConfigurationIntent(resort: resort),
+                description: Text(resort.name)
             )
         }
     }
+    #endif
 }
 
-public struct SnowWidgetEntryView: View {
+struct SnowWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
-    public let entry: SnowWidgetEntry
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    let entry: SnowWidgetEntry
 
-    public init(entry: SnowWidgetEntry) {
-        self.entry = entry
+    private var model: SnowWidgetModel { entry.model }
+
+    /// Cyan turns into a dim grey once the system desaturates it, so tinted modes use primary.
+    private var highlight: Color {
+        renderingMode == .fullColor ? .cyan : .primary
     }
 
-    public var body: some View {
-        familyView
-            .redacted(reason: content.isPlaceholder ? .placeholder : [])
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(content.accessibilitySummary)
-    }
+    private var ageText: String? { model.ageText(at: entry.date) }
 
-    private var content: SnowWidgetContent { entry.content }
-
-    /// Stands in for the snowflake where there is no room for the age label.
+    /// The smallest families have no room for the age, so the symbol marks old data there.
     private var statusSymbol: String {
-        content.cachedAgeHours == nil ? "snowflake" : "clock.arrow.circlepath"
+        if model.report == nil { return "exclamationmark.triangle" }
+        return ageText == nil ? "snowflake" : "clock.arrow.circlepath"
+    }
+
+    var body: some View {
+        content
+            .redacted(reason: entry.isLoading ? .placeholder : [])
+            .widgetURL(CirqueDeepLink.resort(slug: model.resort.slug).url)
+            .containerBackground(.fill.tertiary, for: .widget)
     }
 
     @ViewBuilder
-    private var familyView: some View {
+    private var content: some View {
         switch family {
         case .accessoryCircular:
             accessoryCircularView
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(combinedLabel)
         case .accessoryInline:
             accessoryInlineView
+                .accessibilityLabel(combinedLabel)
         case .accessoryRectangular:
-            accessoryView
+            accessoryRectangularView
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(combinedLabel)
         case .systemMedium:
             mediumView
         default:
             smallView
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(combinedLabel)
         }
+    }
+
+    private var combinedLabel: String {
+        entry.isLoading ? "Loading snow report" : model.accessibilityLabel(at: entry.date)
     }
 
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(content.resortName)
+                Text(model.resort.name)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: "snowflake")
                     .font(.caption)
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(highlight)
+                    .widgetAccentable()
             }
             Spacer()
-            Text(CirqueUnits.formatSnow(content.snow24hCm, unit: content.unitSystem))
+            Text(model.snow24hText())
                 .font(.system(.title, design: .rounded, weight: .bold))
-                .foregroundStyle(.cyan)
-            Text("24h • \(content.bandTitle)")
+                .foregroundStyle(highlight)
+                .widgetAccentable()
+            Text(["24h", model.band.title, ageText].compactMap(\.self).joined(separator: " • "))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            Text(String(format: "Score %.1f • %@", content.powderScore, content.snowQuality))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(scoreText(prefix: "Score", suffix: ""))
                 .font(.caption2.weight(.medium))
                 .lineLimit(1)
-            if let ageLabel = content.ageLabel {
-                Text(ageLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
         }
-        .containerBackground(.fill.tertiary, for: .widget)
     }
 
     private var mediumView: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Label(content.resortName, systemImage: "snowflake")
+                Label(model.resort.name, systemImage: "snowflake")
                     .font(.headline)
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(highlight)
                     .lineLimit(1)
-                Text(content.headline)
+                    .widgetAccentable()
+                Text(model.report?.headline ?? "No recent forecast could be loaded. Trying again soon.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer()
-                Text(String(format: "Powder Score %.1f/10 • %@", content.powderScore, content.snowQuality))
-                    .font(.caption2.weight(.semibold))
-                if let ageLabel = content.ageLabel {
-                    Text(ageLabel)
+                if let ageText {
+                    Text("Updated \(ageText)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+                Text(scoreText(prefix: "Powder Score", suffix: "/10"))
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
             }
 
             Divider()
 
             VStack(alignment: .trailing, spacing: 6) {
-                Text("24h")
+                Text("24h • \(model.band.title)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text(CirqueUnits.formatSnow(content.snow24hCm, unit: content.unitSystem))
+                Text(model.snow24hText())
                     .font(.title2.weight(.bold))
-                    .foregroundStyle(.cyan)
-                Text("48h: \(CirqueUnits.formatSnow(content.snow48hCm, unit: content.unitSystem))")
+                    .foregroundStyle(highlight)
+                    .widgetAccentable()
+                Text("48h: \(model.snow48hText())")
                     .font(.caption.weight(.medium))
             }
         }
-        .containerBackground(.fill.tertiary, for: .widget)
     }
 
-    private var accessoryView: some View {
+    private var accessoryRectangularView: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                Image(systemName: "snowflake")
-                Text(content.resortName)
+                Image(systemName: statusSymbol)
+                Text(model.resort.name)
                     .font(.headline)
                     .lineLimit(1)
             }
-            Text("24h \(CirqueUnits.formatSnow(content.snow24hCm, unit: content.unitSystem)) • 48h \(CirqueUnits.formatSnow(content.snow48hCm, unit: content.unitSystem))")
+            .widgetAccentable()
+            Text("24h \(model.snow24hText()) • 48h \(model.snow48hText())")
                 .font(.caption)
                 .monospacedDigit()
-            // Only three lines fit, so the age takes the score line.
-            Text(content.ageLabel ?? String(format: "Score %.1f • %@", content.powderScore, content.snowQuality))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text([model.band.title, ageText ?? scoreText(prefix: "Score", suffix: "")].joined(separator: " • "))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .containerBackground(.fill.tertiary, for: .widget)
     }
 
     private var accessoryCircularView: some View {
-        Gauge(value: content.powderScore, in: 0...10) {
+        Gauge(value: min(10.0, max(0.0, model.report?.powderScore ?? 0)), in: 0...10) {
             Image(systemName: statusSymbol)
         } currentValueLabel: {
-            Text(CirqueUnits.formatSnow(content.snow24hCm, unit: content.unitSystem, decimals: 0))
+            Text(model.snow24hText(decimals: 0))
                 .monospacedDigit()
+                .minimumScaleFactor(0.6)
         }
         .gaugeStyle(.accessoryCircular)
-        .containerBackground(.fill.tertiary, for: .widget)
+        .widgetAccentable()
     }
 
     private var accessoryInlineView: some View {
-        let snow = CirqueUnits.formatSnow(content.snow24hCm, unit: content.unitSystem, decimals: 0)
-        let age = content.compactAgeLabel.map { " • \($0)" } ?? ""
-        return Label("\(content.resortName): \(snow)\(age)", systemImage: statusSymbol)
-            .containerBackground(.fill.tertiary, for: .widget)
+        Label(
+            "\(model.resort.name): \(model.snow24hText(decimals: 0))",
+            systemImage: statusSymbol
+        )
+    }
+
+    private func scoreText(prefix: String, suffix: String) -> String {
+        guard let report = model.report else { return "Forecast unavailable" }
+        return String(format: "\(prefix) %.1f\(suffix) • %@", report.powderScore, report.snowQuality.displayName)
     }
 }
 
-@main
-public struct CirqueSnowWidget: Widget {
-    public let kind = "CirqueSnowWidget"
+struct CirqueSnowWidget: Widget {
+    /// Installed widgets are matched by this string; changing it removes them.
+    private let kind = "CirqueSnowWidget"
 
-    public init() {}
-
-    public var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: SnowWidgetProvider()) { entry in
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: SnowWidgetConfigurationIntent.self,
+            provider: SnowWidgetProvider()
+        ) { entry in
             SnowWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("Cirque Snow Report")

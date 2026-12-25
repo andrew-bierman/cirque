@@ -245,6 +245,20 @@ public final class ResortStore {
         resorts.first(where: { $0.slug == selectedResortSlug }) ?? resorts.first
     }
 
+    /// The resort on screen when it has a catalog slug a Live Activity can follow.
+    /// Unlike `selectedResort`, never substitutes another resort for a missing slug.
+    public var followableResort: Resort? {
+        guard activePointLocation == nil else { return nil }
+        return resorts.first { $0.slug == selectedResortSlug }
+    }
+
+    /// Whether `forecasts[slug]` holds a real forecast, fetched or disk-cached, rather than the
+    /// bundled preview or the synthetic climatology the API serves when its weather models are down.
+    public func hasLiveForecast(for slug: String) -> Bool {
+        guard let forecast = forecasts[slug], !bundledForecastSlugs.contains(slug) else { return false }
+        return forecast.provenance.cacheStatus != .fallback
+    }
+
     public var currentForecast: ForecastResponse? {
         if activePointLocation != nil {
             return activePointForecast
@@ -574,6 +588,17 @@ public final class ResortStore {
             }
             await applyForecastFallback(for: slug, since: forecastRevision)
         }
+    }
+
+    /// Refetches one resort's forecast in the background. Selection, loading, error and offline
+    /// state stay as they are, and a failure or synthetic fallback keeps the forecast already held.
+    public func refreshForecast(for slug: String) async {
+        guard let forecast = try? await apiClient.fetchForecast(slug: slug),
+              forecast.provenance.cacheStatus != .fallback else { return }
+        forecasts[slug] = forecast
+        forecastCachedAt[slug] = nil
+        bundledForecastSlugs.remove(slug)
+        try? await diskCache.saveForecast(forecast, for: slug)
     }
 
     public func refreshDashboard() async {

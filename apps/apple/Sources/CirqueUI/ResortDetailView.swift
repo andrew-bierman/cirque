@@ -29,6 +29,10 @@ public struct ResortDetailView: View {
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
 
+    #if os(iOS)
+    @Environment(StormActivityController.self) private var stormActivity: StormActivityController?
+    #endif
+
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -116,6 +120,15 @@ public struct ResortDetailView: View {
         .refreshable {
             await store.refreshCurrentResort()
         }
+        #if os(iOS)
+        .toolbar {
+            if let stormActivity, stormActivity.isAvailable {
+                ToolbarItem(placement: .topBarTrailing) {
+                    FollowStormButton(store: store, controller: stormActivity)
+                }
+            }
+        }
+        #endif
         #if os(macOS)
         .toolbar {
             ToolbarItem(placement: .automatic) {
