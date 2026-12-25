@@ -71,6 +71,7 @@ final class StormActivityUITests: XCTestCase {
     func testFollowingSurvivesRelaunch() throws {
         let app = try launchWithLiveForecast()
         follow(in: app)
+        attachSystemScreenshots(of: app)
 
         relaunch(app)
 
@@ -175,6 +176,28 @@ final class StormActivityUITests: XCTestCase {
             ? " The app shows: " + alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
             : ""
         XCTAssertTrue(started, "Following should change the button to \"\(ButtonLabel.stop)\".\(reason)")
+    }
+
+    /// The system draws the activity outside the app, so its layouts are kept as screenshots for
+    /// review rather than asserted.
+    private func attachSystemScreenshots(of app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        // The island appears only once the app has left the screen; suspension comes just after.
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        attachScreenshot(named: "storm-activity-dynamic-island")
+
+        // Notification Center shows activities with their Lock Screen layout.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)))
+        attachScreenshot(named: "storm-activity-lock-screen")
+    }
+
+    private func attachScreenshot(named name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func stopFollowing(in app: XCUIApplication) {
