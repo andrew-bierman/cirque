@@ -114,6 +114,75 @@ public enum CirqueUnits: Sendable {
         }
         return "\(height.formatted(.number.grouping(.automatic))) \(unit == .imperial ? "ft" : "m")"
     }
+
+    /// Converts the centimetres and metres in prose from the API, which writes metric only.
+    public static func formatText(_ text: String, unit: UnitSystem) -> String {
+        guard unit == .imperial else { return text }
+
+        let withConvertedRanges = replacingMetricMatches(
+            in: text,
+            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*([–-])\s*(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+        ) { result, match in
+            guard
+                let lowRange = Range(match.range(at: 1), in: result),
+                let separatorRange = Range(match.range(at: 2), in: result),
+                let highRange = Range(match.range(at: 3), in: result),
+                let unitRange = Range(match.range(at: 4), in: result),
+                let low = parseMetricNumber(result[lowRange]),
+                let high = parseMetricNumber(result[highRange])
+            else {
+                return nil
+            }
+            if result[unitRange] == "cm" {
+                return formatSnowRange(SnowRange(p10Cm: low, p50Cm: (low + high) / 2.0, p90Cm: high), unit: unit)
+            }
+            return "\(formatElevation(low, unit: unit))\(result[separatorRange])\(formatElevation(high, unit: unit))"
+        }
+
+        return replacingMetricMatches(
+            in: withConvertedRanges,
+            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+        ) { result, match in
+            guard
+                let valueRange = Range(match.range(at: 1), in: result),
+                let unitRange = Range(match.range(at: 2), in: result),
+                let value = parseMetricNumber(result[valueRange])
+            else {
+                return nil
+            }
+            if result[unitRange] == "cm" {
+                return formatSnow(value, unit: unit)
+            }
+            return formatElevation(value, unit: unit)
+        }
+    }
+
+    private static func replacingMetricMatches(
+        in text: String,
+        pattern: String,
+        transform: (String, NSTextCheckingResult) -> String?
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: fullRange)
+        guard !matches.isEmpty else { return text }
+
+        var result = text
+        for match in matches.reversed() {
+            guard
+                let matchRange = Range(match.range, in: result),
+                let replacement = transform(result, match)
+            else {
+                continue
+            }
+            result.replaceSubrange(matchRange, with: replacement)
+        }
+        return result
+    }
+
+    private static func parseMetricNumber(_ substring: Substring) -> Double? {
+        Double(substring.replacingOccurrences(of: ",", with: ""))
+    }
 }
 
 /// Where the forecast held for a resort came from.
@@ -243,6 +312,20 @@ public final class ResortStore {
 
     public var selectedResort: Resort? {
         resorts.first(where: { $0.slug == selectedResortSlug }) ?? resorts.first
+    }
+
+    /// The resort on screen when it has a catalog slug a Live Activity can follow.
+    /// Unlike `selectedResort`, never substitutes another resort for a missing slug.
+    public var followableResort: Resort? {
+        guard activePointLocation == nil else { return nil }
+        return resorts.first { $0.slug == selectedResortSlug }
+    }
+
+    /// Whether `forecasts[slug]` holds a real forecast, fetched or disk-cached, rather than the
+    /// bundled preview or the synthetic climatology the API serves when its weather models are down.
+    public func hasLiveForecast(for slug: String) -> Bool {
+        guard let forecast = forecasts[slug], !bundledForecastSlugs.contains(slug) else { return false }
+        return forecast.provenance.cacheStatus != .fallback
     }
 
     public var currentForecast: ForecastResponse? {
@@ -574,6 +657,17 @@ public final class ResortStore {
             }
             await applyForecastFallback(for: slug, since: forecastRevision)
         }
+    }
+
+    /// Refetches one resort's forecast in the background. Selection, loading, error and offline
+    /// state stay as they are, and a failure or synthetic fallback keeps the forecast already held.
+    public func refreshForecast(for slug: String) async {
+        guard let forecast = try? await apiClient.fetchForecast(slug: slug),
+              forecast.provenance.cacheStatus != .fallback else { return }
+        forecasts[slug] = forecast
+        forecastCachedAt[slug] = nil
+        bundledForecastSlugs.remove(slug)
+        try? await diskCache.saveForecast(forecast, for: slug)
     }
 
     public func refreshDashboard() async {

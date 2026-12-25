@@ -16,110 +16,20 @@ struct TVResortDetailView: View {
         store.forecasts[slug]
     }
 
+    /// The store seeds sample readings for one resort; those are never shown as observed.
     private var observedStation: SnotelObservation? {
-        store.observations[slug]?.stations.first
+        guard let observations = store.observations[slug] else { return nil }
+        if let resort, observations == CirqueFixtures.sampleObservations(for: resort) { return nil }
+        return observations.stations.first
     }
 
-    /// Set when the forecast on screen is not live: the cached copy or the bundled preview.
-    private var staleStatusLabel: String? {
-        let cachedAt = store.forecastCachedAt[slug]
-        if store.usingOfflineFallback {
-            return store.offlineStatusLabel(for: cachedAt)
-        }
-        if let cachedAt {
-            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
-        }
-        return nil
+    private var isLoading: Bool {
+        store.isLoading || !hasAttemptedLoad
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                Picker("Elevation Band", selection: $selectedBand) {
-                    ForEach(ElevationBandKey.allCases) { key in
-                        Text(key.title).tag(key)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                if let forecast {
-                    let band = forecast.bands[selectedBand]
-
-                    if let staleStatusLabel {
-                        Label(staleStatusLabel, systemImage: "clock.arrow.circlepath")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(forecast.briefing.headline)
-                            .font(.title3)
-                        if !forecast.briefing.snowQualityNote.isEmpty {
-                            Text(forecast.briefing.snowQualityNote)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack(spacing: 32) {
-                        TVMetricBlock(title: "24h Snow", value: store.formatSnowRange(band.snow24h))
-                        TVMetricBlock(title: "48h Snow", value: store.formatSnowRange(band.snow48h))
-                        TVMetricBlock(title: "7d Snow", value: store.formatSnowRange(band.snow7d))
-                        TVMetricBlock(title: "Temp", value: store.formatTemp(band.currentTempC))
-                        TVMetricBlock(title: "Wind", value: store.formatWind(band.currentWindKph))
-                        TVMetricBlock(title: "Elevation", value: store.formatElevation(band.elevationM))
-                    }
-
-                    if !band.daily.isEmpty {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Daily Outlook")
-                                .font(.title2)
-                            ForEach(band.daily.prefix(7)) { day in
-                                HStack {
-                                    Text(day.date)
-                                        .font(.headline)
-                                        .frame(width: 160, alignment: .leading)
-                                    Text(store.formatSnowRange(day.snow))
-                                        .font(.headline)
-                                        .monospacedDigit()
-                                    Spacer()
-                                    Text("\(store.formatTemp(day.tempMinC)) / \(store.formatTemp(day.tempMaxC))")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 8)
-                                Divider()
-                            }
-                        }
-                    }
-                } else if store.isLoading || !hasAttemptedLoad {
-                    ProgressView("Loading forecast…")
-                } else {
-                    ContentUnavailableView {
-                        Label("Forecast Unavailable", systemImage: "cloud.snow")
-                    } description: {
-                        Text(store.lastError ?? "Check your connection and try again.")
-                    } actions: {
-                        Button("Retry") {
-                            Task { await store.selectResort(slug) }
-                        }
-                    }
-                }
-
-                if let station = observedStation {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Observed")
-                            .font(.title2)
-                        HStack(spacing: 32) {
-                            TVMetricBlock(title: "Past 24h", value: store.formatSnow(station.snow24hCm))
-                            TVMetricBlock(title: "Past 72h", value: store.formatSnow(station.snow72hCm))
-                            TVMetricBlock(title: "Snow Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0))
-                        }
-                        Text(station.stationName)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
+            VStack(alignment: .leading, spacing: 40) {
                 Button {
                     store.toggleFavorite(slug)
                 } label: {
@@ -128,20 +38,187 @@ struct TVResortDetailView: View {
                         systemImage: store.isFavorite(slug) ? "star.fill" : "star"
                     )
                 }
+                .accessibilityIdentifier("tv-favorite-toggle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
+
+                if let forecast {
+                    forecastSections(forecast)
+                } else if isLoading {
+                    ProgressView("Loading forecast…")
+                        .frame(maxWidth: .infinity)
+                } else {
+                    ContentUnavailableView {
+                        Label("Forecast Unavailable", systemImage: "cloud.snow")
+                    } description: {
+                        Text(store.lastError ?? "Check your connection and try again.")
+                    } actions: {
+                        Button("Retry") { refresh() }
+                    }
+                }
+
+                if let station = observedStation {
+                    observedSection(station)
+                }
             }
             .padding(48)
         }
+        .onPlayPauseCommand { refresh() }
         .navigationTitle(resort?.name ?? forecast?.resortName ?? "Resort")
         .task(id: slug) {
+            hasAttemptedLoad = false
             await store.selectResort(slug)
             hasAttemptedLoad = true
         }
+    }
+
+    @ViewBuilder
+    private func forecastSections(_ forecast: ForecastResponse) -> some View {
+        let band = forecast.bands[selectedBand]
+        let unit = store.unitSystem
+
+        Picker("Elevation Band", selection: $selectedBand) {
+            ForEach(ElevationBandKey.allCases) { key in
+                Text(key.title).tag(key)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("tv-band-picker")
+
+        TimelineView(.everyMinute) { context in
+            if let status = TVDashboardModel.forecastStatus(
+                store: store, slug: slug, isLoading: isLoading, now: context.date
+            ) {
+                TVStatusLabel(status: status)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            Text(CirqueUnits.formatText(forecast.briefing.headline, unit: unit))
+                .font(.title3)
+            if !forecast.briefing.snowQualityNote.isEmpty {
+                Text(CirqueUnits.formatText(forecast.briefing.snowQualityNote, unit: unit))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tvFocusablePanel()
+        .accessibilityElement(children: .combine)
+
+        TVMetricGrid {
+            TVMetricBlock(
+                title: "24h Snow", value: store.formatSnowRange(band.snow24h),
+                spokenTitle: "Snow in the next 24 hours",
+                spokenValue: TVDashboardModel.spokenSnowRange(band.snow24h, unit: unit)
+            )
+            TVMetricBlock(
+                title: "48h Snow", value: store.formatSnowRange(band.snow48h),
+                spokenTitle: "Snow in the next 48 hours",
+                spokenValue: TVDashboardModel.spokenSnowRange(band.snow48h, unit: unit)
+            )
+            TVMetricBlock(
+                title: "7d Snow", value: store.formatSnowRange(band.snow7d),
+                spokenTitle: "Snow in the next 7 days",
+                spokenValue: TVDashboardModel.spokenSnowRange(band.snow7d, unit: unit)
+            )
+            TVMetricBlock(title: "Temp", value: store.formatTemp(band.currentTempC), spokenTitle: "Temperature")
+            TVMetricBlock(title: "Wind", value: store.formatWind(band.currentWindKph))
+            TVMetricBlock(title: "Elevation", value: store.formatElevation(band.elevationM))
+        }
+
+        if !band.daily.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Daily Outlook")
+                    .font(.title2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(band.daily.prefix(7)) { day in
+                    dailyRow(day)
+                }
+            }
+            .focusSection()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("tv-daily-outlook")
+        }
+    }
+
+    private func dailyRow(_ day: DailySummary) -> some View {
+        let name = TVDashboardModel.dayLabel(day.date)
+        let low = store.formatTemp(day.tempMinC)
+        let high = store.formatTemp(day.tempMaxC)
+        return HStack(spacing: 32) {
+            Text(name)
+                .font(.headline)
+                .frame(minWidth: 400, alignment: .leading)
+            Text(store.formatSnowRange(day.snow))
+                .font(.headline)
+                .monospacedDigit()
+            Spacer()
+            Text("\(low) / \(high)")
+                .foregroundStyle(.secondary)
+        }
+        .tvFocusablePanel()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(
+            "\(TVDashboardModel.spokenSnowRange(day.snow, unit: store.unitSystem)) of snow, low \(low), high \(high)"
+        )
+    }
+
+    private func observedSection(_ station: SnotelObservation) -> some View {
+        let unit = store.unitSystem
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("Observed")
+                .font(.title2)
+                .accessibilityAddTraits(.isHeader)
+            Text(station.stationName)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            TVMetricGrid {
+                TVMetricBlock(
+                    title: "Past 24h", value: store.formatSnow(station.snow24hCm),
+                    spokenTitle: "Snow in the past 24 hours",
+                    spokenValue: TVDashboardModel.spokenSnow(station.snow24hCm, unit: unit, decimals: 1)
+                )
+                TVMetricBlock(
+                    title: "Past 72h", value: store.formatSnow(station.snow72hCm),
+                    spokenTitle: "Snow in the past 72 hours",
+                    spokenValue: TVDashboardModel.spokenSnow(station.snow72hCm, unit: unit, decimals: 1)
+                )
+                TVMetricBlock(
+                    title: "Snow Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0),
+                    spokenValue: TVDashboardModel.spokenSnow(station.snowDepthCm, unit: unit)
+                )
+            }
+        }
+    }
+
+    private func refresh() {
+        guard !store.isLoading else { return }
+        Task { await store.selectResort(slug) }
+    }
+}
+
+private struct TVMetricGrid<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 250), spacing: 24)],
+            alignment: .leading,
+            spacing: 24
+        ) {
+            content
+        }
+        .focusSection()
     }
 }
 
 private struct TVMetricBlock: View {
     let title: String
     let value: String
+    var spokenTitle: String?
+    var spokenValue: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -152,8 +229,35 @@ private struct TVMetricBlock: View {
                 .font(.title3)
                 .bold()
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
-        .padding(20)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tvFocusablePanel()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenTitle ?? title)
+        .accessibilityValue(spokenValue ?? value)
+    }
+}
+
+private extension View {
+    /// tvOS scrolls only by moving focus, so read-only content has to be focusable to be reachable.
+    func tvFocusablePanel() -> some View {
+        modifier(TVFocusablePanel())
+    }
+}
+
+private struct TVFocusablePanel: ViewModifier {
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(20)
+            .background(
+                isFocused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.ultraThinMaterial),
+                in: RoundedRectangle(cornerRadius: 16)
+            )
+            .focusable()
+            .focused($isFocused)
     }
 }

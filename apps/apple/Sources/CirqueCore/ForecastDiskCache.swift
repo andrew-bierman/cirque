@@ -31,7 +31,9 @@ public actor ForecastDiskCache {
         } else {
             let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
-            self.directoryURL = cachesBase.appendingPathComponent("cirque-offline-cache", isDirectory: true)
+            // UI tests pass a unique name to start from an empty cache.
+            let name = ProcessInfo.processInfo.environment["CIRQUE_OFFLINE_CACHE_NAME"] ?? "cirque-offline-cache"
+            self.directoryURL = cachesBase.appendingPathComponent(name, isDirectory: true)
         }
 
         let encoder = JSONEncoder()

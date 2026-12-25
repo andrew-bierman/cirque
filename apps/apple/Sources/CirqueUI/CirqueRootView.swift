@@ -109,6 +109,8 @@ public struct CirqueRootView: View {
     @State private var activeTab: CirqueSection = .dashboard
     @State private var activeMoreSheet: CirqueMoreDestination?
     @State private var hasLoaded = false
+    /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
+    @State private var pendingLinkSlug: String?
     private let initialFocusCharts: Bool
 
     #if !os(macOS)
@@ -162,6 +164,14 @@ public struct CirqueRootView: View {
             guard !hasLoaded else { return }
             hasLoaded = true
             await store.loadInitialData()
+            if let slug = pendingLinkSlug {
+                pendingLinkSlug = nil
+                openResort(slug)
+            }
+        }
+        .onOpenURL { url in
+            guard case .resort(let slug)? = CirqueDeepLink(url: url) else { return }
+            openResort(slug)
         }
         .task(id: store.searchQuery) {
             let trimmed = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -195,6 +205,21 @@ public struct CirqueRootView: View {
             .frame(minWidth: 640, minHeight: 520)
             #endif
         }
+        #if os(iOS)
+        .modifier(StormActivityModifier(store: store))
+        #endif
+    }
+
+    private func openResort(_ slug: String) {
+        guard store.resorts.contains(where: { $0.slug == slug }) else {
+            pendingLinkSlug = slug
+            return
+        }
+        pendingLinkSlug = nil
+        activeMoreSheet = nil
+        activeTab = .forecast
+        selectedSection = .forecast
+        Task { await store.selectResort(slug) }
     }
 
     #if !os(macOS)

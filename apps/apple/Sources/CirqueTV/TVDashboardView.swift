@@ -1,115 +1,338 @@
 import CirqueCore
 import SwiftUI
 
+enum TVRoute: Hashable {
+    case resort(slug: String)
+    case search
+}
+
 struct TVDashboardView: View {
     @Bindable var store: ResortStore
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 340, maximum: 440), spacing: 32)
-    ]
-
-    /// Server-ranked 7-day leaders; `compareItems` arrives in catalog order, so it is sorted here.
-    private var powderLeaders: [CompareResortItem] {
-        if let leaders = store.dashboard?.leaders, !leaders.isEmpty {
-            return Array(leaders.prefix(12))
-        }
-        return Array(store.compareItems.sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }.prefix(12))
-    }
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isRefreshing = false
+    @State private var lastRefreshAttempt: Date?
 
     var body: some View {
+        let model = TVDashboardModel(store: store)
+
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 36) {
-                    if let dashboard = store.dashboard {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(dashboard.summaryHeadline)
-                                .font(.title3)
-                            HStack(spacing: 24) {
-                                Label("\(dashboard.activeStormCount) Active Storms", systemImage: "cloud.snow")
-                                Label("\(dashboard.totalResortsTracked) Resorts", systemImage: "mountain.2")
-                                Label("Max 7d: \(store.formatSnow(dashboard.maxSnow7dCm, decimals: 0))", systemImage: "snowflake")
-                            }
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 48) {
+                    header(model)
 
-                    if !powderLeaders.isEmpty {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Powder Leaders")
+                    if model.isEmpty {
+                        emptyState
+                    } else {
+                        if !model.favorites.isEmpty {
+                            TVCardSection(title: "Favorites") {
+                                ForEach(model.favorites) { entry in
+                                    TVForecastCard(entry: entry, store: store)
+                                        .accessibilityIdentifier("tv-favorite-\(entry.slug)")
+                                }
+                            }
+                        }
+
+                        if !model.leaders.isEmpty {
+                            TVCardSection(title: "Powder Leaders") {
+                                ForEach(model.leaders) { entry in
+                                    TVForecastCard(entry: entry, store: store)
+                                        .accessibilityIdentifier("tv-leader-\(entry.slug)")
+                                }
+                            }
+                        }
+
+                        if !model.regions.isEmpty {
+                            Text("All Resorts")
                                 .font(.title2)
-                            LazyVGrid(columns: columns, spacing: 24) {
-                                ForEach(powderLeaders) { item in
-                                    NavigationLink(value: item.slug) {
-                                        VStack(alignment: .leading, spacing: 10) {
-                                            HStack {
-                                                Text(item.name)
-                                                    .font(.headline)
-                                                    .lineLimit(1)
-                                                Spacer()
-                                                Text(store.formatSnow(item.snow7d.p50Cm, decimals: 0))
-                                                    .font(.title3)
-                                                    .bold()
-                                                    .monospacedDigit()
-                                            }
-                                            Text("\(item.region) • \(item.country)")
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
-                                            HStack {
-                                                Text("24h: \(store.formatSnowRange(item.snow24h))")
-                                                Spacer()
-                                                Text("Temp: \(store.formatTemp(item.currentTempC))")
-                                            }
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        }
-                                        .padding(20)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(model.regions) { section in
+                                TVCardSection(
+                                    title: section.region,
+                                    subtitle: TVDashboardModel.countryName(section.country),
+                                    titleFont: .title3
+                                ) {
+                                    ForEach(section.entries) { entry in
+                                        TVResortCard(entry: entry, store: store)
+                                            .accessibilityIdentifier("tv-resort-\(entry.slug)")
                                     }
-                                    .buttonStyle(.card)
                                 }
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("All Resorts")
-                            .font(.title2)
-                        LazyVGrid(columns: columns, spacing: 20) {
-                            ForEach(store.resorts.prefix(24)) { resort in
-                                NavigationLink(value: resort.slug) {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(resort.name)
-                                            .font(.headline)
-                                            .lineLimit(1)
-                                        Text("\(resort.region) • Summit \(store.formatElevation(resort.bands.summit.elevationM))")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(16)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .buttonStyle(.card)
                             }
                         }
                     }
                 }
                 .padding(48)
             }
+            .onPlayPauseCommand { startRefresh() }
             .navigationTitle("Cirque Snow")
-            .navigationDestination(for: String.self) { slug in
-                TVResortDetailView(store: store, slug: slug)
-            }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await store.refreshDashboard() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(store.isLoading)
+            .navigationDestination(for: TVRoute.self) { route in
+                switch route {
+                case .resort(let slug):
+                    TVResortDetailView(store: store, slug: slug)
+                case .search:
+                    TVSearchView(store: store)
                 }
             }
         }
+        .task(id: scenePhase) {
+            // Covers launch, returning to the app, and a TV left on this screen all day.
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                if TVDashboardModel(store: store).needsRefresh(
+                    lastAttempt: lastRefreshAttempt,
+                    isOffline: store.usingOfflineFallback
+                ) {
+                    startRefresh()
+                }
+                try? await Task.sleep(for: .seconds(5 * 60))
+            }
+        }
+    }
+
+    private func header(_ model: TVDashboardModel) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 24) {
+                // Stays enabled while refreshing: disabling the focused button would move focus away.
+                Button {
+                    startRefresh()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .accessibilityIdentifier("tv-refresh")
+
+                NavigationLink(value: TVRoute.search) {
+                    Label("Search", systemImage: "magnifyingglass")
+                }
+
+                Menu {
+                    Picker("Units", selection: $store.unitSystem) {
+                        ForEach(UnitSystem.allCases) { unit in
+                            Text(unit.title).tag(unit)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(store.unitSystem == .metric ? "Metric" : "Imperial", systemImage: "ruler")
+                }
+                .accessibilityLabel("Units")
+                .accessibilityValue(store.unitSystem == .metric ? "Metric" : "Imperial")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+
+            TimelineView(.everyMinute) { context in
+                let status = model.status(
+                    isLoading: isRefreshing || lastRefreshAttempt == nil,
+                    isOffline: store.usingOfflineFallback,
+                    now: context.date
+                )
+                TVStatusLabel(status: status)
+            }
+
+            if let error = store.lastError, !isRefreshing {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let summary = model.summary {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(CirqueUnits.formatText(summary.summaryHeadline, unit: store.unitSystem))
+                        .font(.title3)
+                    HStack(spacing: 24) {
+                        Label("\(summary.activeStormCount) Active Storms", systemImage: "cloud.snow")
+                        Label("\(summary.totalResortsTracked) Resorts", systemImage: "mountain.2")
+                        Label("Max 7d: \(store.formatSnow(summary.maxSnow7dCm, decimals: 0))", systemImage: "snowflake")
+                            .accessibilityLabel(
+                                "Maximum in the next 7 days: \(TVDashboardModel.spokenSnow(summary.maxSnow7dCm, unit: store.unitSystem))"
+                            )
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if isRefreshing || lastRefreshAttempt == nil {
+            ProgressView("Loading resorts…")
+                .frame(maxWidth: .infinity)
+        } else {
+            ContentUnavailableView {
+                Label("No Resorts Available", systemImage: "mountain.2")
+            } description: {
+                Text("Check your connection and try again.")
+            } actions: {
+                Button("Retry") { startRefresh() }
+            }
+        }
+    }
+
+    /// Unstructured so that leaving the app mid-request does not cancel it and look like an outage.
+    private func startRefresh() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        Task {
+            await store.loadInitialData()
+            lastRefreshAttempt = Date()
+            isRefreshing = false
+        }
+    }
+}
+
+struct TVSearchView: View {
+    let store: ResortStore
+
+    @State private var query = ""
+
+    var body: some View {
+        let results = TVDashboardModel(store: store).search(query)
+
+        ScrollView {
+            if results.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                TVCardGrid {
+                    ForEach(results) { entry in
+                        TVResortCard(entry: entry, store: store)
+                            .accessibilityIdentifier("tv-resort-\(entry.slug)")
+                    }
+                }
+                .padding(48)
+            }
+        }
+        .searchable(text: $query, prompt: "Resort, region or country")
+        .navigationTitle("Search Resorts")
+    }
+}
+
+struct TVStatusLabel: View {
+    let status: TVDashboardModel.Status
+
+    var body: some View {
+        Label(status.text, systemImage: status.systemImage)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(status.text)
+            .accessibilityIdentifier("tv-status")
+    }
+}
+
+private struct TVCardGrid<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 400, maximum: 560), spacing: 32)],
+            alignment: .leading,
+            spacing: 32
+        ) {
+            content
+        }
+        // Rows differ in length; the section catches vertical moves that have no card directly in line.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+    }
+}
+
+private struct TVCardSection<Content: View>: View {
+    let title: String
+    var subtitle: String?
+    var titleFont: Font = .title2
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(title)
+                    .font(titleFont)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            TVCardGrid { content }
+        }
+    }
+}
+
+private struct TVForecastCard: View {
+    let entry: TVDashboardModel.Entry
+    let store: ResortStore
+
+    var body: some View {
+        NavigationLink(value: TVRoute.resort(slug: entry.slug)) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(entry.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
+                    if let forecast = entry.forecast {
+                        Text(store.formatSnow(forecast.snow7d.p50Cm, decimals: 0))
+                            .font(.title3)
+                            .bold()
+                            .monospacedDigit()
+                        Text("7d")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(entry.region) • \(entry.country)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                HStack {
+                    if let forecast = entry.forecast {
+                        Text("24h: \(store.formatSnowRange(forecast.snow24h))")
+                        Spacer()
+                        Text("Temp: \(store.formatTemp(forecast.currentTempC))")
+                    } else {
+                        Text("No forecast loaded")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(TVDashboardModel.spokenLabel(for: entry, unit: store.unitSystem))
+    }
+}
+
+private struct TVResortCard: View {
+    let entry: TVDashboardModel.Entry
+    let store: ResortStore
+
+    var body: some View {
+        NavigationLink(value: TVRoute.resort(slug: entry.slug)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(entry.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+    }
+
+    private var detail: String {
+        guard let elevation = entry.summitElevationM else { return entry.region }
+        return "\(entry.region) • Summit \(store.formatElevation(elevation))"
     }
 }
