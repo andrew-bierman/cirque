@@ -98,4 +98,20 @@ class PowderAlertsTest {
             sanitizePowderAlertRules(List(25) { PowderAlertRule(id = "r$it") }).size,
         )
     }
+
+    @Test
+    fun sanitizeClampsOverMaxSnowfallButDropsNegativeAndNonFinite() {
+        val kept = sanitizePowderAlertRules(
+            listOf(
+                PowderAlertRule(id = "a", minSnow24hCm = 250.0),
+                PowderAlertRule(id = "b", minSnow24hCm = 200.1),
+                PowderAlertRule(id = "c", minSnow24hCm = -1.0),
+                PowderAlertRule(id = "d", minSnow24hCm = Double.NaN),
+                PowderAlertRule(id = "e", minSnow24hCm = Double.POSITIVE_INFINITY),
+                PowderAlertRule(id = "f", minPowderScore = 10.1),
+            ),
+        )
+        assertEquals(listOf("a", "b"), kept.map { it.id })
+        assertEquals(listOf(200.0, 200.0), kept.map { it.minSnow24hCm })
+    }
 }

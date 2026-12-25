@@ -127,7 +127,7 @@ class CirquePreferencesTest {
                   {"id":"ok","resortSlug":"alta","minSnow24hCm":20.0,"minPowderScore":8.0,"isEnabled":true},
                   {"id":"wrong-type","minSnow24hCm":"lots"},
                   "not-an-object",
-                  {"id":"too-deep","minSnow24hCm":200.5},
+                  {"id":"too-deep","minSnow24hCm":250.0},
                   {"id":"bad-score","minPowderScore":10.5},
                   {"id":"negative","minSnow24hCm":-1.0},
                   {"id":"${"x".repeat(65)}"},
@@ -137,11 +137,12 @@ class CirquePreferencesTest {
             dataStore.edit { it[stringPreferencesKey("powder_alert_rules")] = raw }
 
             val kept = preferences.powderAlertRules.first()
-            assertEquals(listOf("ok", "unknown-slug"), kept.map { it.id })
+            assertEquals(listOf("ok", "too-deep", "unknown-slug"), kept.map { it.id })
+            assertEquals(PowderAlertRule.MAX_SNOW_CM, kept.first { it.id == "too-deep" }.minSnow24hCm, 0.0)
 
             val added = PowderAlertRule(id = "new")
             preferences.updatePowderAlertRules { it + added }
-            assertEquals(listOf("ok", "unknown-slug", "new"), preferences.powderAlertRules.first().map { it.id })
+            assertEquals(listOf("ok", "too-deep", "unknown-slug", "new"), preferences.powderAlertRules.first().map { it.id })
         } finally {
             storeScope.cancel()
         }

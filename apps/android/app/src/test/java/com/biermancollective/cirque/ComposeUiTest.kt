@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -758,6 +759,34 @@ class ComposeUiTest {
             ShadowLooper.idleMainLooper()
             composeRule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun powderAlertsScreenDisablesAddAtTheRuleLimit() {
+        val rules = List(com.biermancollective.cirque.model.PowderAlertRule.MAX_RULES) {
+            com.biermancollective.cirque.model.PowderAlertRule(id = "r$it")
+        }
+        composeRule.setContent {
+            CirqueTheme {
+                com.biermancollective.cirque.ui.PowderAlertsScreen(
+                    rules = rules,
+                    matches = emptyList(),
+                    resorts = emptyList(),
+                    hasForecasts = true,
+                    isShowingCachedData = false,
+                    cachedAtEpochMs = null,
+                    unitSystem = com.biermancollective.cirque.util.UnitSystem.METRIC,
+                    onBack = {},
+                    onAddRule = {},
+                    onToggleRule = {},
+                    onDeleteRule = {},
+                    onSelectResort = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("powder_alert_add_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("powder_alert_limit_message").assertIsDisplayed()
+        composeRule.onNodeWithText("Limit of 20 rules reached").assertIsDisplayed()
     }
 
     @Test

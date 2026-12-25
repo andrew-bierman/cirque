@@ -45,9 +45,19 @@ fun evaluatePowderAlerts(
             .thenByDescending { it.powderScore },
     )
 
-/** Drops invalid rules and keeps the first [PowderAlertRule.MAX_RULES], like `migrateUserState` on Web. */
+/** Clamps over-max snowfall, drops other invalid rules and keeps the first [PowderAlertRule.MAX_RULES], like `migrateUserState` on Web. */
 fun sanitizePowderAlertRules(rules: List<PowderAlertRule>): List<PowderAlertRule> =
-    rules.filter { it.isValid() }.take(PowderAlertRule.MAX_RULES)
+    rules
+        .map { rule ->
+            // Stored snowfall above the maximum is clamped, not dropped; negative/non-finite is dropped.
+            if (rule.minSnow24hCm.isFinite() && rule.minSnow24hCm > PowderAlertRule.MAX_SNOW_CM) {
+                rule.copy(minSnow24hCm = PowderAlertRule.MAX_SNOW_CM)
+            } else {
+                rule
+            }
+        }
+        .filter { it.isValid() }
+        .take(PowderAlertRule.MAX_RULES)
 
 /**
  * Resorts to check: dashboard leaders plus any Compare results loaded this session
