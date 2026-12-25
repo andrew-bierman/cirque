@@ -81,6 +81,17 @@ STATIC_COLS: tuple[str, ...] = (
     "aspect_deg",
 )
 V4_BASELINE_24H_CRPS_CM = 2.6062
+# Angles cannot be averaged arithmetically: 350 deg and 10 deg are both northerly, but their
+# plain mean is 180 deg (southerly).
+CIRCULAR_MEAN_COLS: frozenset[str] = frozenset({"wind_dir_deg"})
+
+
+def _circular_mean_deg(stacked_deg: np.ndarray) -> np.ndarray:
+    """Vector mean (degrees in [0, 360), 4 dp) over axis 0 of a ``(n_days, n_rows)`` stack."""
+    rad = np.radians(np.asarray(stacked_deg, dtype=np.float64))
+    mean = np.degrees(np.arctan2(np.sin(rad).mean(axis=0), np.cos(rad).mean(axis=0)))
+    # Round before wrapping so -1e-15 and 359.99999 both land on 0.0 rather than 360.0.
+    return np.mod(np.round(mean, 4), 360.0) + 0.0
 
 
 def build_multihorizon_hrrr_dataset(df: pd.DataFrame) -> pd.DataFrame:
@@ -111,7 +122,10 @@ def build_multihorizon_hrrr_dataset(df: pd.DataFrame) -> pd.DataFrame:
 
         for col in MEAN_COLS:
             arr = work[col].to_numpy(dtype=np.float64)
-            vals = sum(arr[idx - k] for k in range(n_days)) / float(n_days)
+            if col in CIRCULAR_MEAN_COLS:
+                vals = _circular_mean_deg(np.stack([arr[idx - k] for k in range(n_days)]))
+            else:
+                vals = sum(arr[idx - k] for k in range(n_days)) / float(n_days)
             out[col] = np.round(vals, 4)
 
         for col in MAX_COLS:

@@ -23,6 +23,7 @@ import copy
 import io
 import json
 import math
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -92,6 +93,128 @@ def _season_for_date(date_str: str) -> int:
     return year + 1 if month >= 10 else year
 
 
+def _num_or(value: Any, default: float) -> float:
+    """``value`` as a float; ``default`` only when it is missing (None / non-finite).
+
+    ``float(value or default)`` treated a real ``0`` as missing: a due-north dominant wind
+    (0 deg) became 270 deg (west) and flipped ``windward_alignment`` from +1 to 0, a calm day
+    became 15 km/h and a 0.0 degC minimum became the daily mean.
+    """
+    if value is None:
+        return float(default)
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else float(default)
+
+
+def _sorted_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Canonical (station_id, date, horizon) order.
+
+    ``as_completed`` yields stations in network-arrival order, so the event order (and every
+    seeded ``sample`` / shuffle and the parquet sha256 downstream) changed from run to run.
+    """
+    return sorted(
+        events,
+        key=lambda e: (str(e["station_id"]), str(e["date"]), int(e.get("horizon_hours", 24))),
+    )
+
+
+def _pair_batch_payloads(
+    batch: list[dict[str, Any]], items: list[Any], *, label: str = "Open-Meteo batch"
+) -> list[tuple[dict[str, Any], Any]]:
+    """Pair each requested station with its payload, or nothing if the response is short.
+
+    ``zip(batch, items, strict=False)`` attached station B's ERA5 series to station A when one
+    location was missing from a multi-location response, and then cached it under A's id so
+    every later run inherited the mix-up. A payload whose grid point is more than 1 degree
+    from the station it is paired with is rejected for the same reason.
+    """
+    if len(items) != len(batch):
+        print(
+            f"  {label} skipped: {len(items)} payloads for {len(batch)} stations",
+            flush=True,
+        )
+        return []
+    pairs: list[tuple[dict[str, Any], Any]] = []
+    for st, payload in zip(batch, items, strict=True):
+        if isinstance(payload, dict):
+            try:
+                d_lat = abs(float(payload["latitude"]) - float(st["latitude"]))
+                d_lon = abs(float(payload["longitude"]) - float(st["longitude"]))
+                d_lon = min(d_lon, 360.0 - d_lon)
+            except (KeyError, TypeError, ValueError):
+                d_lat = d_lon = 0.0  # no coordinates echoed back: nothing to cross-check
+            if d_lat > 1.0 or d_lon > 1.0:
+                print(
+                    f"  {label}: payload for {st.get('station_id')} is {d_lat:.2f}/{d_lon:.2f} deg "
+                    "away from the station; discarded",
+                    flush=True,
+                )
+                continue
+        pairs.append((st, payload))
+    return pairs
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write via a sibling temp file + rename so a crash never leaves a truncated cache file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{time.monotonic_ns()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+FAILED_STATION_IDS: list[str] = []
+
+
+def _download_station_csv(sid: str, *, attempts: int = 3, base_delay_s: float = 1.5) -> str | None:
+    """GHCN by-station CSV text; ``""`` when the station has no file; ``None`` after failures.
+
+    A bare ``except Exception: return []`` used to drop a station on any timeout, so one flaky
+    minute on S3 silently removed stations (or a whole region) from the published dataset.
+    Transient errors are retried; permanent failures are recorded in ``FAILED_STATION_IDS``
+    and judged by :func:`_check_station_failures`.
+    """
+    url = GHCN_STATION_CSV.format(sid=sid)
+    last_err: Exception | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                return ""
+            last_err = err
+        except (OSError, ValueError) as err:  # URLError, timeouts, IncompleteRead
+            last_err = err
+        if attempt + 1 < max(1, attempts):
+            time.sleep(base_delay_s * (attempt + 1))
+    FAILED_STATION_IDS.append(sid)
+    print(
+        f"  WARNING: GHCN download failed for {sid}: {type(last_err).__name__}: {last_err}",
+        flush=True,
+    )
+    return None
+
+
+def _check_station_failures(n_stations: int, *, max_failed_fraction: float = 0.02) -> None:
+    """Abort a dataset build when too many station downloads failed."""
+    failed = sorted(set(FAILED_STATION_IDS))
+    if not failed:
+        return
+    print(
+        f"WARNING: {len(failed)}/{n_stations} GHCN station downloads failed: {failed[:10]}"
+        f"{' ...' if len(failed) > 10 else ''}",
+        flush=True,
+    )
+    if len(failed) > max_failed_fraction * max(1, n_stations):
+        raise RuntimeError(
+            f"{len(failed)}/{n_stations} GHCN station downloads failed (> "
+            f"{max_failed_fraction:.0%}); the dataset would silently lose stations. Re-run."
+        )
+
+
 def _download_cached_text(url: str, cache_path: Path) -> str:
     if cache_path.exists() and cache_path.stat().st_size > 1000:
         return cache_path.read_text(encoding="utf-8", errors="replace")
@@ -99,7 +222,9 @@ def _download_cached_text(url: str, cache_path: Path) -> str:
     print(f"Downloading {url}...", flush=True)
     with urllib.request.urlopen(url, timeout=90) as resp:
         text = resp.read().decode("utf-8", errors="replace")
-    cache_path.write_text(text, encoding="utf-8")
+    # Atomic: an interrupted write used to leave a truncated (> 1000 byte) inventory that every
+    # later run trusted as complete, silently shrinking the station list.
+    _atomic_write_text(cache_path, text)
     return text
 
 
@@ -175,11 +300,8 @@ def _discover_global_stations(cache_dir: Path) -> pd.DataFrame:
 def _fetch_station_storms(station: dict[str, Any]) -> list[dict[str, Any]]:
     """Fetch GHCN CSV for one station and extract 24h/48h/72h winter storm events."""
     sid = str(station["station_id"])
-    url = GHCN_STATION_CSV.format(sid=sid)
-    try:
-        with urllib.request.urlopen(url, timeout=20) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except Exception:
+    raw = _download_station_csv(sid)
+    if not raw:
         return []
 
     df = pd.read_csv(
@@ -357,9 +479,9 @@ def _enrich_with_open_meteo_era5(
             by_date[d_str] = {
                 "t_mean": float(t_mean),
                 "prcp_mm": float(prcp),
-                "snow_cm": float(snow or 0.0),
-                "wind_kph": float(wspd or 15.0),
-                "wind_dir": float(wdir or 270.0),
+                "snow_cm": _num_or(snow, 0.0),
+                "wind_kph": _num_or(wspd, 15.0),
+                "wind_dir": _num_or(wdir, 270.0),
             }
         return {
             "grid_elev_m": float(payload.get("elevation") or st["elevation_m"]),
@@ -427,11 +549,13 @@ def _enrich_with_open_meteo_era5(
         if raw_resp is None:
             continue
         items = raw_resp if isinstance(raw_resp, list) else [raw_resp]
-        for st, payload in zip(batch, items, strict=False):
+        for st, payload in _pair_batch_payloads(
+            batch, items, label=f"Open-Meteo batch {start // batch_size + 1}"
+        ):
             if not isinstance(payload, dict) or "daily" not in payload:
                 continue
             sid = str(st["station_id"])
-            (om_cache / f"{sid}.json").write_text(json.dumps(payload), encoding="utf-8")
+            _atomic_write_text(om_cache / f"{sid}.json", json.dumps(payload))
             station_weather[sid] = _parse_payload(st, payload)
         print(
             f"  Open-Meteo ERA5 progress: {len(station_weather)}/{len(unique_stations)} stations",
@@ -532,7 +656,8 @@ def fetch_global_dataset(
         for fut in as_completed(futs):
             all_events.extend(fut.result())
 
-    events_df = pd.DataFrame(all_events)
+    _check_station_failures(len(stations))
+    events_df = pd.DataFrame(_sorted_events(all_events))
     if events_df.empty:
         raise RuntimeError("No GHCN global storm events fetched.")
     print(
@@ -782,7 +907,10 @@ def train_global_phase5(parquet_path: Path, out_dir: Path, epochs: int = 240) ->
                     best_state = copy.deepcopy(model.state_dict())
 
     model = QuantileMlp().to(device)
-    assert best_state is not None
+    if best_state is None:
+        raise RuntimeError(
+            "Student MLP never reached a finite validation loss; refusing to export weights."
+        )
     model.load_state_dict(best_state)
     model.eval()
     with torch.no_grad():

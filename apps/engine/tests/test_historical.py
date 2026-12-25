@@ -467,3 +467,58 @@ def test_cli_fetch_history_train_and_evaluate_real(
     sparse_res = train_pipeline(real_csv=sparse_csv)
     assert sparse_res.weights_path is None
     assert sparse_res.test_snow_mae_cm >= 0.0
+
+
+def test_storm_row_features_never_see_the_observed_swe_when_era5_is_dry() -> None:
+    """Two builds that differ only in what SNOTEL observed must share every non-label column.
+
+    ERA5 reports a dry day (<= 0.5 mm). The builder used to substitute the observed delta-SWE
+    for ``precip_mm`` (a model feature) and 0.85x of it for every simulated NWP precip, so
+    the label was readable from the features on exactly those days.
+    """
+    station = WASATCH_STATIONS[0]
+    days = ["2024-12-01", "2024-12-02", "2024-12-03"]
+
+    def _rows(swe_in: list[float], depth_in: list[float], era5_precip: float) -> list[Any]:
+        def _vals(series: list[float]) -> list[dict[str, Any]]:
+            return [{"date": d, "value": v} for d, v in zip(days, series, strict=True)]
+
+        snotel = [
+            {
+                "stationTriplet": station.station_id,
+                "data": [
+                    {"stationElement": {"elementCode": "SNWD"}, "values": _vals(depth_in)},
+                    {"stationElement": {"elementCode": "WTEQ"}, "values": _vals(swe_in)},
+                ],
+            }
+        ]
+        archive = {
+            "daily": {
+                "time": days,
+                "temperature_2m_mean": [-6.0, -8.0, -9.0],
+                "relative_humidity_2m_mean": [85.0, 88.0, 90.0],
+                "wind_speed_10m_max": [20.0, 25.0, 30.0],
+                "precipitation_sum": [0.0, era5_precip, era5_precip],
+                "snowfall_sum": [0.0, 0.0, 0.0],
+            }
+        }
+        return build_storm_rows(
+            [station], snotel, {station.station_id: archive}, start_season=2025, end_season=2025
+        )
+
+    labels = {"observed_precip_mm", "observed_snow_cm", "observed_slr"}
+    for era5_precip in (0.0, 0.4):
+        small = _rows([10.0, 10.3, 10.6], [40.0, 43.6, 47.2], era5_precip)  # 7.62 mm / day
+        large = _rows([10.0, 11.5, 13.0], [40.0, 58.0, 76.0], era5_precip)  # 38.1 mm / day
+        assert [r["date"] for r in small] == [r["date"] for r in large]
+        assert len(small) == 2
+        for lo, hi in zip(small, large, strict=True):
+            assert lo["observed_precip_mm"] == 7.62 and hi["observed_precip_mm"] == 38.1
+            assert {k: v for k, v in lo.items() if k not in labels} == {
+                k: v for k, v in hi.items() if k not in labels
+            }
+            # The forcing is what ERA5 said, and the simulated NWP members are noise around it.
+            assert hi["precip_mm"] == hi["era5_precip_mm"] == era5_precip
+            model_ids = ("ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "ecmwf_aifs", "noaa_gfs", "dwd_icon")
+            members = [hi[f"{mid}_precip_mm"] for mid in model_ids]
+            assert max(members) < 0.5 * hi["observed_precip_mm"]

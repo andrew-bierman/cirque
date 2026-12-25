@@ -69,6 +69,16 @@ def _nonneg_or_nan(value: float) -> float:
     return max(0.0, v) if math.isfinite(v) else math.nan
 
 
+def _sorted_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Canonical (date, station_id) order.
+
+    ``as_completed`` yields storm days in network-arrival order, so the row order (and with it
+    the parquet sha256 and every seeded mini-batch shuffle downstream) differed between two
+    otherwise identical fetches.
+    """
+    return sorted(rows, key=lambda r: (str(r["date"]), str(r["station_id"])))
+
+
 def _select_stations(awdb_rows: list[dict[str, Any]], max_stations: int) -> list[HistoricalStation]:
     """Select active :SNTL stations balanced across all 8 Western US ski states."""
     selected: dict[str, HistoricalStation] = {st.station_id: st for st in WASATCH_STATIONS}
@@ -199,7 +209,7 @@ def _read_hrrr_day(
         try:
             apcp_24 = _nonneg_or_nan(float(apcp_a[23, iy, ix]))
             apcp_12 = _nonneg_or_nan(float(apcp_a[11, iy, ix]))
-            asnow_24_cm = max(0.0, float(asnow_a[23, iy, ix]) * 100.0)
+            asnow_24_cm = _nonneg_or_nan(float(asnow_a[23, iy, ix]) * 100.0)
             t2m_c = float(t2m_a[12, iy, ix]) - 273.15
             rh_pct = float(np.clip(float(rh_a[12, iy, ix]), 15.0, 100.0))
             temp_700 = float(t700_a[12, iy, ix]) - 273.15
@@ -210,8 +220,20 @@ def _read_hrrr_day(
             continue
         if not all(
             math.isfinite(v)
-            for v in (apcp_24, apcp_12, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
+            for v in (
+                apcp_24,
+                apcp_12,
+                asnow_24_cm,
+                t2m_c,
+                rh_pct,
+                temp_700,
+                temp_500,
+                u700,
+                v700,
+            )
         ):
+            # A missing ASNOW cell used to be clamped to a confident "0 cm" raw-HRRR baseline
+            # (and an 18-feature teacher input); drop the row like any other missing field.
             continue
 
         temp_c = (
@@ -344,7 +366,7 @@ def _build_hrrr_dataset(
                     f"  HRRR Zarr progress: {i}/{len(days)} days -> {len(all_rows)} rows",
                     flush=True,
                 )
-    return pd.DataFrame(all_rows)
+    return pd.DataFrame(_sorted_rows(all_rows))
 
 
 def _df_to_features(df: pd.DataFrame) -> list[JointQuantileFeatures]:

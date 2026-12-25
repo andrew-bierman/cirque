@@ -19,10 +19,18 @@ from sklearn.model_selection import GroupKFold
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from train_distilled_cirque23 import (  # noqa: E402
     _extract_18_conus_features,
+    _require_rows,
+    _save_edge_weights,
     _score_pair,
     _train_distilled_student,
 )
 
+from cirque_engine.eval.records import (  # noqa: E402
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+)
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     evaluate_exported_mlp,
     extract_14_feature_matrix,
@@ -83,12 +91,17 @@ def _oof_ensemble_teacher(
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    # Fail before the multi-seed training run, not after it.
+    ensure_writable([OUT_JSON, OUT_MD, CIRQUE24_CONUS_PATH], overwrite=overwrite)
+    require_inputs([V3_PARQUET, B26_PARQUET, CIRQUE20_CONUS_PATH])
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     v3 = pd.read_parquet(V3_PARQUET)
     ev_conus = pd.read_parquet(B26_PARQUET).reset_index(drop=True)
     tr_conus = v3[v3["season"] <= 2024].reset_index(drop=True)
     cal_conus = v3[v3["season"] == 2025].reset_index(drop=True)
+    _require_rows(train=len(tr_conus), cal=len(cal_conus), eval=len(ev_conus))
 
     x_tr_14 = extract_14_feature_matrix(tr_conus)
     x_tr_18 = _extract_18_conus_features(tr_conus)
@@ -143,7 +156,7 @@ def main() -> None:
     model_c24 = copy.deepcopy(base_c20)
     model_c24["version"] = "cirque-2.4-conus"
     model_c24["mlp"] = best_mlp
-    CIRQUE24_CONUS_PATH.write_text(json.dumps(model_c24), encoding="utf-8")
+    _save_edge_weights(CIRQUE24_CONUS_PATH, model_c24)
 
     q_c20 = evaluate_exported_mlp(x_ev, base_c20["mlp"], apply_conformal=True)
     q_c24 = evaluate_exported_mlp(x_ev, model_c24["mlp"], apply_conformal=True)
@@ -180,7 +193,7 @@ def main() -> None:
         "promote": promote,
         "models": scores,
     }
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     dm = scores["cirque_2_0_edge_conus"]["dm_vs_candidate"]
     heavy20 = (
@@ -208,7 +221,7 @@ def main() -> None:
         ),
         "",
     ]
-    OUT_MD.write_text("\n".join(md_lines), encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines), overwrite=overwrite)
     print(
         f"Saved {OUT_JSON} & {OUT_MD} | CRPS={s24['crps_cm']:.2f} | "
         f"Cov={s24['coverage_80pct']*100:.1f}% | Heavy={heavy24*100:.1f}% | promote={promote}",

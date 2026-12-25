@@ -109,6 +109,16 @@ def _retry(
     raise AssertionError("unreachable")
 
 
+def _sorted_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Canonical (date, station_id) order.
+
+    ``as_completed`` yields storm days in network-arrival order, so the row order (and with it
+    the parquet sha256 and every seeded mini-batch shuffle downstream) differed between two
+    otherwise identical fetches.
+    """
+    return sorted(rows, key=lambda r: (str(r["date"]), str(r["station_id"])))
+
+
 def _select_stations(awdb_rows: list[dict[str, Any]], max_stations: int) -> list[HistoricalStation]:
     """Select active :SNTL stations across Western states stratified by elevation & sub-region."""
     # Higher per-state cap so states with fewer stations (CA, NM) don't block reaching 500
@@ -362,7 +372,7 @@ def _read_hrrr_day(
         try:
             apcp_24 = _nonneg_or_nan(apcp_24_m[(iy, ix)])
             apcp_12 = _nonneg_or_nan(apcp_12_m[(iy, ix)])
-            asnow_24_cm = max(0.0, asnow_24_m[(iy, ix)] * 100.0)
+            asnow_24_cm = _nonneg_or_nan(asnow_24_m[(iy, ix)] * 100.0)
             t2m_c = t2m_m[(iy, ix)] - 273.15
             rh_pct = float(np.clip(rh_m[(iy, ix)], 15.0, 100.0))
             temp_700 = t700_m[(iy, ix)] - 273.15
@@ -373,8 +383,20 @@ def _read_hrrr_day(
             continue
         if not all(
             math.isfinite(v)
-            for v in (apcp_24, apcp_12, t2m_c, rh_pct, temp_700, temp_500, u700, v700)
+            for v in (
+                apcp_24,
+                apcp_12,
+                asnow_24_cm,
+                t2m_c,
+                rh_pct,
+                temp_700,
+                temp_500,
+                u700,
+                v700,
+            )
         ):
+            # A missing ASNOW cell used to be clamped to a confident "0 cm" raw-HRRR baseline
+            # (and an 18-feature teacher input); drop the row like any other missing field.
             continue
 
         temp_c = (
@@ -536,7 +558,9 @@ def _build_hrrr_dataset(
 
     days = sorted(events_by_day.keys())
     if not days and existing_df is not None:
-        return existing_df
+        return existing_df.sort_values(["date", "station_id"], kind="mergesort").reset_index(
+            drop=True
+        )
 
     print(f"Fetching 3km HRRR 00z forecasts for {len(days)} remaining storm days...", flush=True)
     all_rows: list[dict[str, Any]] = []
@@ -571,10 +595,15 @@ def _build_hrrr_dataset(
                     flush=True,
                 )
 
-    _save_checkpoint(all_rows, existing_df, checkpoint_path)
+    _save_checkpoint(_sorted_rows(all_rows), existing_df, checkpoint_path)
     if checkpoint_path.exists():
-        return pd.read_parquet(checkpoint_path)
-    return pd.DataFrame(all_rows)
+        # Checkpoints append in arrival order; re-sort so resumed and one-shot fetches agree.
+        return (
+            pd.read_parquet(checkpoint_path)
+            .sort_values(["date", "station_id"], kind="mergesort")
+            .reset_index(drop=True)
+        )
+    return pd.DataFrame(_sorted_rows(all_rows))
 
 
 def _df_to_features(df: pd.DataFrame) -> list[JointQuantileFeatures]:

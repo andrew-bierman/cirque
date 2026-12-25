@@ -148,6 +148,8 @@ _ROW_MODEL_IDS = ("ecmwf_ifs025", "ecmwf_aifs025", "icon_seamless", "gfs_seamles
 
 @dataclass(frozen=True, slots=True)
 class OpenMeteoHourlyPoint:
+    """One model hour. ``temp_c`` / ``precip_mm`` are NaN when Open-Meteo returned null."""
+
     time: str
     temp_c: float
     rh_pct: float
@@ -267,11 +269,16 @@ def _parse_hourly_payload(
         if raw_temp is None and raw_precip is None:
             continue
 
-        temp_c = 0.0 if raw_temp is None else raw_temp
+        # A half-reported hour is kept but its missing field stays NaN: a null precipitation
+        # is "this model has no forecast for the hour", not a 0 mm forecast that drags the
+        # blend dry, and a null temperature must not become 0.0 C right at the rain/snow
+        # boundary. forecast.py leaves the model out of the consensus for such hours
+        # (weather-core skips null hours the same way).
+        temp_c = math.nan if raw_temp is None else raw_temp
         raw_rh = _val_at_required(hourly_block, "relative_humidity_2m", idx, 75.0)
         rh_pct = max(0.0, min(100.0, raw_rh))
         app_temp = _val_at_required(hourly_block, "apparent_temperature", idx, temp_c)
-        precip = max(0.0, 0.0 if raw_precip is None else raw_precip)
+        precip = math.nan if raw_precip is None else max(0.0, raw_precip)
         snowfall = max(0.0, _val_at_required(hourly_block, "snowfall", idx, 0.0))
         raw_prob = _val_at_required(hourly_block, "precipitation_probability", idx, 0.0)
         prob = max(0.0, min(100.0, raw_prob))

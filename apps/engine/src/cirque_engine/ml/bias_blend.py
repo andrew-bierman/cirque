@@ -12,6 +12,17 @@ from scipy.optimize import minimize
 from scipy.stats import norm
 from sklearn.linear_model import HuberRegressor
 
+# Precipitation below this is a missing-data sentinel (-99.9, -999, -9999 ...), not a dry
+# forecast. Values in (-1, 0] are de-accumulation noise and are clamped to 0 mm as before.
+MISSING_PRECIP_BELOW_MM = -1.0
+
+
+def _drop_precip_sentinels(values: Any) -> np.ndarray:
+    """Return a float64 copy with non-finite and sentinel-negative precipitation set to NaN."""
+    arr = np.array(values, dtype=np.float64)
+    arr[~np.isfinite(arr) | (arr < MISSING_PRECIP_BELOW_MM)] = np.nan
+    return arr
+
 
 def _finite_field(value: Any, name: str, *, minimum: float | None = None) -> float:
     """Parse a serialized bias-blend number, rejecting NaN/inf/bool/non-numeric values."""
@@ -125,6 +136,12 @@ class BiasBlendConfig:
             raise ValueError(
                 f"biasBlend quantileZ10 ({quantile_z10}) must be <= quantileZ90 ({quantile_z90})"
             )
+        # p10 = p50 + z10 * sigma and p90 = p50 + z90 * sigma only bracket the median when the
+        # z-scores straddle zero.
+        if quantile_z10 > 0.0:
+            raise ValueError(f"biasBlend quantileZ10 ({quantile_z10}) must be <= 0")
+        if quantile_z90 < 0.0:
+            raise ValueError(f"biasBlend quantileZ90 ({quantile_z90}) must be >= 0")
         return cls(
             models=models,
             quantile_z10=quantile_z10,
@@ -227,11 +244,14 @@ def fit_bias_blend_config(
     inv_var: dict[str, float] = {}
     corrected_by_model: dict[str, np.ndarray] = {}
 
-    obs_raw = np.asarray(observed_precip_mm, dtype=np.float64)
+    obs_raw = _drop_precip_sentinels(observed_precip_mm)
     if obs_raw.ndim != 1:
         raise ValueError("observed_precip_mm must be a 1D array")
     if not model_ids:
         raise ValueError("fit_bias_blend_config needs at least one model precipitation series")
+    # Sentinel-negative forecasts/observations are missing values; clamping them to 0 mm would
+    # teach the bias model that the NWP (or the gauge) reported a dry day.
+    model_precips = {mid: _drop_precip_sentinels(model_precips[mid]) for mid in model_ids}
     for mid in model_ids:
         pred_shape = np.asarray(model_precips[mid], dtype=np.float64).shape
         if pred_shape != obs_raw.shape:
@@ -524,15 +544,16 @@ def blend_model_precip(
 ) -> tuple[float, float, float, dict[str, float]]:
     """Compute horizon-aware skill-weighted consensus precip (p10, p50, p90) and weights.
 
-    Models whose precipitation is missing (``None``) or non-finite are left out of the
-    consensus and of the returned weights rather than being counted as a 0 mm forecast.
+    Models whose precipitation is missing (``None``), non-finite, or a negative sentinel
+    (below ``MISSING_PRECIP_BELOW_MM``) are left out of the consensus and of the returned
+    weights rather than being counted as a 0 mm forecast.
     """
     if not math.isfinite(horizon_hours):
         raise ValueError(f"horizon_hours must be finite, got {horizon_hours!r}")
     model_precips_mm = {
         mid: float(raw_p)
         for mid, raw_p in model_precips_mm.items()
-        if raw_p is not None and math.isfinite(raw_p)
+        if raw_p is not None and math.isfinite(raw_p) and raw_p >= MISSING_PRECIP_BELOW_MM
     }
     if not model_precips_mm:
         return 0.0, 0.0, 0.0, {}
@@ -567,7 +588,8 @@ def blend_model_precip(
         inter_model_std * config.spread_scale * horizon_inflation,
     )
 
-    p10 = max(0.0, p50 + config.quantile_z10 * sigma)
+    # Clamp on both sides so a mis-signed z-score can never produce crossing quantiles.
+    p10 = max(0.0, min(p50, p50 + config.quantile_z10 * sigma))
     p90 = max(p50, p50 + config.quantile_z90 * sigma)
     return round(p10, 3), round(p50, 3), round(p90, 3), weights
 
@@ -580,15 +602,28 @@ def calibrate_snow_quantiles(
     slr_rel_uncertainty: float | None = None,
     config: BiasBlendConfig | None = None,
 ) -> tuple[float, float, float]:
-    """Propagate precipitation and SLR uncertainty into calibrated snow p10/p50/p90 (cm)."""
-    if p50_mm <= 0.0 or slr <= 0.0:
-        return 0.0, 0.0, 0.0
+    """Propagate precipitation and SLR uncertainty into calibrated snow p10/p50/p90 (cm).
 
+    Raises ``ValueError`` on NaN/inf inputs: ``max(0.0, nan)`` evaluates to ``0.0``, which
+    would turn a missing precipitation or SLR into a confident 0 cm forecast.
+    """
     rel_unc = (
         slr_rel_uncertainty
         if slr_rel_uncertainty is not None
         else (config.slr_rel_uncertainty if config is not None else 0.12)
     )
+    for name, value in (
+        ("p10_mm", p10_mm),
+        ("p50_mm", p50_mm),
+        ("p90_mm", p90_mm),
+        ("slr", slr),
+        ("slr_rel_uncertainty", rel_unc),
+    ):
+        if not math.isfinite(value):
+            raise ValueError(f"calibrate_snow_quantiles: {name} must be finite, got {value!r}")
+    if p50_mm <= 0.0 or slr <= 0.0:
+        return 0.0, 0.0, 0.0
+
     cal_scale = config.snow_calibration_scale if config is not None else 1.0
     cal_offset = config.snow_calibration_offset if config is not None else 0.0
 

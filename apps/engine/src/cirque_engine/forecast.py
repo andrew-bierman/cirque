@@ -142,6 +142,23 @@ def load_ml_artifacts(
     return slr_model, bias_cfg
 
 
+def weights_data_source(weights_path: Path | str | None = None) -> str | None:
+    """Return the ``dataSource`` provenance tag of a weights artifact, if it has one.
+
+    ``train_pipeline`` stamps every export with ``csv:<file>`` or the synthetic-benchmark
+    tag. Artifacts written before that tag existed, a missing default artifact, and files
+    that cannot be parsed all return ``None``; ``load_ml_artifacts`` is what reports a
+    damaged file.
+    """
+    target = Path(weights_path) if weights_path is not None else default_weights_path()
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    source = raw.get("dataSource") if isinstance(raw, dict) else None
+    return source if isinstance(source, str) else None
+
+
 def _resolve_now(now: datetime | None, tz: ZoneInfo) -> datetime:
     if now is None:
         return datetime.now(tz)
@@ -285,6 +302,24 @@ def anchor_runs_to_now(
     return anchored
 
 
+def drop_unusable_hours(runs: list[OpenMeteoModelRun]) -> list[OpenMeteoModelRun]:
+    """Remove hours a model did not really forecast (NaN temperature or precipitation).
+
+    The model sits those hours out of the consensus instead of voting "0 mm" or "0.0 C";
+    a run with no usable hour left is dropped, exactly as if its request had failed.
+    """
+    usable: list[OpenMeteoModelRun] = []
+    for run in runs:
+        kept = [
+            pt for pt in run.hourly if math.isfinite(pt.temp_c) and math.isfinite(pt.precip_mm)
+        ]
+        if len(kept) == len(run.hourly):
+            usable.append(run)
+        elif kept:
+            usable.append(replace(run, hourly=kept))
+    return usable
+
+
 def _circular_mean_deg(angles_deg: list[float]) -> float:
     if not angles_deg:
         return 0.0
@@ -302,7 +337,7 @@ def _build_band_forecast(
     bias_cfg: BiasBlendConfig,
     agreement_pct: float,
 ) -> BandForecast:
-    non_empty_runs = [r for r in runs if r.hourly]
+    non_empty_runs = drop_unusable_hours(runs)
     if not non_empty_runs:
         raise ValueError("Cannot build band forecast: no hourly model points available")
 
@@ -393,6 +428,8 @@ def _build_band_forecast(
             temp_500hpa_proxy=mean_t500,
         )
         slr = slr_model.predict_sample(feat)
+        # Not calibrated per hour: the trained snow calibration (scale + offset) is fitted on
+        # whole-storm totals, and how it should reach hourly values is an open modelling question.
         snow_p10, snow_p50, snow_p90 = calibrate_snow_quantiles(p10_mm, p50_mm, p90_mm, slr=slr)
         quality = classify_snow_quality(
             temp_c=mean_temp,
@@ -549,6 +586,7 @@ async def generate_resort_forecast(
             )
         except Exception:
             runs = []
+        runs = drop_unusable_hours(runs)
         if runs:
             runs = anchor_runs_to_now(runs, resort.timezone, now)
 

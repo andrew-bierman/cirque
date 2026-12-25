@@ -37,6 +37,54 @@ def _load_json(path: Path) -> dict[str, Any]:
         return json.load(fh)
 
 
+ABLATION_STAGES: tuple[str, ...] = ("A0", "A1", "A2", "A3", "A4")
+
+
+def _conus_holdout_caption(data: dict[str, Any]) -> str:
+    """Holdout size for figure titles, read from the benchmark JSON being plotted.
+
+    Titles used to hard-code the station and storm counts of ``scientific_benchmark_v1``;
+    pointing ``--benchmark-json`` at any other benchmark then drew that benchmark's bars
+    under the v1 sample sizes.
+    """
+    ds = data["conus"]["dataset"]
+    return f"{int(ds['holdout_stations']):,} SNOTEL Stations, {int(ds['holdout_rows']):,} Storms"
+
+
+def _ablations_by_stage(ablations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ablation records ordered A0..A4 by their ``id`` prefix, not by list position.
+
+    The x-axis labels and the "Teacher" Pareto point are tied to specific stages; indexing
+    the list positionally attached them to whichever record happened to sit there.
+    """
+    if not any(isinstance(a, dict) and "id" in a for a in ablations):
+        if len(ablations) != len(ABLATION_STAGES):
+            raise ValueError(
+                f"expected {len(ABLATION_STAGES)} ablation stages, found {len(ablations)}"
+            )
+        return list(ablations)  # legacy records without ids: positional is all there is
+    by_stage: dict[str, dict[str, Any]] = {}
+    for record in ablations:
+        stage = str(record.get("id", "")).split("_", 1)[0]
+        if stage in by_stage:
+            raise ValueError(f"duplicate ablation stage {stage!r} in benchmark JSON")
+        by_stage[stage] = record
+    missing = [stage for stage in ABLATION_STAGES if stage not in by_stage]
+    if missing:
+        raise KeyError(f"benchmark JSON is missing ablation stage(s): {missing}")
+    return [by_stage[stage] for stage in ABLATION_STAGES]
+
+
+def _padded_ylim(
+    values: list[float], lo: float, hi: float, pad: float = 0.3
+) -> tuple[float, float]:
+    """Default ``(lo, hi)`` axis limits, widened so no plotted point is silently clipped."""
+    finite = [float(v) for v in values if np.isfinite(v)]
+    if len(finite) != len(values):
+        raise ValueError(f"non-finite value in figure data: {values}")
+    return min(lo, min(finite) - pad), max(hi, max(finite) + pad)
+
+
 def fig1_model_comparison_ci(data: dict[str, Any], out_dir: Path) -> None:
     conus = data["conus"]
     lb = conus["leaderboard"]
@@ -114,7 +162,7 @@ def fig1_model_comparison_ci(data: dict[str, Any], out_dir: Path) -> None:
     ax2.set_xlim(0, max(mae_vals) + 1.4)
 
     fig.suptitle(
-        "CONUS Chronological Holdout (Season 2025, 486 SNOTEL Stations, 15,933 Storms)",
+        f"CONUS Chronological Holdout (Season 2025, {_conus_holdout_caption(data)})",
         fontsize=12,
         fontweight="bold",
         y=0.98,
@@ -125,7 +173,9 @@ def fig1_model_comparison_ci(data: dict[str, Any], out_dir: Path) -> None:
 
 
 def fig2_feature_ablation(data: dict[str, Any], out_dir: Path) -> None:
-    ablations = data["ablations"] if "ablations" in data else data["conus"]["ablations"]
+    ablations = _ablations_by_stage(
+        data["ablations"] if "ablations" in data else data["conus"]["ablations"]
+    )
     short_names = [
         "A0: Raw HRRR 10:1\n(1 feat)",
         "A1: SWE + T/RH\n(6 feats)",
@@ -208,7 +258,10 @@ def fig3_state_and_global_skill(data: dict[str, Any], out_dir: Path) -> None:
     ax1.set_xticks(x1)
     ax1.set_xticklabels(st_names, rotation=30, ha="right", fontsize=8.5)
     ax1.set_ylabel("CRPS (cm)")
-    ax1.set_title("A. 10-State Western US Holdout (486 SNOTEL)")
+    ax1.set_title(
+        f"A. {len(states)}-State Western US Holdout "
+        f"({int(data['conus']['dataset']['holdout_stations'])} SNOTEL)"
+    )
     ax1.legend(fontsize=8.5)
 
     x2 = np.arange(len(reg_names))
@@ -218,7 +271,10 @@ def fig3_state_and_global_skill(data: dict[str, Any], out_dir: Path) -> None:
     ax2.set_xticks(x2)
     ax2.set_xticklabels(reg_names, rotation=20, ha="right", fontsize=8.5)
     ax2.set_ylabel("CRPS (cm)")
-    ax2.set_title("B. Global Macro-Regions (24h-72h, 65 Stations)")
+    ax2.set_title(
+        "B. Global Macro-Regions (24h-72h, "
+        f"{int(data['global']['dataset']['total_stations'])} Stations)"
+    )
     ax2.legend(fontsize=8.5)
 
     fig.suptitle(
@@ -369,7 +425,7 @@ def fig5_swe_vs_depth_and_pareto(data: dict[str, Any], out_dir: Path) -> None:
         (
             "Teacher Ensemble\n(CB+LGBM, ~18 MB)",
             18000.0,
-            data["conus"]["ablations"][3]["conformal"]["crps_cm"],
+            _ablations_by_stage(data["conus"]["ablations"])[3]["conformal"]["crps_cm"],
             "#0f766e",
         ),
     ]
@@ -389,7 +445,7 @@ def fig5_swe_vs_depth_and_pareto(data: dict[str, Any], out_dir: Path) -> None:
     ax2.set_xlabel("Artifact Size (KB, log scale; <200 KB Cloudflare Worker budget)")
     ax2.set_ylabel("Holdout CRPS (cm)")
     ax2.set_xlim(0.005, 60000)
-    ax2.set_ylim(2.1, 6.2)
+    ax2.set_ylim(*_padded_ylim([pt[2] for pt in pts], 2.1, 6.2))
     ax2.axvline(200.0, color="#dc2626", linestyle=":", linewidth=1.3, label="Edge Budget (200 KB)")
     ax2.set_title("B. Edge Deployment Size-Skill Pareto Frontier")
     ax2.legend(fontsize=8, loc="upper right")

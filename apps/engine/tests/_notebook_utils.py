@@ -1,4 +1,8 @@
-"""Static helpers for checking the Colab notebooks without nbformat/nbconvert or a kernel."""
+"""Helpers for checking the Colab notebooks without nbformat/nbconvert or a kernel.
+
+Static AST helpers, plus small stand-ins for the Colab-only packages (pandas, pyarrow, catboost)
+so notebook cells can be executed offline against in-test fixtures.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +10,15 @@ import ast
 import importlib
 import inspect
 import json
+import types
 import typing
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 COLAB_DIR = Path(__file__).resolve().parents[1] / "colab"
 NOTEBOOK_PATHS = tuple(sorted(COLAB_DIR.glob("*.ipynb")))
@@ -281,3 +290,251 @@ class EngineUsageChecker:
                 return
             path = f"{path}.{attr}"
             cls = _attribute_class(cls, attr)
+
+
+# --------------------------------------------------------------------------------------
+# Executing cells offline: stand-ins for packages that only exist on the Colab image
+# --------------------------------------------------------------------------------------
+
+
+def exec_cell(cell: CodeCell, namespace: dict[str, Any]) -> None:
+    exec(compile(cell.tree, f"<notebook cell {cell.index}>", "exec"), namespace)
+
+
+def _as_utc(value: Any) -> datetime:
+    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+class MiniSeries:
+    """The slice of ``pandas.Series`` the notebooks use, backed by one numpy array."""
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __init__(self, values: Any) -> None:
+        self.values = np.asarray(values)
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.values.tolist())
+
+    def to_numpy(self, dtype: Any = None) -> np.ndarray:
+        return self.values.copy() if dtype is None else self.values.astype(dtype)
+
+    def isna(self) -> MiniSeries:
+        return MiniSeries(np.array([v is None or v != v for v in self], dtype=bool))
+
+    def any(self) -> bool:
+        return bool(self.values.any())
+
+    def sum(self) -> Any:
+        return self.values.sum()
+
+    def min(self) -> Any:
+        return min(self)
+
+    def max(self) -> Any:
+        return max(self)
+
+    def unique(self) -> np.ndarray:
+        return np.array(list(dict.fromkeys(self)))
+
+    def nunique(self) -> int:
+        return len(set(self))
+
+    def __le__(self, other: Any) -> MiniSeries:
+        return MiniSeries(self.values <= other)
+
+    def __lt__(self, other: Any) -> MiniSeries:
+        return MiniSeries(self.values < other)
+
+    def __ge__(self, other: Any) -> MiniSeries:
+        return MiniSeries(self.values >= other)
+
+    def __gt__(self, other: Any) -> MiniSeries:
+        return MiniSeries(self.values > other)
+
+    def __eq__(self, other: Any) -> MiniSeries:  # type: ignore[override]
+        return MiniSeries(self.values == other)
+
+
+class MiniFrame:
+    """The slice of ``pandas.DataFrame`` the notebooks use: named, equal-length numpy columns.
+
+    It mirrors pandas semantics for those calls only (row order kept by filters, stable
+    multi-key sorts, KeyError on a missing column); it is not a general pandas replacement.
+    """
+
+    def __init__(self, data: Any = None) -> None:
+        if data is None:
+            data = {}
+        if isinstance(data, list):
+            keys = list(data[0]) if data else []
+            data = {key: [row[key] for row in data] for key in keys}
+        self._cols: dict[str, np.ndarray] = {key: np.asarray(val) for key, val in data.items()}
+        self.index: list[Any] = []
+
+    @classmethod
+    def from_dict(cls, data: dict[str, dict[str, Any]], orient: str = "columns") -> MiniFrame:
+        assert orient == "index"
+        frame = cls(list(data.values()))
+        frame.index = list(data)
+        return frame
+
+    @property
+    def columns(self) -> np.ndarray:
+        return np.array(list(self._cols), dtype=object)
+
+    @property
+    def empty(self) -> bool:
+        return len(self) == 0
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return len(self), len(self._cols)
+
+    def __len__(self) -> int:
+        return len(next(iter(self._cols.values()))) if self._cols else 0
+
+    def __repr__(self) -> str:
+        return f"MiniFrame(rows={len(self)}, columns={list(self._cols)})"
+
+    def _take(self, selector: Any) -> MiniFrame:
+        return MiniFrame({key: col[selector] for key, col in self._cols.items()})
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            return MiniSeries(self._cols[key])
+        if isinstance(key, MiniSeries):
+            return self._take(key.values.astype(bool))
+        return MiniFrame({name: self._cols[name] for name in key})
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._cols[key] = np.asarray(value.values if isinstance(value, MiniSeries) else value)
+
+    def copy(self) -> MiniFrame:
+        return MiniFrame({key: col.copy() for key, col in self._cols.items()})
+
+    def head(self, n: int = 5) -> MiniFrame:
+        return self._take(slice(0, n))
+
+    def drop(self, columns: Sequence[str]) -> MiniFrame:
+        return MiniFrame({key: col for key, col in self._cols.items() if key not in columns})
+
+    def to_numpy(self, dtype: Any = None) -> np.ndarray:
+        return np.column_stack([col.astype(dtype) for col in self._cols.values()])
+
+    def itertuples(self, index: bool = True, name: str | None = "Pandas") -> Iterator[tuple]:
+        assert index is False and name is None
+        return zip(*(col.tolist() for col in self._cols.values()), strict=True)
+
+    def sort_values(self, by: str | list[str], kind: str | None = None) -> MiniFrame:
+        keys = [by] if isinstance(by, str) else list(by)
+        columns = [self._cols[key].tolist() for key in keys]
+        # Stable, like pandas for a multi-key sort or kind='stable': ties keep their input order.
+        order = sorted(range(len(self)), key=lambda i: tuple(col[i] for col in columns))
+        return self._take(np.array(order, dtype=int))
+
+    def reset_index(self, drop: bool = False) -> MiniFrame:
+        assert drop is True
+        return self
+
+    def duplicated(self, subset: Sequence[str]) -> MiniSeries:
+        seen: set[tuple] = set()
+        flags = []
+        for row in zip(*(self._cols[key].tolist() for key in subset), strict=True):
+            flags.append(row in seen)
+            seen.add(row)
+        return MiniSeries(np.array(flags, dtype=bool))
+
+
+def write_fake_parquet(path: Path, rows: list[dict[str, Any]]) -> Path:
+    """Write fixture rows where ``pd.read_parquet`` (stand-in) will read them back."""
+    columns = list(rows[0]) if rows else []
+    payload = {"columns": columns, "rows": [[row[c] for c in columns] for row in rows]}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _read_fake_parquet(path: Any, columns: Sequence[str] | None = None) -> MiniFrame:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    by_name = dict(zip(payload["columns"], zip(*payload["rows"], strict=True), strict=True))
+    if not payload["rows"]:
+        by_name = {name: () for name in payload["columns"]}
+    return MiniFrame({name: list(by_name[name]) for name in (columns or payload["columns"])})
+
+
+class FakeCatBoostRegressor:
+    """Records what it was fitted on; predicts the training target's p10/p50/p90 for every row."""
+
+    instances: list[FakeCatBoostRegressor] = []
+
+    def __init__(self, **params: Any) -> None:
+        self.params = params
+        self.fit_X: np.ndarray | None = None
+        self.fit_y: np.ndarray | None = None
+        self.eval_set: tuple[np.ndarray, np.ndarray] | None = None
+        FakeCatBoostRegressor.instances.append(self)
+
+    def fit(self, X: Any, y: Any, eval_set: Any = None) -> FakeCatBoostRegressor:
+        self.fit_X, self.fit_y = np.asarray(X), np.asarray(y)
+        self.eval_set = (
+            None if eval_set is None else (np.asarray(eval_set[0]), np.asarray(eval_set[1]))
+        )
+        return self
+
+    def predict(self, X: Any) -> np.ndarray:
+        assert self.fit_y is not None
+        return np.tile(np.quantile(self.fit_y, [0.1, 0.5, 0.9]), (len(X), 1))
+
+
+class _NeverInstantiated:
+    """What a stand-in module returns for any class it does not model."""
+
+
+def _unmodelled_attribute(name: str) -> type:
+    # lightgbm/narwhals probe ``sys.modules`` for pandas/pyarrow and run isinstance checks
+    # against classes such as ``pyarrow.Table``; answer those with a class nothing is an
+    # instance of instead of an AttributeError.
+    if name.startswith("_"):
+        raise AttributeError(name)
+    return _NeverInstantiated
+
+
+def colab_stub_modules() -> dict[str, types.ModuleType]:
+    """``sys.modules`` entries standing in for pandas, pyarrow.parquet and catboost."""
+    FakeCatBoostRegressor.instances = []
+
+    pandas = types.ModuleType("pandas")
+    pandas.__getattr__ = _unmodelled_attribute  # type: ignore[method-assign]
+    pandas.DataFrame = MiniFrame  # type: ignore[attr-defined]
+    pandas.Series = MiniSeries  # type: ignore[attr-defined]
+    pandas.Timestamp = lambda text, tz=None: _as_utc(text)  # type: ignore[attr-defined]
+    pandas.Timedelta = timedelta  # type: ignore[attr-defined]
+    pandas.to_datetime = lambda series, utc=False: MiniSeries(  # type: ignore[attr-defined]
+        np.array([_as_utc(v) for v in series], dtype=object)
+    )
+    pandas.read_parquet = _read_fake_parquet  # type: ignore[attr-defined]
+
+    class _ParquetFile:
+        def __init__(self, path: Any) -> None:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            self.schema_arrow = types.SimpleNamespace(names=list(payload["columns"]))
+            self.metadata = types.SimpleNamespace(num_rows=len(payload["rows"]))
+
+    parquet = types.ModuleType("pyarrow.parquet")
+    parquet.ParquetFile = _ParquetFile  # type: ignore[attr-defined]
+    pyarrow = types.ModuleType("pyarrow")
+    pyarrow.__getattr__ = _unmodelled_attribute  # type: ignore[method-assign]
+    pyarrow.parquet = parquet  # type: ignore[attr-defined]
+
+    catboost = types.ModuleType("catboost")
+    catboost.CatBoostRegressor = FakeCatBoostRegressor  # type: ignore[attr-defined]
+    return {
+        "pandas": pandas,
+        "pyarrow": pyarrow,
+        "pyarrow.parquet": parquet,
+        "catboost": catboost,
+    }

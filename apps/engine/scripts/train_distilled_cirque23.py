@@ -20,6 +20,14 @@ from sklearn.model_selection import GroupKFold
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibrate_cirque2_mondrian import _storm_breakdown  # noqa: E402
 
+from cirque_engine.eval.records import (  # noqa: E402
+    dumps_record,
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+    write_text_atomic,
+)
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     block_bootstrap_ci,
     compute_skill_summary,
@@ -43,6 +51,38 @@ CIRQUE22_GLOBAL_PATH = OUT_DIR / "cirque-2.2-global.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_JSON = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque23.json"
 OUT_MD = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_cirque23.md"
+
+# Same budget as cirque_engine.ml.joint_quantile.MAX_EDGE_MODEL_BYTES. The CONUS exports
+# carry the cirque-2.0 tree base plus an MLP and are ~375 KB compact, so the 300 KB target
+# for new live weights would refuse them after training finished.
+MAX_EDGE_MODEL_BYTES = 400 * 1024
+
+
+def _save_edge_weights(path: Path, model: dict[str, Any]) -> Path:
+    """Strict-JSON, size-capped, atomic weight export.
+
+    ``Path.write_text(json.dumps(model))`` happily wrote ``NaN`` (invalid JSON for the edge
+    reader), had no size budget and could leave a half-written file that the next benchmark
+    loaded as its champion.
+    """
+    text = dumps_record(model, indent=None)
+    size = len(text.encode("utf-8"))
+    if size >= MAX_EDGE_MODEL_BYTES:
+        raise ValueError(
+            f"{path.name} would be {size / 1024.0:.1f} KB; edge weights must stay under "
+            f"{MAX_EDGE_MODEL_BYTES // 1024} KB"
+        )
+    return write_text_atomic(path, text)
+
+
+def _require_rows(**counts: int) -> None:
+    """Fail before training when a chronological split is empty (wrong parquet / seasons)."""
+    empty = [name for name, n in counts.items() if int(n) <= 0]
+    if empty:
+        raise RuntimeError(
+            "Empty split(s): " + ", ".join(empty) + f" (row counts: {counts}); check the "
+            "'season' column of the input parquet(s)."
+        )
 
 
 class DistilledQuantileMLP(nn.Module):
@@ -191,8 +231,14 @@ def _train_distilled_student(
             if patience >= 10:
                 break
 
-    if best_state is not None:
-        mlp.load_state_dict(best_state)
+    if best_state is None:
+        # NaN/inf inputs make every epoch's validation loss NaN; the last-epoch (diverged)
+        # weights used to be exported anyway with best_val == inf.
+        raise RuntimeError(
+            f"Distilled student (seed={seed}) never reached a finite calibration pinball loss; "
+            "refusing to export diverged weights. Check the inputs for NaN/inf."
+        )
+    mlp.load_state_dict(best_state)
     mlp.eval()
 
     mlp_dict = _export_mlp(mlp, mean_x, std_x)
@@ -206,6 +252,16 @@ def _train_distilled_student(
         alpha=0.20,
     )
     return mlp_dict, best_val
+
+
+def _holdout_heading(prefix: str, n_storms: int, n_stations: int) -> str:
+    """Markdown heading with the holdout size taken from the data being scored.
+
+    The published record used to hard-code the storm and station counts of one particular
+    run, so a rerun on any other parquet printed sample sizes that were not the ones behind
+    the numbers in the table below it.
+    """
+    return f"{prefix}, `{int(n_storms):,}` storms, `{int(n_stations):,}` stations)"
 
 
 def _score_pair(
@@ -232,6 +288,15 @@ def _score_pair(
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    # Fail before any training: the records are committed and the two weight files are the
+    # champions later benchmarks (train_global_cirque23, ...) compare against.
+    ensure_writable(
+        [OUT_JSON, OUT_MD, CIRQUE23_CONUS_PATH, CIRQUE22_GLOBAL_PATH], overwrite=overwrite
+    )
+    require_inputs(
+        [V3_PARQUET, B26_PARQUET, ARCO_PARQUET, CIRQUE20_CONUS_PATH, CIRQUE21_GLOBAL_PATH]
+    )
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # Experiment A: Cirque-2.3-Edge-CONUS (18-feat teacher -> 14-feat distilled student)
@@ -239,6 +304,7 @@ def main() -> None:
     ev_conus = pd.read_parquet(B26_PARQUET).reset_index(drop=True)
     tr_conus = v3[v3["season"] <= 2024].reset_index(drop=True)
     cal_conus = v3[v3["season"] == 2025].reset_index(drop=True)
+    _require_rows(conus_train=len(tr_conus), conus_cal=len(cal_conus), conus_eval=len(ev_conus))
 
     x_tr_c14 = extract_14_feature_matrix(tr_conus)
     x_tr_c18 = _extract_18_conus_features(tr_conus)
@@ -259,7 +325,7 @@ def main() -> None:
     model_c23 = copy.deepcopy(base_c20)
     model_c23["version"] = "cirque-2.3-conus"
     model_c23["mlp"] = mlp_c23
-    CIRQUE23_CONUS_PATH.write_text(json.dumps(model_c23), encoding="utf-8")
+    _save_edge_weights(CIRQUE23_CONUS_PATH, model_c23)
 
     q_c20 = evaluate_exported_mlp(x_ev_c, base_c20["mlp"], apply_conformal=True)
     q_c23 = evaluate_exported_mlp(x_ev_c, model_c23["mlp"], apply_conformal=True)
@@ -277,6 +343,7 @@ def main() -> None:
     tr_glob = arco[arco["season"] <= 2023].reset_index(drop=True)
     cal_glob = arco[arco["season"] == 2024].reset_index(drop=True)
     ev_glob = arco[arco["season"] == 2025].reset_index(drop=True)
+    _require_rows(global_train=len(tr_glob), global_cal=len(cal_glob), global_eval=len(ev_glob))
 
     x_tr_g = extract_14_feature_matrix(tr_glob)
     y_tr_g = np.maximum(0.0, tr_glob["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -296,7 +363,7 @@ def main() -> None:
     model_g22 = copy.deepcopy(base_g21)
     model_g22["version"] = "cirque-2.2-global"
     model_g22["mlp"] = mlp_g22
-    CIRQUE22_GLOBAL_PATH.write_text(json.dumps(model_g22), encoding="utf-8")
+    _save_edge_weights(CIRQUE22_GLOBAL_PATH, model_g22)
 
     q_g21 = evaluate_exported_mlp(x_ev_g, base_g21["mlp"], apply_conformal=True)
     q_g22 = evaluate_exported_mlp(x_ev_g, model_g22["mlp"], apply_conformal=True)
@@ -349,12 +416,16 @@ def main() -> None:
             "models": global_scores,
         },
     }
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     md_lines = [
         "# Teacher-Distilled Cirque-2.3 (CONUS) & Cirque-2.2 (Global) Benchmarks",
         "",
-        "## 1. CONUS (`2025–26` Unseen Holdout, `11,654` storms, `506` stations)",
+        _holdout_heading(
+            "## 1. CONUS (`2025–26` Unseen Holdout",
+            len(ev_conus),
+            ev_conus["station_id"].nunique(),
+        ),
         "",
         f"Promotion gate: `promote={promote_conus}`",
         "",
@@ -376,7 +447,11 @@ def main() -> None:
     md_lines.extend(
         [
             "",
-            "## 2. Global (`CirqueBench-Global-v4`, `11,886` `2024–25` holdout storms, `227` stns)",
+            _holdout_heading(
+                "## 2. Global (`CirqueBench-Global-v4`, `2024–25` holdout",
+                len(ev_glob),
+                ev_glob["station_id"].nunique(),
+            ),
             "",
             f"Promotion gate: `promote={promote_global}`",
             "",
@@ -396,7 +471,7 @@ def main() -> None:
             f"{heavy * 100:.1f}% | {dm_str} |"
         )
 
-    OUT_MD.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines) + "\n", overwrite=overwrite)
     print("\n".join(md_lines), flush=True)
 
 

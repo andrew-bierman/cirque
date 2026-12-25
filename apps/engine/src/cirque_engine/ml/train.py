@@ -70,6 +70,8 @@ REAL_TEST_START = datetime(2024, 10, 1, tzinfo=UTC)
 
 
 WEIGHTS_SCHEMA_VERSION = 1
+# Engineering standard: exported weights stay compact (< 300 KB).
+MAX_WEIGHTS_BYTES = 300 * 1024
 SYNTHETIC_DATA_SOURCE = "synthetic-wasatch-benchmark"
 
 
@@ -338,8 +340,40 @@ def generate_wasatch_benchmark_dataset(
 _REQUIRED_CSV_COLUMNS: tuple[str, ...] = ("date", "temp_c", "precip_mm", "observed_slr")
 
 
+# Physical bounds per CSV column family. A value outside them is a missing-data sentinel
+# (-99.9, -9999), a unit mix-up (Kelvin, fractions vs percent) or a corrupt row; none of those
+# may reach the training targets, the features or the verification metrics.
+_CSV_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    "temp_c": (-90.0, 60.0),
+    "temp_500hpa_proxy": (-110.0, 30.0),
+    "rh_pct": (0.0, 100.0),
+    "wind_kph": (0.0, 500.0),
+    "precip_mm": (0.0, None),
+    "observed_precip_mm": (0.0, None),
+    "observed_slr": (0.0, 100.0),
+    "observed_snow_cm": (0.0, None),
+    "nws_snow_cm": (0.0, None),
+    "slope_deg": (0.0, 90.0),
+    "elevation_m": (-500.0, 9000.0),
+}
+
+
+def _csv_bounds(col: str) -> tuple[float | None, float | None]:
+    if col in _CSV_BOUNDS:
+        return _CSV_BOUNDS[col]
+    if col.endswith("_precip_mm"):
+        return (0.0, None)
+    if col.endswith("_slr"):
+        return (0.0, 100.0)
+    return (None, None)
+
+
 def _csv_number(row: Any, col: str, where: str, default: float | None = None) -> float:
-    """Parse one CSV cell as a finite float; blank cells take ``default`` when one is given."""
+    """Parse one CSV cell as a finite, physically plausible float.
+
+    Blank cells take ``default`` when one is given. Explicit values must be finite and inside
+    the column's bounds in ``_CSV_BOUNDS``.
+    """
     raw_val = row.get(col)
     if raw_val is None or str(raw_val).strip() == "":
         if default is None:
@@ -351,6 +385,12 @@ def _csv_number(row: Any, col: str, where: str, default: float | None = None) ->
         raise ValueError(f"{where}: '{col}' is not a number: {raw_val!r}") from exc
     if not math.isfinite(parsed):
         raise ValueError(f"{where}: '{col}' must be finite, got {raw_val!r}")
+    low, high = _csv_bounds(col)
+    if (low is not None and parsed < low) or (high is not None and parsed > high):
+        raise ValueError(
+            f"{where}: '{col}' must be within [{low}, {high}], got {raw_val!r} "
+            "(missing-data sentinel or wrong unit?)"
+        )
     return parsed
 
 
@@ -383,6 +423,12 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
                 if value != int(value):
                     raise ValueError(f"{_at}: '{col}' must be an integer, got {value!r}")
                 return int(value)
+
+            def _positive_int(col: str, default: int, _at: str = where) -> int:
+                value = _int(col, default)
+                if value <= 0:
+                    raise ValueError(f"{_at}: '{col}' must be > 0, got {value!r}")
+                return value
 
             ts_raw = (row.get("date") or "").strip()
             try:
@@ -424,7 +470,7 @@ def load_storm_csv(csv_path: Path | str) -> list[StormRecord]:
                     timestamp=ts,
                     season=_int("season", default_season),
                     resort_slug=row.get("resort_slug") or "alta",
-                    horizon_hours=_int("horizon_hours", 24),
+                    horizon_hours=_positive_int("horizon_hours", 24),
                     features=feat,
                     observed_slr=obs_slr,
                     observed_precip_mm=obs_precip,
@@ -606,6 +652,15 @@ def train_pipeline(
             "biasBlend": bias_config.to_dict(),
         }
         payload = json.dumps(artifact, indent=2, allow_nan=False)
+        if len(payload.encode("utf-8")) > MAX_WEIGHTS_BYTES:
+            # Indentation roughly triples a tree ensemble; drop it before giving up.
+            payload = json.dumps(artifact, separators=(",", ":"), allow_nan=False)
+        size_bytes = len(payload.encode("utf-8"))
+        if size_bytes > MAX_WEIGHTS_BYTES:
+            raise ValueError(
+                f"Refusing to export model weights: {size_bytes} bytes exceeds the "
+                f"{MAX_WEIGHTS_BYTES} byte limit"
+            )
         # Validate exactly what will be read back before replacing any existing weights file.
         try:
             validate_weights_artifact(json.loads(payload))

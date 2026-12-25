@@ -10,6 +10,7 @@ import {
   type CirqueEdgeModelInput,
   type CirqueEdgeModelWeights,
   DEFAULT_CIRQUE_EDGE_MODEL,
+  EDGE_MLP_FEATURE_NAMES,
   EDGE_MLP_INPUT_DIM,
   MAX_EDGE_MLP_PARAMS,
   MAX_EDGE_MODEL_BYTES,
@@ -279,7 +280,8 @@ describe("edge weights validation matrix", () => {
     const withExtras = {
       ...validWeights("with-extras"),
       r2Key: "models/edge_model_v3.json",
-      sweFeatures: ["nwp_p10_swe_mm"],
+      // Canonical order: a present-but-different list is rejected (edge-serving-contract.test.ts).
+      sweFeatures: [...EDGE_MLP_FEATURE_NAMES],
       sweTrees: {},
       calibration: { sweBlendWeight: 0.65 },
       metadata: { nTrainSamples: 12 },
@@ -288,6 +290,7 @@ describe("edge weights validation matrix", () => {
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(Object.keys(parsed.weights)).not.toContain("sweTrees");
+      expect(Object.keys(parsed.weights)).not.toContain("sweFeatures");
       expect(parsed.weights.mlp?.layers).toHaveLength(2);
     }
   });
