@@ -442,6 +442,72 @@ describe("forecast API with mocked edge weights binding", () => {
     expect(edgeLogs()[0]).toContain("upperOffsetsCm must have binEdges.length + 1 (5) entries, got 2");
   });
 
+  test("columns that were constant in training are served at their mean, not as 1e6 z-scores", async () => {
+    // Shape of the live cirque-3.2-global-residual export: windward_alignment (8) and
+    // slope_deg (10) never varied in training, so their std is the exporter's 1e-6 floor and
+    // their first-layer weights are untrained noise.
+    const degenerate = (columnWeight: number): CirqueEdgeModelWeights => {
+      const weights = structuredClone(makeServingWeights("cirque-3.2-global-residual"));
+      const mlp = weights.mlp!;
+      mlp.inputMean[8] = 0.9659;
+      mlp.inputStd[8] = 1e-6;
+      mlp.inputMean[10] = 18;
+      mlp.inputStd[10] = 1e-6;
+      mlp.layers[0]!.weight.forEach((row, r) => {
+        row[8] = columnWeight * (r - 2);
+        row[10] = columnWeight * (2 - r) * 0.7;
+      });
+      return weights;
+    };
+    const snow = async (weights: CirqueEdgeModelWeights) => {
+      clearInMemoryCaches();
+      const { env } = makeWeightsEnv({ [CIRQUE_GLOBAL_MODEL_R2_KEY]: { payload: weights } });
+      const { res, forecast } = await requestForecast("chamonix", env);
+      expect(res.status).toBe(200);
+      expect(forecast.provenance.mlModelVersion).toBe("cirque-3.2-global-residual");
+      expectWellFormedMlFields(forecast);
+      return Object.values(forecast.bands).map((band) => [band.snow24h, band.snow48h]);
+    };
+
+    // With those two columns' weights zeroed the features cannot matter: that is the oracle.
+    const oracle = await snow(degenerate(0));
+    expect(await snow(degenerate(0.3))).toEqual(oracle);
+    expect(oracle[1]![0]!.p50Cm).toBeGreaterThan(0);
+    expect(edgeLogs()).toEqual([]);
+  });
+
+  test("weights exported with a different feature order are refused, with the column named", async () => {
+    const reordered = {
+      ...makeServingWeights("cirque-3.2-global-residual"),
+      sweFeatures: [
+        "nwp_p50_swe_mm",
+        "nwp_p10_swe_mm",
+        "nwp_p90_swe_mm",
+        "nwp_model_spread_mm",
+        "temp_c",
+        "temp_700mb_c",
+        "dgz_fraction",
+        "ridge_wind_kph",
+        "windward_alignment",
+        "elevation_anomaly_m",
+        "slope_deg",
+        "aspect_sin",
+        "aspect_cos",
+        "lake_effect_signal",
+      ],
+    };
+    const { env } = makeWeightsEnv({
+      [CIRQUE_GLOBAL_MODEL_R2_KEY]: { payload: reordered },
+      [CIRQUE_GLOBAL_V30_MODEL_R2_KEY]: { payload: makeServingWeights("cirque-3.0-global") },
+    });
+    const { res, forecast } = await requestForecast("niseko", env);
+
+    expect(res.status).toBe(200);
+    expect(forecast.provenance.mlModelVersion).toBe("cirque-3.0-global");
+    expectWellFormedMlFields(forecast);
+    expect(edgeLogs()[0]).toContain('sweFeatures.0: feature 0 is \\"nwp_p50_swe_mm\\"');
+  });
+
   test("southern-hemisphere and dateline-adjacent resorts stay well-formed with ML weights", async () => {
     const { env } = makeWeightsEnv({
       [CIRQUE_GLOBAL_MODEL_R2_KEY]: { payload: makeServingWeights("cirque-3.2-global-residual") },

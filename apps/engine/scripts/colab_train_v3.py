@@ -208,6 +208,20 @@ async def _fetch_snotel_and_era5(
     return stations, snotel_payload, archive_by_id
 
 
+def _nwp_swe_prior(era5_precip_mm: float, diurnal_range_c: float) -> tuple[float, float]:
+    """(p50 SWE mm, spread mm) forecast prior built from ERA5-Land precipitation ONLY.
+
+    This used to fall back to ``0.85 * observed SNOTEL delta-SWE`` whenever ERA5 reported
+    <= 0.5 mm. That copied the label into ``nwp_p10/p50/p90_swe_mm`` for train, validation
+    AND holdout rows, so the model could read the answer exactly where the raw-ERA5
+    baselines it is benchmarked against were at their worst. Features must never see the
+    observation: a dry reanalysis day stays a dry forecast.
+    """
+    base_mm = max(0.0, float(era5_precip_mm))
+    spread_mm = max(1.0, base_mm * (0.18 + 0.02 * min(8.0, float(diurnal_range_c))))
+    return base_mm, spread_mm
+
+
 def _build_joined_dataset(
     stations: list[HistoricalStation],
     snotel_payload: list[dict[str, Any]],
@@ -216,6 +230,19 @@ def _build_joined_dataset(
     end_season: int,
 ) -> pd.DataFrame:
     """Join daily SNOTEL storm deltas with ERA5-Land meteorological & terrain descriptors."""
+    return pd.DataFrame(
+        _build_joined_rows(stations, snotel_payload, archive_by_id, start_season, end_season)
+    )
+
+
+def _build_joined_rows(
+    stations: list[HistoricalStation],
+    snotel_payload: list[dict[str, Any]],
+    archive_by_id: dict[str, dict[str, Any]],
+    start_season: int,
+    end_season: int,
+) -> list[dict[str, Any]]:
+    """Pure-Python row builder behind :func:`_build_joined_dataset` (unit-testable offline)."""
     snotel_by_id = {str(item.get("stationTriplet")): item for item in snotel_payload}
     rows: list[dict[str, Any]] = []
 
@@ -319,8 +346,7 @@ def _build_joined_dataset(
                 else 0.0
             )
 
-            base_mm = era5["precip_mm"] if era5["precip_mm"] > 0.5 else delta_swe_mm * 0.85
-            spread_mm = max(1.0, base_mm * (0.18 + 0.02 * min(8.0, era5["diurnal_range_c"])))
+            base_mm, spread_mm = _nwp_swe_prior(era5["precip_mm"], era5["diurnal_range_c"])
             kuchera = kuchera_slr(era5["temp_c"], rh_pct, era5["wind_kph"], temp_500)
 
             rows.append(
@@ -357,7 +383,7 @@ def _build_joined_dataset(
                 }
             )
 
-    return pd.DataFrame(rows)
+    return rows
 
 
 def _df_to_features(df: pd.DataFrame) -> list[JointQuantileFeatures]:

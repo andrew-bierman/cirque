@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +35,20 @@ THRESHOLD_6IN_CM = 15.24
 THRESHOLD_12IN_CM = 30.48
 DEFAULT_EDGE_R2_KEY = "models/edge_model_v3.json"
 MAX_EDGE_MODEL_BYTES = 400 * 1024
+# Read-side cap: far above any valid export, small enough to refuse a wrong/corrupt file early.
+MAX_EDGE_MODEL_FILE_BYTES = 16 * 1024 * 1024
 
 # Input width of the distilled quantile MLP evaluated by packages/weather-core/src/edge-ml.ts.
 EDGE_MLP_INPUT_DIM = 14
+# Limits enforced by QuantileMlpWeightsSchema in the same file; keep the three in sync.
+EDGE_MLP_OUTPUT_DIM = 3
+MAX_EDGE_MLP_LAYERS = 12
+MAX_EDGE_MLP_PARAMS = 250_000
+# Magnitude ceilings of CirqueEdgeModelWeightsSchema: live scalars are below 10 and live MLP
+# numbers below 500, so anything past these is a corrupt export the edge reader refuses.
+MAX_EDGE_SCALAR_WEIGHT = 1e3
+MAX_EDGE_MLP_ABS_VALUE = 1e6
+MAX_EDGE_VERSION_LENGTH = 128
 _QUANTILE_LABELS: tuple[str, ...] = ("p10", "p50", "p90")
 
 SWE_FEATURE_NAMES: tuple[str, ...] = (
@@ -187,6 +199,25 @@ def compute_dgz_slr_multiplier(dgz_fraction: float, temp_c: float) -> float:
     return round(1.0 + 0.28 * dgz * thermal_gate, 4)
 
 
+def conformal_rank(n: int, level: float) -> int:
+    """1-based order statistic ``ceil((n + 1) * level)`` of the finite-sample conformal quantile.
+
+    A result greater than ``n`` means the calibration set is too small for ``level``: the exact
+    conformal quantile is then +inf and no finite offset carries the coverage guarantee.
+    """
+    # The epsilon keeps products that are integers in exact arithmetic (0.7 * 10) from being
+    # pushed up a whole rank by binary floating point.
+    return max(1, math.ceil((n + 1) * level - 1e-9))
+
+
+def min_conformal_samples(level: float) -> int:
+    """Smallest calibration size ``n`` for which ``conformal_rank(n, level) <= n``."""
+    n = max(1, math.ceil(level / (1.0 - level) - 1e-9))
+    while conformal_rank(n, level) > n:
+        n += 1
+    return n
+
+
 def fit_conformal_quantile_offset(
     y_true: Sequence[float] | np.ndarray,
     p10_pred: Sequence[float] | np.ndarray,
@@ -198,6 +229,10 @@ def fit_conformal_quantile_offset(
     Computes the nonconformity score ``max(p10_pred - y_true, y_true - p90_pred)`` on
     validation rows and returns the finite-sample conformal quantile so adjusted
     intervals ``[p10 - q_hat, p90 + q_hat]`` achieve calibrated ``target_coverage``.
+
+    With fewer than ``min_conformal_samples(target_coverage)`` rows the exact conformal
+    quantile is +inf; the largest observed score is returned instead and a ``RuntimeWarning``
+    says that the coverage guarantee does not hold.
     """
     if (
         isinstance(target_coverage, bool)
@@ -224,8 +259,18 @@ def fit_conformal_quantile_offset(
     scores = np.maximum(lo_norm - y, y - hi_norm)
 
     sorted_scores = np.sort(scores)
-    rank = min(n, math.ceil(float(target_coverage) * (n + 1))) - 1
-    return float(sorted_scores[max(0, rank)])
+    rank = conformal_rank(n, float(target_coverage))
+    if rank > n:
+        warnings.warn(
+            f"fit_conformal_quantile_offset: {n} calibration rows are too few for "
+            f"{target_coverage:.0%} coverage (need >= "
+            f"{min_conformal_samples(float(target_coverage))}); returning the largest score, "
+            "which does not guarantee the requested coverage",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        rank = n
+    return float(sorted_scores[rank - 1])
 
 
 def apply_conformal_quantile_calibration(
@@ -304,6 +349,8 @@ def extract_slr_feature_vector(
 ) -> np.ndarray:
     """Build conditioned SLR feature vector combining terrain/synoptic inputs with predicted SWE."""
     base = extract_swe_feature_vector(features)
+    # max(0.0, nan) is 0.0, so validate before clamping.
+    swe_mm = _require_finite_scalar(predicted_swe_mm, "predicted_swe_mm")
     frag = _wind_fragmentation_index(features)
     dgz = max(0.0, min(1.0, features.dgz_fraction))
     lake = max(0.0, min(1.0, features.lake_effect_signal))
@@ -314,7 +361,7 @@ def extract_slr_feature_vector(
         [
             base,
             np.array(
-                [float(max(0.0, predicted_swe_mm)), float(frag), float(dgz_lake)],
+                [max(0.0, swe_mm), float(frag), float(dgz_lake)],
                 dtype=np.float64,
             ),
         ]
@@ -753,6 +800,12 @@ class EdgeModelV3:
         def _reject_constant(token: str) -> float:
             raise ValueError(f"non-finite JSON constant {token!r}")
 
+        size_bytes = target.stat().st_size
+        if size_bytes > MAX_EDGE_MODEL_FILE_BYTES:
+            raise ValueError(
+                f"EdgeModelV3 file {target} is {size_bytes} bytes, which exceeds the "
+                f"{MAX_EDGE_MODEL_FILE_BYTES} byte limit"
+            )
         try:
             raw = json.loads(target.read_text(encoding="utf-8"), parse_constant=_reject_constant)
         except ValueError as exc:
@@ -774,6 +827,7 @@ def _check_number_list(
     length: int | None = None,
     min_length: int = 0,
     minimum: float | None = None,
+    max_abs: float | None = MAX_EDGE_MLP_ABS_VALUE,
 ) -> list[float]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         raise ValueError(f"{label} must be a list of numbers")
@@ -789,6 +843,8 @@ def _check_number_list(
             raise ValueError(f"{label}[{i}] is not JSON compliant (non-finite value {item!r})")
         if minimum is not None and item < minimum:
             raise ValueError(f"{label}[{i}] must be >= {minimum}, got {item!r}")
+        if max_abs is not None and abs(item) > max_abs:
+            raise ValueError(f"{label}[{i}] magnitude must be <= {max_abs:g}, got {item!r}")
         out.append(float(item))
     return out
 
@@ -813,11 +869,21 @@ def _validate_edge_mlp_payload(mlp: Any) -> None:
         raise ValueError(
             f"mlp.conformalOffsetCm is not JSON compliant (non-finite value {offset!r})"
         )
+    if abs(offset) > MAX_EDGE_MLP_ABS_VALUE:
+        raise ValueError(
+            f"mlp.conformalOffsetCm magnitude must be <= {MAX_EDGE_MLP_ABS_VALUE:g}, "
+            f"got {offset!r}"
+        )
 
     layers = mlp.get("layers")
     if not isinstance(layers, Sequence) or isinstance(layers, (str, bytes)) or len(layers) < 2:
         raise ValueError("mlp.layers must be a list of at least 2 layers")
+    if len(layers) > MAX_EDGE_MLP_LAYERS:
+        raise ValueError(
+            f"mlp.layers must contain at most {MAX_EDGE_MLP_LAYERS} layers, got {len(layers)}"
+        )
     width = EDGE_MLP_INPUT_DIM
+    n_params = 0
     for idx, layer in enumerate(layers):
         label = f"mlp.layers[{idx}]"
         if not isinstance(layer, Mapping):
@@ -835,10 +901,16 @@ def _validate_edge_mlp_payload(mlp: Any) -> None:
         for ln_key in ("lnWeight", "lnBias"):
             if layer.get(ln_key) is not None:
                 _check_number_list(layer[ln_key], f"{label}.{ln_key}", length=len(bias))
+        n_params += len(bias) * (width + 1)
+        if n_params > MAX_EDGE_MLP_PARAMS:
+            raise ValueError(
+                f"mlp exceeds the edge reader's limit of {MAX_EDGE_MLP_PARAMS} parameters "
+                f"(reached {n_params} at {label})"
+            )
         width = len(bias)
-    if width < len(_QUANTILE_LABELS):
+    if width != EDGE_MLP_OUTPUT_DIM:
         raise ValueError(
-            f"mlp output layer must emit at least {len(_QUANTILE_LABELS)} values "
+            f"mlp output layer must emit exactly {EDGE_MLP_OUTPUT_DIM} values "
             f"(p10/p50/p90 heads), got {width}"
         )
 
@@ -857,9 +929,20 @@ def _validate_edge_mlp_payload(mlp: Any) -> None:
             "mlp.mondrianConformal.featureIndex must be an int in "
             f"[0, {EDGE_MLP_INPUT_DIM - 1}], got {feat_idx!r}"
         )
-    _check_number_list(mondrian.get("binEdges"), "mlp.mondrianConformal.binEdges")
+    edges = _check_number_list(mondrian.get("binEdges"), "mlp.mondrianConformal.binEdges")
+    if any(b < a for a, b in zip(edges, edges[1:], strict=False)):
+        raise ValueError("mlp.mondrianConformal.binEdges must be sorted ascending")
     for key in ("lowerOffsetsCm", "upperOffsetsCm"):
-        _check_number_list(mondrian.get(key), f"mlp.mondrianConformal.{key}", min_length=1)
+        offsets = _check_number_list(
+            mondrian.get(key), f"mlp.mondrianConformal.{key}", min_length=1
+        )
+        # One offset per regime: a shorter list makes the edge clamp every heavier storm into
+        # the last surviving bin.
+        if len(offsets) != len(edges) + 1:
+            raise ValueError(
+                f"mlp.mondrianConformal.{key} must have len(binEdges) + 1 ({len(edges) + 1}) "
+                f"entries, got {len(offsets)}"
+            )
     counts = mondrian.get("binCounts")
     if counts is not None:
         if not isinstance(counts, Sequence) or isinstance(counts, (str, bytes)):
@@ -890,6 +973,16 @@ def validate_edge_model_payload(payload: Any) -> None:
     version = payload.get("version")
     if not isinstance(version, str) or not version:
         raise ValueError(f"Edge model 'version' must be a non-empty string, got {version!r}")
+    if len(version) > MAX_EDGE_VERSION_LENGTH:
+        raise ValueError(
+            f"Edge model 'version' must be at most {MAX_EDGE_VERSION_LENGTH} characters, "
+            f"got {len(version)}"
+        )
+    if payload.get("sweFeatures") is not None:
+        # The Worker assembles its 14 inputs positionally and rejects any other column order.
+        _require_exact_feature_names(
+            payload["sweFeatures"], SWE_FEATURE_NAMES, "Edge model 'sweFeatures'"
+        )
     for key, strictly_positive in (
         ("sweBiasSlope", True),
         ("sweSpreadScale", True),
@@ -910,6 +1003,10 @@ def validate_edge_model_payload(payload: Any) -> None:
             raise ValueError(f"Edge model '{key}' must be > 0, got {value!r}")
         if not strictly_positive and value < 0:
             raise ValueError(f"Edge model '{key}' must be >= 0, got {value!r}")
+        if value > MAX_EDGE_SCALAR_WEIGHT:
+            raise ValueError(
+                f"Edge model '{key}' must be <= {MAX_EDGE_SCALAR_WEIGHT:g}, got {value!r}"
+            )
     if payload.get("mlp") is not None:
         _validate_edge_mlp_payload(payload["mlp"])
 
@@ -1094,6 +1191,12 @@ def _optional_record_field(rec: Mapping[str, Any] | Any, *keys: str) -> float | 
 
 
 def _exceedance_prob(p10: float, p50: float, p90: float, threshold_cm: float) -> float:
+    if not (math.isfinite(p10) and math.isfinite(p50) and math.isfinite(p90)):
+        # max(0.5, nan) is 0.5: a NaN bound would otherwise give a plausible-looking probability.
+        raise ValueError(
+            f"Exceedance probability needs finite quantiles, got p10={p10!r}, p50={p50!r}, "
+            f"p90={p90!r}"
+        )
     width = p90 - p10
     if width <= 1e-4:
         return 1.0 if p50 >= threshold_cm else 0.0

@@ -450,14 +450,14 @@ def e2s() -> Any:
 
 
 def _install_fake_earth2studio(
-    monkeypatch: pytest.MonkeyPatch, *, cuda: bool, fail: bool
+    monkeypatch: pytest.MonkeyPatch, *, cuda: bool, fail: bool, error: Exception | None = None
 ) -> dict[str, Any]:
     calls: dict[str, Any] = {"seeds": []}
 
     def deterministic(time: Any, nsteps: int, prognostic: Any, data: Any, io: Any) -> None:
         calls["run"] = {"time": time, "nsteps": nsteps, "io": io}
         if fail:
-            raise OSError("GFS analysis not available")
+            raise error or OSError("GFS analysis not available")
 
     class _Loadable:
         @classmethod
@@ -568,3 +568,56 @@ def test_earth2studio_run_requires_gpu_and_records_failures(
     # The script only runs the AIFS rollout; it must not claim a downscaled product.
     assert result["downscalingApplied"] is False
     assert "downscaling step is not applied" in capsys.readouterr().err
+
+
+def test_earth2studio_cli_reminds_to_shut_down_after_every_gpu_attempt(
+    e2s: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reminder = "colab stop --all && colab sessions"
+
+    def run_cli(out: str, *extra: str) -> None:
+        argv = ["earth2studio_downscale.py", "--init-time", "2026-01-15T00:00:00"]
+        monkeypatch.setattr(sys, "argv", [*argv, "--out-dir", str(tmp_path / out), *extra])
+        e2s.main()
+
+    _install_fake_earth2studio(monkeypatch, cuda=True, fail=False)
+    run_cli("ok", "--lead-hours", "12")
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["status"] == "completed"
+    assert reminder in captured.err
+
+    # A failed rollout leaves the GPU running just the same.
+    _install_fake_earth2studio(monkeypatch, cuda=True, fail=True)
+    with pytest.raises(OSError, match="GFS analysis"):
+        run_cli("failed", "--lead-hours", "12")
+    assert reminder in capsys.readouterr().err
+
+    # A dry run never touches the GPU, so there is nothing to shut down.
+    run_cli("dry", "--lead-hours", "12", "--dry-run")
+    assert reminder not in capsys.readouterr().err
+
+
+def test_earth2studio_cli_only_reports_argument_problems_as_usage_errors(
+    e2s: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run_cli(out: str, lead_hours: str) -> None:
+        argv = ["earth2studio_downscale.py", "--init-time", "2026-01-15T00:00:00"]
+        argv += ["--out-dir", str(tmp_path / out), "--lead-hours", lead_hours]
+        monkeypatch.setattr(sys, "argv", argv)
+        e2s.main()
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_cli("bad-args", "7")
+    assert excinfo.value.code == 2
+    assert "--lead-hours must be a positive multiple of 6" in capsys.readouterr().err
+    assert not (tmp_path / "bad-args").exists()
+
+    # A ValueError from inside the model run is a crash to debug, not a bad command line.
+    _install_fake_earth2studio(
+        monkeypatch, cuda=True, fail=True, error=ValueError("tensor shape mismatch in AIFS")
+    )
+    with pytest.raises(ValueError, match="tensor shape mismatch"):
+        run_cli("model-error", "12")
+    assert "usage:" not in capsys.readouterr().err
+    failed = json.loads((tmp_path / "model-error" / "earth2_wasatch_manifest.json").read_text())
+    assert failed["error"] == "ValueError: tensor shape mismatch in AIFS"

@@ -18,6 +18,14 @@ import torch.nn as nn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibrate_cirque2_mondrian import _storm_breakdown  # noqa: E402
 
+from cirque_engine.eval.records import (  # noqa: E402
+    dumps_record,
+    ensure_writable,
+    overwrite_requested,
+    require_inputs,
+    write_record,
+    write_text_atomic,
+)
 from cirque_engine.ml.scientific_eval import (  # noqa: E402
     block_bootstrap_ci,
     compute_skill_summary,
@@ -39,6 +47,38 @@ V8_MODEL_PATH = CACHE_DIR / "edge_model_global_v8.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_JSON = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_global_v4.json"
 OUT_MD = REPO_ROOT / "apps/engine/experiments/scientific_benchmark_global_v4.md"
+
+# Same budget as cirque_engine.ml.joint_quantile.MAX_EDGE_MODEL_BYTES. The CONUS exports
+# carry the cirque-2.0 tree base plus an MLP and are ~375 KB compact, so the 300 KB target
+# for new live weights would refuse them after training finished.
+MAX_EDGE_MODEL_BYTES = 400 * 1024
+
+
+def _save_edge_weights(path: Path, model: dict[str, Any]) -> Path:
+    """Strict-JSON, size-capped, atomic weight export.
+
+    ``Path.write_text(json.dumps(model))`` happily wrote ``NaN`` (invalid JSON for the edge
+    reader), had no size budget and could leave a half-written file that the next benchmark
+    loaded as its champion.
+    """
+    text = dumps_record(model, indent=None)
+    size = len(text.encode("utf-8"))
+    if size >= MAX_EDGE_MODEL_BYTES:
+        raise ValueError(
+            f"{path.name} would be {size / 1024.0:.1f} KB; edge weights must stay under "
+            f"{MAX_EDGE_MODEL_BYTES // 1024} KB"
+        )
+    return write_text_atomic(path, text)
+
+
+def _require_rows(**counts: int) -> None:
+    """Fail before training when a chronological split is empty (wrong parquet / seasons)."""
+    empty = [name for name, n in counts.items() if int(n) <= 0]
+    if empty:
+        raise RuntimeError(
+            "Empty split(s): " + ", ".join(empty) + f" (row counts: {counts}); check the "
+            "'season' column of the input parquet(s)."
+        )
 
 
 class MonotonicQuantileMLP(nn.Module):
@@ -94,10 +134,16 @@ def _export_mlp(model: MonotonicQuantileMLP, mean: np.ndarray, std: np.ndarray) 
 
 
 def main() -> None:
+    overwrite = overwrite_requested()
+    # Fail before training: the records are committed, and edge_model_global_v8.json is the
+    # Cirque-2.1 champion that train_distilled_cirque23.py benchmarks against.
+    ensure_writable([OUT_JSON, OUT_MD, V8_MODEL_PATH], overwrite=overwrite)
+    require_inputs([DEFAULT_PARQUET, V7_MODEL_PATH])
     df = pd.read_parquet(DEFAULT_PARQUET)
     tr_df = df[df["season"] <= 2023].reset_index(drop=True)
     cal_df = df[df["season"] == 2024].reset_index(drop=True)
     ev_df = df[df["season"] == 2025].reset_index(drop=True)
+    _require_rows(train=len(tr_df), cal=len(cal_df), eval=len(ev_df))
 
     x_tr = extract_14_feature_matrix(tr_df)
     y_tr = np.maximum(0.0, tr_df["obs_snow_cm"].to_numpy(dtype=np.float64))
@@ -145,7 +191,7 @@ def main() -> None:
     v8_model = copy.deepcopy(base_v7)
     v8_model["version"] = "edge-ml-global-v8-arco-era5"
     v8_model["mlp"] = mlp_dict
-    V8_MODEL_PATH.write_text(json.dumps(v8_model), encoding="utf-8")
+    _save_edge_weights(V8_MODEL_PATH, v8_model)
 
     dates = ev_df["date"].astype(str).to_numpy()
     raw_swe = np.maximum(0.0, ev_df["nwp_p50_swe_mm"].to_numpy(dtype=np.float64))
@@ -186,7 +232,7 @@ def main() -> None:
         "artifact_kb": round(V8_MODEL_PATH.stat().st_size / 1024.0, 2),
         "models": models_out,
     }
-    OUT_JSON.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_record(OUT_JSON, report, overwrite=overwrite)
 
     md_lines = [
         "# CirqueBench-Global-v4 (ARCO-ERA5 + GHCN-Daily) Holdout Benchmark",
@@ -206,7 +252,7 @@ def main() -> None:
             f"| `{name}` | {s['crps_cm']:.2f} [{ci['ci_low']:.2f}, {ci['ci_high']:.2f}] | "
             f"{s['mae_cm']:.2f} | {s['coverage_80pct'] * 100:.1f}% | {dm_str} |"
         )
-    OUT_MD.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    write_record(OUT_MD, "\n".join(md_lines) + "\n", overwrite=overwrite)
     print("\n".join(md_lines), flush=True)
 
 

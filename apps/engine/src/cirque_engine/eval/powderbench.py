@@ -22,6 +22,7 @@ from cirque_engine.eval.metrics import (
     rmse,
     skill_score,
 )
+from cirque_engine.ml.tracking import atomic_write_text
 from cirque_engine.schemas import (
     AccuracyScorecard,
     HorizonAccuracy,
@@ -229,7 +230,6 @@ def export_powderbench_jsonl(
     model_id: str = "cirque_ml_v1",
 ) -> int:
     """Write PowderBench-compatible JSONL forecast submission rows for live scoring."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     issued_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     lines: list[str] = []
     for fc in forecasts:
@@ -251,5 +251,5 @@ def export_powderbench_jsonl(
                 "ml_model_version": fc.provenance.ml_model_version,
             }
             lines.append(json.dumps(row, allow_nan=False))
-    output_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines) + ("\n" if lines else ""))
     return len(lines)

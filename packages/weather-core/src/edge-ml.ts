@@ -28,7 +28,8 @@ export const EDGE_MODEL_GLOBAL_V7_R2_KEY = "models/edge_model_global_v7.json";
  * `cirque-3.0-conus` for US < 48h, `cirque-3.2-global-residual` outside US).
  */
 export function selectEdgeModelKey(country: string, horizonHours = 24): string {
-  if (country.trim().toUpperCase() === "US") {
+  // A resort row without a country must route to the global model, not throw a 500.
+  if (typeof country === "string" && country.trim().toUpperCase() === "US") {
     return horizonHours >= 48 ? CIRQUE_CONUS_MH_MODEL_R2_KEY : CIRQUE_CONUS_MODEL_R2_KEY;
   }
   return CIRQUE_GLOBAL_MODEL_R2_KEY;
@@ -46,12 +47,51 @@ export const MAX_EDGE_MODEL_BYTES = 1024 * 1024;
 /** Hard ceiling on dense-layer parameters, bounding per-forecast Worker CPU (live MLPs are ~12k). */
 export const MAX_EDGE_MLP_PARAMS = 250_000;
 const MAX_EDGE_MLP_LAYERS = 12;
+/**
+ * Column order of the 14 MLP inputs (`SWE_FEATURE_NAMES` in
+ * `apps/engine/src/cirque_engine/ml/joint_quantile.py`), which is also the order
+ * `evaluateCirqueEdgeModel` assembles them in. Exports carry it as `sweFeatures`.
+ */
+export const EDGE_MLP_FEATURE_NAMES = [
+  "nwp_p10_swe_mm",
+  "nwp_p50_swe_mm",
+  "nwp_p90_swe_mm",
+  "nwp_model_spread_mm",
+  "temp_c",
+  "temp_700mb_c",
+  "dgz_fraction",
+  "ridge_wind_kph",
+  "windward_alignment",
+  "elevation_anomaly_m",
+  "slope_deg",
+  "aspect_sin",
+  "aspect_cos",
+  "lake_effect_signal",
+] as const;
+/**
+ * An exported `inputStd` at or below this marks a column that was constant in training
+ * (exporters floor the std at 1e-6, older ones at 1e-3). Its first-layer weights never
+ * received a gradient, so the only meaningful serving value is the training mean.
+ */
+export const EDGE_MLP_DEGENERATE_STD = 1e-3;
+/**
+ * Magnitude ceilings. Live scalar weights are below 10 and live MLP numbers below 500
+ * (`inputStd` of the elevation column); anything near these limits is a corrupt export.
+ * Together with the input clamps in `evaluateCirqueEdgeModel` they keep every intermediate
+ * far from float64 overflow, so validated weights cannot produce Infinity or NaN.
+ */
+export const MAX_EDGE_SCALAR_WEIGHT = 1e3;
+export const MAX_EDGE_MLP_ABS_VALUE = 1e6;
+const MAX_EDGE_VERSION_LENGTH = 128;
+
+const mlpNumber = () => z.number().finite().min(-MAX_EDGE_MLP_ABS_VALUE).max(MAX_EDGE_MLP_ABS_VALUE);
+const scalarWeight = () => z.number().finite().max(MAX_EDGE_SCALAR_WEIGHT);
 
 export const QuantileMlpLayerSchema = z.object({
-  weight: z.array(z.array(z.number().finite())),
-  bias: z.array(z.number().finite()),
-  lnWeight: z.array(z.number().finite()).optional(),
-  lnBias: z.array(z.number().finite()).optional(),
+  weight: z.array(z.array(mlpNumber())),
+  bias: z.array(mlpNumber()),
+  lnWeight: z.array(mlpNumber()).optional(),
+  lnBias: z.array(mlpNumber()).optional(),
 });
 
 /**
@@ -67,9 +107,9 @@ export const MondrianConformalSchema = z
       .int()
       .min(0)
       .max(EDGE_MLP_INPUT_DIM - 1),
-    binEdges: z.array(z.number().finite()),
-    lowerOffsetsCm: z.array(z.number().finite()).min(1),
-    upperOffsetsCm: z.array(z.number().finite()).min(1),
+    binEdges: z.array(mlpNumber()),
+    lowerOffsetsCm: z.array(mlpNumber()).min(1),
+    upperOffsetsCm: z.array(mlpNumber()).min(1),
     binCounts: z.array(z.number().int().nonnegative()).optional(),
     alpha: z.number().finite().positive().max(1).optional(),
   })
@@ -106,9 +146,9 @@ export type MondrianConformal = z.infer<typeof MondrianConformalSchema>;
  */
 export const QuantileMlpWeightsSchema = z
   .object({
-    inputMean: z.array(z.number().finite()).length(EDGE_MLP_INPUT_DIM),
-    inputStd: z.array(z.number().finite().min(0)).length(EDGE_MLP_INPUT_DIM),
-    conformalOffsetCm: z.number().finite(),
+    inputMean: z.array(mlpNumber()).length(EDGE_MLP_INPUT_DIM),
+    inputStd: z.array(mlpNumber().min(0)).length(EDGE_MLP_INPUT_DIM),
+    conformalOffsetCm: mlpNumber(),
     mondrianConformal: MondrianConformalSchema.optional(),
     layers: z.array(QuantileMlpLayerSchema).min(2).max(MAX_EDGE_MLP_LAYERS),
   })
@@ -161,17 +201,47 @@ export const QuantileMlpWeightsSchema = z
 
 export type QuantileMlpWeights = z.infer<typeof QuantileMlpWeightsSchema>;
 
-export const CirqueEdgeModelWeightsSchema = z.object({
-  version: z.string().min(1),
-  sweBiasSlope: z.number().finite().positive(),
-  sweSpreadScale: z.number().finite().positive(),
-  slrBase: z.number().finite().positive(),
-  slrDgzBoost: z.number().finite().min(0),
-  slrWindPenalty: z.number().finite().min(0),
-  slrLakeEffectBoost: z.number().finite().min(0),
-  windwardOrographicGain: z.number().finite().min(0),
-  mlp: QuantileMlpWeightsSchema.optional(),
-});
+/**
+ * `sweFeatures` is the column order the exporter trained with. The Worker assembles its
+ * 14 inputs positionally, so a list that is present but differs from
+ * `EDGE_MLP_FEATURE_NAMES` (reordered, renamed, 18 teacher features) would feed every
+ * weight the wrong column without any error. Absent is accepted for legacy/hand-built
+ * weights; the validated list is dropped from the parsed result.
+ */
+export const CirqueEdgeModelWeightsSchema = z
+  .object({
+    version: z.string().min(1).max(MAX_EDGE_VERSION_LENGTH),
+    sweBiasSlope: scalarWeight().positive(),
+    sweSpreadScale: scalarWeight().positive(),
+    slrBase: scalarWeight().positive(),
+    slrDgzBoost: scalarWeight().min(0),
+    slrWindPenalty: scalarWeight().min(0),
+    slrLakeEffectBoost: scalarWeight().min(0),
+    windwardOrographicGain: scalarWeight().min(0),
+    mlp: QuantileMlpWeightsSchema.optional(),
+    sweFeatures: z.array(z.string()).optional(),
+  })
+  .superRefine((model, ctx) => {
+    const names = model.sweFeatures;
+    if (names === undefined) return;
+    if (names.length !== EDGE_MLP_FEATURE_NAMES.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sweFeatures"],
+        message: `sweFeatures has ${names.length} names, expected ${EDGE_MLP_FEATURE_NAMES.length}`,
+      });
+      return;
+    }
+    const moved = names.findIndex((name, i) => name !== EDGE_MLP_FEATURE_NAMES[i]);
+    if (moved !== -1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sweFeatures", moved],
+        message: `feature ${moved} is "${names[moved]!.slice(0, 64)}", expected "${EDGE_MLP_FEATURE_NAMES[moved]}"`,
+      });
+    }
+  })
+  .transform(({ sweFeatures: _sweFeatures, ...weights }) => weights);
 
 /**
  * Portable JSON-serializable weights matching `apps/engine`'s Cirque Edge model.
@@ -272,7 +342,7 @@ function warnEdgeModel(event: string, fields: Record<string, unknown>): void {
  * reason, and everything except a plain missing key is logged, so a corrupt upload that
  * silently demotes the forecast to an older model or to physics leaves a trace.
  */
-async function loadEdgeModelByKey(
+async function readEdgeModelByKey(
   bucket: ObjectBucketLike | undefined,
   key: string,
 ): Promise<EdgeModelLoadResult> {
@@ -304,6 +374,19 @@ async function loadEdgeModelByKey(
   return { weights: null, failure, detail };
 }
 
+/** Reads shared by the fallback chains of one load, so no key is fetched or logged twice. */
+type EdgeModelReads = Map<string, Promise<EdgeModelLoadResult>>;
+
+function loadEdgeModelByKey(
+  bucket: ObjectBucketLike | undefined,
+  key: string,
+  reads?: EdgeModelReads,
+): Promise<EdgeModelLoadResult> {
+  const pending = reads?.get(key) ?? readEdgeModelByKey(bucket, key);
+  reads?.set(key, pending);
+  return pending;
+}
+
 /**
  * Loads `CirqueEdgeModelWeights` from R2 with safe fallback to `DEFAULT_CIRQUE_EDGE_MODEL`.
  */
@@ -323,6 +406,15 @@ export async function loadEdgeModelForCountry(
   bucket: ObjectBucketLike | undefined,
   country: string,
   horizonHours = 24,
+): Promise<CirqueEdgeModelWeights> {
+  return loadEdgeModelChain(bucket, country, horizonHours);
+}
+
+async function loadEdgeModelChain(
+  bucket: ObjectBucketLike | undefined,
+  country: string,
+  horizonHours: number,
+  reads?: EdgeModelReads,
 ): Promise<CirqueEdgeModelWeights> {
   const primaryKey = selectEdgeModelKey(country, horizonHours);
   const candidateKeys =
@@ -365,7 +457,7 @@ export async function loadEdgeModelForCountry(
           ];
   let primaryFailure: EdgeModelLoadFailure = "missing";
   for (const key of candidateKeys) {
-    const result = await loadEdgeModelByKey(bucket, key);
+    const result = await loadEdgeModelByKey(bucket, key, reads);
     if (result.weights) {
       if (key !== primaryKey) {
         warnEdgeModel("primary weights unavailable, using older model", {
@@ -416,9 +508,11 @@ export async function loadEdgeModelsForCountry(
     const model = await loadEdgeModelForCountry(bucket, country, 24);
     return { shortHorizon: model, multiHorizon: model };
   }
+  // The 48h chain falls back through every key of the 24h chain: share the reads.
+  const reads: EdgeModelReads = new Map();
   const [shortHorizon, multiHorizon] = await Promise.all([
-    loadEdgeModelForCountry(bucket, country, 24),
-    loadEdgeModelForCountry(bucket, country, 48),
+    loadEdgeModelChain(bucket, country, 24, reads),
+    loadEdgeModelChain(bucket, country, 48, reads),
   ]);
   return { shortHorizon, multiHorizon };
 }
@@ -506,6 +600,32 @@ function finiteOr(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
 }
 
+// Physical ceilings on serving inputs. They are far outside anything a forecast can contain
+// and exist only so a finite-but-absurd upstream value (1e308) cannot overflow to Infinity.
+const MAX_INPUT_PRECIP_MM = 10_000;
+const MAX_INPUT_ABS_TEMP_C = 150;
+const MAX_INPUT_WIND_KPH = 1_000;
+const MAX_INPUT_ABS_ELEVATION_M = 20_000;
+
+/** Cosine of the wind-to-aspect angle; bearings are reduced first so huge values stay finite. */
+function windwardAlignment(windDirDeg: number, aspectDeg: number): number {
+  return Math.cos((((windDirDeg % 360) - (aspectDeg % 360)) * Math.PI) / 180);
+}
+
+/**
+ * Replaces features whose exported std marks them constant in training with the training
+ * mean (z-score 0, exactly what the network saw for every training row). Without this a
+ * resort slope of 24 against a training constant of 18 becomes a z-score of 6,000,000,
+ * LayerNorm renormalises around it, and the quantiles stop depending on precipitation.
+ */
+function pinUntrainedFeatures(features: number[], mlp: QuantileMlpWeights): number[] {
+  return features.map((value, i) =>
+    (mlp.inputStd[i] ?? 1) <= EDGE_MLP_DEGENERATE_STD ? (mlp.inputMean[i] ?? value) : value,
+  );
+}
+
+const nonFiniteMlpReported = new WeakSet<object>();
+
 /**
  * Evaluates calibrated SWE quantiles, snow-to-liquid ratio, and monotonic snow quantiles
  * in pure TypeScript for sub-5ms Cloudflare Worker execution.
@@ -514,13 +634,17 @@ export function evaluateCirqueEdgeModel(
   input: CirqueEdgeModelInput,
   weights: CirqueEdgeModelWeights = DEFAULT_CIRQUE_EDGE_MODEL,
 ): CirqueEdgeModelOutput {
-  const rawPrecipMm = Math.max(0, finiteOr(input.precipMm, 0));
-  const tempC = finiteOr(input.tempC, 0);
+  const rawPrecipMm = clamp(finiteOr(input.precipMm, 0), 0, MAX_INPUT_PRECIP_MM);
+  const tempC = clamp(finiteOr(input.tempC, 0), -MAX_INPUT_ABS_TEMP_C, MAX_INPUT_ABS_TEMP_C);
   const rhPct = clamp(finiteOr(input.rhPct, 80), 10, 100);
-  const windKph = Math.max(0, finiteOr(input.windKph, 15));
-  const elevationM = finiteOr(input.elevationM, 2500);
+  const windKph = clamp(finiteOr(input.windKph, 15), 0, MAX_INPUT_WIND_KPH);
+  const elevationM = clamp(
+    finiteOr(input.elevationM, 2500),
+    -MAX_INPUT_ABS_ELEVATION_M,
+    MAX_INPUT_ABS_ELEVATION_M,
+  );
   const horizonHours = Math.max(1, finiteOr(input.horizonHours, 24));
-  const spreadMm = Math.max(0, finiteOr(input.precipSpreadMm, 0));
+  const spreadMm = clamp(finiteOr(input.precipSpreadMm, 0), 0, MAX_INPUT_PRECIP_MM);
 
   let windwardFactor = 1.0;
   if (
@@ -529,7 +653,7 @@ export function evaluateCirqueEdgeModel(
     Number.isFinite(input.windDirDeg) &&
     Number.isFinite(input.aspectDeg)
   ) {
-    const alignment = Math.cos(((input.windDirDeg - input.aspectDeg) * Math.PI) / 180);
+    const alignment = windwardAlignment(input.windDirDeg, input.aspectDeg);
     windwardFactor = 1 + weights.windwardOrographicGain * Math.max(0, alignment);
   }
 
@@ -600,7 +724,7 @@ export function evaluateCirqueEdgeModel(
       input.aspectDeg !== undefined &&
       Number.isFinite(input.windDirDeg) &&
       Number.isFinite(input.aspectDeg)
-        ? Math.cos(((input.windDirDeg - input.aspectDeg) * Math.PI) / 180)
+        ? windwardAlignment(input.windDirDeg, input.aspectDeg)
         : 0.25;
     const temp700 = tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
     const elevAnom = clamp(elevationM - 2500, -250, 600);
@@ -624,7 +748,7 @@ export function evaluateCirqueEdgeModel(
       Math.cos(aspectRad),
       lakeFactor,
     ];
-    const mlpOut = evaluateQuantileMlp(mlpVec, weights.mlp);
+    const mlpOut = evaluateQuantileMlp(pinUntrainedFeatures(mlpVec, weights.mlp), weights.mlp);
     // Weights that bypassed schema validation, or that overflow in the forward pass, yield
     // NaN here. `Math.max(0, NaN)` is NaN, so fall through to the scalar SWE x SLR path
     // rather than emit a non-finite snowfall quantile.
@@ -641,6 +765,12 @@ export function evaluateCirqueEdgeModel(
       const snowP10Cm = rawP10Cm;
       const snowP90Cm = roundTo(Math.max(snowP50Cm, mlpOut.p90Cm * snowFraction), 2);
       return { sweP10Mm, sweP50Mm, sweP90Mm, slrP50, snowP10Cm, snowP50Cm, snowP90Cm };
+    }
+    if (!nonFiniteMlpReported.has(weights.mlp)) {
+      nonFiniteMlpReported.add(weights.mlp);
+      warnEdgeModel("mlp produced non-finite quantiles, using scalar SWE x SLR path", {
+        version: weights.version,
+      });
     }
   }
 

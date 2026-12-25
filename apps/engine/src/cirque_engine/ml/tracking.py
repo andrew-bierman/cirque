@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -166,6 +167,21 @@ def _metric(block: Any, key: str, default: float) -> float:
     return float(value)
 
 
+_MISSING_CELL = "n/a"
+
+
+def _metric_cell(block: Any, key: str, *, percent: bool = False) -> str:
+    """Format one leaderboard cell; a missing or non-finite metric renders as ``n/a``.
+
+    Missing values must not be shown as a number: "0.0%" coverage or "nan cm" reads as a
+    measured result.
+    """
+    value = _metric(block, key, float("nan"))
+    if not math.isfinite(value):
+        return _MISSING_CELL
+    return f"{value * 100:.1f}%" if percent else f"{value:.2f} cm"
+
+
 def render_leaderboard_markdown(runs_dir: Path | str, output_path: Path | str) -> Path:
     """Render ``experiments/leaderboard.md`` from all tracked JSON run records."""
     runs_path = Path(runs_dir)
@@ -216,10 +232,10 @@ def render_leaderboard_markdown(runs_dir: Path | str, output_path: Path | str) -
             f"| {str(rec.get('created_at_utc', '-'))[:10]} "
             f"| `{rec.get('dataset_id', '-')}` "
             f"| {rec.get('hardware', '-')} "
-            f"| {_metric(edge, 'mae_cm', float('nan')):.2f} cm "
-            f"| {_metric(edge, 'crps_cm', float('nan')):.2f} cm "
-            f"| {_metric(edge, 'coverage_80pct', 0.0) * 100:.1f}% "
-            f"| {_metric(era5, 'mae_cm', float('nan')):.2f} cm |"
+            f"| {_metric_cell(edge, 'mae_cm')} "
+            f"| {_metric_cell(edge, 'crps_cm')} "
+            f"| {_metric_cell(edge, 'coverage_80pct', percent=True)} "
+            f"| {_metric_cell(era5, 'mae_cm')} |"
         )
 
     return atomic_write_text(output_path, "\n".join(lines) + "\n")

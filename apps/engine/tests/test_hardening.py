@@ -856,6 +856,28 @@ async def test_nws_null_temperature_wind_units_and_user_agent() -> None:
     assert pts[0].precip_prob_pct == 0.0
 
 
+@pytest.mark.asyncio
+async def test_nws_malformed_precip_probability_does_not_discard_the_baseline() -> None:
+    periods = [
+        {"startTime": "2026-01-10T06:00:00-07:00", "temperature": 14, "temperatureUnit": "F",
+         "windSpeed": "10 mph", "probabilityOfPrecipitation": {"value": 70}},
+        # Seen as a bare number / string in cached and proxied responses.
+        {"startTime": "2026-01-10T07:00:00-07:00", "temperature": 14, "temperatureUnit": "F",
+         "windSpeed": "10 mph", "probabilityOfPrecipitation": 80},
+        {"startTime": "2026-01-10T08:00:00-07:00", "temperature": 14, "temperatureUnit": "F",
+         "windSpeed": "10 mph", "probabilityOfPrecipitation": "n/a"},
+        {"startTime": "2026-01-10T09:00:00-07:00", "temperature": 14, "temperatureUnit": "F",
+         "windSpeed": "10 mph", "probabilityOfPrecipitation": [55]},
+    ]  # fmt: skip
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"properties": {"periods": periods}})
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        pts = await NwsClient(client=client).fetch_hourly_baseline(get_resort("alta"))
+    assert [p.precip_prob_pct for p in pts] == [70.0, 80.0, 0.0, 0.0]
+    assert [p.temp_c for p in pts] == [-10.0] * 4
+
+
 def test_train_pipeline_sparse_csv_model_keys(tmp_path: Path) -> None:
     csv_path = tmp_path / "sparse_storms.csv"
     fieldnames = [

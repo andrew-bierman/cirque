@@ -176,6 +176,67 @@ def _nearest_grid_indices(
     return lat_idx, lon_idx
 
 
+def _num_or(value: Any, default: float) -> float:
+    """``value`` as a float; ``default`` only when it is missing (None / non-finite).
+
+    ``float(value or default)`` treated a real ``0`` as missing: a due-north dominant wind
+    (0 deg) became 270 deg (west) and flipped ``windward_alignment`` from +1 to 0, a calm day
+    became 15 km/h and a 0.0 degC minimum became the daily mean.
+    """
+    if value is None:
+        return float(default)
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else float(default)
+
+
+def _sorted_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Canonical (station_id, date, horizon) order.
+
+    ``as_completed`` yields stations in network-arrival order, so the event order (and every
+    seeded ``sample`` / shuffle and the parquet sha256 downstream) changed from run to run.
+    """
+    return sorted(
+        events,
+        key=lambda e: (str(e["station_id"]), str(e["date"]), int(e.get("horizon_hours", 24))),
+    )
+
+
+def _pair_batch_payloads(
+    batch: list[dict[str, Any]], items: list[Any], *, label: str = "Open-Meteo batch"
+) -> list[tuple[dict[str, Any], Any]]:
+    """Pair each requested station with its payload, or nothing if the response is short.
+
+    ``zip(batch, items, strict=False)`` attached station B's ERA5 series to station A when one
+    location was missing from a multi-location response, and then cached it under A's id so
+    every later run inherited the mix-up. A payload whose grid point is more than 1 degree
+    from the station it is paired with is rejected for the same reason.
+    """
+    if len(items) != len(batch):
+        print(
+            f"  {label} skipped: {len(items)} payloads for {len(batch)} stations",
+            flush=True,
+        )
+        return []
+    pairs: list[tuple[dict[str, Any], Any]] = []
+    for st, payload in zip(batch, items, strict=True):
+        if isinstance(payload, dict):
+            try:
+                d_lat = abs(float(payload["latitude"]) - float(st["latitude"]))
+                d_lon = abs(float(payload["longitude"]) - float(st["longitude"]))
+                d_lon = min(d_lon, 360.0 - d_lon)
+            except (KeyError, TypeError, ValueError):
+                d_lat = d_lon = 0.0  # no coordinates echoed back: nothing to cross-check
+            if d_lat > 1.0 or d_lon > 1.0:
+                print(
+                    f"  {label}: payload for {st.get('station_id')} is {d_lat:.2f}/{d_lon:.2f} deg "
+                    "away from the station; discarded",
+                    flush=True,
+                )
+                continue
+        pairs.append((st, payload))
+    return pairs
+
+
 def _download_cached_text(url: str, cache_path: Path) -> str:
     if cache_path.exists() and cache_path.stat().st_size > 1000:
         return cache_path.read_text(encoding="utf-8", errors="replace")
@@ -595,9 +656,9 @@ def _enrich_with_open_meteo_era5(
             by_date[d_str] = {
                 "t_mean": float(t_mean),
                 "prcp_mm": float(prcp),
-                "snow_cm": float(snow or 0.0),
-                "wind_kph": float(wspd or 15.0),
-                "wind_dir": float(wdir or 270.0),
+                "snow_cm": _num_or(snow, 0.0),
+                "wind_kph": _num_or(wspd, 15.0),
+                "wind_dir": _num_or(wdir, 270.0),
             }
         return {
             "grid_elev_m": float(payload.get("elevation") or st["elevation_m"]),
@@ -682,7 +743,9 @@ def _enrich_with_open_meteo_era5(
         if raw_resp is None:
             continue
         items = raw_resp if isinstance(raw_resp, list) else [raw_resp]
-        for st, payload in zip(batch, items, strict=False):
+        for st, payload in _pair_batch_payloads(
+            batch, items, label=f"Open-Meteo batch {start // batch_size + 1}"
+        ):
             if not isinstance(payload, dict) or "daily" not in payload:
                 continue
             sid = str(st["station_id"])
@@ -794,7 +857,7 @@ def fetch_global_dataset(
             all_events.extend(fut.result())
 
     _check_station_failures(len(stations))
-    events_df = pd.DataFrame(all_events)
+    events_df = pd.DataFrame(_sorted_events(all_events))
     if events_df.empty:
         raise RuntimeError("No GHCN global storm events fetched.")
     print(
@@ -1047,7 +1110,10 @@ def train_global_phase7(parquet_path: Path, out_dir: Path, epochs: int = 240) ->
                     best_state = copy.deepcopy(model.state_dict())
 
     model = QuantileMlp().to(device)
-    assert best_state is not None
+    if best_state is None:
+        raise RuntimeError(
+            "Student MLP never reached a finite validation loss; refusing to export weights."
+        )
     model.load_state_dict(best_state)
     model.eval()
     with torch.no_grad():
