@@ -17,6 +17,7 @@ import {
   getPowderScoreColors,
   getSnowCmForWindow,
   matchesPreset,
+  terrainElevationM,
 } from "@/lib/map-helpers";
 import {
   createGeoCircleRing,
@@ -317,11 +318,10 @@ export function useMapController({
       if (target?.closest(".cirque-map-pin-wrapper, .cirque-snotel-pin-wrapper, .maplibregl-popup, .maplibregl-ctrl")) {
         return;
       }
-      const rawElevation = map.queryTerrainElevation(event.lngLat);
-      const elevationM =
-        typeof rawElevation === "number" && Number.isFinite(rawElevation) && rawElevation > 50
-          ? Math.round(rawElevation)
-          : 2600;
+      const elevationM = terrainElevationM(
+        map.queryTerrainElevation(event.lngLat),
+        map.getTerrain()?.exaggeration,
+      );
       setClickedPoint({ lat: event.lngLat.lat, lng: event.lngLat.lng, elevationM });
     };
     map.on("click", handleMapClick);

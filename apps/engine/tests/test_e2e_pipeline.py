@@ -177,7 +177,7 @@ def _archive_payload(request: httpx.Request) -> dict[str, Any]:
 
 def _live_open_meteo_payload(model: str, midnight: datetime, n_hours: int = 96) -> dict[str, Any]:
     """Hourly payload from local midnight: 1 mm/h cold snow for the first 60 hours."""
-    scale = {"hrrr_conus": 1.15, "gfs_seamless": 0.8, "ecmwf_aifs025": 0.9}.get(model, 1.0)
+    scale = {"ncep_hrrr_conus": 1.15, "gfs_seamless": 0.8, "ecmwf_aifs025_single": 0.9}.get(model, 1.0)
     wet = [h < 60 for h in range(n_hours)]
     series: dict[str, list[Any]] = {
         "time": [

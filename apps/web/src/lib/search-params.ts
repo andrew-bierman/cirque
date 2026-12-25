@@ -136,6 +136,15 @@ export function validateForecastSearch(
       // Same raw-search pass-through as elevationM above.
       result.timezone = undefined;
     }
+    for (const key of ["name", "region", "country"] as const) {
+      if (search[key] !== undefined && result[key] === undefined) result[key] = undefined;
+    }
+  } else {
+    // Same pass-through: without this a junk `lat` reaches `.toFixed()` and a numeric
+    // `name` reaches `.trim()`.
+    for (const key of ["lat", "lon", "elevationM", "name", "region", "country", "timezone"] as const) {
+      if (search[key] !== undefined) result[key] = undefined;
+    }
   }
 
   return result;

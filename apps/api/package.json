@@ -12,7 +12,7 @@
     "build": "bun check",
     "cf:build": "bash ../../scripts/cf-build.sh api",
     "typecheck": "bun check",
-    "test": "bun test tests/api.test.ts tests/travel.test.ts tests/edge-ml.test.ts tests/summer-metrics.test.ts tests/hardening.test.ts tests/forecast-pipeline.test.ts",
+    "test": "bun test tests/api.test.ts tests/travel.test.ts tests/edge-ml.test.ts tests/summer-metrics.test.ts tests/hardening.test.ts tests/forecast-pipeline.test.ts tests/audit-regressions.test.ts tests/ledger-scorer.test.ts",
     "test:workers": "vitest run",
     "deploy": "wrangler deploy"
   },

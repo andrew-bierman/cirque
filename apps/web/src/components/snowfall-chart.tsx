@@ -1,7 +1,12 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FORECAST_HORIZONS, type ForecastHorizon, getHorizonHours } from "@/lib/hourly";
+import {
+  FORECAST_HORIZONS,
+  type ForecastHorizon,
+  formatResortTime,
+  getHorizonHours,
+} from "@/lib/hourly";
 import { loadRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
@@ -33,21 +38,6 @@ interface ChartDatum {
   spread: number;
   cumulative: number;
   snowLine: number;
-}
-
-const HOURLY_LABEL_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
-
-function getHourlyLabelFormatter(timezone: string): Intl.DateTimeFormat {
-  let formatter = HOURLY_LABEL_FORMATTERS.get(timezone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      weekday: "short",
-      hour: "numeric",
-      timeZone: timezone,
-    });
-    HOURLY_LABEL_FORMATTERS.set(timezone, formatter);
-  }
-  return formatter;
 }
 
 function roundMetric(n: number, decimals = 1): number {
@@ -260,7 +250,7 @@ export function SnowfallChart({
         runningCm += h.snowfallCm;
         let label = `${idx}h`;
         try {
-          label = getHourlyLabelFormatter(timezone).format(new Date(h.time));
+          label = formatResortTime(h.time, timezone, { weekday: "short", hour: "numeric" });
         } catch {
           // Keep fallback index label.
         }

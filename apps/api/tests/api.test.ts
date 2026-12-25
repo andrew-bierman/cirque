@@ -154,14 +154,19 @@ function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: numbe
   };
 }
 
+/** AWDB timestamps are station standard time (UTC-8 in Utah). */
+function awdbDate(utcMs: number): string {
+  return new Date(utcMs - 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+}
+
 function buildMockSnotelPayload() {
   const startMs = Date.parse("2026-12-07T00:00:00.000Z");
   const snwdValues = Array.from({ length: 75 }, (_, i) => ({
-    date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+    date: awdbDate(startMs + i * 3600_000),
     value: i < 48 ? 40.0 : i < 72 ? 43.0 : 47.0,
   }));
   const wteqValues = Array.from({ length: 75 }, (_, i) => ({
-    date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+    date: awdbDate(startMs + i * 3600_000),
     value: i < 48 ? 10.0 : 11.2,
   }));
   const tobsValues = [{ date: "2026-12-10 04:00", value: 18.0 }];
@@ -700,7 +705,7 @@ describe("@cirque/api routes", () => {
     const defaultForecast = ForecastResponseSchema.parse(await defaultRes.json());
     expect(defaultForecast.resortSlug).toBe("point-46.50-7.90");
     expect(defaultForecast.resortName).toBe("Custom Peak");
-    expect(defaultForecast.timezone).toBe("auto");
+    expect(defaultForecast.timezone).toBe("UTC");
     expect(defaultForecast.bands.base.elevationM).toBe(2000);
     expect(defaultForecast.bands.mid.elevationM).toBe(2400);
     expect(defaultForecast.bands.summit.elevationM).toBe(2850);
@@ -1587,16 +1592,16 @@ describe("@cirque/api routes", () => {
                 {
                   stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
                   values: [
-                    // 2026-12-05 00:00 intentionally omitted to test 1h boundary gap tolerance
-                    { date: "2026-12-05 01:00", value: 20.0 },
-                    { date: "2026-12-06 00:00", value: 25.0 },
-                    { date: "2026-12-10 00:00", value: 25.0 },
-                    { date: "2026-12-11 00:00", value: 25.0 },
+                    // AWDB local time is UTC-8; 2026-12-05T00:00Z is intentionally omitted to test 1h boundary gap tolerance
+                    { date: "2026-12-04 17:00", value: 20.0 },
+                    { date: "2026-12-05 16:00", value: 25.0 },
+                    { date: "2026-12-09 16:00", value: 25.0 },
+                    { date: "2026-12-10 16:00", value: 25.0 },
                   ],
                 },
                 {
                   stationElement: { elementCode: "WTEQ", storedUnitCode: "in" },
-                  values: [{ date: "2026-12-06 00:00", value: 8.0 }],
+                  values: [{ date: "2026-12-05 16:00", value: 8.0 }],
                 },
               ],
             },
@@ -1614,8 +1619,8 @@ describe("@cirque/api routes", () => {
               {
                 stationElement: { elementCode: "SNWD", storedUnitCode: "in" },
                 values: [
-                  { date: "2026-12-10 00:00", value: 25.0 },
-                  { date: "2026-12-11 00:00", value: 30.0 },
+                  { date: "2026-12-09 16:00", value: 25.0 },
+                  { date: "2026-12-10 16:00", value: 30.0 },
                 ],
               },
             ],

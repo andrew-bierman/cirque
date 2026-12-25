@@ -1,5 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatResortTime } from "@/lib/hourly";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
@@ -78,11 +79,7 @@ function roundMetric(n: number, decimals = 1): number {
 
 function formatHourAxisLabel(isoTime: string, timezone: string, index: number): string {
   try {
-    return new Intl.DateTimeFormat("en-US", {
-      weekday: "short",
-      hour: "numeric",
-      timeZone: timezone,
-    }).format(new Date(isoTime));
+    return formatResortTime(isoTime, timezone, { weekday: "short", hour: "numeric" });
   } catch {
     return `${index}h`;
   }

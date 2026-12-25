@@ -540,7 +540,7 @@ export async function archiveForecastLedger(
   forecast: ForecastResponse,
   edgeModelVersion: string,
 ): Promise<void> {
-  if (!env.DB) return;
+  if (!env.DB || forecast.provenance.cacheStatus === "fallback") return;
   try {
     const db = createDb(env.DB);
     const issuedAt = forecast.provenance.generatedAt;

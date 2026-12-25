@@ -373,11 +373,19 @@ export function parseUdotTrafficEvents(
     const location =
       typeof attrs.Location === "string" ? attrs.Location.trim() : "";
     const combined = `${category} ${subType} ${description}`;
+    const startMs = parseArcGisUtcDateTime(attrs.StartTime);
+    const hasStarted = startMs === null || startMs <= now;
+    // A closed shoulder, ramp or single lane does not close the road
+    const roadText = combined.replace(
+      /\b(shoulders?|ramps?|(left|right|center|single|one)[\s-]+lane|lane)\s+(is\s+)?(closed|closures?)\b/gi,
+      "",
+    );
 
     const isClosure =
-      isFullClosure ||
-      (/\b(closed|closure|avalanche\s+control)\b/i.test(combined) &&
-        !/\breopen(ed)?\b/i.test(combined));
+      hasStarted &&
+      (isFullClosure ||
+        (/\b(closed|closure|avalanche\s+control)\b/i.test(roadText) &&
+          !/\breopen(ed)?\b/i.test(combined)));
 
     if (isClosure) {
       const scope = classifyClosureScope(direction, isFullClosure);
@@ -387,8 +395,9 @@ export function parseUdotTrafficEvents(
     }
 
     if (
+      hasStarted &&
       /\b(traction|chain|chains)\b/i.test(combined) &&
-      !/\b(none|lifted|cancelled)\b/i.test(combined)
+      !/\b(none|lifted|cancelled|ended|no longer|not in effect)\b/i.test(combined)
     ) {
       if (tractionMs === null || updatedMs > tractionMs) {
         tractionOrder = {
