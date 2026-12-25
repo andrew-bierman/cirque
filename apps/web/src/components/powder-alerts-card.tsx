@@ -77,7 +77,7 @@ function AddPowderAlertForm({
           value={minSnow24hCm}
           aria-valuetext={formatSnow(minSnow24hCm, unit)}
           onChange={(event) => setMinSnow24hCm(Number(event.target.value))}
-          className="block w-full accent-glacier"
+          className="block w-full accent-glacier max-sm:py-2.5"
         />
       </label>
       <label className="block space-y-1 text-xs font-medium text-ink-secondary">
@@ -89,14 +89,14 @@ function AddPowderAlertForm({
           step={0.5}
           value={minPowderScore}
           onChange={(event) => setMinPowderScore(Number(event.target.value))}
-          className="block w-full accent-glacier"
+          className="block w-full accent-glacier max-sm:py-2.5"
         />
       </label>
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+        <Button variant="ghost" size="sm" className="max-sm:h-11" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="sm">
+        <Button type="submit" variant="primary" size="sm" className="max-sm:h-11">
           Save alert
         </Button>
       </div>
@@ -131,7 +131,7 @@ export function PowderAlertsCard({
           <Button
             variant="outline"
             size="sm"
-            className="shrink-0"
+            className="shrink-0 max-sm:h-11"
             disabled={rules.length >= MAX_POWDER_ALERT_RULES}
             onClick={() => setIsAdding(true)}
           >
@@ -198,7 +198,7 @@ export function PowderAlertsCard({
                 const thresholds = `≥ ${formatSnow(rule.minSnow24hCm, unit)} / 24h · score ≥ ${rule.minPowderScore.toFixed(1)}`;
                 return (
                   <li key={rule.id} className="flex items-center justify-between gap-3">
-                    <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
+                    <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 sm:min-h-0">
                       <input
                         type="checkbox"
                         checked={rule.isEnabled}
@@ -223,6 +223,7 @@ export function PowderAlertsCard({
                     <Button
                       variant="ghost"
                       size="icon"
+                      className="shrink-0 max-sm:h-11 max-sm:w-11"
                       aria-label={`Delete alert: ${name}, ${thresholds}`}
                       onClick={() =>
                         setRules((prev) => prev.filter((entry) => entry.id !== rule.id))
