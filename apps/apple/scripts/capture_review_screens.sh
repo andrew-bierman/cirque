@@ -8,6 +8,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPLE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+CALLER_DIR="$PWD"
 cd "$APPLE_DIR"
 
 BUNDLE_ID="com.biermancollective.cirque.app"
@@ -128,6 +129,8 @@ if [[ "$WANT_IPHONE" -eq 0 && "$WANT_IPAD" -eq 0 && "$WANT_MACOS" -eq 0 ]]; then
   exit 2
 fi
 
+# A relative output directory belongs to the caller, not to apps/apple.
+[[ "$OUT_DIR" == /* ]] || OUT_DIR="$CALLER_DIR/$OUT_DIR"
 mkdir -p "$BUILD_ROOT/tmp" "$DERIVED_DATA" "$OUT_DIR"
 export TMPDIR="$BUILD_ROOT/tmp"
 

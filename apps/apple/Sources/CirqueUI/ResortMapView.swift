@@ -206,6 +206,8 @@ public struct ResortMapView: View {
 
     private var mapLegend: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
+            Text("\(horizon.rawValue) snowfall")
             if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
                 Label("Snow totals unavailable", systemImage: "snowflake.slash")
                     .accessibilityElement(children: .combine)
