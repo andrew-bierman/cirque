@@ -18,6 +18,7 @@ import { useAtom } from "jotai";
 import { BellRing, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 
+const LIMIT_MESSAGE_ID = "powder-alerts-limit";
 const NO_RULES: PowderAlertRule[] = [];
 
 function AddPowderAlertForm({
@@ -116,6 +117,7 @@ export function PowderAlertsCard({
   const [storedRules, setRules] = useAtom(powderAlertRulesAtom);
   const [isAdding, setIsAdding] = useState(false);
   const rules = useIsHydrated() ? storedRules : NO_RULES;
+  const isAtLimit = rules.length >= MAX_POWDER_ALERT_RULES;
   const matches = useMemo(() => evaluatePowderAlerts(items, rules), [items, rules]);
 
   return (
@@ -131,9 +133,12 @@ export function PowderAlertsCard({
           <Button
             variant="outline"
             size="sm"
-            className="shrink-0 max-sm:h-11"
-            disabled={rules.length >= MAX_POWDER_ALERT_RULES}
-            onClick={() => setIsAdding(true)}
+            aria-disabled={isAtLimit || undefined}
+            aria-describedby={isAtLimit ? LIMIT_MESSAGE_ID : undefined}
+            className="shrink-0 max-sm:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => {
+              if (!isAtLimit) setIsAdding(true);
+            }}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add alert
@@ -141,6 +146,11 @@ export function PowderAlertsCard({
         )}
       </CardHeader>
       <CardContent className="space-y-4">
+        {isAtLimit && (
+          <p id={LIMIT_MESSAGE_ID} className="text-xs text-ink-muted">
+            Limit of {MAX_POWDER_ALERT_RULES} rules reached
+          </p>
+        )}
         {isAdding && (
           <AddPowderAlertForm
             resorts={resorts}
