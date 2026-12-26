@@ -207,6 +207,46 @@ class ScreenshotValidationTest(unittest.TestCase):
         self.assertEqual(asc_submit.expected_screenshot_sizes()["macos"], (2880, 1800))
 
 
+class AllowedSizesTest(unittest.TestCase):
+    def check(self, sizes, subdir="macos"):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / subdir
+            root.mkdir()
+            for i, (w, h) in enumerate(sizes):
+                write_png(root / f"{i:02d}-shot.png", w, h)
+            allowed = asc_submit.allowed_screenshot_sizes()[subdir]
+            return asc_submit.validate_screenshot_dir(root, allowed, "framed-macos", quality_check=lambda p, q: None)
+
+    def test_mac_allowed_sizes_data(self) -> None:
+        self.assertEqual(asc_submit.allowed_screenshot_sizes()["macos"], ((2880, 1800), (1440, 900)))
+        self.assertEqual(asc_submit.allowed_screenshot_sizes()["iphone-6-9"], ((1320, 2868),))
+
+    def test_five_1440_pass(self) -> None:
+        self.assertEqual(self.check([(1440, 900)] * 5), [])
+
+    def test_five_2880_pass(self) -> None:
+        self.assertEqual(self.check([(2880, 1800)] * 5), [])
+
+    def test_mixed_sizes_refused_naming_files(self) -> None:
+        problems = self.check([(1440, 900)] * 3 + [(2880, 1800)] * 2)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("mixed sizes", problems[0])
+        self.assertIn("00-shot.png", problems[0])
+        self.assertIn("04-shot.png", problems[0])
+
+    def test_1280x800_refused(self) -> None:
+        problems = self.check([(1280, 800)] * 2)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("expected 2880x1800 or 1440x900", problems[0])
+
+    def test_wrong_size_for_ios_refused(self) -> None:
+        self.assertTrue(self.check([(1440, 900)], subdir="iphone-6-9"))
+        self.assertEqual(self.check([(1320, 2868)], subdir="iphone-6-9"), [])
+
+    def test_ipad_keeps_single_size(self) -> None:
+        self.assertEqual(asc_submit.allowed_screenshot_sizes()["ipad-13"], ((2064, 2752),))
+
+
 class FakeClient:
     def __init__(self, versions: list[dict]) -> None:
         self.versions = versions
