@@ -315,8 +315,7 @@ public struct ResortDetailView: View {
                     .foregroundStyle(.cyan)
                 Text("Best window: \(formattedBriefingText(forecast.briefing.bestWindow))")
                     .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .lineLimit(2)
                 Spacer(minLength: 6)
                 Text("Wind hold: \(forecast.briefing.windHoldRisk.displayName)")
                     .font(.caption)
@@ -326,36 +325,7 @@ public struct ResortDetailView: View {
             }
 
             if let station = store.currentObservations?.stations.first {
-                HStack(alignment: isCompactWidth ? .top : .center, spacing: 8) {
-                    Image(systemName: "sensor.tag.radiowaves.forward.fill")
-                        .foregroundStyle(.green)
-                        .padding(.top, isCompactWidth ? 2 : 0)
-
-                    if isCompactWidth {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Text("\(station.stationName) (\(station.network))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    } else {
-                        Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(station.stationName) (\(station.network))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+                stationSummary(station)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -363,6 +333,37 @@ public struct ResortDetailView: View {
         }
         .padding(18)
         .cirqueGlassCard(cornerRadius: 20)
+    }
+
+    /// One line when it fits, otherwise two. A sidebar can leave this card narrow at any size class.
+    private func stationSummary(_ station: SnotelObservation) -> some View {
+        let reading = Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+        let source = Text("\(station.stationName) (\(station.network))")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        let icon = Image(systemName: "sensor.tag.radiowaves.forward.fill")
+            .foregroundStyle(.green)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                icon
+                reading
+                Spacer()
+                source
+            }
+            .lineLimit(1)
+
+            HStack(alignment: .top, spacing: 8) {
+                icon.padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    reading
+                    source
+                }
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private func snowStatCard(title: String, range: SnowRange, highlight: Bool) -> some View {

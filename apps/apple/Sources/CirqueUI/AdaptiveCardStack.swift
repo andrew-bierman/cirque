@@ -156,8 +156,17 @@ struct AdaptiveCardStack<Content: View>: View {
     }
 
     var body: some View {
-        layout { content }
+        Group(subviews: content) { cards in
+            layout {
+                ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                    // VoiceOver reads by position, which would jump between columns.
+                    card
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(Double(cards.count - index))
+                }
+            }
             .readColumnContext(into: $context)
+        }
     }
 
     private var layout: AnyLayout {
