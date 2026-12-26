@@ -92,20 +92,34 @@ struct ForecastPipelineTests {
         #expect(!rig.store.hasSampleObservations(for: "alta"))
     }
 
-    @Test("One failing endpoint never drops the live data from the others", arguments: [true, false], [
+    /// Endpoints `loadInitialData()` requests besides the forecast.
+    @Test("Initial load keeps the live forecast when one other endpoint fails", arguments: [
         "/v1/resorts", "/v1/compare", "/v1/resorts/alta/observations", "/v1/dashboard",
     ])
-    func oneFailedEndpointKeepsLiveForecast(initialLoad: Bool, failing: String) async throws {
+    func initialLoadSurvivesOneFailedEndpoint(failing: String) async throws {
         let rig = try PipelineRig()
         defer { rig.cleanup() }
         rig.stub.set(failing, .status(500))
 
-        if initialLoad {
-            await rig.store.loadInitialData()
-        } else {
-            await rig.store.refreshCurrentResort()
-        }
+        await rig.store.loadInitialData()
 
+        #expect(rig.stub.requestedPaths.contains(failing))
+        #expect(rig.store.forecastSource(for: "alta") == .live)
+        #expect(rig.store.forecasts["alta"] == rig.live.forecast)
+    }
+
+    /// `refreshCurrentResort()` requests only the forecast, observations, alerts and travel corridor.
+    @Test("Refresh keeps the live forecast when alerts fail")
+    func refreshSurvivesFailedAlerts() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let alertsPath = "/v1/resorts/alta/alerts"
+        rig.stub.set(alertsPath, .status(500))
+
+        await rig.store.refreshCurrentResort()
+
+        #expect(rig.stub.requestedPaths.contains(alertsPath))
+        #expect(!rig.stub.requestedPaths.contains("/v1/compare"))
         #expect(rig.store.forecastSource(for: "alta") == .live)
         #expect(rig.store.forecasts["alta"] == rig.live.forecast)
     }
@@ -118,6 +132,7 @@ struct ForecastPipelineTests {
 
         await rig.store.loadInitialData()
 
+        #expect(rig.stub.requestedPaths.contains(Self.forecastPath))
         #expect(rig.store.resorts == rig.live.resorts)
         #expect(rig.store.compareItems == rig.live.compare)
     }
