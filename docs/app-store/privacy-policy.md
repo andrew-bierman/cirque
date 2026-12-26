@@ -32,7 +32,7 @@ If you grant optional "While Using the App" or browser location permission, Cirq
 
 ## 5. Local Notifications
 
-If you enable local Powder Alerts on native mobile/desktop apps, notification permissions and alert evaluations happen on your device via platform notification APIs (such as Apple's `UserNotifications` framework on Apple platforms and Android system notifications where enabled).
+If you enable local Powder Alerts on native mobile/desktop apps, alert rules are stored and evaluated on your device. The Apple apps can ask for notification permission through Apple's `UserNotifications` framework, but Powder Alerts currently appear as in-app flags only; no push notifications are sent.
 
 ## 6. Children's Privacy
 
