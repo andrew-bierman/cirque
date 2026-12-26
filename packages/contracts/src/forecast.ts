@@ -108,13 +108,21 @@ export const StormBriefingSchema = z.object({
 });
 export type StormBriefing = z.infer<typeof StormBriefingSchema>;
 
+/**
+ * How a forecast reached the caller. `live` and `hit` are current, `stale` is the last real
+ * forecast served while models cannot be reached. `fallback` marks made-up weather that older
+ * versions stored; it is never served and readers must treat it as missing.
+ */
+export const ForecastCacheStatusSchema = z.enum(["live", "hit", "stale", "fallback"]);
+export type ForecastCacheStatus = z.infer<typeof ForecastCacheStatusSchema>;
+
 export const ProvenanceSchema = z.object({
   generatedAt: z.string(),
   engineVersion: z.string(),
   mlModelVersion: z.string(),
   modelsUsed: z.array(z.string()),
   dataSources: z.array(z.string()),
-  cacheStatus: z.enum(["live", "hit", "stale", "fallback"]),
+  cacheStatus: ForecastCacheStatusSchema,
 });
 export type Provenance = z.infer<typeof ProvenanceSchema>;
 
@@ -195,6 +203,10 @@ export const CompareResortItemSchema = z.object({
   confidencePct: z.number(),
   currentTempC: z.number(),
   windHoldRisk: z.enum(["low", "moderate", "high"]),
+  /** When this resort's forecast was made. Absent from older API versions. */
+  generatedAt: z.string().optional(),
+  /** True when the models could not be reached and this is the last real forecast. */
+  stale: z.boolean().optional(),
 });
 export type CompareResortItem = z.infer<typeof CompareResortItemSchema>;
 
@@ -208,5 +220,18 @@ export const DashboardResponseSchema = z.object({
   maxSnow7dCm: z.number().min(0),
   topResortSlug: z.string().nullable(),
   summaryHeadline: z.string(),
+  /** Requested resorts with no current forecast. They are left out of `leaders` and all totals. */
+  unavailableSlugs: z.array(z.string()).optional(),
 });
 export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
+
+/** Response header on `/v1/compare` naming requested resorts with no current forecast. */
+export const UNAVAILABLE_SLUGS_HEADER = "X-Cirque-Unavailable-Slugs";
+
+/** Body of the 503 sent when there is no real forecast to show. */
+export const ForecastUnavailableResponseSchema = z.object({
+  error: z.literal("forecast_unavailable"),
+  message: z.string(),
+  retryAfterSeconds: z.number().int().min(1),
+});
+export type ForecastUnavailableResponse = z.infer<typeof ForecastUnavailableResponseSchema>;
