@@ -120,6 +120,30 @@ describe("validateForecastSearch timezone", () => {
   });
 });
 
+describe("validateForecastSearch label lengths", () => {
+  const point = { lat: 46.02, lon: -7.75 };
+
+  test("keeps labels at the API's inclusive limits", () => {
+    const labels = { name: "n".repeat(100), region: "r".repeat(128), country: "c".repeat(64) };
+    expect(validateForecastSearch({ ...point, ...labels })).toEqual({ ...point, ...labels });
+  });
+
+  test("drops labels the API would reject, keeping the rest of the point", () => {
+    expect(
+      validateForecastSearch({
+        ...point,
+        name: "n".repeat(101),
+        region: "r".repeat(129),
+        country: "c".repeat(65),
+      }),
+    ).toEqual(point);
+    expect(validateForecastSearch({ ...point, name: "x".repeat(101), region: "Valais" })).toEqual({
+      ...point,
+      region: "Valais",
+    });
+  });
+});
+
 describe("pointLocationFromForecastSearch", () => {
   test("returns null unless both coordinates are present", () => {
     expect(pointLocationFromForecastSearch({})).toBeNull();

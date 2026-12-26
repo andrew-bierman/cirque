@@ -687,6 +687,41 @@ describe("@cirque/api routes", () => {
     expect(failResults[0]?.slug).toBe("alta");
   });
 
+  it("GET /v1/resorts/search does not edge-cache a curated-only result when geocoding failed", async () => {
+    const failMock = createMockFetcher({ failGeocoding: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const failRes = await appFail.request("/v1/resorts/search?q=alta");
+    expect(failRes.status).toBe(200);
+    expect(failRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const rejectMock = createMockFetcher();
+    const appReject = createApp({
+      fetchFn: (input, init) => {
+        if (String(input).includes("geocoding-api")) {
+          return Promise.resolve(new Response("busy", { status: 503 }));
+        }
+        return rejectMock.fetchFn(input, init);
+      },
+    });
+    const rejectRes = await appReject.request("/v1/resorts/search?q=alta");
+    expect(rejectRes.headers.get("Cache-Control")).toBe("no-store");
+
+    // A query too short to geocode is complete as-is and stays cacheable
+    const shortRes = await appFail.request("/v1/resorts/search?q=a");
+    expect(shortRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+  });
+
+  it("GET /v1/dashboard treats a whitespace-only ?limit= as absent, like an empty one", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    for (const limit of ["", "%20", "%20%20"]) {
+      const res = await app.request(`/v1/dashboard?slugs=alta,snowbird,chamonix&limit=${limit}`);
+      expect(res.status).toBe(200);
+      const body = DashboardResponseSchema.parse(await res.json());
+      expect(body.leaders).toHaveLength(3);
+    }
+  });
+
   it("GET /v1/forecast/point synthesizes a Resort and returns full multi-model ForecastResponse", async () => {
     const mock = createMockFetcher();
     const app = createApp({ fetchFn: mock.fetchFn });
