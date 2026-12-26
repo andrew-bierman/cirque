@@ -298,7 +298,10 @@ public struct ResortMapView: View {
     }
 
     private func spokenPinSnow(_ pin: ResortMapPin) -> String {
-        pin.snowCm(for: horizon) == nil ? "unavailable, no current forecast" : pinSnowText(pin)
+        guard pin.snowCm(for: horizon) != nil else { return "unavailable, no current forecast" }
+        let oldText = pin.compareItem.map { RankingStatus.oldText($0, now: Date()) }
+            ?? store.oldForecastText(for: pin.resort.slug)
+        return [pinSnowText(pin), oldText].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func pinColor(for score: Double?) -> Color {

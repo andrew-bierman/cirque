@@ -235,6 +235,7 @@ public final class ResortStore {
     public var forecasts: [String: ForecastResponse] = [:]
     public var observations: [String: ObservationsResponse] = [:]
     public var travelCorridors: [String: TravelCorridorResponse] = [:]
+    var failedTravelCorridors: Set<String> = []
     public var compareItems: [CompareResortItem] = []
     public var dashboard: DashboardResponse?
     public var accuracyScorecard: AccuracyScorecard?
@@ -378,12 +379,29 @@ public final class ResortStore {
         return corridor
     }
 
+    /// True when the road to the mountain on screen has an official feed that could not be read.
+    public var hasTravelCheckFailed: Bool {
+        guard activePointLocation == nil,
+              let corridorId = TravelVisibility.corridorId(forResort: selectedResortSlug) else { return false }
+        return failedTravelCorridors.contains(corridorId)
+    }
+
     /// Nil when no forecast is held for `slug`.
     public func forecastSource(for slug: String) -> ForecastSource? {
         guard forecasts[slug] != nil else { return nil }
         if bundledForecastSlugs.contains(slug) { return .bundledPreview }
         if let cachedAt = forecastCachedAt[slug] { return .cached(cachedAt) }
         return forecasts[slug]?.provenance.cacheStatus == .stale ? .stale : .live
+    }
+
+    /// "5 h old", or nil when the forecast held for `slug` is current or there is none.
+    public func oldForecastText(for slug: String, now: Date = Date()) -> String? {
+        guard let forecast = forecasts[slug], let source = forecastSource(for: slug), source != .bundledPreview else {
+            return nil
+        }
+        return RankingStatus.oldText(
+            madeAt: forecast.provenance.generatedDate, isStale: source == .stale, now: now
+        )
     }
 
     /// True while a newer forecast for `slug` is on its way.

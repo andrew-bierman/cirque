@@ -228,6 +228,11 @@ extension ResortStore {
             // An old road status is not shown as the current one.
             if !Task.isCancelled, let corridorId = TravelVisibility.corridorId(forResort: slug) {
                 travelCorridors[corridorId] = travel?.response
+                if travel == nil {
+                    failedTravelCorridors.insert(corridorId)
+                } else {
+                    failedTravelCorridors.remove(corridorId)
+                }
             }
         case .trackRecord(let result):
             applyTrackRecord(result, for: slug)

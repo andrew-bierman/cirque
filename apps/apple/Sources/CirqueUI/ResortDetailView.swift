@@ -68,6 +68,10 @@ public struct ResortDetailView: View {
                         mountainReportSection(forecast: forecast, band: band, observations: store.currentObservations)
                         if let travelCorridor = store.currentTravelCorridor {
                             TravelCorridorCard(data: travelCorridor)
+                        } else if store.hasTravelCheckFailed {
+                            Text("Road status could not be checked.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                         snowfallChartSection(band: band)
                             .id("charts")

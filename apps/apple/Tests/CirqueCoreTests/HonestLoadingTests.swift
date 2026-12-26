@@ -264,6 +264,40 @@ struct HonestLoadingTests {
         )
     }
 
+    @Test("The age of an old forecast is given beside its powder alert, and a current one has none")
+    func oldForecastInPowderAlerts() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let made = Date(timeIntervalSinceNow: -5 * 3600 - 60).formatted(.iso8601)
+        let stale = Self.forecast(rig.live.forecast, cacheStatus: .stale, generatedAt: made)
+        rig.stub.set(Self.forecastPath, .body(try JSONEncoder().encode(stale)))
+        await rig.store.refreshCurrentResort()
+        #expect(rig.store.oldForecastText(for: "alta") == "5 h old")
+
+        let now = Date().formatted(.iso8601)
+        let live = Self.forecast(rig.live.forecast, cacheStatus: .live, generatedAt: now)
+        rig.stub.set(Self.forecastPath, .body(try JSONEncoder().encode(live)))
+        await rig.store.refreshCurrentResort()
+        #expect(rig.store.oldForecastText(for: "alta") == nil)
+    }
+
+    @Test("A failed road check hides the old status and says so")
+    func failedRoadCheck() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let path = "/v1/travel/corridors/little-cottonwood-canyon"
+        let road = try CirqueFixtures.loadData(named: "travel-corridor-lcc")
+        rig.stub.set(path, .body(road))
+        await rig.store.refreshCurrentResort()
+        #expect(rig.store.travelCorridors["little-cottonwood-canyon"] != nil)
+        #expect(!rig.store.hasTravelCheckFailed)
+
+        rig.stub.set(path, .body(Data("{}".utf8)))
+        await rig.store.refreshCurrentResort()
+        #expect(rig.store.currentTravelCorridor == nil)
+        #expect(rig.store.hasTravelCheckFailed)
+    }
+
     @Test("Resorts left out of the rankings are listed as having no current forecast")
     func rankingsNameMissingResorts() async throws {
         let rig = try PipelineRig()

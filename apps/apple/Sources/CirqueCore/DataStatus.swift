@@ -158,10 +158,11 @@ public enum RankingStatus {
 
     /// "5 h old", or nil when the row's forecast is current or its age is unknown.
     public static func oldText(_ item: CompareResortItem, now: Date) -> String? {
-        let isStale = item.stale ?? false
-        guard let madeAt = item.generatedAt.flatMap(CirqueTime.date(from:)) else {
-            return isStale ? "Old forecast" : nil
-        }
+        oldText(madeAt: item.generatedAt.flatMap(CirqueTime.date(from:)), isStale: item.stale ?? false, now: now)
+    }
+
+    static func oldText(madeAt: Date?, isStale: Bool, now: Date) -> String? {
+        guard let madeAt else { return isStale ? "Old forecast" : nil }
         guard isStale || now.timeIntervalSince(madeAt) > ForecastStatus.freshInterval else { return nil }
         return "\(CirqueTime.duration(since: madeAt, now: now)) old"
     }
