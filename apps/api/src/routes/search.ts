@@ -60,16 +60,16 @@ export function createSearchRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/search",
     async ({ query, set }) => {
-      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
-
       const q = (query.q ?? "").trim();
-      if (!q) {
-        return [] as SearchLocationResult[];
-      }
+      // An error must never be edge-cached, so the cache header waits until the query is valid
       if (q.length > MAX_SEARCH_QUERY_LENGTH) {
         return status(400, {
           error: `Invalid 'q' parameter (max ${MAX_SEARCH_QUERY_LENGTH} characters)`,
         });
+      }
+      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
+      if (!q) {
+        return [] as SearchLocationResult[];
       }
 
       const queryLower = q.toLowerCase();
