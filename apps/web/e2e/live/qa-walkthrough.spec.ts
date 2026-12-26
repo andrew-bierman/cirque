@@ -1,13 +1,20 @@
 import { expect, test } from "@playwright/test";
 
-const DEFAULT_API_BASE_URL = "https://api.cirque.ski";
+/** The live suite tests a local or preview build. It must never add traffic to production. */
+function assertNotProduction(name: string, url: string): string {
+  const { hostname } = new URL(url);
+  if (hostname === "cirque.ski" || hostname.endsWith(".cirque.ski")) {
+    throw new Error(`${name} must not point at production (${hostname})`);
+  }
+  return url.replace(/\/+$/, "");
+}
 
 function getApiBaseUrl(): string {
   const configured = process.env.VITE_API_URL?.trim();
-  if (configured) {
-    return configured.replace(/\/+$/, "");
+  if (!configured) {
+    throw new Error("Set VITE_API_URL to the API under test, such as http://127.0.0.1:8787");
   }
-  return DEFAULT_API_BASE_URL;
+  return assertNotProduction("VITE_API_URL", configured);
 }
 
 async function fetchApiJson<T>(path: string): Promise<{ status: number; data: T }> {
@@ -36,6 +43,16 @@ interface AlertsResponsePayload {
 }
 
 test.describe("Live QA Walkthrough (non-mocked)", () => {
+  test.beforeAll(({ baseURL }) => {
+    getApiBaseUrl();
+    assertNotProduction("PLAYWRIGHT_BASE_URL", baseURL ?? "");
+  });
+
+  // The dev server fills in bundled sample data when the API is unreachable
+  test.afterEach(async ({ page }) => {
+    await expect(page.getByRole("img", { name: /^Preview data/ })).toHaveCount(0);
+  });
+
   test("H1: Homepage loads with 40 real resorts, storm leaders, zero pageerrors, and zero overflow", async ({
     page,
   }) => {
