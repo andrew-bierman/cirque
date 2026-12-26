@@ -191,6 +191,7 @@ public struct CirqueRootView: View {
             #if os(macOS)
             .frame(minWidth: 640, minHeight: 520)
             #endif
+            .cirqueFormSheet()
         }
         #if os(iOS)
         .modifier(StormActivityModifier(store: store))
