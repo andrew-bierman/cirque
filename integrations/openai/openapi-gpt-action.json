@@ -32,7 +32,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Ranked snowfall dashboard JSON" }
+          "200": { "description": "Ranked snowfall dashboard JSON. Items with stale=true show an older forecast made at their generatedAt. Resorts in unavailableSlugs have no current forecast, which does not mean no snow." }
         }
       }
     },
@@ -66,7 +66,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Resort forecast briefing and provenance" }
+          "200": { "description": "Resort forecast briefing and provenance. When provenance.cacheStatus is stale, this is the last real forecast; say how old provenance.generatedAt is." }
         }
       }
     },
@@ -83,7 +83,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Station snow depth, SWE, and temperature observations" }
+          "200": { "description": "Station snow depth, SWE, and temperature observations. Fields named in a station's missing list were not reported; their numbers are placeholders, not zero. Stations in unavailableStations reported nothing recent." }
         }
       }
     },
