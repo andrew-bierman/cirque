@@ -93,7 +93,7 @@ public struct AccuracyView: View {
                 systemImage: "snowflake"
             )
             Label(
-                "Full technical scorecard, horizon breakdown, and SNOTEL metrics follow below.",
+                "Full technical scorecard, horizon breakdown, and station metrics follow below.",
                 systemImage: "chart.bar.doc.horizontal"
             )
         }
@@ -123,7 +123,7 @@ public struct AccuracyView: View {
                     )
                 }
             } else {
-                Text("Live verification rows will appear as D1 collects daily SNOTEL matches.")
+                Text("Live verification rows will appear as D1 collects daily SNOTEL and station matches.")
                     .foregroundStyle(.secondary)
             }
         }

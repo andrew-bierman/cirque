@@ -177,7 +177,7 @@ private fun LiveVerificationCard(
 
             if (live.source == "empty" || live.models.isEmpty()) {
                 Text(
-                    text = "Live verification rows will appear as D1 collects daily SNOTEL matches.",
+                    text = "Live verification rows will appear as D1 collects daily SNOTEL and station matches.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
