@@ -25,6 +25,18 @@ public struct ScreenshotMapRegion: Equatable, Sendable {
     /// latitude on a ~1190x700 pt map the six pins are all in view and no two chips overlap
     /// (see `ScreenshotLaunchOptionsTests.wasatchPinsDoNotOverlap`). Past ~0.2 degrees Alta and
     /// Snowbird collide.
+    /// A region that is always a valid `MKCoordinateRegion`: span within the sane range, and the
+    /// latitude clamped so `center +- span / 2` stays inside +-90.
+    public func validated() -> ScreenshotMapRegion {
+        let span = min(max(span, ScreenshotLaunchOptions.mapSpanRange.lowerBound), ScreenshotLaunchOptions.mapSpanRange.upperBound)
+        let limit = 90 - span / 2
+        return ScreenshotMapRegion(
+            centerLatitude: min(max(centerLatitude, -limit), limit),
+            centerLongitude: min(max(centerLongitude, -180), 180),
+            span: span
+        )
+    }
+
     public static let wasatch = ScreenshotMapRegion(centerLatitude: 40.61, centerLongitude: -111.58, span: 0.12)
 }
 
@@ -79,7 +91,24 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
             centerLatitude: mapCenter?.latitude ?? base.centerLatitude,
             centerLongitude: mapCenter?.longitude ?? base.centerLongitude,
             span: mapSpan ?? base.span
-        )
+        ).validated()
+    }
+
+    /// Pre-flight for the marker directory: nil when writable, else a message. A signed Debug
+    /// build is sandboxed and cannot write outside its container, which would leave a runner
+    /// waiting forever for `<screen>.ready`.
+    public static func markerDirectoryProblem(_ directory: String) -> String? {
+        let dir = URL(fileURLWithPath: directory, isDirectory: true)
+        let probe = dir.appendingPathComponent(".cirque-tour-probe")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data().write(to: probe)
+            try? FileManager.default.removeItem(at: probe)
+            return nil
+        } catch {
+            return "marker directory \(directory) is not writable (\(error.localizedDescription)); "
+                + "use an unsigned Debug build (CODE_SIGNING_ALLOWED=NO) or a directory inside the app container"
+        }
     }
 
     /// Marker file for a screen, e.g. `map.ready`.
@@ -108,13 +137,23 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
         #endif
     }
 
+    private static func inactive(diagnostic: String) -> ScreenshotLaunchOptions {
+        ScreenshotLaunchOptions(
+            tour: [], windowSize: nil, interval: defaultInterval, markerDirectory: nil,
+            mapSpan: nil, mapCenter: nil, diagnostics: [diagnostic]
+        )
+    }
+
     public static func parse(arguments: [String]) -> ScreenshotLaunchOptions {
         func value(_ flag: String) -> String? {
             guard let idx = arguments.firstIndex(of: flag), arguments.indices.contains(idx + 1) else { return nil }
             return arguments[idx + 1]
         }
 
-        guard let rawTour = value(tourFlag) else { return .inactive }
+        guard arguments.contains(tourFlag) else { return .inactive }
+        guard let rawTour = value(tourFlag) else {
+            return inactive(diagnostic: "\(tourFlag) given without a value")
+        }
         var notes: [String] = []
 
         let names = rawTour.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
@@ -126,16 +165,12 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
                 tour.append(screen)
             } else {
                 // One bad name rejects the whole tour: a typo must not silently drop a picture.
-                return ScreenshotLaunchOptions(
-                    tour: [], windowSize: nil, interval: defaultInterval, markerDirectory: nil,
-                    mapSpan: nil, mapCenter: nil,
-                    diagnostics: ["unknown screen '\(name)' in \(tourFlag); expected \(ScreenshotScreen.allCases.map(\.rawValue).joined(separator: ","))"]
-                )
+                return inactive(diagnostic: "unknown screen '\(name)' in \(tourFlag); expected \(ScreenshotScreen.allCases.map(\.rawValue).joined(separator: ","))")
             }
         }
         var seen = Set<ScreenshotScreen>()
         tour = tour.filter { seen.insert($0).inserted }
-        guard !tour.isEmpty else { return .inactive }
+        guard !tour.isEmpty else { return inactive(diagnostic: "\(tourFlag) '\(rawTour)' names no screens") }
 
         var windowSize: WindowSize?
         if let raw = value(windowSizeFlag) {

@@ -81,6 +81,36 @@ struct ScreenshotLaunchOptionsTests {
         #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotMapCenter", "99,0"]).mapCenter == nil)
     }
 
+    @Test("Map region stays a valid MKCoordinateRegion")
+    func regionValidated() {
+        let polar = parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotMapSpan", "60",
+                           "-CirqueScreenshotMapCenter", "85,10"]).mapRegion
+        #expect(polar.span == 60)
+        #expect(polar.centerLatitude + polar.span / 2 <= 90)
+        let south = ScreenshotMapRegion(centerLatitude: -89, centerLongitude: 200, span: 500).validated()
+        #expect(south.span == 60)
+        #expect(south.centerLatitude - south.span / 2 >= -90)
+        #expect(south.centerLongitude == 180)
+        #expect(ScreenshotMapRegion.wasatch.validated() == .wasatch)
+    }
+
+    @Test("Empty, missing or all-blank tour values are inactive with a diagnostic")
+    func emptyTour() {
+        for args in [["-CirqueScreenshotTour"], ["-CirqueScreenshotTour", ""], ["-CirqueScreenshotTour", " , "]] {
+            let options = parse(args)
+            #expect(!options.isActive)
+            #expect(!options.diagnostics.isEmpty)
+        }
+    }
+
+    @Test("Marker directory pre-flight reports an unwritable path and accepts a writable one")
+    func markerPreflight() {
+        #expect(ScreenshotLaunchOptions.markerDirectoryProblem("/dev/null/cirque-markers")?.contains("not writable") == true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cirque-pre-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(ScreenshotLaunchOptions.markerDirectoryProblem(dir.path) == nil)
+    }
+
     @Test("Marker names follow tour order and are written with a timestamp")
     func markers() throws {
         let options = parse(["-CirqueScreenshotTour", "forecast,charts,map,compare,accuracy"])
@@ -103,6 +133,8 @@ struct ScreenshotLaunchOptionsTests {
 
     /// Projects the Wasatch resorts (coordinates from resorts.json) onto an assumed 1190x700 pt map
     /// (1440 pt window minus the sidebar) at the chosen span and checks that no pin chips overlap.
+    /// The chip metrics below are copied from `ResortMapView.pinBadge` (inline padding and fonts,
+    /// not shared constants, so they cannot be read from code); update both together.
     /// Non-compact chip (span < 1 deg): ~95x24 pt, the selected pin adds a ~23 pt name capsule above.
     @Test("Wasatch pins do not overlap at the tour's map span")
     func wasatchPinsDoNotOverlap() {
