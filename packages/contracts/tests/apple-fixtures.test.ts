@@ -238,6 +238,7 @@ describe("Swift Codable models accept everything the contract allows", () => {
     ["SearchLocationResult", SearchLocationResultSchema],
     ["AccuracyScorecard", AccuracyScorecardSchema],
     ["LiveVerificationSummary", LiveVerificationSummarySchema],
+    ["TrackRecordResponse", TrackRecordResponseSchema],
     ["TravelCorridorResponse", TravelCorridorResultSchema],
   ];
   for (const [swiftType, schema] of responses) {
