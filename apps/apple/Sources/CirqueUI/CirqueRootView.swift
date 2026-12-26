@@ -107,7 +107,6 @@ public struct CirqueRootView: View {
     @State private var store: ResortStore
     /// Shared by the compact tabs and the regular sidebar, so resizing keeps the current screen.
     @State private var selectedSection: CirqueSection = .dashboard
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var screen = CirqueScreenState()
     @State private var activeMoreSheet: CirqueMoreDestination?
     @State private var hasLoaded = false
@@ -295,7 +294,9 @@ public struct CirqueRootView: View {
     }
 
     private var splitNavigationView: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        // Visibility stays automatic: asking for all columns opens the sidebar over the content
+        // when iPhone Duo is unfolded in portrait.
+        NavigationSplitView {
             List(selection: sidebarSelection) {
                 Section("Views") {
                     ForEach(CirqueSection.allCases) { section in

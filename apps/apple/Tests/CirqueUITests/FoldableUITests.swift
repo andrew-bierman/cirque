@@ -88,6 +88,9 @@ final class FoldableUITests: XCTestCase {
         XCTAssertEqual(report.frame.minX, snowfall.frame.minX, accuracy: 1, "One column on the outer display")
 
         pose(.open)
+        // Upright for the device, which lays the inner display out wide with a vertical fold.
+        XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 2)
         hideSidebar(in: app)
         let flatX = report.frame.minX
         attachScreenshot(of: app, named: "forecast-open")
@@ -101,6 +104,18 @@ final class FoldableUITests: XCTestCase {
         pose(.closed)
         XCTAssertTrue(report.waitForExistence(timeout: 10))
         XCTAssertEqual(report.frame.minX, snowfall.frame.minX, accuracy: 1, "One column again once closed")
+    }
+
+    @MainActor
+    func testUnfoldingInPortraitLeavesTheForecastUncovered() throws {
+        let app = try launch(screen: "forecast")
+        // For the device, landscape is what makes the inner display taller than it is wide.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pose(.open)
+        attachScreenshot(of: app, named: "forecast-unfolded-portrait")
+        let baseElevation = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Base ")).firstMatch
+        XCTAssertTrue(baseElevation.waitForExistence(timeout: 15))
+        XCTAssertTrue(baseElevation.isHittable, "The sidebar should not open over the forecast")
     }
 
     /// Beside the sidebar there is room for only one column of cards.
