@@ -1943,6 +1943,58 @@ describe("@cirque/api routes", () => {
     expect(badSlugsRes.status).toBe(404);
   });
 
+  it("enforces the 15-slug cap and 1000-character slugs limit on /v1/dashboard and /v1/compare", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const fifteenSlugs = RESORTS_CATALOG.slice(0, 15).map((resort) => resort.slug);
+    const sixteenSlugs = RESORTS_CATALOG.slice(0, 16).map((resort) => resort.slug);
+    const fifteenCsv = fifteenSlugs.join(",");
+    const sixteenCsv = sixteenSlugs.join(",");
+
+    // 15 slugs is accepted unchanged on both routes.
+    const compareFifteenRes = await app.request(`/v1/compare?slugs=${fifteenCsv}`);
+    expect(compareFifteenRes.status).toBe(200);
+    expect(compareFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const compareFifteen = z.array(CompareResortItemSchema).parse(await compareFifteenRes.json());
+    expect(compareFifteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashFifteenRes = await app.request(`/v1/dashboard?slugs=${fifteenCsv}`);
+    expect(dashFifteenRes.status).toBe(200);
+    expect(dashFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const dashFifteen = DashboardResponseSchema.parse(await dashFifteenRes.json());
+    expect(dashFifteen.totalResortsTracked).toBe(15);
+
+    // 16+ slugs is capped to the first 15 with the cap header on both routes.
+    const compareSixteenRes = await app.request(`/v1/compare?slugs=${sixteenCsv}`);
+    expect(compareSixteenRes.status).toBe(200);
+    expect(compareSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const compareSixteen = z.array(CompareResortItemSchema).parse(await compareSixteenRes.json());
+    expect(compareSixteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashSixteenRes = await app.request(`/v1/dashboard?slugs=${sixteenCsv}`);
+    expect(dashSixteenRes.status).toBe(200);
+    expect(dashSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const dashSixteen = DashboardResponseSchema.parse(await dashSixteenRes.json());
+    expect(dashSixteen.totalResortsTracked).toBe(15);
+
+    // Exactly 1000 characters is accepted; 1001 characters fails validation on both routes.
+    const maxLengthCsv = "alta,".repeat(200);
+    expect(maxLengthCsv).toHaveLength(1000);
+    const overLengthCsv = `${maxLengthCsv}a`;
+    expect(overLengthCsv).toHaveLength(1001);
+
+    for (const path of ["/v1/dashboard", "/v1/compare"]) {
+      const maxRes = await app.request(`${path}?slugs=${maxLengthCsv}`);
+      expect(maxRes.status).toBe(200);
+
+      const overRes = await app.request(`${path}?slugs=${overLengthCsv}`);
+      expect(overRes.status).toBe(400);
+      const overBody = (await overRes.json()) as { error: string; path: string };
+      expect(overBody.error).toBe("Invalid request parameters");
+      expect(overBody.path).toBe(path);
+    }
+  });
+
   it("serves OpenAPI spec, Scalar UI at /openapi, and Server-Timing headers", async () => {
     const app = createApp();
 

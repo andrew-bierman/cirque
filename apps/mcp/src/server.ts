@@ -600,13 +600,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   );
 
   function slugsInputSchema(maxItems: number) {
-    const maxCsvLength = maxItems * 102;
+    // Match the API's 1000-character cap on the combined `slugs` query string.
+    const maxCsvLength = Math.min(maxItems * 102, 1000);
     return z.union([
       z
         .string()
         .trim()
         .min(1)
-        .max(maxCsvLength)
+        .max(maxCsvLength, { message: "slugs must be at most 1000 characters combined" })
         .refine(
           (value) => {
             const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -618,7 +619,13 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           },
           { message: `slugs must be a comma-separated list of 1-${maxItems} valid resort identifiers` },
         ),
-      z.array(trimmedIdentifier).min(1).max(maxItems),
+      z
+        .array(trimmedIdentifier)
+        .min(1)
+        .max(maxItems)
+        .refine((value) => formatSlugsQuery(value).length <= 1000, {
+          message: "slugs must be at most 1000 characters combined",
+        }),
     ]);
   }
 
@@ -635,7 +642,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       title: "Get Snowfall Dashboard",
       description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders. Resorts in unavailableSlugs have no current forecast; that does not mean no snow. Resorts marked stale show an older forecast, made at generatedAt.",
       inputSchema: z.object({
-        slugs: slugsInputSchema(40).optional(),
+        slugs: slugsInputSchema(15).optional(),
         limit: z.number().int().min(1).max(100).optional(),
       }),
       annotations: readOnly,
