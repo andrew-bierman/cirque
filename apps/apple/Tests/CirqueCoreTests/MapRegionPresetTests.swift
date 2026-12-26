@@ -79,3 +79,33 @@ struct MapRegionPresetTests {
         #expect(resolve(-45.0, 168.7, span: 0.18, current: .northAmerica) == .southernHemisphere)
     }
 }
+
+@Suite("Map region chip is never stale after a manual pan or zoom")
+struct MapRegionPresetStaleChipTests {
+    private static let staleCombinations: [(target: MapRegionPreset, stale: MapRegionPreset)] =
+        MapRegionPreset.allCases.flatMap { target in
+            MapRegionPreset.allCases.filter { $0 != target }.map { (target: target, stale: $0) }
+        }
+
+    @Test("From a different stale chip, settling on a chip's own camera selects that chip",
+          arguments: staleCombinations)
+    func settlingOnCameraSelectsChip(combination: (target: MapRegionPreset, stale: MapRegionPreset)) {
+        let target = combination.target
+        let resolved = MapRegionPreset.resolve(
+            centerLatitude: target.centerLatitude,
+            centerLongitude: target.centerLongitude,
+            latitudeDelta: target.latitudeDelta,
+            current: combination.stale
+        )
+        #expect(resolved == target)
+    }
+
+    @Test("A regional view centred outside every box keeps whichever chip is current",
+          arguments: MapRegionPreset.allCases)
+    func outsideBoxKeepsCurrentChip(current: MapRegionPreset) {
+        let resolved = MapRegionPreset.resolve(
+            centerLatitude: 78.2, centerLongitude: 15.6, latitudeDelta: 0.18, current: current
+        )
+        #expect(resolved == current)
+    }
+}
