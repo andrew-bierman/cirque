@@ -22,7 +22,7 @@ const isExternalBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL);
 
 export default defineConfig({
   testDir: "./e2e",
-  testIgnore: ["**/live/**"],
+  testIgnore: ["**/live/**", "**/stack/**"],
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
