@@ -37,6 +37,8 @@ interface StoredEnvelope<T> {
   storedAt: number;
   ttlMs?: number;
   expiresAt?: number;
+  /** Set on station copies whose unreported values are named in `missing`. */
+  marksMissing?: true;
   data: T;
 }
 
@@ -389,6 +391,14 @@ export async function recordForecastRun(env: Env, forecast: ForecastResponse): P
   }
 }
 
+/** Older versions stored typical values for unreported readings without saying so. */
+function hidesMissingReadings(
+  kind: "observations" | "alerts",
+  envelope: StoredEnvelope<unknown>,
+): boolean {
+  return kind === "observations" && envelope.marksMissing !== true;
+}
+
 async function getCachedResource<T>(params: {
   env: Env;
   kind: "observations" | "alerts";
@@ -406,7 +416,7 @@ async function getCachedResource<T>(params: {
       const obj = await env.FORECAST_BUCKET.get(r2Key);
       if (obj) {
         const envelope = (await obj.json()) as StoredEnvelope<unknown>;
-        if (envelope && now - envelope.storedAt < ttlMs) {
+        if (envelope && now - envelope.storedAt < ttlMs && !hidesMissingReadings(kind, envelope)) {
           const parsed = schema.safeParse(envelope.data);
           if (parsed.success) return parsed.data;
         }
@@ -467,6 +477,7 @@ async function putCachedResource<T>(params: {
         `${kind}/${slug}.json`,
         JSON.stringify({
           storedAt: now,
+          ...(kind === "observations" ? { marksMissing: true } : {}),
           data: value,
         }),
         {
@@ -508,6 +519,7 @@ async function getSavedResource<T>(
   try {
     const obj = await env.FORECAST_BUCKET.get(key);
     const envelope = obj ? ((await obj.json()) as StoredEnvelope<unknown> | null) : null;
+    if (!envelope || hidesMissingReadings(kind, envelope)) return null;
     const parsed = schema.safeParse(envelope.data);
     return parsed.success ? parsed.data : null;
   } catch (error) {

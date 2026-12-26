@@ -535,6 +535,34 @@ describe("forecast serving and caching path", () => {
     expect(store.has("observations/alta.json")).toBe(true);
   });
 
+  it("keeps saved readings when the station feed answers without any", async () => {
+    const { env, store } = createBucket();
+    const measured = measuredObservations();
+    await putCachedObservations(env, "alta", measured);
+    const stored = store.get("observations/alta.json");
+
+    setSystemTime(NOW + OBSERVATIONS_TTL_MS);
+    const app = createApp({ fetchFn: async () => Response.json([]) });
+    const res = await app.request(ALTA_OBSERVATIONS, undefined, env);
+    expect(ObservationsResponseSchema.parse(await res.json())).toEqual(measured);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(store.get("observations/alta.json")).toBe(stored);
+  });
+
+  it("ignores station copies from versions that stored typical values as readings", async () => {
+    const { fetchFn, state } = createUpstream();
+    state.up = false;
+    const { env, store } = createBucket();
+    store.set(
+      "observations/alta.json",
+      JSON.stringify({ storedAt: NOW, data: measuredObservations() }),
+    );
+    const res = await createApp({ fetchFn }).request(ALTA_OBSERVATIONS, undefined, env);
+    const observations = ObservationsResponseSchema.parse(await res.json());
+    expect(observations.stations).toEqual([]);
+    expect(observations.unavailableStations?.map((s) => s.stationName)).toContain("Snowbird");
+  });
+
   it("drops saved readings once they are over 24 hours old and names the station", async () => {
     const { fetchFn, state } = createUpstream();
     state.up = false;
