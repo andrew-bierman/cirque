@@ -25,7 +25,9 @@ struct HourlyPointParsedDateTests {
           arguments: ["2026-12-24T12:00", "2026-12-24T12:00:00"])
     func zonelessIsLocal(time: String) throws {
         let date = try #require(makePoint(time: time).parsedDate)
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = TimeZone.current
+        let c = local.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         #expect((c.year, c.month, c.day, c.hour, c.minute, c.second) == (2026, 12, 24, 12, 0, 0))
     }
 
