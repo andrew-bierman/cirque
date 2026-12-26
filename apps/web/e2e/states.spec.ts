@@ -232,6 +232,135 @@ test.describe("Cirque Web loading, error, and empty states", () => {
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     });
 
+    for (const cause of ["the API fails", "the connection is lost"]) {
+      test(`a page left open past 12 hours drops its forecast when ${cause}`, async ({
+        page,
+        context,
+      }) => {
+        await page.clock.install();
+        await serveForecast(page, 0.5, "hit");
+        await page.goto("/forecast/alta");
+        await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+
+        const isOffline = cause === "the connection is lost";
+        if (isOffline) await context.setOffline(true);
+        await page.route("**/v1/resorts/alta/forecast", (route) =>
+          fulfillJson(route, { error: "forecast_unavailable" }, 503),
+        );
+        await page.clock.fastForward("13:00:00");
+        const error = page.getByText("Unable to load forecast for Alta Ski Area");
+        await expect(error).toBeVisible();
+        await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+        const retry = page.getByRole("button", { name: "Retry" });
+        await retry.click();
+        // Once the API's own message shows, no automatic attempt is left
+        if (!isOffline) await expect(page.getByText("forecast_unavailable")).toBeVisible();
+        await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+
+        // Made just now, by the page's own clock
+        await serveForecast(page, -13, "hit");
+        if (isOffline) {
+          // The waiting request goes out by itself
+          await context.setOffline(false);
+        } else {
+          await retry.click();
+        }
+        await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+      });
+    }
+
+    test("day-old and bundled station readings are never shown as current", async ({ page }) => {
+      const observations = getFixtureObservations("alta");
+      const [first] = observations.stations;
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: [{ ...first, stationName: "Quiet Ridge", observedAt: hoursAgo(25) }],
+        }),
+      );
+      await page.goto("/forecast/alta");
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      await expect(page.getByRole("tabpanel")).toContainText(
+        "No snow depth reading in the last 24 hours from Quiet Ridge.",
+      );
+      await expect(page.getByTestId("hero-observed-snotel")).toHaveCount(0);
+
+      // On the dev server an aborted request falls back to the bundled readings
+      await page.route("**/v1/resorts/jackson-hole/observations", (route) => route.abort());
+      await page.goto("/forecast/jackson-hole");
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      await expect(page.getByText("SNOTEL observations unavailable")).toBeVisible();
+      await expect(page.getByTestId("hero-observed-snotel")).toHaveCount(0);
+    });
+
+    test("Compare names a gap that the saved dashboard does not have", async ({ page }) => {
+      await page.route("**/v1/compare", (route) =>
+        route.fulfill({
+          json: getFixtureCompare().filter(({ slug }) => slug !== "alta"),
+          headers: { "X-Cirque-Unavailable-Slugs": "alta" },
+        }),
+      );
+      await page.goto("/dashboard");
+      await expect(page.getByTestId("forecast-made")).toBeVisible();
+      await page
+        .getByRole("navigation", { name: "Cirque views" })
+        .getByRole("link", { name: "Compare" })
+        .click();
+      await expect(
+        page
+          .getByRole("list", { name: "Resorts with no current forecast" })
+          .getByRole("link", { name: "Alta Ski Area" }),
+      ).toBeVisible();
+    });
+
+    test("the map invents no snow line, names its gaps, and keeps a station popup open", async ({
+      page,
+    }) => {
+      const observations = getFixtureObservations("alta");
+      await page.clock.install();
+      await page.route("**/v1/compare", (route) =>
+        route.fulfill({
+          json: getFixtureCompare().filter(({ slug }) => slug !== "alta"),
+          headers: { "X-Cirque-Unavailable-Slugs": "alta" },
+        }),
+      );
+      await page.route("**/v1/resorts/alta/forecast", (route) =>
+        fulfillJson(route, { error: "forecast_unavailable" }, 503),
+      );
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: observations.stations.map((station, index) =>
+            index === 0 ? { ...station, observedAt: hoursAgo(25) } : station,
+          ),
+        }),
+      );
+      await page.goto("/map/alta");
+      await expect(page.getByText("No current forecast: Alta Ski Area")).toBeVisible();
+      await page.getByTestId("map-layers-toggle").click();
+      const snowLine = page
+        .getByTestId("map-layers-drawer")
+        .getByRole("button", { name: /Live Snow Line/ });
+      await expect(snowLine).toBeDisabled();
+      await expect(snowLine).toContainText("No current forecast");
+      await expect(page.getByText("Live Snow Line:")).toHaveCount(0);
+      await page.getByTestId("map-layers-toggle").click();
+
+      // Only a browser without WebGL has no markers to open
+      const supportsWebgl = await page.evaluate(() =>
+        Boolean(document.createElement("canvas").getContext("webgl2")),
+      );
+      if (!supportsWebgl) return;
+      const pin = page.locator(".cirque-snotel-pin-wrapper").first();
+      await pin.dispatchEvent("click");
+      const popup = page.locator(".cirque-map-popup", { hasText: "Snow Depth" });
+      await expect(popup).toContainText(/Read .* \(1 h ago\)/);
+      await page.clock.fastForward("00:03:00");
+      await settleFrames(page);
+      await expect(popup).toBeVisible();
+    });
+
     test("a station value that was not reported is a dash, and a silent station is named", async ({
       page,
     }) => {

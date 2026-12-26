@@ -284,6 +284,17 @@ describe("fetchCompare response shapes", () => {
     expect(await compareFrom(items)).toEqual({ data: items, fromFallback: false });
   });
 
+  test("names the resorts the API could not forecast", async () => {
+    const stub = createFetchStub(
+      () =>
+        new Response(JSON.stringify(items), {
+          headers: { "Content-Type": "application/json", "X-Cirque-Unavailable-Slugs": "alta,vail" },
+        }),
+    );
+    const result = await fetchCompare({ baseUrl: BASE_URL, fetchImpl: stub.fetchImpl });
+    expect(result.unavailableSlugs).toEqual(["alta", "vail"]);
+  });
+
   test("unwraps { resorts }", async () => {
     expect(await compareFrom({ resorts: items })).toEqual({ data: items, fromFallback: false });
   });
