@@ -85,6 +85,9 @@ internal fun CirqueApp(
     val mapLeaders = remember(trackedForecasts, compareState.items) {
         mergeMapLeaders(trackedForecasts, compareState.items)
     }
+    val resortNames = remember(mountainsState.resorts) {
+        mountainsState.resorts.associate { it.slug to it.name }
+    }
     // Keeps each tab's scroll position and screen-local state while another tab,
     // a forecast or the alerts screen is on top.
     val tabStateHolder = rememberSaveableStateHolder()
@@ -174,6 +177,7 @@ internal fun CirqueApp(
                 onRefresh = { viewModel.refreshForecast() },
                 onSelectBand = { viewModel.selectElevationBand(it) },
                 onToggleSave = activeSlug?.let { slug -> { viewModel.toggleSavedResort(slug) } },
+                onRetryTrackRecord = viewModel::retryTrackRecord,
             )
         } else if (showingAlerts) {
             PowderAlertsScreen(
@@ -253,6 +257,7 @@ internal fun CirqueApp(
                                 onSelectSort = viewModel::setCompareSort,
                                 onToggleSavedOnly = viewModel::setCompareSavedOnly,
                                 onSelectResort = ::openResort,
+                                resortNames = resortNames,
                             )
 
                             CirqueTab.MAP -> MapScreen(

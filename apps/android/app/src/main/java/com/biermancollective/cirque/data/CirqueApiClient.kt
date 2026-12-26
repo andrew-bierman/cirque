@@ -9,6 +9,7 @@ import com.biermancollective.cirque.model.LiveVerificationSummary
 import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
+import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -32,7 +33,15 @@ class CirqueApiException(
     val statusCode: Int? = null,
     message: String,
     cause: Throwable? = null,
+    /** The API answered, but it has no real data to give. */
+    val isDataUnavailable: Boolean = false,
 ) : IOException(message, cause)
+
+/** Ranked rows, and the resorts missing from them because they have no current forecast. */
+data class CompareAnswer(
+    val items: List<CompareResortItem>,
+    val unavailableSlugs: List<String> = emptyList(),
+)
 
 class CirqueApiClient(
     private val baseUrl: String = DEFAULT_BASE_URL,
@@ -40,6 +49,10 @@ class CirqueApiClient(
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://api.cirque.ski/v1"
+
+        /** `cacheStatus` of the weather that older API versions invented during an outage. */
+        const val INVENTED_FORECAST_STATUS = "fallback"
+        private const val UNAVAILABLE_SLUGS_HEADER = "X-Cirque-Unavailable-Slugs"
 
         val json = Json {
             ignoreUnknownKeys = true
@@ -54,6 +67,12 @@ class CirqueApiClient(
             .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
+
+    /** The 503 body the API sends when it is up but a source it needs is not. */
+    @Serializable
+    private data class UnavailableBody(val error: String, val message: String)
+
+    private class Answer(val body: String, val unavailableSlugs: List<String>)
 
     @Serializable
     private data class ResortsEnvelope(val resorts: List<Resort>)
@@ -123,7 +142,18 @@ class CirqueApiClient(
 
     suspend fun fetchForecast(slug: String): ForecastResponse {
         val body = requireNonBlankBody(get(listOf("resorts", slug, "forecast")), "forecast")
-        return decodeJson("forecast") { json.decodeFromString(body) }
+        return decodeJson("forecast") { realForecast(body) }
+    }
+
+    private fun realForecast(body: String): ForecastResponse {
+        val forecast = json.decodeFromString<ForecastResponse>(body)
+        if (forecast.provenance.cacheStatus == INVENTED_FORECAST_STATUS) {
+            throw CirqueApiException(
+                message = "Weather models could not be reached.",
+                isDataUnavailable = true,
+            )
+        }
+        return forecast
     }
 
     suspend fun fetchPointForecast(location: SearchLocationResult): ForecastResponse {
@@ -137,7 +167,7 @@ class CirqueApiClient(
             "timezone" to location.timezone,
         )
         val body = requireNonBlankBody(get(listOf("forecast", "point"), params), "point forecast")
-        return decodeJson("point forecast") { json.decodeFromString(body) }
+        return decodeJson("point forecast") { realForecast(body) }
     }
 
     suspend fun fetchObservations(slug: String): ObservationsResponse {
@@ -171,14 +201,23 @@ class CirqueApiClient(
         return decodeJson("alerts") { json.decodeFromString(body) }
     }
 
-    suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> {
+    suspend fun fetchTrackRecord(slug: String): TrackRecordResponse {
+        val body = requireNonBlankBody(get(listOf("resorts", slug, "track-record")), "track record")
+        return decodeJson("track record") { json.decodeFromString(body) }
+    }
+
+    suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> =
+        fetchCompareAnswer(slugs).items
+
+    suspend fun fetchCompareAnswer(slugs: List<String>? = null): CompareAnswer {
         val params = buildMap {
             if (!slugs.isNullOrEmpty()) {
                 put("slugs", slugs.joinToString(","))
             }
         }
-        val body = requireNonBlankBody(get(listOf("compare"), params), "compare")
-        return decodeJson("compare") {
+        val answer = getAnswer(listOf("compare"), params)
+        val body = requireNonBlankBody(answer.body, "compare")
+        val items = decodeJson("compare") {
             when (firstNonWhitespaceChar(body)) {
                 '[' -> json.decodeFromString<List<CompareResortItem>>(body)
                 '{' -> json.decodeFromString<CompareItemsEnvelope>(body).items
@@ -187,12 +226,18 @@ class CirqueApiClient(
                 )
             }
         }
+        return CompareAnswer(items, answer.unavailableSlugs)
     }
 
     private suspend fun get(
         pathSegments: List<String>,
         queryParams: Map<String, String> = emptyMap(),
-    ): String = withContext(Dispatchers.IO) {
+    ): String = getAnswer(pathSegments, queryParams).body
+
+    private suspend fun getAnswer(
+        pathSegments: List<String>,
+        queryParams: Map<String, String> = emptyMap(),
+    ): Answer = withContext(Dispatchers.IO) {
         val urlBuilder = baseUrl.trimEnd('/').toHttpUrl().newBuilder()
         pathSegments.forEach { segment ->
             urlBuilder.addPathSegment(segment)
@@ -222,17 +267,21 @@ class CirqueApiClient(
                     override fun onResponse(call: Call, response: Response) {
                         // Settle the outcome inside `use`, but resume only after the
                         // response is closed so callers never observe an open body.
-                        val outcome: Result<String> = try {
+                        val outcome: Result<Answer> = try {
                             response.use { res ->
                                 if (!res.isSuccessful) {
-                                    Result.failure(
-                                        CirqueApiException(
-                                            statusCode = res.code,
-                                            message = httpErrorMessage(res.code),
+                                    Result.failure(failureFor(res))
+                                } else {
+                                    Result.success(
+                                        Answer(
+                                            body = res.body?.string().orEmpty(),
+                                            unavailableSlugs = res.header(UNAVAILABLE_SLUGS_HEADER)
+                                                .orEmpty()
+                                                .split(",")
+                                                .map { it.trim() }
+                                                .filter { it.isNotEmpty() },
                                         ),
                                     )
-                                } else {
-                                    Result.success(res.body?.string().orEmpty())
                                 }
                             }
                         } catch (t: Throwable) {
@@ -245,6 +294,21 @@ class CirqueApiClient(
                 },
             )
         }
+    }
+
+    private fun failureFor(response: Response): CirqueApiException {
+        val reason = if (response.code == 503) {
+            runCatching {
+                json.decodeFromString<UnavailableBody>(response.body?.string().orEmpty())
+            }.getOrNull()
+        } else {
+            null
+        }
+        return CirqueApiException(
+            statusCode = response.code,
+            message = reason?.message ?: httpErrorMessage(response.code),
+            isDataUnavailable = reason != null,
+        )
     }
 
     private fun requireNonBlankBody(body: String, endpoint: String): String {
@@ -266,20 +330,23 @@ class CirqueApiClient(
         else -> "Cirque API request failed (HTTP $statusCode)"
     }
 
-    private inline fun <T> decodeJson(endpoint: String, block: () -> T): T =
-        try {
-            block()
-        } catch (e: CirqueApiException) {
-            throw e
-        } catch (e: SerializationException) {
-            throw CirqueApiException(
-                message = "Unable to parse $endpoint response from Cirque API",
-                cause = e,
-            )
-        } catch (e: IllegalArgumentException) {
-            throw CirqueApiException(
-                message = "Unable to parse $endpoint response from Cirque API",
-                cause = e,
-            )
+    /** A forecast is large enough to drop frames if it is decoded on the main thread. */
+    private suspend fun <T> decodeJson(endpoint: String, block: () -> T): T =
+        withContext(Dispatchers.Default) {
+            try {
+                block()
+            } catch (e: CirqueApiException) {
+                throw e
+            } catch (e: SerializationException) {
+                throw CirqueApiException(
+                    message = "Unable to parse $endpoint response from Cirque API",
+                    cause = e,
+                )
+            } catch (e: IllegalArgumentException) {
+                throw CirqueApiException(
+                    message = "Unable to parse $endpoint response from Cirque API",
+                    cause = e,
+                )
+            }
         }
 }
