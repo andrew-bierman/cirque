@@ -9,21 +9,14 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.SnotelObservation
 import com.biermancollective.cirque.model.UnavailableStation
 import com.biermancollective.cirque.model.WeatherAlert
+import com.biermancollective.cirque.util.CirqueTime
+import com.biermancollective.cirque.util.DAY_MS
+import com.biermancollective.cirque.util.HOUR_MS
+import com.biermancollective.cirque.util.MINUTE_MS
 import kotlinx.coroutines.delay
-import java.time.DateTimeException
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** Used in place of a value that is not known. Never show 0 for a missing reading. */
 const val UNKNOWN_VALUE = "—"
-
-private const val MINUTE_MS = 60_000L
-private const val HOUR_MS = 60 * MINUTE_MS
-private const val DAY_MS = 24 * HOUR_MS
 
 /** The API refreshes a forecast at least this often, so an older one is out of date. */
 private const val FRESH_FORECAST_MS = 3 * HOUR_MS
@@ -43,39 +36,6 @@ internal fun rememberNow(): Long {
         }
     }
     return now
-}
-
-/** Reads API timestamps and writes them in resort time with their age. */
-internal object CirqueTime {
-    private val time = DateTimeFormatter.ofPattern("h:mm a z", Locale.US)
-    private val dateAndTime = DateTimeFormatter.ofPattern("MMM d, h:mm a z", Locale.US)
-
-    fun parse(text: String?): Long? = try {
-        text?.let { OffsetDateTime.parse(it).toInstant().toEpochMilli() }
-    } catch (_: DateTimeException) {
-        null
-    }
-
-    /** "12 min", "5 h" or "3 days". A date in the future comes from a clock change and counts as now. */
-    fun duration(since: Long, now: Long): String {
-        val elapsed = (now - since).coerceAtLeast(0)
-        return when {
-            elapsed < HOUR_MS -> "${(elapsed / MINUTE_MS).coerceAtLeast(1)} min"
-            elapsed < 2 * DAY_MS -> "${elapsed / HOUR_MS} h"
-            else -> "${elapsed / DAY_MS} days"
-        }
-    }
-
-    /** "2:00 AM MST (5 h ago)", with the date once it is over a day old. */
-    fun withAge(epochMs: Long, timezone: String, now: Long): String {
-        val zone = try {
-            ZoneId.of(timezone)
-        } catch (_: DateTimeException) {
-            ZoneOffset.UTC
-        }
-        val format = if (now - epochMs >= DAY_MS) dateAndTime else time
-        return "${Instant.ofEpochMilli(epochMs).atZone(zone).format(format)} (${duration(epochMs, now)} ago)"
-    }
 }
 
 /** What the screen says about the forecast it shows. Screens use this and never read `cacheStatus`. */

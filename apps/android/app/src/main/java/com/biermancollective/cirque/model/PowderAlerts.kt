@@ -1,6 +1,6 @@
 package com.biermancollective.cirque.model
 
-import com.biermancollective.cirque.ui.CirqueTime
+import com.biermancollective.cirque.util.CirqueTime
 import kotlinx.serialization.Serializable
 
 /** Mirrors `PowderAlertRuleSchema` in `packages/contracts`; evaluated against mid-mountain forecasts. */
