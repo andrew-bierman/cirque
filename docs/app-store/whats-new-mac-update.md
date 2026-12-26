@@ -21,7 +21,7 @@ Fixes and improvements
 • Powder Alerts use standard Mac list styling, with a delete button on each rule.
 ```
 
-Notes: the same short text is now `WHATS_NEW` in `apps/apple/scripts/asc_submit.py` (shared by iOS and macOS, so it only claims shared fixes). Deliberately omitted: Live Activities, Watch/TV, pull-to-refresh, widgets, radar, push notifications, model version numbers, accuracy numbers.
+Notes: the **short variant (324 chars) is exactly** the `WHATS_NEW` constant in `apps/apple/scripts/asc_submit.py` (shared by iOS and macOS, so it only claims shared fixes). The full variant is not wired into the script. Deliberately omitted: Live Activities, Watch/TV, pull-to-refresh, widgets, radar, push notifications, model version numbers, accuracy numbers.
 
 ## Claim evidence (paths under `apps/apple/Sources/`)
 

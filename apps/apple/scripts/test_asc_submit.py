@@ -103,5 +103,19 @@ class NextBuildNumberTest(unittest.TestCase):
         self.assertEqual(asc_submit.next_build_number({"data": []}, min_build=24), "24")
 
 
+class ListingCopyTest(unittest.TestCase):
+    def test_whats_new_within_limit_and_platform_neutral(self) -> None:
+        self.assertLessEqual(len(asc_submit.WHATS_NEW), 4000)
+        lowered = asc_submit.WHATS_NEW.lower()
+        for banned in ("radar", "watch", "widget", "live activit", "push"):
+            self.assertNotIn(banned, lowered)
+
+    def test_listing_character_limits(self) -> None:
+        self.assertLessEqual(len(asc_submit.PROMOTIONAL_TEXT), 170)
+        self.assertLessEqual(len(asc_submit.KEYWORDS), 100)
+        self.assertLessEqual(len(asc_submit.SUBTITLE), 30)
+        self.assertLessEqual(len(asc_submit.DESCRIPTION), 4000)
+
+
 if __name__ == "__main__":
     unittest.main()
