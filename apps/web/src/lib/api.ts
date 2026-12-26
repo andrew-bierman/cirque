@@ -10,6 +10,7 @@ import {
   RESORTS_CATALOG,
   type Resort,
   type SearchLocationResult,
+  type TrackRecordResponse,
   UNAVAILABLE_SLUGS_HEADER,
 } from "@cirque/contracts";
 import { treaty } from "@elysiajs/eden";
@@ -323,6 +324,18 @@ export async function fetchAlerts(
       ...options,
       fallback: () => getFixtureAlerts(slug),
     },
+  );
+  return result.data;
+}
+
+/** Has no sample data on purpose: an invented track record would be worse than none. */
+export async function fetchTrackRecord(
+  slug: string,
+  options?: FetchClientOptions,
+): Promise<TrackRecordResponse> {
+  const result = await requestJson<TrackRecordResponse>(
+    `/v1/resorts/${encodeURIComponent(slug)}/track-record`,
+    options,
   );
   return result.data;
 }

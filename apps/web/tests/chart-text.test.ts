@@ -5,7 +5,10 @@ import {
   describeDensity,
   describeModels,
   describeSnowfall,
+  describeTrackRecord,
 } from "../src/lib/chart-text";
+import type { TrackRecordResponse } from "@cirque/contracts";
+import fixture from "../../../packages/contracts/fixtures/track-record-alta.json";
 
 const hours = Array.from({ length: 24 }, (_, index) => ({
   label: `H${index}`,
@@ -125,4 +128,31 @@ test("model text names the lowest and highest model for each window", () => {
     "Snowfall from 2 models. 24 hours: 4 cm (GFS) to 10 cm (Cirque). 48 hours: 20 cm (Cirque) to 30 cm (GFS).",
   );
   expect(describeModels([], "metric").summary).toBe("No model results to show.");
+});
+
+describe("track record text", () => {
+  const record = fixture as TrackRecordResponse;
+
+  test("gives the result, the days checked and the snowiest day", () => {
+    const { summary, columns, rows } = describeTrackRecord(record, "metric");
+    expect(summary).toBe(
+      "3 of 4 snow days landed in the forecast range. 14 checked days. Snowiest: Fri, Jan 8, measured 33 cm, forecast 18 cm to 41 cm.",
+    );
+    expect(columns).toEqual(["Day", "Low", "Expected", "High", "Measured", "In range"]);
+    expect(rows).toHaveLength(14);
+  });
+
+  test("calls a model's own past snowfall an estimate", () => {
+    const estimated = describeTrackRecord({ ...record, truth: "model_analysis" }, "metric");
+    expect(estimated.columns).toContain("Estimated");
+    expect(JSON.stringify(estimated)).not.toMatch(/measured/i);
+  });
+
+  test("with nothing checked, says only that", () => {
+    const headline = "Not enough checked forecasts yet.";
+    expect(describeTrackRecord({ ...record, days: [], score: null, headline }, "metric")).toMatchObject({
+      summary: headline,
+      rows: [],
+    });
+  });
 });

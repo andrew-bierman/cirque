@@ -9,6 +9,7 @@ import {
   fetchForecast,
   fetchObservations,
   fetchResorts,
+  fetchTrackRecord,
   fetchTravelCorridor,
   requestJson,
   searchLocations,
@@ -379,4 +380,15 @@ describe("endpoint URLs", () => {
     expect(fromWrapped.data as unknown).toEqual([resort]);
     expect(bare.calls[0]?.url).toBe(`${BASE_URL}/v1/resorts`);
   });
+});
+
+test("a track record is never filled in with sample data", async () => {
+  const request = fetchTrackRecord("alta", {
+    baseUrl: BASE_URL,
+    allowFixtureFallback: true,
+    fetchImpl: (async () => {
+      throw new TypeError("offline");
+    }) as unknown as typeof fetch,
+  });
+  await expect(request).rejects.toThrow("offline");
 });
