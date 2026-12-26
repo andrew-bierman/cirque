@@ -21,10 +21,6 @@ public struct ScreenshotMapRegion: Equatable, Sendable {
         self.span = span
     }
 
-    /// Wasatch (Alta, Snowbird, Brighton, Solitude, Park City, Deer Valley). At 0.12 degrees of
-    /// latitude on a ~1190x700 pt map the six pins are all in view and no two chips overlap
-    /// (see `ScreenshotLaunchOptionsTests.wasatchPinsDoNotOverlap`). Past ~0.2 degrees Alta and
-    /// Snowbird collide.
     /// A region that is always a valid `MKCoordinateRegion`: span within the sane range, and the
     /// latitude clamped so `center +- span / 2` stays inside +-90.
     public func validated() -> ScreenshotMapRegion {
@@ -37,6 +33,10 @@ public struct ScreenshotMapRegion: Equatable, Sendable {
         )
     }
 
+    /// Wasatch (Alta, Snowbird, Brighton, Solitude, Park City, Deer Valley). At 0.12 degrees of
+    /// latitude on a ~1190x700 pt map the six pins are all in view and no two chips overlap
+    /// (see `ScreenshotLaunchOptionsTests.wasatchPinsDoNotOverlap`). Past ~0.2 degrees Alta and
+    /// Snowbird collide.
     public static let wasatch = ScreenshotMapRegion(centerLatitude: 40.61, centerLongitude: -111.58, span: 0.12)
 }
 
