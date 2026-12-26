@@ -8,7 +8,7 @@ import { createCirqueServer } from "../src/server";
 
 /** These tools run against the real Cirque API app. Only the third-party feeds are stubbed. */
 type Feed = "open-meteo" | "nws" | "snotel";
-type Feeds = Partial<Record<Feed, () => Response>>;
+type Feeds = Partial<Record<Feed, (url: URL) => Response>>;
 
 const FEED_HOSTS: Record<string, Feed> = {
   "api.open-meteo.com": "open-meteo",
@@ -43,10 +43,10 @@ function createBucket() {
 async function callTool(name: string, args: Record<string, unknown>, feeds: Feeds, bucket = createBucket()) {
   const app = createApp({
     fetchFn: async (input) => {
-      const { hostname } = new URL(String(input));
-      const feed = FEED_HOSTS[hostname];
-      if (!feed) throw new Error(`Unexpected request to ${hostname}`);
-      return feeds[feed]?.() ?? new Response("down", { status: 503 });
+      const url = new URL(String(input));
+      const feed = FEED_HOSTS[url.hostname];
+      if (!feed) throw new Error(`Unexpected request to ${url.hostname}`);
+      return feeds[feed]?.(url) ?? new Response("down", { status: 503 });
     },
   });
   const server = createCirqueServer("http://localhost", ((input: URL, init?: RequestInit) =>
@@ -134,6 +134,68 @@ test.each([
   expect(isError).toBe(true);
   expect(content.reason).toBe("forecast_unavailable");
   expect(content.data).toBeUndefined();
+});
+
+/** 1 mm of cold precipitation every hour from every model. */
+function snowyModels(): Response {
+  const hours = 72;
+  const fill = (value: number) => Array.from({ length: hours }, () => value);
+  return Response.json({
+    elevation: 2900,
+    utc_offset_seconds: 0,
+    hourly: {
+      time: Array.from({ length: hours }, (_, h) => new Date(Date.now() + h * HOUR_MS).toISOString().slice(0, 16)),
+      temperature_2m: fill(-8),
+      relative_humidity_2m: fill(85),
+      precipitation: fill(1),
+      wind_speed_10m: fill(16),
+    },
+  });
+}
+
+test("every forecast tool says when Alta's forecast is old", async () => {
+  const bucket = createBucket();
+  await callTool("get_resort_forecast", { resort: "alta" }, { "open-meteo": snowyModels }, bucket);
+  setSystemTime(NOW + 5 * HOUR_MS);
+
+  const forecast = await callTool("get_resort_forecast", { resort: "alta" }, {}, bucket);
+  expect(forecast.content.data?.provenance).toMatchObject({ cacheStatus: "stale", generatedAt: iso(0) });
+  expect(forecast.content.note).toMatch(/last real forecast/);
+
+  const old = { slug: "alta", stale: true, generatedAt: iso(0) };
+  const slugs = "alta,snowbird";
+  for (const [name, args, list] of [
+    ["compare_resorts", { slugs }, "results"],
+    ["get_snow_dashboard", { slugs }, "leaders"],
+    ["evaluate_powder_alerts", { slugs, rules: [{ minSnow24hCm: 1, minPowderScore: 0 }] }, "matches"],
+  ] as const) {
+    const { content } = await callTool(name, args, {}, bucket);
+    expect(content.data?.[list]).toMatchObject([old]);
+    expect(content.data?.unavailableSlugs).toEqual(["snowbird"]);
+    expect(content.note).toMatch(/last real forecast/);
+  }
+
+  const noMatch = await callTool(
+    "evaluate_powder_alerts",
+    { slugs, rules: [{ minSnow24hCm: 200, minPowderScore: 0 }] },
+    {},
+    bucket,
+  );
+  expect(noMatch.content.data).toMatchObject({ matches: [], staleSlugs: ["alta"], unavailableSlugs: ["snowbird"] });
+  expect(noMatch.content.note).toMatch(/last real forecast/);
+});
+
+test("current forecasts carry no warning about age", async () => {
+  const feeds = { "open-meteo": snowyModels };
+  for (const [name, args] of [
+    ["get_resort_forecast", { resort: "alta" }],
+    ["compare_resorts", { slugs: "alta" }],
+    ["evaluate_powder_alerts", { slugs: "alta", rules: [{ minSnow24hCm: 1, minPowderScore: 0 }] }],
+  ] as const) {
+    const { content } = await callTool(name, args, feeds);
+    expect(content.data).toBeDefined();
+    expect(content.note).toBeUndefined();
+  }
 });
 
 test("observations tool turns unreported values into null and names silent stations", async () => {

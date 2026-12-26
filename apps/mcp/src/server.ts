@@ -98,6 +98,18 @@ function forecastNote(data: JsonObject): string | undefined {
   return provenance.success && provenance.data.cacheStatus === "stale" ? STALE_FORECAST_NOTE : undefined;
 }
 
+const STALE_RESORTS_NOTE =
+  "Weather models could not be reached for every resort. Resorts marked stale show their last real forecast, made at their generatedAt. Say how old it is.";
+
+function isStale(item: unknown): boolean {
+  const parsed = obj.safeParse(item);
+  return parsed.success && parsed.data.stale === true;
+}
+
+function rankingNote(items: unknown): string | undefined {
+  return Array.isArray(items) && items.some(isStale) ? STALE_RESORTS_NOTE : undefined;
+}
+
 /** Replaces the placeholder numbers the API sends for unreported values with null. */
 function withMissingReadingsNull(data: JsonObject): JsonObject {
   if (!Array.isArray(data.stations)) return data;
@@ -616,7 +628,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "get_snow_dashboard",
     {
       title: "Get Snowfall Dashboard",
-      description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders. Resorts in unavailableSlugs have no current forecast; that does not mean no snow.",
+      description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders. Resorts in unavailableSlugs have no current forecast; that does not mean no snow. Resorts marked stale show an older forecast, made at generatedAt.",
       inputSchema: z.object({
         slugs: slugsInputSchema(40).optional(),
         limit: z.number().int().min(1).max(100).optional(),
@@ -643,7 +655,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (res.data && !isValidDashboardData(res.data)) {
         return result({ source: res.source, reason: "invalid_response" });
       }
-      return result(res);
+      return result({ ...res, note: rankingNote(res.data?.leaders) });
     },
   );
 
@@ -703,7 +715,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     "compare_resorts",
     {
       title: "Compare Resorts",
-      description: "Compare snowfall, snow quality, wind hold risk, and confidence side by side for up to 15 tracked resort slugs. Resorts in unavailableSlugs have no current forecast; that does not mean no snow.",
+      description: "Compare snowfall, snow quality, wind hold risk, and confidence side by side for up to 15 tracked resort slugs. Resorts in unavailableSlugs have no current forecast; that does not mean no snow. Resorts marked stale show an older forecast, made at generatedAt.",
       inputSchema: z.object({
         slugs: slugsInputSchema(15).optional(),
       }),
@@ -718,7 +730,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (res.data && !Array.isArray(res.data.results)) {
         return result({ source: res.source, reason: "invalid_response" });
       }
-      return result(res);
+      return result({ ...res, note: rankingNote(res.data?.results) });
     },
   );
 
@@ -735,7 +747,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     {
       title: "Evaluate Powder Alert Rules",
       description:
-        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts.",
+        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts. Resorts in unavailableSlugs were not checked. Resorts in staleSlugs were checked against an older forecast.",
       inputSchema: z.object({
         rules: z.array(powderAlertRuleInput).min(1).max(MAX_POWDER_ALERT_RULES),
         slugs: slugsInputSchema(15).optional(),
@@ -780,6 +792,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         name: typeof item.name === "string" ? item.name : item.slug,
         snow24hP50Cm: item.snow24h.p50Cm,
         powderScore: item.powderScore,
+        ...(typeof item.generatedAt === "string" ? { generatedAt: item.generatedAt } : {}),
+        ...(isStale(item) ? { stale: true } : {}),
         matchedRuleIds: enabled
           .filter(
             (rule) =>
@@ -790,9 +804,16 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           .map((rule) => rule.id),
       }));
       const { unavailableSlugs } = res.data;
+      const staleSlugs = candidates.filter(isStale).map((item) => item.slug);
       return result({
         source: res.source,
-        data: { evaluated: candidates.length, matches, ...(unavailableSlugs ? { unavailableSlugs } : {}) },
+        data: {
+          evaluated: candidates.length,
+          matches,
+          ...(staleSlugs.length > 0 ? { staleSlugs } : {}),
+          ...(unavailableSlugs ? { unavailableSlugs } : {}),
+        },
+        note: rankingNote(candidates),
       });
     },
   );
@@ -949,7 +970,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       }
       return boundedResourceJson(
         uri,
-        { ...res.data, source: res.source },
+        { ...res.data, source: res.source, ...noted(rankingNote(res.data.leaders)) },
         () => ({
           status: "unknown",
           source: res.source,
@@ -1023,7 +1044,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       }
       return boundedResourceJson(
         uri,
-        { ...projected.data, source: res.source },
+        { ...projected.data, source: res.source, ...noted(forecastNote(projected.data)) },
         () => ({ status: "unknown", source: res.source, reason: "response_too_large", message: explain("response_too_large") }),
       );
     },
@@ -1234,9 +1255,15 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     document.getElementById("name").textContent = isUnknown
       ? "Forecast unavailable"
       : (data.resortName || slug || "Cirque Forecast");
+    const provenance = data.provenance || {};
+    const madeAt = new Date(provenance.generatedAt);
+    const age = provenance.cacheStatus !== "stale"
+      ? ""
+      : "Weather models could not be reached. This is an older forecast" +
+        (Number.isNaN(madeAt.getTime()) ? ". " : ", made " + madeAt.toLocaleString() + ". ");
     document.getElementById("summary").textContent = isUnknown
       ? (typeof out.message === "string" && out.message ? out.message : "Forecast data is currently unavailable.")
-      : ((data.briefing && data.briefing.headline) || "Elevation-calibrated snowfall quantiles (p10-p90).");
+      : age + ((data.briefing && data.briefing.headline) || "Elevation-calibrated snowfall quantiles (p10-p90).");
     const bands = isUnknown ? {} : (meta.bands || data.bands || {});
     const el = document.getElementById("bands");
     el.replaceChildren();
@@ -1342,12 +1369,21 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       el.appendChild(msg);
       return;
     }
+    const missing = Array.isArray(data.unavailableSlugs) ? data.unavailableSlugs : [];
+    const addMissing = () => {
+      if (missing.length === 0) return;
+      const line = document.createElement("div");
+      line.className = "muted";
+      line.textContent = "No current forecast: " + missing.join(", ");
+      el.appendChild(line);
+    };
     const leaders = data.leaders.slice(0, 8);
     if (leaders.length === 0) {
       const empty = document.createElement("div");
       empty.className = "muted";
       empty.textContent = "No resorts matched this snowfall leaderboard query.";
       el.appendChild(empty);
+      addMissing();
       return;
     }
     leaders.forEach((r) => {
@@ -1361,11 +1397,16 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       snowEl.className = "muted";
       const snow48h = r.snow48h && typeof r.snow48h.p50Cm === "number" && Number.isFinite(r.snow48h.p50Cm) ? r.snow48h.p50Cm : null;
       const snow7d = r.snow7d && typeof r.snow7d.p50Cm === "number" && Number.isFinite(r.snow7d.p50Cm) ? r.snow7d.p50Cm : null;
-      snowEl.textContent = snow48h !== null ? snow48h + " cm / 48h" : (snow7d !== null ? snow7d + " cm / 7d" : "");
+      const madeAt = new Date(r.generatedAt);
+      const age = r.stale !== true
+        ? ""
+        : " (older forecast" + (Number.isNaN(madeAt.getTime()) ? ")" : ", made " + madeAt.toLocaleString() + ")");
+      snowEl.textContent = (snow48h !== null ? snow48h + " cm / 48h" : (snow7d !== null ? snow7d + " cm / 7d" : "")) + age;
       div.append(nameEl, snowEl);
       div.onclick = () => oa.sendFollowUpMessage && oa.sendFollowUpMessage({ prompt: "Show full Base/Mid/Summit forecast for " + (label || "this resort") });
       el.appendChild(div);
     });
+    addMissing();
   }
   render();
   window.addEventListener("openai:set_globals", render, { passive: true });
