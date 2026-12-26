@@ -15,6 +15,7 @@ import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const MAX_COMPARE_SLUGS = 15;
+export const MAX_SLUGS_QUERY_LENGTH = 1000;
 // Open-Meteo's free tier returns 429 ("Too many concurrent requests") at >=6 concurrent connections.
 export const MAX_CONCURRENT_RESORT_FETCHES = 3;
 
@@ -163,7 +164,7 @@ export function createCompareRouter(deps?: RuntimeDeps) {
     },
     {
       query: t.Object({
-        slugs: t.Optional(t.String()),
+        slugs: t.Optional(t.String({ maxLength: MAX_SLUGS_QUERY_LENGTH })),
         refresh: t.Optional(
           t.Union([t.String(), t.Boolean()], {
             description: "Ignored on multi-resort compare requests; responses read through cache.",

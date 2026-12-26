@@ -8,7 +8,12 @@ import {
 import { Elysia, status, t } from "elysia";
 import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
 import type { RuntimeDeps } from "../types";
-import { MAX_COMPARE_SLUGS, fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
+import {
+  MAX_COMPARE_SLUGS,
+  MAX_SLUGS_QUERY_LENGTH,
+  fetchCompareForecasts,
+  resolveResortsFromSlugs,
+} from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 import { resolveEngineVersion } from "../version";
@@ -119,7 +124,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
     },
     {
       query: t.Object({
-        slugs: t.Optional(t.String({ maxLength: 1000 })),
+        slugs: t.Optional(t.String({ maxLength: MAX_SLUGS_QUERY_LENGTH })),
         limit: t.Optional(t.Union([t.String(), t.Number()])),
         refresh: t.Optional(
           t.Union([t.String(), t.Boolean()], {
