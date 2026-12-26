@@ -33,9 +33,17 @@
       "label": "Mac Desktop",
       "width": 2880,
       "height": 1800,
+      "allowed_sizes": [[2880, 1800], [1440, 900]],
       "corner_radius": 32,
       "bezel_width": 12,
       "device_family": "mac"
+    }
+  },
+  "target_overrides": {
+    "macos": {
+      "map": {
+        "subtitle": "See snow totals and powder scores for Alta, Snowbird, Brighton and nearby Wasatch resorts."
+      }
     }
   },
   "slides": [
@@ -71,7 +79,7 @@
       "id": "compare",
       "filename": "05-compare.png",
       "title": "Compare Resorts Side by Side",
-      "subtitle": "Rank mountains by 24h, 48h, and 7-day snowfall plus real-time powder score.",
+      "subtitle": "Rank mountains by 24h, 48h, and 7-day snowfall plus powder score.",
       "accent": "#818CF8"
     },
     {

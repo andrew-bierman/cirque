@@ -16,7 +16,7 @@ Cirque is a free mountain snow forecast. It shows 15 days of hourly and daily sn
 
 - 15-day forecasts for 40 curated resorts across Utah, North America, Europe, Japan and the Southern Hemisphere, plus any point you search for.
 - Forecasts blend several weather models per region (ECMWF, HRRR, NBM, GFS, GEM, ICON, AROME, JMA) and show a low–high range, not one number.
-- 3D map with slope angle, aspect, snow line, SNOTEL stations and radar.
+- 3D map with slope angle, aspect, snow line, SNOTEL stations and radar (web only).
 - Native SwiftUI app for iPhone, iPad and Mac with widgets.
 - Built only on free public data (Open-Meteo, NOAA, USDA SNOTEL, RainViewer).
 
