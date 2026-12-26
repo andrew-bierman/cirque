@@ -1,7 +1,7 @@
 # Mac App Store update runbook (replaces live macOS 1.0.2)
 
 Steps marked **Andrew** need a human decision or a real Mac window. Nothing
-here is run by an agent. `<VER>` is the marketing version Andrew picks (open
+here is run by an agent. `<VER>` is the marketing version (only the explicit `--version` flag overrides `project.yml`; there is no env var) Andrew picks (open
 decision; the mechanism works for any `X.Y.Z` greater than the live 1.0.2).
 
 Why a release branch: every merge to `main` bumps `MARKETING_VERSION` in
@@ -40,7 +40,7 @@ builds 212..214 and is safe for a lower version train.
 ## 3. Wait for processing
 ```sh
 # needs ASC credentials (Andrew's environment)
-python apps/apple/scripts/asc_submit.py --status-only --platforms macos
+uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --status-only --platforms macos
 ```
 Proceed only when the macOS build at `<VER>` shows `VALID`.
 
@@ -68,13 +68,14 @@ call. Read the plan: it lists `DELETE n existing` and each `UPLOAD`.
 Same command without `--dry-run`, run from the `release/mac-<VER>` checkout
 (or `asc-submit.yml` dispatched with `--ref release/mac-<VER>` once the workflow
 supports it; see PR body: the workflow currently cannot pass `--screenshots-only`).
-Note delete-then-upload is not atomic: if it fails midway, rerun.
+`asc-submit.yml` cannot pass `--screenshots-only`, so run this locally. New images are uploaded first and old ones deleted afterwards when the set has room (<=10); otherwise delete-first, and a failure prints a loud banner: rerun the same command. Files are re-validated right before the first write.
 
-## 8. Metadata, What's New, build attach
+## 8. Metadata, What's New, build attach (**ANDREW-ONLY STOP**)
+This full path can create a version, patch metadata and attach a build.
 Use the What's New text in `docs/app-store/whats-new-mac-update.md`. Full
 metadata + build attach is the normal (non-screenshots-only) path:
 ```sh
-python apps/apple/scripts/asc_submit.py --platforms macos --version <VER>
+uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --platforms macos --version <VER>
 ```
 It rewrites description/keywords/promo text and attaches the VALID `<VER>`
 build; run it from the release branch checkout, and only after Andrew reviews
@@ -82,5 +83,5 @@ build; run it from the release branch checkout, and only after Andrew reviews
 
 ## 9. Submit for review (**Andrew only**)
 ```sh
-python apps/apple/scripts/asc_submit.py --platforms macos --version <VER> --submit
+uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --platforms macos --version <VER> --submit
 ```
