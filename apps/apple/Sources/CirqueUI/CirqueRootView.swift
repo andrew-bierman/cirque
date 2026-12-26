@@ -131,6 +131,10 @@ public struct CirqueRootView: View {
                 _selectedSection = State(initialValue: .dashboard)
                 _activeTab = State(initialValue: .dashboard)
                 #if os(macOS)
+                if destination == .accuracy {
+                    // Inline Accuracy has no sidebar section; nothing is selected, like the sidebar item.
+                    _selectedSection = State(initialValue: nil)
+                }
                 _showsAccuracyDetail = State(initialValue: destination == .accuracy)
                 _activeMoreSheet = State(initialValue: destination == .accuracy ? nil : destination)
                 #else
@@ -335,6 +339,7 @@ public struct CirqueRootView: View {
                             .minimumScaleFactor(0.85)
                     }
                     .buttonStyle(.plain)
+                    .listRowBackground(showsAccuracyDetail ? Color.accentColor.opacity(0.14) : Color.clear)
 
                     Button {
                         activeMoreSheet = .alerts
@@ -450,7 +455,7 @@ public struct CirqueRootView: View {
     }
 
     private func resortSidebarRow(_ resort: Resort) -> some View {
-        let isSelected = store.activePointLocation == nil && resort.slug == store.selectedResortSlug
+        let isSelected = !showsAccuracyDetail && store.activePointLocation == nil && resort.slug == store.selectedResortSlug
 
         return Button {
             selectedSection = .forecast
