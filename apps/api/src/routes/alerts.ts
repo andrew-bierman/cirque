@@ -155,9 +155,10 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         const cached = await getCachedAlerts(env, resort.slug);
         if (cached) return answer("current", cached);
         const saved = await getSavedAlerts(env, resort.slug);
-        return saved && nowMs - Date.parse(saved.updatedAt) <= MAX_SAVED_ALERTS_AGE_MS
-          ? answer("unavailable", saved)
-          : answer("unavailable");
+        if (!saved) return answer("unavailable");
+        const { updatedAt } = saved;
+        const isRecent = nowMs - Date.parse(updatedAt) <= MAX_SAVED_ALERTS_AGE_MS;
+        return answer("unavailable", { updatedAt, alerts: isRecent ? saved.alerts : [] });
       };
 
       const fetchFn = deps?.fetchFn ?? fetch;

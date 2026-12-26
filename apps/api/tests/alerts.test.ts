@@ -104,7 +104,11 @@ describe("GET /v1/resorts/:slug/alerts says what it knows", () => {
       setSystemTime(NOW + 12 * HOUR_MS);
       expect((await read(fetchFn, env)).ids).toEqual(["expires-in-48h"]);
       setSystemTime(NOW + 12 * HOUR_MS + 1);
-      expect(await read(fetchFn, env)).toMatchObject({ status: "unavailable", ids: [] });
+      expect(await read(fetchFn, env)).toMatchObject({
+        status: "unavailable",
+        ids: [],
+        updatedAt: at(0),
+      });
     });
   });
 
