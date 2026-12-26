@@ -1,10 +1,19 @@
 import type { ForecastResponse, ObservationsResponse, Resort } from "@cirque/contracts";
-import { type RegionalEdgeModels, loadEdgeModelsForCountry } from "@cirque/weather-core";
+import {
+  ForecastUnavailableError,
+  type RegionalEdgeModels,
+  loadEdgeModelsForCountry,
+  withRecentReadingsOnly,
+} from "@cirque/weather-core";
 import {
   getCachedForecast,
   getCachedObservations,
+  getLastRealForecast,
+  getSavedObservations,
+  hasRecentForecastFailure,
   putCachedForecast,
   putCachedObservations,
+  recordForecastFailure,
   recordForecastRun,
 } from "../storage/cache";
 import type { Env } from "../types";
@@ -12,6 +21,14 @@ import type { FetcherLike } from "./fetch-types";
 import { generateResortForecast } from "./forecast";
 import { fetchResortObservations } from "./snotel";
 
+/** How old a forecast may be before we say "unavailable" instead of showing it. */
+export const MAX_STALE_FORECAST_AGE_MS = 12 * 3600_000;
+
+/**
+ * Returns an unexpired forecast, else a live one, else the last real one made within
+ * `MAX_STALE_FORECAST_AGE_MS`, marked `stale`. Rejects with `ForecastUnavailableError` when there
+ * is none. Only live forecasts are ever stored.
+ */
 export async function getOrFetchForecast(
   resort: Resort,
   env: Env,
@@ -39,6 +56,18 @@ export async function getOrFetchForecast(
     }
   }
 
+  const lastRealOrThrow = async (error: ForecastUnavailableError): Promise<ForecastResponse> => {
+    const lastReal = shouldPersistToR2
+      ? await getLastRealForecast(env, cacheKey, MAX_STALE_FORECAST_AGE_MS)
+      : null;
+    if (!lastReal) throw error;
+    return lastReal;
+  };
+
+  if (!options?.refresh && (await hasRecentForecastFailure(cacheKey))) {
+    return lastRealOrThrow(new ForecastUnavailableError(resort.slug, "recent_failure"));
+  }
+
   let resolvedEdgeModels: RegionalEdgeModels | Promise<RegionalEdgeModels | undefined> | undefined =
     options?.edgeModels;
   if (!resolvedEdgeModels && options?.resolveEdgeModels) {
@@ -53,17 +82,24 @@ export async function getOrFetchForecast(
     resolvedEdgeModels = pending;
   }
 
-  const forecast = await generateResortForecast(resort, env, {
-    fetchFn: options?.fetchFn,
-    edgeModels: resolvedEdgeModels,
-  });
-
-  // A failed `refresh` or a slow concurrent miss must never replace an unexpired real forecast.
-  if (forecast.provenance.cacheStatus === "fallback") {
+  let forecast: ForecastResponse;
+  try {
+    forecast = await generateResortForecast(resort, env, {
+      fetchFn: options?.fetchFn,
+      edgeModels: resolvedEdgeModels,
+    });
+  } catch (error) {
+    if (!(error instanceof ForecastUnavailableError)) throw error;
+    // A failed `refresh` or a slow concurrent miss must never replace an unexpired real forecast.
     const cached = await getCachedForecast(env, cacheKey, { readFromR2: shouldPersistToR2 });
-    if (cached && cached.provenance.cacheStatus !== "fallback") {
-      return cached;
-    }
+    if (cached) return cached;
+    console.warn("[cirque:forecast] models unavailable", {
+      slug: resort.slug,
+      reason: error.reason,
+      cause: error.cause instanceof Error ? error.cause.message : undefined,
+    });
+    await recordForecastFailure(cacheKey);
+    return lastRealOrThrow(error);
   }
 
   const persistTasks: Promise<unknown>[] = [
@@ -91,7 +127,7 @@ export async function getOrFetchObservationsWithStatus(
   if (!options?.refresh) {
     const cached = await getCachedObservations(env, resort.slug);
     if (cached) {
-      return { observations: cached, live: true };
+      return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
     }
   }
 
@@ -99,17 +135,24 @@ export async function getOrFetchObservationsWithStatus(
     fetchFn: options?.fetchFn,
   });
 
-  if (live) {
+  // An answer without a single reading never replaces readings we already hold
+  const hasReadings = observations.stations.length > 0;
+  if (live && (hasReadings || !observations.unavailableStations)) {
     await putCachedObservations(env, resort.slug, observations);
-  } else {
-    // Only live observations are cached, so an unexpired copy beats synthetic station estimates.
-    const cached = await getCachedObservations(env, resort.slug);
-    if (cached) {
-      return { observations: cached, live: true };
-    }
+    return { observations, live };
   }
 
-  return { observations, live };
+  const cached = await getCachedObservations(env, resort.slug);
+  if (cached) {
+    return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
+  }
+  const saved = await getSavedObservations(env, resort.slug);
+  if (saved) {
+    const recent = withRecentReadingsOnly(saved, Date.now());
+    if (recent.stations.length > 0) return { observations: recent, live: false };
+  }
+
+  return { observations, live: false };
 }
 
 export async function getOrFetchObservations(

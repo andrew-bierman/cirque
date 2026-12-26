@@ -38,6 +38,30 @@ export interface ForecastEnvConfig {
   FORECAST_BUCKET?: ObjectBucketLike;
 }
 
+export type ForecastUnavailableReason =
+  | "upstream_status"
+  | "upstream_unreachable"
+  | "invalid_payload"
+  | "no_model_data"
+  /** The models failed moments ago, so they were not asked again. */
+  | "recent_failure";
+
+/**
+ * Thrown when no weather model output could be read. Callers may serve an earlier real
+ * forecast or answer "unavailable"; they must never substitute made-up weather.
+ */
+export class ForecastUnavailableError extends Error {
+  readonly resortSlug: string;
+  readonly reason: ForecastUnavailableReason;
+
+  constructor(resortSlug: string, reason: ForecastUnavailableReason, options?: ErrorOptions) {
+    super(`No weather model output for ${resortSlug} (${reason})`, options);
+    this.name = "ForecastUnavailableError";
+    this.resortSlug = resortSlug;
+    this.reason = reason;
+  }
+}
+
 function resolveEngineVersion(env?: ForecastEnvConfig): string {
   return env?.ENGINE_VERSION ?? pkg.version;
 }
@@ -175,7 +199,7 @@ interface OpenMeteoPayload {
   hourly?: Record<string, Array<number | null> | string[] | undefined>;
 }
 
-interface RawModelSeries {
+export interface RawModelSeries {
   spec: OpenMeteoModelSpec;
   tempC: Array<number | null>;
   rhPct: Array<number | null>;
@@ -1217,118 +1241,8 @@ function buildBriefing(params: {
   };
 }
 
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
-/**
- * Deterministic fallback forecast when upstream Open-Meteo is unreachable or rate-limited.
- */
-export function buildFallbackForecast(
-  resort: Resort,
-  env: ForecastEnvConfig,
-  now: Date = new Date(),
-): ForecastResponse {
-  const dateSeed = now.toISOString().slice(0, 10);
-  const seed = hashSeed(`${resort.slug}:${dateSeed}`);
-  const activeSpecs = selectModelsForResort(resort);
-  const baseDateUtc = new Date(`${dateSeed}T00:00:00Z`);
-
-  const times: string[] = [];
-  for (let h = 0; h < 168; h++) {
-    const dt = new Date(baseDateUtc.getTime() + h * 3600 * 1000);
-    times.push(dt.toISOString().slice(0, 16));
-  }
-
-  // Latitude-calibrated cool-season baseline temperature at mid elevation
-  const latFactor = clamp((Math.abs(resort.latitude) - 38) * 0.25, -1, 3);
-  const midElevM = resort.bands.mid.elevationM;
-  const baseGridTemp = -3.2 - latFactor - ((midElevM - 2200) / 1000) * 4.5;
-  const stormWavePhase = (seed % 36) / 6;
-
-  const syntheticModels: RawModelSeries[] = activeSpecs.map((spec, modelIdx) => {
-    const modelBias = (modelIdx - 1.5) * 0.14;
-    const tempC: Array<number | null> = [];
-    const rhPct: Array<number | null> = [];
-    const precipMm: Array<number | null> = [];
-    const precipProbPct: Array<number | null> = [];
-    const cloudCoverPct: Array<number | null> = [];
-    const visibilityM: Array<number | null> = [];
-    const windKph: Array<number | null> = [];
-    const windGustKph: Array<number | null> = [];
-    const windDirDeg: Array<number | null> = [];
-    const freezingLevelM: Array<number | null> = [];
-
-    const maxHours = spec.openMeteoId === "ncep_hrrr_conus" ? 48 : 168;
-    for (let h = 0; h < 168; h++) {
-      if (h >= maxHours) {
-        tempC.push(null);
-        rhPct.push(null);
-        precipMm.push(null);
-        precipProbPct.push(null);
-        cloudCoverPct.push(null);
-        visibilityM.push(null);
-        windKph.push(null);
-        windGustKph.push(null);
-        windDirDeg.push(null);
-        freezingLevelM.push(null);
-        continue;
-      }
-
-      const diurnal = Math.sin(((h - 6) * Math.PI) / 12) * 2.1;
-      const stormEnvelope = Math.max(0, Math.sin(h / 14 + stormWavePhase) - 0.15);
-      const t = roundTo(baseGridTemp + diurnal - stormEnvelope * 1.8 + modelBias * 0.8, 1);
-      const p = roundTo(Math.max(0, stormEnvelope * (1.35 + modelBias)), 2);
-      const w = roundTo(16 + stormEnvelope * 18 + (seed % 7), 1);
-
-      tempC.push(t);
-      rhPct.push(Math.round(clamp(68 + stormEnvelope * 26, 45, 98)));
-      precipMm.push(p);
-      precipProbPct.push(Math.round(clamp(20 + stormEnvelope * 75, 10, 95)));
-      cloudCoverPct.push(Math.round(clamp(30 + stormEnvelope * 68, 15, 100)));
-      visibilityM.push(p > 0.3 ? 1100 : 18000);
-      windKph.push(w);
-      windGustKph.push(roundTo(w * 1.55, 1));
-      windDirDeg.push(285 + ((seed + h) % 35));
-      freezingLevelM.push(Math.round(Math.max(200, midElevM + t / 0.0065)));
-    }
-
-    return {
-      spec,
-      tempC,
-      rhPct,
-      precipMm,
-      precipProbPct,
-      cloudCoverPct,
-      visibilityM,
-      windKph,
-      windGustKph,
-      windDirDeg,
-      freezingLevelM,
-    };
-  });
-
-  return assembleForecastResponse({
-    resort,
-    env,
-    times,
-    models: syntheticModels,
-    gridElevM: midElevM,
-    now,
-    cacheStatus: "fallback",
-    dataSources:
-      resort.stations.length > 0
-        ? ["Cirque Fallback Climatology", "USDA NRCS SNOTEL"]
-        : ["Cirque Fallback Climatology"],
-  });
-}
-
-function assembleForecastResponse(params: {
+/** Turns parsed model series into a forecast. Exported for `testing.ts`; app code calls `generateResortForecast`. */
+export function assembleForecastResponse(params: {
   resort: Resort;
   env: ForecastEnvConfig;
   times: string[];
@@ -1424,6 +1338,10 @@ function assembleForecastResponse(params: {
   });
 }
 
+/**
+ * Builds a forecast from live weather models. Rejects with `ForecastUnavailableError` when the
+ * models cannot be reached or return nothing usable.
+ */
 export async function generateResortForecast(
   resort: Resort,
   env: ForecastEnvConfig,
@@ -1465,8 +1383,10 @@ export async function generateResortForecast(
   url.searchParams.set("wind_speed_unit", "kmh");
   url.searchParams.set("precipitation_unit", "mm");
 
+  let response: Response;
+  let loadedEdgeModels: RegionalEdgeModels | undefined;
   try {
-    const [response, loadedEdgeModels] = await Promise.all([
+    [response, loadedEdgeModels] = await Promise.all([
       fetchFn(url.toString(), {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
@@ -1478,16 +1398,20 @@ export async function generateResortForecast(
           ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country)
           : Promise.resolve(undefined),
     ]);
+  } catch (error) {
+    throw new ForecastUnavailableError(resort.slug, "upstream_unreachable", { cause: error });
+  }
 
-    if (!response.ok) {
-      return buildFallbackForecast(resort, env, now);
-    }
+  if (!response.ok) {
+    throw new ForecastUnavailableError(resort.slug, "upstream_status");
+  }
 
+  try {
     const payload = (await response.json()) as OpenMeteoPayload;
     const hourly = payload?.hourly;
     const rawTimes = hourly?.time;
     if (!hourly || !Array.isArray(rawTimes) || rawTimes.length === 0) {
-      return buildFallbackForecast(resort, env, now);
+      throw new ForecastUnavailableError(resort.slug, "no_model_data");
     }
 
     const stringTimes = rawTimes.map((t) => String(t));
@@ -1580,9 +1504,15 @@ export async function generateResortForecast(
       });
     }
 
-    // With no usable hour in the first 24, "0 cm in 24h" would be a claim we have no data for
-    if (!parsedModels.some((m) => hasAnyFiniteValue(m.tempC.slice(0, 24)))) {
-      return buildFallbackForecast(resort, env, now);
+    // Without a temperature and precipitation in the first 24 hours, "0 cm in 24h" would be a
+    // claim we have no data for
+    if (
+      !parsedModels.some(
+        (m) =>
+          hasAnyFiniteValue(m.tempC.slice(0, 24)) && hasAnyFiniteValue(m.precipMm.slice(0, 24)),
+      )
+    ) {
+      throw new ForecastUnavailableError(resort.slug, "no_model_data");
     }
 
     // Renormalize weights across models that actually returned valid data
@@ -1621,8 +1551,9 @@ export async function generateResortForecast(
       dataSources,
       edgeModels: loadedEdgeModels,
     });
-  } catch {
-    return buildFallbackForecast(resort, env, now);
+  } catch (error) {
+    if (error instanceof ForecastUnavailableError) throw error;
+    throw new ForecastUnavailableError(resort.slug, "invalid_payload", { cause: error });
   }
 }
 
@@ -1646,5 +1577,7 @@ export function forecastToCompareItem(
     confidencePct: forecast.briefing.modelAgreementPct,
     currentTempC: mid.currentTempC,
     windHoldRisk: forecast.briefing.windHoldRisk,
+    generatedAt: forecast.provenance.generatedAt,
+    ...(forecast.provenance.cacheStatus === "stale" ? { stale: true } : {}),
   });
 }

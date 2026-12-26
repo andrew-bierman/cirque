@@ -3,7 +3,10 @@ import {
   ObservationsResponseSchema,
   type Resort,
   type SnotelObservation,
+  type StationReadingField,
+  StationReadingFieldSchema,
   type StationRef,
+  type UnavailableStation,
 } from "@cirque/contracts";
 import type { FetcherLike } from "./fetch-types";
 import { clamp, roundTo } from "./physics";
@@ -44,6 +47,10 @@ export interface SnotelStationHourlySeries {
 
 const DEFAULT_BOUNDARY_TOLERANCE_MS = 3 * 3600_000;
 const OBSERVATION_LOOKBACK_TOLERANCE_MS = 6 * 3600_000;
+/** A station that has not reported snow depth for this long has no current reading. */
+const MAX_READING_AGE_MS = 24 * 3600_000;
+/** Stands in for a value named in `missing`; installed apps cannot decode null. */
+const MISSING_PLACEHOLDER = 0;
 
 function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -150,30 +157,29 @@ export function computeWindowDepthDeltaCm(
   return roundTo(Math.max(0, endPt.value - startPt.value), 2);
 }
 
-function buildFallbackStationObservation(station: StationRef, nowIso: string): SnotelObservation {
-  const elevKm = station.elevationM / 1000;
-  const baseDepth = Math.round(95 + elevKm * 28);
-  const sweMm = Math.round(baseDepth * 2.6);
-  const densityPct = roundTo(clamp((sweMm / (baseDepth * 10)) * 100, 5, 65), 1);
+/** Drops readings older than 24 hours and names those stations as unavailable instead. */
+export function withRecentReadingsOnly(
+  observations: ObservationsResponse,
+  nowMs: number,
+): ObservationsResponse {
+  const isRecent = (obs: SnotelObservation) =>
+    nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS;
+  const silent = observations.stations.filter((obs) => !isRecent(obs));
+  if (silent.length === 0) return observations;
   return {
-    stationId: station.stationId,
-    stationName: station.name,
-    network: station.network,
-    elevationM: station.elevationM,
-    observedAt: nowIso,
-    snowDepthCm: baseDepth,
-    sweMm,
-    snow24hCm: 0,
-    snow72hCm: 0,
-    tempC: roundTo(-2.5 - (elevKm - 2.0) * 5.8, 1),
-    densityPct,
+    ...observations,
+    stations: observations.stations.filter(isRecent),
+    unavailableStations: [
+      ...(observations.unavailableStations ?? []),
+      ...silent.map(({ stationId, stationName }) => ({ stationId, stationName })),
+    ],
   };
 }
 
 function parseStationPayload(
   station: StationRef,
   payload: AwdbStationPayload | undefined,
-  nowIso: string,
+  nowMs: number,
 ): SnotelObservation | null {
   if (!payload?.data?.length) return null;
 
@@ -185,59 +191,52 @@ function parseStationPayload(
   const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset);
   const tobs = extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset);
 
-  if (snwd.length === 0 && wteq.length === 0 && tobs.length === 0) {
-    return null;
-  }
+  const latestDepth = snwd[snwd.length - 1];
+  if (!latestDepth || nowMs - latestDepth.timestampMs > MAX_READING_AGE_MS) return null;
 
-  const latestDepth = snwd.length > 0 ? snwd[snwd.length - 1] : undefined;
-  const snowDepthCm = latestDepth ? roundTo(Math.max(0, latestDepth.value), 1) : 0;
+  const snowDepthCm = roundTo(latestDepth.value, 1);
+  const depthGainSince = (hoursAgo: number): number | null => {
+    const earlier = findNearestSeriesValue(
+      snwd,
+      latestDepth.timestampMs - hoursAgo * 3600_000,
+      OBSERVATION_LOOKBACK_TOLERANCE_MS,
+    );
+    return earlier ? roundTo(Math.max(0, snowDepthCm - earlier.value), 1) : null;
+  };
+  // Other sensors must have reported around the same time to describe the same conditions
+  const valueNearDepth = (series: SnotelTimestampedValue[]): number | null => {
+    const latest = series[series.length - 1];
+    return latest &&
+      Math.abs(latest.timestampMs - latestDepth.timestampMs) <= OBSERVATION_LOOKBACK_TOLERANCE_MS
+      ? roundTo(latest.value, 1)
+      : null;
+  };
 
-  const depth24hPt = latestDepth
-    ? findNearestSeriesValue(
-        snwd,
-        latestDepth.timestampMs - 24 * 3600_000,
-        OBSERVATION_LOOKBACK_TOLERANCE_MS,
-      )
-    : null;
-  const depth72hPt = latestDepth
-    ? findNearestSeriesValue(
-        snwd,
-        latestDepth.timestampMs - 72 * 3600_000,
-        OBSERVATION_LOOKBACK_TOLERANCE_MS,
-      )
-    : null;
-  const depth24hAgo = depth24hPt?.value ?? snowDepthCm;
-  const depth72hAgo = depth72hPt?.value ?? snowDepthCm;
-
-  const snow24hCm = roundTo(Math.max(0, snowDepthCm - depth24hAgo), 1);
-  const snow72hCm = roundTo(Math.max(snow24hCm, snowDepthCm - depth72hAgo), 1);
-
-  const latestSwe = wteq.length > 0 ? wteq[wteq.length - 1] : undefined;
-  const sweMm = latestSwe ? roundTo(Math.max(0, latestSwe.value), 1) : 0;
-
-  const latestTemp = tobs.length > 0 ? tobs[tobs.length - 1] : undefined;
-  const tempC = latestTemp ? roundTo(latestTemp.value, 1) : -4.0;
-
-  const densityPct =
-    snowDepthCm > 0 && sweMm > 0
-      ? roundTo(clamp((sweMm / (snowDepthCm * 10)) * 100, 0, 100), 1)
-      : undefined;
-
-  const latestTs = latestDepth?.timestampMs ?? latestSwe?.timestampMs ?? latestTemp?.timestampMs;
-  const observedAt = latestTs !== undefined ? new Date(latestTs).toISOString() : nowIso;
+  const snow24hCm = depthGainSince(24);
+  const gain72hCm = depthGainSince(72);
+  const measured: Record<StationReadingField, number | null> = {
+    sweMm: valueNearDepth(wteq),
+    snow24hCm,
+    snow72hCm: gain72hCm === null ? null : Math.max(snow24hCm ?? 0, gain72hCm),
+    tempC: valueNearDepth(tobs),
+  };
+  const missing = StationReadingFieldSchema.options.filter((field) => measured[field] === null);
 
   return {
     stationId: station.stationId,
     stationName: station.name,
     network: station.network,
     elevationM: station.elevationM,
-    observedAt,
+    observedAt: new Date(latestDepth.timestampMs).toISOString(),
     snowDepthCm,
-    sweMm,
-    snow24hCm,
-    snow72hCm,
-    tempC,
-    ...(densityPct !== undefined ? { densityPct } : {}),
+    sweMm: measured.sweMm ?? MISSING_PLACEHOLDER,
+    snow24hCm: measured.snow24hCm ?? MISSING_PLACEHOLDER,
+    snow72hCm: measured.snow72hCm ?? MISSING_PLACEHOLDER,
+    tempC: measured.tempC ?? MISSING_PLACEHOLDER,
+    ...(snowDepthCm > 0 && measured.sweMm
+      ? { densityPct: roundTo(clamp((measured.sweMm / (snowDepthCm * 10)) * 100, 0, 100), 1) }
+      : {}),
+    ...(missing.length > 0 ? { missing } : {}),
   };
 }
 
@@ -315,66 +314,51 @@ export async function fetchSnotelHourlySeries(
   }
 }
 
+/**
+ * Reads current station observations. `live` is false when the station network could not be read,
+ * in which case every station is listed as unavailable; a station that is merely silent is listed
+ * the same way in a live answer.
+ */
 export async function fetchResortObservations(
   resort: Resort,
   options?: { fetchFn?: FetcherLike; now?: Date },
 ): Promise<{ observations: ObservationsResponse; live: boolean }> {
   const now = options?.now ?? new Date();
-  const nowIso = now.toISOString();
   const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
-
-  if (snotelStations.length === 0) {
-    return {
-      observations: ObservationsResponseSchema.parse({
-        resortSlug: resort.slug,
-        resortName: resort.name,
-        stations: [],
-        updatedAt: nowIso,
-      }),
-      live: true,
-    };
-  }
-
   const fetchFn: FetcherLike = options?.fetchFn ?? fetch;
   const beginDate = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
 
-  try {
-    const raw = await fetchAwdbPayload(snotelStations, beginDate, now, fetchFn);
-
-    const stations: SnotelObservation[] = [];
-    let allLive = true;
-
-    for (const station of snotelStations) {
-      const payload = raw.find(
-        (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
-      );
-      const parsed = parseStationPayload(station, payload ?? undefined, nowIso);
-      if (parsed) {
-        stations.push(parsed);
-      } else {
-        stations.push(buildFallbackStationObservation(station, nowIso));
-        allLive = false;
-      }
+  let raw: Array<AwdbStationPayload | null> | null = [];
+  if (snotelStations.length > 0) {
+    try {
+      raw = await fetchAwdbPayload(snotelStations, beginDate, now, fetchFn);
+    } catch {
+      raw = null;
     }
-
-    return {
-      observations: ObservationsResponseSchema.parse({
-        resortSlug: resort.slug,
-        resortName: resort.name,
-        stations,
-        updatedAt: nowIso,
-      }),
-      live: allLive,
-    };
-  } catch {
-    return {
-      observations: ObservationsResponseSchema.parse({
-        resortSlug: resort.slug,
-        resortName: resort.name,
-        stations: snotelStations.map((s) => buildFallbackStationObservation(s, nowIso)),
-        updatedAt: nowIso,
-      }),
-      live: false,
-    };
   }
+
+  const stations: SnotelObservation[] = [];
+  const unavailableStations: UnavailableStation[] = [];
+  for (const station of snotelStations) {
+    const payload = raw?.find(
+      (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
+    );
+    const parsed = parseStationPayload(station, payload ?? undefined, now.getTime());
+    if (parsed) {
+      stations.push(parsed);
+    } else {
+      unavailableStations.push({ stationId: station.stationId, stationName: station.name });
+    }
+  }
+
+  return {
+    observations: ObservationsResponseSchema.parse({
+      resortSlug: resort.slug,
+      resortName: resort.name,
+      stations,
+      updatedAt: now.toISOString(),
+      ...(unavailableStations.length > 0 ? { unavailableStations } : {}),
+    }),
+    live: raw !== null,
+  };
 }

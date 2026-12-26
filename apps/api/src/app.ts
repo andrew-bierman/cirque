@@ -1,3 +1,5 @@
+import { type ForecastUnavailableResponse, UNAVAILABLE_SLUGS_HEADER } from "@cirque/contracts";
+import { ForecastUnavailableError } from "@cirque/weather-core";
 import { cors } from "@elysiajs/cors";
 import { openapi } from "@elysiajs/openapi";
 import { serverTiming } from "@elysiajs/server-timing";
@@ -14,6 +16,7 @@ import { createResortsRouter } from "./routes/resorts";
 import { type ExecutionContextLike, runWithRequestRuntime } from "./routes/runtime";
 import { createSearchRouter } from "./routes/search";
 import { createTravelRouter } from "./routes/travel";
+import { FORECAST_FAILURE_TTL_MS } from "./storage/cache";
 import type { Env, RuntimeDeps } from "./types";
 import { API_PACKAGE_VERSION } from "./version";
 
@@ -86,7 +89,13 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           origin: "*",
           methods: ["GET", "HEAD", "OPTIONS"],
           allowedHeaders: ["Content-Type", "Authorization", "If-None-Match"],
-          exposeHeaders: ["ETag", "Cache-Control", "Server-Timing"],
+          exposeHeaders: [
+            "ETag",
+            "Cache-Control",
+            "Server-Timing",
+            "Retry-After",
+            UNAVAILABLE_SLUGS_HEADER,
+          ],
         }),
       )
       .use(serverTiming({ enabled: true }))
@@ -129,7 +138,17 @@ export function createElysiaApp(deps?: RuntimeDeps) {
           });
         }
       })
-      .onError(({ code, error, path }) => {
+      .onError(({ code, error, path, set }) => {
+        if (error instanceof ForecastUnavailableError) {
+          const retryAfterSeconds = FORECAST_FAILURE_TTL_MS / 1000;
+          set.headers["Cache-Control"] = "no-store";
+          set.headers["Retry-After"] = String(retryAfterSeconds);
+          return status(503, {
+            error: "forecast_unavailable",
+            message: "Weather models could not be reached, and there is no recent forecast to show.",
+            retryAfterSeconds,
+          } satisfies ForecastUnavailableResponse);
+        }
         if (code === "NOT_FOUND") {
           return status(404, { error: "Not found", path });
         }

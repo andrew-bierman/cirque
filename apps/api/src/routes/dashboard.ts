@@ -66,16 +66,14 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       }
 
       // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const entries = await fetchCompareForecasts(resorts, env, {
+      const { items, unavailableSlugs, complete } = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
-      const hasFallback = entries.some((e) => e.cacheStatus === "fallback");
-      const items = entries.map((e) => e.item);
-      const generatedAt = entries.reduce<string>(
-        (latest, entry) => (entry.generatedAt > latest ? entry.generatedAt : latest),
-        entries[0]?.generatedAt ?? new Date().toISOString(),
+      const generatedAt = items.reduce(
+        (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
+        items[0]?.generatedAt ?? new Date().toISOString(),
       );
 
       const sorted = [...items].sort((a, b) => {
@@ -109,13 +107,14 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
           maxSnow7dCm,
           topResort,
         }),
+        ...(unavailableSlugs.length > 0 ? { unavailableSlugs } : {}),
       });
 
       return respondWithConditionalJson({
         request,
         set,
         payload,
-        cacheControl: hasFallback ? "no-store" : DASHBOARD_CACHE_CONTROL,
+        cacheControl: complete ? DASHBOARD_CACHE_CONTROL : "no-store",
       });
     },
     {
@@ -128,6 +127,11 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
           }),
         ),
       }),
+      detail: {
+        summary: "Ranked snowfall dashboard",
+        description:
+          "Resorts with no current forecast are left out of `leaders` and all totals and listed in `unavailableSlugs`. 503 `forecast_unavailable` when every resort fails.",
+      },
     },
   );
 }
