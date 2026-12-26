@@ -9,6 +9,9 @@ import type { RuntimeDeps } from "../types";
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
 const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
+// A curated-only answer given because geocoding failed is a degraded result; caching it would
+// hide global matches for the whole edge TTL after a transient upstream blip.
+const DEGRADED_CACHE_CONTROL = "no-store";
 const MAX_SEARCH_QUERY_LENGTH = 100;
 
 interface OpenMeteoGeocodingResult {
@@ -110,11 +113,17 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         });
 
         if (!response.ok) {
+          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
           return results;
         }
 
         const payload = (await response.json()) as OpenMeteoGeocodingPayload;
-        if (!Array.isArray(payload?.results)) {
+        // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
+        if (payload === null || typeof payload !== "object") {
+          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
+          return results;
+        }
+        if (!Array.isArray(payload.results)) {
           return results;
         }
 
@@ -137,6 +146,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         }
       } catch {
         // Return curated matches gracefully if geocoding fails or times out
+        set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
       }
 
       return results;

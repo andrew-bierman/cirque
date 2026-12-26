@@ -23,7 +23,9 @@ const ACTIVE_STORM_THRESHOLD_CM = 15;
 export const DASHBOARD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=900";
 
 function parseDashboardLimit(raw: string | number | undefined): number {
-  if (raw === undefined || raw === "") return DEFAULT_DASHBOARD_LIMIT;
+  if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+    return DEFAULT_DASHBOARD_LIMIT;
+  }
   const parsed = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(parsed)) return DEFAULT_DASHBOARD_LIMIT;
   return Math.round(clamp(parsed, 1, RESORTS_CATALOG.length));

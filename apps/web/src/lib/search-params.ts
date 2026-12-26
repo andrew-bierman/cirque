@@ -53,6 +53,14 @@ function parseOptionalNumber(value: unknown): number | undefined {
 const MIN_POINT_ELEVATION_M = -500;
 const MAX_POINT_ELEVATION_M = 9000;
 const MAX_TIMEZONE_LENGTH = 100;
+const MAX_NAME_LENGTH = 100;
+const MAX_REGION_LENGTH = 128;
+const MAX_COUNTRY_LENGTH = 64;
+const MAX_LABEL_LENGTH = {
+  name: MAX_NAME_LENGTH,
+  region: MAX_REGION_LENGTH,
+  country: MAX_COUNTRY_LENGTH,
+} as const;
 
 function isValidPointTimezone(timezone: string): boolean {
   if (timezone === "auto") {
@@ -123,12 +131,10 @@ export function validateForecastSearch(
       // returns the raw one.
       result.elevationM = undefined;
     }
-    const name = parseOptionalString(search.name);
-    if (name) result.name = name;
-    const region = parseOptionalString(search.region);
-    if (region) result.region = region;
-    const country = parseOptionalString(search.country);
-    if (country) result.country = country;
+    for (const key of ["name", "region", "country"] as const) {
+      const label = parseOptionalString(search[key]);
+      if (label && label.length <= MAX_LABEL_LENGTH[key]) result[key] = label;
+    }
     const timezone = parseOptionalString(search.timezone);
     if (timezone && isValidPointTimezone(timezone)) {
       result.timezone = timezone;
