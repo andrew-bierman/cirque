@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Each checkout gets its own three ports, so several can run this suite on one machine. */
@@ -19,4 +17,6 @@ export const API_URL = `http://127.0.0.1:${API_PORT}`;
 export const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 
 /** Local D1, R2 and the built site live here, away from the site's normal build output. */
-export const STATE_DIR = path.join(tmpdir(), `cirque-e2e-stack-${basePort}`);
+export const STATE_DIR = fileURLToPath(
+  new URL("../../../api/.wrangler/e2e-stack", import.meta.url),
+);
