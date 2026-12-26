@@ -134,13 +134,13 @@ private fun PlainEnglishAccuracyCard(
             if (cirqueModel != null) {
                 val typicalError = CirqueUnits.formatSnow(cirqueModel.maeCm, unitSystem)
                 Text(
-                    text = "Raw weather models flatten steep peaks and assume a fixed 10:1 snow ratio. Cirque's ML ensemble calibrates against real SNOTEL snow stakes, keeping typical forecast error within $typicalError across ${cirqueModel.sampleCount} verified events.",
+                    text = "Raw weather models flatten steep peaks and assume a fixed 10:1 snow ratio. Cirque's ML ensemble calibrates against real SNOTEL and station observations, keeping typical forecast error within $typicalError across ${cirqueModel.sampleCount} verified events.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    text = "Cirque calibrates raw weather models against real SNOTEL snow stakes so mountain snowfall totals and snow quality match what actually falls on the hill.",
+                    text = "Cirque calibrates raw weather models against real SNOTEL and station observations so mountain snowfall totals and snow quality match what actually falls on the hill.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
