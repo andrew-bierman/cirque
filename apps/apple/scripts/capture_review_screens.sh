@@ -52,6 +52,13 @@ Screens captured:
   05-accuracy  -> -CirqueScreenshotScreen accuracy
   06-alerts    -> -CirqueScreenshotScreen alerts
 
+Mac store tour (macOS Debug build only, one launch, no clicking): see
+docs/app-store/mac-screenshot-tour.md. Flags, all inert without the first:
+  -CirqueScreenshotTour <forecast,charts,map,compare,accuracy|all>
+  -CirqueScreenshotWindowSize WxH   -CirqueScreenshotInterval <s, 3..120, default 30>
+  -CirqueScreenshotMarkerDir <dir>  (writes <screen>.ready; unsigned build only)
+  -CirqueScreenshotMapSpan <deg>    -CirqueScreenshotMapCenter <lat,lon>
+
 Options:
   --platforms <list>     Comma-separated platforms: iphone,ipad,macos
                          (default: iphone,ipad,macos)
