@@ -39,6 +39,13 @@
       "device_family": "mac"
     }
   },
+  "target_overrides": {
+    "macos": {
+      "map": {
+        "subtitle": "See snow totals and powder scores for Alta, Snowbird, Brighton and nearby Wasatch resorts."
+      }
+    }
+  },
   "slides": [
     {
       "id": "dashboard",

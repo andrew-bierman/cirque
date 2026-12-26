@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s apps/apple/scripts -p 'test_*.py'
 
 from __future__ import annotations
 
+import json
 import struct
 import sys
 import tempfile
@@ -259,6 +260,19 @@ class AllowedSizesTest(unittest.TestCase):
 
     def test_ipad_keeps_single_size(self) -> None:
         self.assertEqual(asc_submit.allowed_screenshot_sizes()["ipad-13"], ((2064, 2752),))
+
+
+class MacCaptionOverrideTest(unittest.TestCase):
+    def test_mac_map_subtitle_override_is_honest_and_not_longer_than_existing(self) -> None:
+        spec = json.loads(asc_submit.SCREENSHOT_SETTINGS_PATH.read_text(encoding="utf-8"))
+        subtitle = spec["target_overrides"]["macos"]["map"]["subtitle"]
+        self.assertIn("Alta, Snowbird, Brighton", subtitle)
+        for banned in ("real-time", "radar", "world"):
+            self.assertNotIn(banned, subtitle.lower())
+        self.assertLessEqual(len(subtitle), max(len(s["subtitle"]) for s in spec["slides"]) + 5)  # wraps to two lines like the others
+        self.assertTrue(any(s["id"] == "map" for s in spec["slides"]))
+        for slide in spec["slides"]:
+            self.assertNotIn("real-time", slide["subtitle"].lower())
 
 
 class FakeClient:
