@@ -43,15 +43,14 @@ public enum CompareRegionFilter: String, CaseIterable, Identifiable {
 
 public struct CompareView: View {
     @Bindable private var store: ResortStore
-    @State private var sortBy: CompareSortOption = .snow24h
-    @State private var regionFilter: CompareRegionFilter = .all
+    @Bindable private var screen: CirqueScreenState
     private let onSelectResort: ((String) -> Void)?
 
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
-    private var useTwoColumnGrid: Bool {
+    private var useCardGrid: Bool {
         #if os(macOS)
         true
         #else
@@ -59,15 +58,16 @@ public struct CompareView: View {
         #endif
     }
 
-    public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
+    public init(store: ResortStore, screen: CirqueScreenState, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
+        self.screen = screen
         self.onSelectResort = onSelectResort
     }
 
     private var filteredItems: [CompareResortItem] {
         let base = store.compareItems.filter { isInFilter(country: $0.country, slug: $0.slug) }
         return base.sorted { lhs, rhs in
-            switch sortBy {
+            switch screen.compareSort {
             case .snow24h: lhs.snow24h.p50Cm > rhs.snow24h.p50Cm
             case .snow48h: lhs.snow48h.p50Cm > rhs.snow48h.p50Cm
             case .snow7d: lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
@@ -82,7 +82,7 @@ public struct CompareView: View {
 
     private func isInFilter(country: String, slug: String) -> Bool {
         let country = country.uppercased()
-        switch regionFilter {
+        switch screen.compareRegion {
         case .all:
             return true
         case .northAmerica:
@@ -102,7 +102,7 @@ public struct CompareView: View {
         let items = filteredItems
 
         Group {
-            if useTwoColumnGrid {
+            if useCardGrid {
                 resortGrid(items)
             } else {
                 resortList(items)
@@ -152,13 +152,7 @@ public struct CompareView: View {
                 if items.isEmpty {
                     emptyState
                 } else {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 14),
-                            GridItem(.flexible(), spacing: 14)
-                        ],
-                        spacing: 14
-                    ) {
+                    AdaptiveCardGrid(spacing: 14) {
                         ForEach(items) { item in
                             resortButton(item, isCard: true)
                         }
@@ -204,7 +198,7 @@ public struct CompareView: View {
 
     private var activeFilterLine: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(regionFilter.title) · Sorted by \(sortBy.title)")
+            Text("\(screen.compareRegion.title) · Sorted by \(screen.compareSort.title)")
                 .accessibilityIdentifier("compare-active-filter")
             if store.isCompareSample {
                 Text("Sample data, not a forecast")
@@ -218,7 +212,7 @@ public struct CompareView: View {
     private var filterMenu: some View {
         Menu {
             Section("Region") {
-                Picker("Region", selection: $regionFilter) {
+                Picker("Region", selection: $screen.compareRegion) {
                     ForEach(CompareRegionFilter.allCases) { region in
                         Text(region.title).tag(region)
                     }
@@ -227,7 +221,7 @@ public struct CompareView: View {
                 .labelsHidden()
             }
             Section("Sort By") {
-                Picker("Sort By", selection: $sortBy) {
+                Picker("Sort By", selection: $screen.compareSort) {
                     ForEach(CompareSortOption.allCases) { option in
                         Text(option.title).tag(option)
                     }
@@ -238,12 +232,12 @@ public struct CompareView: View {
         } label: {
             Label(
                 "Filter and Sort",
-                systemImage: regionFilter == .all
+                systemImage: screen.compareRegion == .all
                     ? "line.3.horizontal.decrease.circle"
                     : "line.3.horizontal.decrease.circle.fill"
             )
         }
-        .accessibilityLabel("Filter and Sort: \(regionFilter.title), \(sortBy.title)")
+        .accessibilityLabel("Filter and Sort: \(screen.compareRegion.title), \(screen.compareSort.title)")
         .accessibilityIdentifier("compare-filter-menu")
     }
 

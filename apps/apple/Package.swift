@@ -38,6 +38,10 @@ let package = Package(
         .testTarget(
             name: "CirqueCoreTests",
             dependencies: ["CirqueCore"]
+        ),
+        .testTarget(
+            name: "CirqueLayoutTests",
+            dependencies: ["CirqueUI"]
         )
     ]
 )
