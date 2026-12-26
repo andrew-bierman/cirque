@@ -3,15 +3,24 @@ package com.biermancollective.cirque
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollAction
@@ -25,25 +34,37 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.AccuracyScorecard
+import com.biermancollective.cirque.model.AlertsResponse
+import com.biermancollective.cirque.model.AlertsStatus
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ElevationBandKey
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.LightningRisk
 import com.biermancollective.cirque.model.LiveVerificationSummary
+import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.SeasonMode
+import com.biermancollective.cirque.model.SnotelObservation
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.SummerMetrics
+import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TrailCondition
+import com.biermancollective.cirque.model.UnavailableStation
 import com.biermancollective.cirque.ui.AccuracyScreen
 import com.biermancollective.cirque.ui.AccuracyUiState
 import com.biermancollective.cirque.ui.CompareScreen
@@ -59,6 +80,8 @@ import com.biermancollective.cirque.ui.SettingsScreen
 import com.biermancollective.cirque.ui.theme.CirqueTheme
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
+import java.io.File
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -66,12 +89,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 /**
  * Loading, empty, error and unit-rendering states of each screen, driven through the
  * stateless screen composables. App-level flows live in [ComposeUiTest].
  */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ComposeScreenStatesTest {
     @get:Rule
@@ -129,6 +152,9 @@ class ComposeScreenStatesTest {
 
     // region Forecast
 
+    /** One hour after the fixture forecast was made. */
+    private val fixtureNow = Instant.parse("2026-12-10T06:00:00Z").toEpochMilli()
+
     private fun setForecastScreen(
         state: ForecastUiState,
         unitSystem: UnitSystem = UnitSystem.IMPERIAL,
@@ -136,6 +162,8 @@ class ComposeScreenStatesTest {
         onBack: () -> Unit = {},
         onRefresh: () -> Unit = {},
         onSelectBand: (ElevationBandKey) -> Unit = {},
+        onRetryTrackRecord: () -> Unit = {},
+        now: Long = fixtureNow,
     ) {
         composeRule.setContent {
             CirqueTheme {
@@ -148,6 +176,8 @@ class ComposeScreenStatesTest {
                     onRefresh = onRefresh,
                     onSelectBand = onSelectBand,
                     onToggleSave = {},
+                    onRetryTrackRecord = onRetryTrackRecord,
+                    now = now,
                 )
             }
         }
@@ -268,6 +298,7 @@ class ComposeScreenStatesTest {
                         band = it
                     },
                     onToggleSave = {},
+                    now = fixtureNow,
                 )
             }
         }
@@ -279,7 +310,8 @@ class ComposeScreenStatesTest {
         composeRule.onAllNodesWithText("5–10\"").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("Most likely: 7.2\" (p10–p90 spread)").assertIsDisplayed()
         composeRule.onNodeWithText("17°F • 15 mph").assertExists()
-        composeRule.onNodeWithText("Offline • Showing cached data", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("forecast_status").assertDoesNotExist()
+        composeRule.onNodeWithText("Made 10:00 PM MST (1 h ago)").assertExists()
 
         composeRule.onNodeWithText("Summit").performSemanticsAction(SemanticsActions.OnClick)
 
@@ -307,20 +339,124 @@ class ComposeScreenStatesTest {
     }
 
     @Test
-    fun forecastScreenShowsCachedBannerWhenShowingCachedData() {
+    fun forecastScreenShowsCachedBannerWithTheForecastsAgeAndRetry() {
+        var refreshCount = 0
         setForecastScreen(
+            onRefresh = { refreshCount++ },
             state = ForecastUiState(
                 selectedResortSlug = "alta",
                 forecast = altaForecast(),
                 isShowingCachedData = true,
+                isOffline = true,
                 cachedAtEpochMs = 1_765_000_000_000L,
             ),
         )
 
-        // The timestamp is locale- and zone-dependent, so match the fixed prefix only.
-        composeRule.onNodeWithText("Offline • Showing cached data (", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Offline cached data").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline, showing a saved forecast. Made 10:00 PM MST (1 h ago)").assertIsDisplayed()
+        composeRule.onNodeWithTag("forecast_made_at").assertDoesNotExist()
+        composeRule.onNodeWithText("Retry").performClick()
+        assertEquals(1, refreshCount)
         composeRule.onNodeWithText("Likely 24h Snowfall").assertExists()
+    }
+
+    private fun station(name: String, missing: List<String> = emptyList()) = SnotelObservation(
+        stationId = name, stationName = name, network = "SNOTEL", elevationM = 2938.0,
+        observedAt = "2026-12-10T05:00:00Z", snowDepthCm = 180.0, sweMm = 390.0,
+        snow24hCm = 0.0, snow72hCm = 34.0, tempC = -7.0, missing = missing,
+    )
+
+    @Test
+    fun forecastScreenShowsMissingReadingsAsDashesAndNamesSilentStations() {
+        setForecastScreen(
+            state = ForecastUiState(
+                selectedResortSlug = "alta",
+                forecast = altaForecast(),
+                observations = ObservationsResponse(
+                    resortSlug = "alta",
+                    resortName = "Alta",
+                    stations = listOf(
+                        station("Snowbird", missing = listOf("snow24hCm")),
+                        station("Atwater"),
+                        station("Mill-D").copy(observedAt = "2026-12-08T05:00:00Z"),
+                    ),
+                    updatedAt = "2026-12-10T05:00:00Z",
+                    unavailableStations = listOf(UnavailableStation("628", "Brighton")),
+                ),
+            ),
+        )
+
+        firstList().performScrollToNode(hasText("Past 24h: —"))
+        composeRule.onNodeWithContentDescription("Past 24h: not reported").assertExists()
+        // Atwater measured none, which is not the same as no reading.
+        composeRule.onNodeWithText("Past 24h: 0.0\"").assertExists()
+        composeRule.onNodeWithText("No recent reading from Brighton, Mill-D.").assertExists()
+        composeRule.onNodeWithText("Mill-D (SNOTEL)").assertDoesNotExist()
+    }
+
+    @Test
+    fun forecastScreenOnlyRulesOutAlertsWhenTheyWereChecked() {
+        val noAlerts = "No active weather alerts."
+        var state by mutableStateOf(ForecastUiState(selectedResortSlug = "alta", forecast = altaForecast()))
+        composeRule.setContent {
+            CirqueTheme {
+                ResortForecastScreen(
+                    state = state, isSaved = false, unitSystem = UnitSystem.IMPERIAL,
+                    onBack = {}, onRefresh = {}, onSelectBand = {}, onToggleSave = {}, now = fixtureNow,
+                )
+            }
+        }
+        assertNoListItem(hasTestTag("alerts_status"))
+
+        fun answer(status: AlertsStatus) = state.copy(
+            alerts = AlertsResponse("alta", "Alta", updatedAt = "2026-12-10T06:00:00Z", status = status),
+            alertsReceivedAtEpochMs = fixtureNow,
+        )
+        val messages = mapOf(
+            answer(AlertsStatus.CURRENT) to noAlerts,
+            answer(AlertsStatus.UNAVAILABLE) to "Weather alerts could not be checked.",
+            answer(AlertsStatus.UNKNOWN) to "Weather alerts could not be checked.",
+            answer(AlertsStatus.NOT_COVERED) to "No official alert service covers this mountain.",
+            state.copy(haveAlertsFailed = true) to "Weather alerts could not be checked.",
+        )
+        messages.forEach { (next, message) ->
+            state = next
+            composeRule.waitForIdle()
+            firstList().performScrollToNode(hasTestTag("alerts_status"))
+            composeRule.onNodeWithTag("alerts_status").assertTextEquals(message)
+        }
+    }
+
+    @Test
+    fun forecastScreenShowsTheTrackRecordAndReadsEachDayAsASentence() {
+        val record = CirqueApiClient.json.decodeFromString<TrackRecordResponse>(loadFixture("track-record-alta.json"))
+        setForecastScreen(
+            state = ForecastUiState(
+                selectedResortSlug = "alta", forecast = altaForecast(), trackRecord = record,
+            ),
+        )
+
+        firstList().performScrollToNode(hasTestTag("track_record_card"))
+        composeRule.onNodeWithText("3 of 4 snow days landed in the forecast range.").assertExists()
+        composeRule.onNodeWithContentDescription(
+            "Fri, Jan 8. Forecast 7.1\" to 16.1\", expected 11.0\". Measured 13.0\", in the forecast range.",
+        ).assertExists()
+        composeRule.onNodeWithText(record.truthNote).assertExists()
+    }
+
+    @Test
+    fun forecastScreenOffersRetryWhenTheTrackRecordFails() {
+        var retryCount = 0
+        setForecastScreen(
+            state = ForecastUiState(
+                selectedResortSlug = "alta", forecast = altaForecast(), hasTrackRecordFailed = true,
+            ),
+            onRetryTrackRecord = { retryCount++ },
+        )
+
+        firstList().performScrollToNode(hasTestTag("track_record_card"))
+        composeRule.onNodeWithText("Past forecasts could not be loaded.").assertExists()
+        composeRule.onNodeWithTag("track_record_retry").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, retryCount)
     }
 
     @Test
@@ -950,6 +1086,108 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("Score", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Forecast").performClick()
         assertEquals(rockies.first().slug, openedSlug)
+    }
+
+    @Test
+    fun mapPinsAreNamedButtonsThatTellNoSnowFromNoForecast() {
+        val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(3)
+        val leader = fixtureDashboard().leaders.first()
+        setMapScreen(
+            resorts = resorts,
+            leaders = listOf(
+                leader,
+                leader.copy(slug = resorts[1].slug, name = resorts[1].name, snow24h = SnowRange(0.0, 0.0, 0.0)),
+            ),
+        )
+
+        composeRule.onNodeWithTag("map_pin_${resorts[0].slug}")
+            .assertContentDescriptionEquals("${resorts[0].name}, 5–10\" of snow in 24 hours")
+            .assertIsSelected()
+            .assertWidthIsEqualTo(48.dp)
+            .assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithTag("map_pin_${resorts[1].slug}")
+            .assertContentDescriptionEquals("${resorts[1].name}, 0–0\" of snow in 24 hours")
+        composeRule.onNodeWithTag("map_pin_${resorts[2].slug}")
+            .assertContentDescriptionEquals("${resorts[2].name}, no current forecast")
+            .assertIsNotSelected()
+            // What TalkBack does on a double tap.
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("map_pin_${resorts[2].slug}").assertIsSelected()
+        composeRule.onNodeWithText(resorts[2].name).assertIsDisplayed()
+        composeRule.onNodeWithText("No current forecast").assertIsDisplayed()
+    }
+
+    @Test
+    fun mapPinsCanBeChosenWithAKeyboard() {
+        val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(2)
+        setMapScreen(resorts = resorts)
+
+        val pin = composeRule.onNodeWithTag("map_pin_${resorts[1].slug}")
+        pin.assertIsNotSelected()
+        pin.requestFocus()
+        pin.performKeyInput { pressKey(Key.Enter) }
+        pin.assertIsSelected()
+    }
+
+    @Test
+    fun mapPinsStayTappableAfterZoom() {
+        val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(3)
+        setMapScreen(resorts = resorts)
+        val pin = composeRule.onNodeWithTag("map_pin_${resorts[1].slug}")
+        val before = pin.getBoundsInRoot()
+
+        // Pinch around the pin itself, so it stays on the map.
+        pin.performTouchInput {
+            pinch(
+                start0 = center - Offset(20f, 0f), end0 = center - Offset(60f, 0f),
+                start1 = center + Offset(20f, 0f), end1 = center + Offset(60f, 0f),
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("The pinch should move the pin", pin.getBoundsInRoot() != before)
+        pin.assertIsNotSelected()
+        pin.performTouchInput { click(center) }
+        composeRule.mainClock.advanceTimeBy(500)
+        pin.assertIsSelected()
+    }
+
+    @Test
+    fun mapListOffersTheSameResortsAndOpensTheirForecast() {
+        val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(3)
+        var openedSlug: String? = null
+        setMapScreen(resorts = resorts, onSelectResort = { openedSlug = it })
+
+        composeRule.onNodeWithContentDescription("Show resorts as a list").performClick()
+        composeRule.onNodeWithTag("map_resort_list").performScrollToNode(hasText(resorts[2].name))
+        composeRule.onNodeWithText(resorts[2].name).performClick()
+        assertEquals(resorts[2].slug, openedSlug)
+    }
+
+    @Test
+    fun mountainsScreenNamesResortsWithoutAForecastAndMarksOldRows() {
+        val resorts = fixtureResorts().take(2)
+        val dashboard = fixtureDashboard()
+        setMountainsScreen(
+            state = MountainsUiState(
+                resorts = resorts,
+                dashboard = dashboard.copy(
+                    leaders = listOf(
+                        dashboard.leaders.first().copy(
+                            stale = true,
+                            generatedAt = Instant.now().minusSeconds(5 * 3600 + 60).toString(),
+                        ),
+                    ),
+                    unavailableSlugs = listOf(resorts[1].slug),
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithText("Forecasts made 5 h ago").assertExists()
+        firstList().performScrollToNode(hasText("5 h old"))
+        composeRule.onNodeWithText("5 h old").assertExists()
+        firstList().performScrollToNode(hasText("No current forecast"))
+        composeRule.onNodeWithText("No current forecast").assertExists()
     }
 
     // endregion
