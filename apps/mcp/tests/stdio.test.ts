@@ -865,6 +865,19 @@ test("evaluate_powder_alerts applies the shared powder alert semantics to compar
   }
 });
 
+test("get_resort_track_record refuses a record that does not say what it was compared with", async () => {
+  const record = { resortSlug: "alta", headline: "3 of 4 snow days landed in the forecast range.", days: [] };
+  routeOverrides.set("/v1/resorts/alta/track-record", () => Response.json(record));
+  try {
+    const result = await client.callTool({ name: "get_resort_track_record", arguments: { resort: "alta" } });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+    expect(JSON.stringify(result)).not.toContain("3 of 4");
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
 test("parity tools handle upstream 5xx and invalid JSON across all five endpoints", async () => {
   const parityCases: Array<{
     name: string;
