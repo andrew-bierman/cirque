@@ -170,7 +170,8 @@ export function pointLocationFromForecastSearch(
     latitude: search.lat,
     longitude: search.lon,
     elevationM: search.elevationM ?? 2500,
-    timezone: search.timezone ?? "UTC",
+    // The API resolves "auto" from the coordinates; UTC would shift every hour and day label
+    timezone: search.timezone ?? "auto",
     isCurated: false,
   };
 }

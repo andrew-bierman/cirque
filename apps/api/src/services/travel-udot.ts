@@ -498,7 +498,11 @@ async function fetchQualifiedJson(
     if (!response.ok) return null;
     const rawText = await response.text();
     if (rawText.length > MAX_RESPONSE_BYTES) return null;
-    return { payload: JSON.parse(rawText) as unknown, rawText };
+    const payload = JSON.parse(rawText) as unknown;
+    // ArcGIS reports failures as HTTP 200 with an `error` body. Storing one would erase the
+    // closures and alerts in the last good snapshot
+    if (!Array.isArray(asObject(payload)?.features)) return null;
+    return { payload, rawText };
   } catch {
     return null;
   }

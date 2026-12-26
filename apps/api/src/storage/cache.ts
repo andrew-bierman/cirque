@@ -665,6 +665,14 @@ export const VerificationLedgerResponseSchema = z.object({
 });
 export type VerificationLedgerResponse = z.infer<typeof VerificationLedgerResponseSchema>;
 
+/**
+ * CRPS is the integral of twice the pinball loss. Without the factor a forecast would look twice as
+ * good as a single-value model, whose CRPS is its absolute error.
+ */
+function crpsFromMeanPinballCm(meanPinballCm: number): number {
+  return roundTo(2 * meanPinballCm, 3);
+}
+
 export function parseNumericRecord(raw: unknown): Record<string, number> {
   if (typeof raw !== "string" || !raw) return {};
   try {
@@ -827,7 +835,7 @@ export async function getVerificationLedger(
               ? null
               : Number(row.observedSweMm),
           cirqueErrorCm: Number(row.cirqueErrorCm),
-          crpsCm: Number(row.crpsCm),
+          crpsCm: crpsFromMeanPinballCm(Number(row.crpsCm)),
           withinP10P90: Boolean(row.withinP10P90),
           rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
           scoredAt: row.scoredAt,
@@ -1043,7 +1051,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       const obs = Number(row.observedSnowCm);
       const cirqueErr = Number(row.cirqueErrorCm);
       const absErr = Math.abs(cirqueErr);
-      const crps = Number(row.crpsCm);
+      const crps = crpsFromMeanPinballCm(Number(row.crpsCm));
       const covered = row.withinP10P90 ? 1 : 0;
       const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
 

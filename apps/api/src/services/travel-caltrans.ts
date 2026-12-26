@@ -78,7 +78,10 @@ async function fetchQualifiedCaltransPayload(
     if (!response.ok) return null;
     const rawText = await response.text();
     if (rawText.length > MAX_RESPONSE_BYTES) return null;
-    return { payload: JSON.parse(rawText) as unknown, rawText };
+    const payload = JSON.parse(rawText) as unknown;
+    // A body without rows must not replace the last good snapshot
+    if (!Array.isArray(object(payload)?.data)) return null;
+    return { payload, rawText };
   } catch {
     return null;
   }

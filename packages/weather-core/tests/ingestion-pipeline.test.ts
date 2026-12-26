@@ -457,6 +457,45 @@ describe("window boundaries", () => {
     expect(await overnightAt(18)).toBe(true);
   });
 
+  it("keeps overnight snow within the ML 24h total it is part of", async () => {
+    const edgeModels = {
+      shortHorizon: spreadSensitiveWeights,
+      multiHorizon: spreadSensitiveWeights,
+    };
+    // Snow falls only overnight, so the overnight share is the whole total
+    const { bands } = await forecastFor(
+      setField(healthyHourly(), "precipitation", (h) => (h % 24 < 8 ? 6 : 0)),
+      { edgeModels },
+    );
+    for (const band of Object.values(bands) as BandForecast[]) {
+      expect(band.snow24h.p50Cm).toBeGreaterThan(0);
+      expect(band.snowOvernightCm).toBe(band.snow24h.p50Cm);
+    }
+  });
+
+  it("covers 168 hours in the ML 7d total when the forecast starts late in the day", async () => {
+    const edgeModels = {
+      shortHorizon: spreadSensitiveWeights,
+      multiHorizon: spreadSensitiveWeights,
+    };
+    // Starting at 20:00, hours 148..167 fall on an eighth calendar date
+    const snow7dAt = async (snowHour: number) => {
+      const times = hourlyTimes("2026-12-14T20:00:00Z", 240);
+      const hourly = setField(healthyHourly(times), "precipitation", (h) =>
+        h === snowHour ? 10 : 0,
+      );
+      const { bands } = await forecastFor(hourly, {
+        now: new Date("2026-12-14T20:00:00Z"),
+        edgeModels,
+      });
+      return bands.mid.snow7d.p50Cm;
+    };
+    const midweek = await snow7dAt(100);
+    expect(midweek).toBeGreaterThan(0);
+    expect(await snow7dAt(160)).toBe(midweek);
+    expect(await snow7dAt(168)).toBe(0);
+  });
+
   it("groups 25h and 23h DST days by local date without losing or double counting snow", async () => {
     const wallClock = (startUtc: string) =>
       Array.from({ length: HOURS }, (_, h) =>
