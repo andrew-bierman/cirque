@@ -16,34 +16,46 @@ Screenshot-only launch flags that size the window and step through the five Mac 
 Also pass `-ApplePersistenceIgnoreState YES`. The tour runs once per process (a second window does not restart it). Problems are printed to stderr with the `[cirque-tour]` prefix.
 
 ## Runner
-`screencapture -l` may need Screen Recording permission for the terminal running it.
+`screencapture -l` may need Screen Recording permission for the terminal running it. Window lookup uses `apps/apple/scripts/mac_window_id.py` (run with `uv`, since the system Python has no Quartz): it filters by owner PID and layer 0, picks the largest window, retries for 20 s, and exits non-zero with a message if no window appears. The loop below stops on any failure and never calls `screencapture -l ""`.
 
 ```sh
+set -euo pipefail
 APP=path/to/Debug/Cirque.app            # unsigned Debug build
-M=$HOME/.cache/cirque/mac-tour/markers; rm -rf "$M"; mkdir -p "$M" raw
-INTERVAL=30; SCREENS="forecast charts map compare accuracy"
-before=$(pgrep -x Cirque | sort)
-open -n "$APP" --args -ApplePersistenceIgnoreState YES \
+S=apps/apple/scripts; M=$HOME/.cache/cirque/mac-tour/markers; LOG=$HOME/.cache/cirque/mac-tour/app.log
+mkdir -p raw "$(dirname "$LOG")"; rm -rf "$M"; mkdir -p "$M"
+INTERVAL=30; SIZE=1440x900             # content size; see Calibration
+winid() { uv run --with pyobjc-framework-Quartz python -I "$S/mac_window_id.py" "$PID" "$@"; }
+
+before=$(pgrep -x Cirque | sort || true)
+open -n --stdout "$LOG" --stderr "$LOG" "$APP" --args -ApplePersistenceIgnoreState YES \
   -CirqueScreenshotTour forecast,charts,map,compare,accuracy \
-  -CirqueScreenshotWindowSize 1800x940 -CirqueScreenshotInterval $INTERVAL \
+  -CirqueScreenshotWindowSize "$SIZE" -CirqueScreenshotInterval $INTERVAL \
   -CirqueScreenshotMarkerDir "$M"
 sleep 2
 PID=$(comm -13 <(echo "$before") <(pgrep -x Cirque | sort) | tail -1)
-[ -n "$PID" ] || { echo "Cirque did not start"; exit 1; }
-trap 'kill -TERM "$PID" 2>/dev/null' EXIT
-for s in $SCREENS; do
+[ -n "$PID" ] || { echo "Cirque did not start"; cat "$LOG"; exit 1; }
+trap 'kill -TERM "$PID" 2>/dev/null || true' EXIT
+for s in forecast charts map compare accuracy; do
   waited=0
   until [ -f "$M/$s.ready" ]; do
     sleep 2; waited=$((waited+2))
     if [ $waited -gt $((60+INTERVAL)) ]; then
-      echo "timeout waiting for $s.ready: unsigned Debug build? marker dir writable? see app stderr [cirque-tour]"; exit 1
+      echo "timeout waiting for $s.ready (unsigned Debug build? marker dir writable?). App log:"; cat "$LOG"; exit 1
     fi
   done
-  wid=$(python3 -c "import Quartz;print(next(w['kCGWindowNumber'] for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly,0) if w['kCGWindowOwnerPID']==$PID and w['kCGWindowLayer']==0))")
+  wid=$(winid) || { echo "no window for pid $PID"; exit 1; }
   screencapture -o -l "$wid" "raw/$s.png"
 done
 ```
-Only the new PID is terminated; any Cirque you already have open is left alone. The accuracy step is a sheet over the same window.
+Only the new PID is terminated; any Cirque you already have open is left alone. The accuracy step is a sheet over the same window. The `[cirque-tour]` diagnostics land in `$LOG`.
+
+## Calibration (exact 1440x900 captures)
+The flag sets the **content** size. The captured window is content plus the title/toolbar height `t`, so a 1440x900 request captures about 1440x(900+t). Calibrate once:
+1. Launch the tour as above with `-CirqueScreenshotWindowSize 1440x900`, then run `winid --size` (prints `id width height` in points) and note `t = height - 900`.
+2. Relaunch with `-CirqueScreenshotWindowSize 1440x$((900 - t))`.
+3. Check a capture: `sips -g pixelWidth -g pixelHeight raw/forecast.png` should say 1440 and 900.
+
+On a 1x display pixels equal points. On a 2x (Retina) display the PNG is 2x the points (2880x1800 for the same window), which is what the store wants natively. I kept the flag as content size rather than setting the window frame through AppKit: it needs no extra app code, and the calibration is a one-time measurement.
 
 ## Display
-Check `system_profiler SPDisplaysDataType`. A 1x display gives 1 px per point, and `frame_asc_screenshots.py` resizes the raw capture into the 2880x1800 frame (about 1.3x for 1800x940). True 2x needs a Retina display.
+Check `system_profiler SPDisplaysDataType`. A 1x display gives 1 px per point, and `frame_asc_screenshots.py` resizes the raw capture into the 2880x1800 frame (about 1.5x for 1440x900; a larger window such as 1800x940 lowers that to about 1.3x if the screen fits it). True 2x needs a Retina display.
