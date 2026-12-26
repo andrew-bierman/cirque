@@ -74,11 +74,11 @@ public struct AccuracyView: View {
             if let cirqueModel {
                 let typicalError = CirqueUnits.formatSnow(cirqueModel.maeCm, unit: store.unitSystem)
                 Text(
-                    "Raw weather models miss mountain storms because their grids flatten steep peaks and assume a flat 10:1 snow ratio. Cirque's ML ensemble learns from real SNOTEL snow stakes—keeping typical forecast error within \(typicalError) across \(cirqueModel.sampleCount.formatted()) verified events."
+                    "Raw weather models miss mountain storms because their grids flatten steep peaks and assume a flat 10:1 snow ratio. Cirque's ML ensemble learns from real SNOTEL and station observations—keeping typical forecast error within \(typicalError) across \(cirqueModel.sampleCount.formatted()) verified events."
                 )
             } else {
                 Text(
-                    "Cirque calibrates raw weather models against real SNOTEL snow stakes so mountain snowfall totals and snow quality match what actually falls on the hill."
+                    "Cirque calibrates raw weather models against real SNOTEL and station observations so mountain snowfall totals and snow quality match what actually falls on the hill."
                 )
             }
 
@@ -108,7 +108,7 @@ public struct AccuracyView: View {
 
             if hasRows {
                 if let verifiedAt = live.lastVerifiedAt {
-                    LabeledContent("Last verified", value: verifiedAt)
+                    LabeledContent("Last verified", value: VerificationTimestamp.display(verifiedAt))
                 }
                 ForEach(live.models) { model in
                     metricsRow(
