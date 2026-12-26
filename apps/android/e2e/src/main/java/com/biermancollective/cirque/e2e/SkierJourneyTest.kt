@@ -2,6 +2,7 @@ package com.biermancollective.cirque.e2e
 
 import android.content.Context
 import android.content.Intent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +19,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -102,14 +104,24 @@ class SkierJourneyTest {
         launchApp()
         openUtahOnTheMap()
         val pin = find(By.descStartsWith("Snowbird, "))
-        assertTrue("Got ${pin.contentDescription}", pin.contentDescription == "Snowbird, no current forecast")
-        assertFalse("Alta is selected first", pin.isSelected)
+        assertEquals("Snowbird, no current forecast", pin.contentDescription)
+        assertTrue("Alta is selected first", find(By.descStartsWith("Alta Ski Area, ")).isChecked)
+        assertFalse("Only one pin is selected", pin.isChecked)
+
+        selectPin("Snowbird, ")
+        // The card under the map.
+        find(By.text("Snowbird"))
+        find(By.text("No current forecast"))
+        assertTrue("Snowbird is selected now", find(By.descStartsWith("Snowbird, ")).isChecked)
     }
 
-    /** Picks Alta by the name TalkBack reads, then opens it. */
+    /** Moves to Snowbird and back to Alta by the names TalkBack reads, then opens Alta. */
     private fun openAltaFromTheMap() {
         openUtahOnTheMap()
-        find(By.descStartsWith("Alta Ski Area, ")).click()
+        selectPin("Snowbird, ")
+        find(By.text("Snowbird"))
+        selectPin("Alta Ski Area, ")
+        find(By.text("Alta Ski Area"))
         find(By.text("Forecast")).click()
         find(By.text("Likely 24h Snowfall"))
     }
@@ -118,11 +130,25 @@ class SkierJourneyTest {
         find(By.text("Map")).click()
         find(By.desc("Show resorts as a list"))
         val region = By.text("Utah Wasatch")
-        repeat(12) {
-            if (device.hasObject(inApp(region))) return@repeat
+        for (swipe in 1..40) {
+            if (device.hasObject(inApp(region))) break
+            // The row of regions is the first thing on the screen that scrolls.
             find(By.scrollable(true)).scroll(Direction.RIGHT, 0.7f)
         }
         find(region).click()
+    }
+
+    /** What TalkBack does on a double tap. A tap by position could land on a neighbouring pin. */
+    private fun selectPin(namePrefix: String) {
+        find(By.descStartsWith(namePrefix))
+        fun search(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? = when {
+            node == null -> null
+            node.contentDescription?.startsWith(namePrefix) == true -> node
+            else -> (0 until node.childCount).firstNotNullOfOrNull { search(node.getChild(it)) }
+        }
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+        val pin = requireNotNull(search(root)) { "No pin named $namePrefix" }
+        assertTrue("$namePrefix cannot be selected", pin.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private fun launchApp() {
