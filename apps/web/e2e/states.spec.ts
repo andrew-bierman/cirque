@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page, Route } from "@playwright/test";
 import {
   getFixtureAccuracy,
@@ -189,6 +190,279 @@ test.describe("Cirque Web loading, error, and empty states", () => {
         page.getByRole("tabpanel").getByText("SNOTEL observations unavailable"),
       ).toBeVisible();
       await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
+    });
+  });
+
+  test.describe("age and gaps", () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+    async function serveForecast(page: Page, hours: number, cacheStatus: "hit" | "stale") {
+      const forecast = getFixtureForecast("alta");
+      forecast.provenance = { ...forecast.provenance, generatedAt: hoursAgo(hours), cacheStatus };
+      await page.route("**/v1/resorts/alta/forecast", (route) => fulfillJson(route, forecast));
+    }
+
+    test("the forecast says when it was made, and its age moves on without a reload", async ({
+      page,
+    }) => {
+      await page.clock.install();
+      await serveForecast(page, 0.5, "hit");
+      await page.goto("/forecast/alta");
+      const made = page.getByTestId("forecast-made");
+      await expect(made).toHaveText(/^Made \d{1,2}:\d{2} [AP]M M[SD]T \(\d+ min ago\)$/);
+      await expect(page.getByTestId("stale-cache-retry-banner")).toHaveCount(0);
+
+      await page.clock.fastForward("04:00:00");
+      await expect(made).toHaveText(/\(4 h ago\)$/);
+      await expect(page.getByTestId("stale-cache-retry-banner")).toContainText(
+        "This forecast is out of date.",
+      );
+    });
+
+    test("an old forecast has a worded banner with Retry", async ({ page }) => {
+      await serveForecast(page, 5, "stale");
+      await page.goto("/forecast/alta");
+      const banner = page.getByTestId("stale-cache-retry-banner");
+      await expect(banner).toContainText(
+        /Weather models could not be reached\. Made \d{1,2}:\d{2} [AP]M M[SD]T \(5 h ago\)/,
+      );
+      await serveForecast(page, 0.1, "hit");
+      await banner.getByRole("button", { name: "Retry" }).click();
+      await expect(banner).toHaveCount(0);
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    });
+
+    for (const cause of ["the API fails", "the connection is lost"]) {
+      test(`a page left open past 12 hours drops its forecast when ${cause}`, async ({
+        page,
+        context,
+      }) => {
+        await page.clock.install();
+        await serveForecast(page, 0.5, "hit");
+        await page.goto("/forecast/alta");
+        await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+
+        const isOffline = cause === "the connection is lost";
+        if (isOffline) await context.setOffline(true);
+        await page.route("**/v1/resorts/alta/forecast", (route) =>
+          fulfillJson(route, { error: "forecast_unavailable" }, 503),
+        );
+        await page.clock.fastForward("13:00:00");
+        const error = page.getByText("Unable to load forecast for Alta Ski Area");
+        await expect(error).toBeVisible();
+        await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+        const retry = page.getByRole("button", { name: "Retry" });
+        await retry.click();
+        // Once the API's own message shows, no automatic attempt is left
+        if (!isOffline) await expect(page.getByText("forecast_unavailable")).toBeVisible();
+        await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+
+        // Made just now, by the page's own clock
+        await serveForecast(page, -13, "hit");
+        if (isOffline) {
+          // The waiting request goes out by itself
+          await context.setOffline(false);
+        } else {
+          await retry.click();
+        }
+        await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+      });
+    }
+
+    test("day-old and bundled station readings are never shown as current", async ({ page }) => {
+      const observations = getFixtureObservations("alta");
+      const [first] = observations.stations;
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: [{ ...first, stationName: "Quiet Ridge", observedAt: hoursAgo(25) }],
+        }),
+      );
+      await page.goto("/forecast/alta");
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      await expect(page.getByRole("tabpanel")).toContainText(
+        "No snow depth reading in the last 24 hours from Quiet Ridge.",
+      );
+      await expect(page.getByTestId("hero-observed-snotel")).toHaveCount(0);
+
+      // On the dev server an aborted request falls back to the bundled readings
+      await page.route("**/v1/resorts/jackson-hole/observations", (route) => route.abort());
+      await page.goto("/forecast/jackson-hole");
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      await expect(page.getByText("SNOTEL observations unavailable")).toBeVisible();
+      await expect(page.getByTestId("hero-observed-snotel")).toHaveCount(0);
+    });
+
+    test("Compare names a gap that the saved dashboard does not have", async ({ page }) => {
+      await page.route("**/v1/compare", (route) =>
+        route.fulfill({
+          json: getFixtureCompare().filter(({ slug }) => slug !== "alta"),
+          headers: { "X-Cirque-Unavailable-Slugs": "alta" },
+        }),
+      );
+      await page.goto("/dashboard");
+      await expect(page.getByTestId("forecast-made")).toBeVisible();
+      await page
+        .getByRole("navigation", { name: "Cirque views" })
+        .getByRole("link", { name: "Compare" })
+        .click();
+      await expect(
+        page
+          .getByRole("list", { name: "Resorts with no current forecast" })
+          .getByRole("link", { name: "Alta Ski Area" }),
+      ).toBeVisible();
+    });
+
+    test("the map invents no snow line, names its gaps, and keeps a station popup open", async ({
+      page,
+    }) => {
+      const observations = getFixtureObservations("alta");
+      await page.clock.install();
+      await page.route("**/v1/compare", (route) =>
+        route.fulfill({
+          json: getFixtureCompare().filter(({ slug }) => slug !== "alta"),
+          headers: { "X-Cirque-Unavailable-Slugs": "alta" },
+        }),
+      );
+      await page.route("**/v1/resorts/alta/forecast", (route) =>
+        fulfillJson(route, { error: "forecast_unavailable" }, 503),
+      );
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: observations.stations.map((station, index) =>
+            index === 0 ? { ...station, observedAt: hoursAgo(25) } : station,
+          ),
+        }),
+      );
+      await page.goto("/map/alta");
+      await expect(page.getByText("No current forecast: Alta Ski Area")).toBeVisible();
+      await page.getByTestId("map-layers-toggle").click();
+      const snowLine = page
+        .getByTestId("map-layers-drawer")
+        .getByRole("button", { name: /Live Snow Line/ });
+      await expect(snowLine).toBeDisabled();
+      await expect(snowLine).toContainText("No current forecast");
+      await expect(page.getByText("Live Snow Line:")).toHaveCount(0);
+      await page.getByTestId("map-layers-toggle").click();
+
+      // Only a browser without WebGL has no markers to open
+      const supportsWebgl = await page.evaluate(() =>
+        Boolean(document.createElement("canvas").getContext("webgl2")),
+      );
+      if (!supportsWebgl) return;
+      const pin = page.locator(".cirque-snotel-pin-wrapper").first();
+      await pin.dispatchEvent("click");
+      const popup = page.locator(".cirque-map-popup", { hasText: "Snow Depth" });
+      await expect(popup).toContainText(/Read .* \(1 h ago\)/);
+      await page.clock.fastForward("00:03:00");
+      await settleFrames(page);
+      await expect(popup).toBeVisible();
+    });
+
+    test("a station value that was not reported is a dash, and a silent station is named", async ({
+      page,
+    }) => {
+      const observations = getFixtureObservations("alta");
+      const [first] = observations.stations;
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: [{ ...first, snow24hCm: 0, missing: ["snow24hCm"] }],
+          unavailableStations: [{ stationId: "1:UT:SNTL", stationName: "Quiet Ridge" }],
+        }),
+      );
+      await page.goto("/forecast/alta");
+      await expect(page.getByTestId("hero-observed-snotel")).toContainText(
+        "Past 24h snow not reported",
+      );
+      await expect(page.getByText("No new snow in past 24h")).toHaveCount(0);
+
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      const panel = page.getByRole("tabpanel");
+      await expect(panel.getByText("24h Obs").locator("xpath=following-sibling::p")).toHaveText("—");
+      await expect(panel.getByText(/^Read \d{1,2}:\d{2} [AP]M M[SD]T \(1 h ago\)$/)).toBeVisible();
+      await expect(panel).toContainText(
+        "No snow depth reading in the last 24 hours from Quiet Ridge.",
+      );
+    });
+
+    test("alerts from an outage say when they were last checked", async ({ page }) => {
+      await page.route("**/v1/resorts/alta/alerts", (route) =>
+        fulfillJson(route, {
+          ...getFixtureAlerts("alta"),
+          status: "unavailable",
+          updatedAt: hoursAgo(2),
+        }),
+      );
+      await page.goto("/forecast/alta");
+      const alerts = page.getByRole("region", { name: "Active weather alerts" });
+      await expect(alerts.getByText("Winter Storm Warning", { exact: true })).toBeVisible();
+      await expect(alerts).toContainText(/Alerts could not be updated\. Last checked .* \(2 h ago\)/);
+    });
+
+    test("an answer without a status, and a mountain with no service, are never all-clear", async ({
+      page,
+    }) => {
+      const { status: _status, ...unknown } = { ...getFixtureAlerts("alta"), alerts: [] };
+      await page.route("**/v1/resorts/alta/alerts", (route) => fulfillJson(route, unknown));
+      await page.goto("/forecast/alta");
+      await page.getByRole("tab", { name: "Wind & Advisories" }).click();
+      await expect(page.getByRole("tabpanel").getByText("Alerts unavailable")).toBeVisible();
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+
+      await page.route("**/v1/resorts/niseko/alerts", (route) =>
+        fulfillJson(route, { ...getFixtureAlerts("niseko"), alerts: [], status: "not_covered" }),
+      );
+      await page.goto("/forecast/niseko");
+      await page.getByRole("tab", { name: "Wind & Advisories" }).click();
+      await expect(page.getByRole("tabpanel")).toContainText(
+        "The US National Weather Service does not cover this mountain.",
+      );
+      await expect(page.getByText(ALL_CLEAR_ALERTS_COPY)).toHaveCount(0);
+    });
+
+    test("rankings end with the resorts that have no current forecast", async ({ page }) => {
+      const without = <T extends { slug: string }>(items: T[]) =>
+        items.filter(({ slug }) => slug !== "alta");
+      const dashboard = getFixtureDashboard();
+      await page.route("**/v1/dashboard*", (route) =>
+        fulfillJson(route, {
+          ...dashboard,
+          leaders: without(dashboard.leaders),
+          unavailableSlugs: ["alta"],
+        }),
+      );
+      await page.route("**/v1/compare", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "X-Cirque-Unavailable-Slugs": "alta" },
+          body: JSON.stringify(without(getFixtureCompare())),
+        }),
+      );
+      await page.addInitScript(() => {
+        const key = "cirque.user-state";
+        const state = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+        state.powderAlertRules = [
+          { id: "a", resortSlug: "alta", minSnow24hCm: 5, minPowderScore: 5, isEnabled: true },
+        ];
+        window.localStorage.setItem(key, JSON.stringify(state));
+      });
+
+      for (const path of ["/dashboard", "/compare"]) {
+        await page.goto(path);
+        const unavailable = page.getByRole("list", { name: "Resorts with no current forecast" });
+        await expect(unavailable.getByRole("link", { name: "Alta Ski Area" })).toBeVisible();
+        await expect(unavailable).toContainText("No current forecast");
+        await expect(page.getByTestId("forecast-made")).toHaveText(/^Forecasts made \d+ min ago$/);
+      }
+
+      await page.goto("/dashboard");
+      const powderAlerts = page.getByTestId("powder-alerts-card");
+      await expect(powderAlerts).toContainText("Not checked, no current forecast: Alta Ski Area");
+      await expect(powderAlerts.getByRole("list", { name: "Triggered powder alerts" })).toHaveCount(0);
     });
   });
 
@@ -638,6 +912,8 @@ test.describe("Cirque Web loading, error, and empty states", () => {
     await expect(banner.getByRole("img", { name: /^Preview data/ })).toBeVisible();
     await expect(banner.getByRole("img", { name: /^Offline/ })).toHaveCount(0);
 
+    // A module still loading when the network goes would make the page reload itself
+    await page.waitForLoadState("networkidle");
     await context.setOffline(true);
     await page.evaluate(() => {
       window.dispatchEvent(new Event("offline"));

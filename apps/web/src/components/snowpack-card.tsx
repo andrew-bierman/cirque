@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatReading, formatTimeWithAge } from "@/lib/data-source";
 import { type UnitSystem, formatElevation, formatSnow, formatSwe, formatTemp } from "@/lib/units";
 import type { ObservationsResponse } from "@cirque/contracts";
 import { AlertCircle, Radio, RefreshCw } from "lucide-react";
@@ -13,6 +14,8 @@ export interface SnowpackCardProps {
   isError?: boolean;
   onRetry?: () => void;
   unit: UnitSystem;
+  timezone: string;
+  now: number | null;
   embedded?: boolean;
 }
 
@@ -24,6 +27,8 @@ export function SnowpackCard({
   isError = false,
   onRetry,
   unit,
+  timezone,
+  now,
   embedded = false,
 }: SnowpackCardProps) {
   if (isLoading) {
@@ -54,7 +59,10 @@ export function SnowpackCard({
   }
 
   const stations = observations?.stations ?? [];
-  const isUnavailable = isError || Boolean(observations?.unavailableStations?.length);
+  const silentStations = (observations?.unavailableStations ?? [])
+    .map(({ stationName }) => stationName)
+    .join(", ");
+  const isUnavailable = isError || silentStations !== "";
 
   const body =
     stations.length === 0 && isUnavailable ? (
@@ -68,7 +76,10 @@ export function SnowpackCard({
           <div>
             <p className="font-semibold text-ink">SNOTEL observations unavailable</p>
             <p className="text-ink-muted">
-              Could not load station measurements; modeled snowpack estimates are still shown.
+              {silentStations
+                ? `No snow depth reading in the last 24 hours from ${silentStations}.`
+                : "Could not load station measurements."}{" "}
+              Modeled snowpack estimates are still shown.
             </p>
           </div>
         </div>
@@ -99,9 +110,12 @@ export function SnowpackCard({
                   {station.network} {station.stationId} •{" "}
                   {formatElevation(station.elevationM, unit)}
                 </p>
+                <p className="text-xs text-ink-muted tabular-nums">
+                  Read {formatTimeWithAge(station.observedAt, timezone, now)}
+                </p>
               </div>
               <span className="text-xs font-medium text-ink-secondary tabular-nums">
-                Station {formatTemp(station.tempC, unit)}
+                Station {formatReading(station, "tempC", (value) => formatTemp(value, unit))}
               </span>
             </div>
 
@@ -115,24 +129,29 @@ export function SnowpackCard({
               <div>
                 <p className="text-xs text-ink-muted">SWE</p>
                 <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
-                  {formatSwe(station.sweMm, unit)}
+                  {formatReading(station, "sweMm", (value) => formatSwe(value, unit))}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-ink-muted">24h Obs</p>
                 <p className="mt-0.5 text-lg font-semibold text-glacier tabular-nums">
-                  {formatSnow(station.snow24hCm, unit)}
+                  {formatReading(station, "snow24hCm", (value) => formatSnow(value, unit))}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-ink-muted">72h Obs</p>
                 <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
-                  {formatSnow(station.snow72hCm, unit)}
+                  {formatReading(station, "snow72hCm", (value) => formatSnow(value, unit))}
                 </p>
               </div>
             </div>
           </div>
         ))}
+        {silentStations && (
+          <p className="pt-4 text-xs text-ink-secondary">
+            No snow depth reading in the last 24 hours from {silentStations}.
+          </p>
+        )}
       </div>
     );
 

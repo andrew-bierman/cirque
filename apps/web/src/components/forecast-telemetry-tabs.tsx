@@ -1,13 +1,13 @@
 import { ModelComparison } from "@/components/model-comparison";
 import { SnowfallChart } from "@/components/snowfall-chart";
 import {
-  type AlertsStatus,
   PhysicsTelemetryPanel,
   SnowpackTelemetryPanel,
   WindTelemetryPanel,
 } from "@/components/telemetry-panels";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { AlertsSource } from "@/lib/data-source";
 import type { ForecastHorizon } from "@/lib/hourly";
 import type { UnitSystem } from "@/lib/units";
 import type {
@@ -15,7 +15,6 @@ import type {
   ElevationBandKey,
   ForecastResponse,
   ObservationsResponse,
-  WeatherAlert,
 } from "@cirque/contracts";
 import { useMemo, useState } from "react";
 
@@ -28,8 +27,8 @@ export interface ForecastTelemetryTabsProps {
   observationsLoading: boolean;
   observationsError?: boolean;
   onRetryObservations?: () => void;
-  alerts: WeatherAlert[];
-  alertsStatus?: AlertsStatus;
+  alerts: AlertsSource;
+  now: number | null;
   onRetryAlerts?: () => void;
   horizon: ForecastHorizon;
   onHorizonChange: (horizon: ForecastHorizon) => void;
@@ -74,7 +73,7 @@ export function ForecastTelemetryTabs({
   observationsError = false,
   onRetryObservations,
   alerts,
-  alertsStatus = "ok",
+  now,
   onRetryAlerts,
   horizon,
   onHorizonChange,
@@ -156,6 +155,7 @@ export function ForecastTelemetryTabs({
               observationsLoading={observationsLoading}
               observationsError={observationsError}
               onRetryObservations={onRetryObservations}
+              now={now}
               totalSwe48hMm={totalSwe48hMm}
             />
           </TabsContent>
@@ -166,7 +166,7 @@ export function ForecastTelemetryTabs({
               band={band}
               unit={unit}
               alerts={alerts}
-              alertsStatus={alertsStatus}
+              now={now}
               onRetryAlerts={onRetryAlerts}
               peakGust48hKph={peakGust48hKph}
             />

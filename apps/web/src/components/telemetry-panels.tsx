@@ -5,6 +5,7 @@ import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
+import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
   STORM_SLAB_WIND_THRESHOLD_KPH,
@@ -27,7 +28,6 @@ import type {
   ElevationBandKey,
   ForecastResponse,
   ObservationsResponse,
-  WeatherAlert,
 } from "@cirque/contracts";
 import {
   AlertCircle,
@@ -40,15 +40,6 @@ import {
   Wind,
 } from "lucide-react";
 
-/**
- * Fetch state of the NWS alerts feed for the active location.
- * - `loading`: first request still in flight (nothing cached)
- * - `error`: request failed and nothing is cached
- * - `unavailable`: alerts are not offered for this location (global point forecasts)
- * - `ok`: `alerts` is authoritative, including the genuine empty case
- */
-export type AlertsStatus = "loading" | "error" | "unavailable" | "ok";
-
 export function SnowpackTelemetryPanel({
   forecast,
   band,
@@ -57,6 +48,7 @@ export function SnowpackTelemetryPanel({
   observationsLoading,
   observationsError = false,
   onRetryObservations,
+  now,
   totalSwe48hMm,
 }: {
   forecast: ForecastResponse;
@@ -66,6 +58,7 @@ export function SnowpackTelemetryPanel({
   observationsLoading: boolean;
   observationsError?: boolean;
   onRetryObservations?: () => void;
+  now: number | null;
   totalSwe48hMm: number;
 }) {
   const extendedDays = band.daily.slice(2, 7);
@@ -82,6 +75,8 @@ export function SnowpackTelemetryPanel({
         isLoading={observationsLoading}
         isError={observationsError}
         onRetry={onRetryObservations}
+        timezone={forecast.timezone}
+        now={now}
         unit={unit}
         embedded
       />
@@ -145,20 +140,22 @@ export function WindTelemetryPanel({
   forecast,
   band,
   unit,
-  alerts,
-  alertsStatus = "ok",
+  alerts: source,
+  now,
   onRetryAlerts,
   peakGust48hKph,
 }: {
   forecast: ForecastResponse;
   band: BandForecast;
   unit: UnitSystem;
-  alerts: WeatherAlert[];
-  alertsStatus?: AlertsStatus;
+  alerts: AlertsSource;
+  now: number | null;
   onRetryAlerts?: () => void;
   peakGust48hKph: number;
 }) {
   const slabAdvisory = getStormSlabAdvisory(band);
+  const { alerts, state } = source;
+  const lastChecked = formatLastChecked(source, forecast.timezone, now);
   const hasSevereAlert = alerts.some((alert) => isSevereAlertSeverity(alert.severity));
 
   return (
@@ -223,7 +220,7 @@ export function WindTelemetryPanel({
             Weather &amp; Avalanche Advisories
           </h3>
 
-          {alerts.length > 0 ? null : alertsStatus === "loading" ? (
+          {alerts.length > 0 ? null : state === "loading" ? (
             <div
               role="status"
               aria-busy="true"
@@ -233,7 +230,7 @@ export function WindTelemetryPanel({
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
               <span>Checking NWS advisories…</span>
             </div>
-          ) : alertsStatus === "error" ? (
+          ) : state === "unavailable" ? (
             <div
               role="group"
               aria-label="Alerts unavailable"
@@ -245,6 +242,7 @@ export function WindTelemetryPanel({
                   <p className="font-semibold text-ink">Alerts unavailable</p>
                   <p className="text-ink-muted">
                     Could not reach the NWS advisory feed, so active advisories may not be shown.
+                    {lastChecked && ` ${lastChecked}`}
                   </p>
                 </div>
               </div>
@@ -260,10 +258,14 @@ export function WindTelemetryPanel({
                 </Button>
               )}
             </div>
-          ) : alertsStatus === "unavailable" ? (
+          ) : state === "not_covered" || state === "not_offered" ? (
             <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
               <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-              <span>NWS advisories are not available for this location.</span>
+              <span>
+                {state === "not_covered"
+                  ? "The US National Weather Service does not cover this mountain. Check the local weather service for alerts."
+                  : "NWS advisories are not available for this location."}
+              </span>
             </div>
           ) : (
             <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
@@ -274,6 +276,11 @@ export function WindTelemetryPanel({
 
           {alerts.length > 0 && (
             <div className="space-y-3">
+              {lastChecked && (
+                <p className="text-xs text-ink-secondary tabular-nums">
+                  Alerts could not be updated. {lastChecked}
+                </p>
+              )}
               {alerts.map((alert) => {
                 const severe = isSevereAlertSeverity(alert.severity);
                 return (
@@ -369,25 +376,25 @@ export function PhysicsTelemetryPanel({
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(snowLineM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">{snowLineRelation}</p>
+          <dd className="mt-1 text-xs text-ink-muted">{snowLineRelation}</dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Freezing Level (48h)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(freezingLevelM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted tabular-nums">
+          <dd className="mt-1 text-xs text-ink-muted tabular-nums">
             Range: {formatElevation(minFreezeM, unit)}–{formatElevation(maxFreezeM, unit)}
-          </p>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">24h Crystal Ratio (SLR)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatSlr(band.avgSlr24h)}
           </dd>
-          <div className="mt-1.5">
+          <dd className="mt-1.5">
             <SnowQualityBadge quality={band.snowQuality} compact />
-          </div>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Orographic Gain (48h)</dt>
@@ -398,7 +405,7 @@ export function PhysicsTelemetryPanel({
               unit,
             )}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">Summit gain over base</p>
+          <dd className="mt-1 text-xs text-ink-muted">Summit gain over base</dd>
         </div>
       </dl>
     </div>

@@ -1,6 +1,7 @@
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { SortableHeaderButton } from "@/components/ui/sortable-header";
+import { getOldRankingLabel } from "@/lib/data-source";
 import type { PowderThreshold, RegionFilter } from "@/lib/compare-utils";
 import type { SavedMountain } from "@/lib/store";
 import { getAriaSort } from "@/lib/table-sort";
@@ -38,6 +39,7 @@ export function CompareMobileList({
   savedCuratedSlugs,
   selectedSlug,
   unit,
+  now,
   onSelectResort,
   onToggleSaveMountain,
 }: {
@@ -47,6 +49,7 @@ export function CompareMobileList({
   savedCuratedSlugs: ReadonlySet<string>;
   selectedSlug: string;
   unit: UnitSystem;
+  now: number | null;
   onSelectResort: (slug: string) => void;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 }) {
@@ -66,6 +69,7 @@ export function CompareMobileList({
         const item = row.original;
         const isSelected = item.slug === selectedSlug;
         const isSaved = savedCuratedSlugs.has(item.slug);
+        const oldLabel = getOldRankingLabel(item, now);
         return (
           <div
             key={row.id}
@@ -110,6 +114,7 @@ export function CompareMobileList({
                   <p className="truncate font-semibold text-ink">{item.name}</p>
                   <p className="truncate text-xs text-ink-secondary tabular-nums">
                     {item.region} • Mid {formatElevation(item.midElevationM, unit)}
+                    {oldLabel && ` • ${oldLabel}`}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">

@@ -28,6 +28,8 @@ import { useEffect, useRef, useState } from "react";
 export interface ResortHeaderProps {
   resort: Resort;
   forecast: ForecastResponse;
+  /** When the forecast was made, such as "Made 2:00 AM MST (5 h ago)". */
+  madeLabel: string;
   observations?: ObservationsResponse;
   selectedBand: ElevationBandKey;
   onSelectBand: (band: ElevationBandKey) => void;
@@ -60,6 +62,7 @@ function getPowderTier(powderScore: number): string {
 export function ResortHeader({
   resort,
   forecast,
+  madeLabel,
   observations,
   selectedBand,
   onSelectBand,
@@ -129,6 +132,9 @@ export function ResortHeader({
               )
             </span>
           </div>
+          <p data-testid="forecast-made" className="text-xs text-ink-muted tabular-nums">
+            {madeLabel}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:justify-end sm:pt-0.5">
@@ -161,7 +167,7 @@ export function ResortHeader({
               copyState === "copied"
                 ? "border-glacier/40 bg-glacier-soft text-glacier"
                 : copyState === "failed"
-                  ? "border-rose/40 bg-rose/10 text-rose"
+                  ? "border-rose/40 bg-rose/10 text-rose-ink"
                   : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
             )}
           >

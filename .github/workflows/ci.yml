@@ -108,6 +108,27 @@ jobs:
       - name: Run Playwright E2E tests
         run: bun run test:e2e
 
+  web-e2e-stack:
+    name: Web E2E Stack (built site, local API, stubbed feeds)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Playwright Chromium
+        run: cd apps/web && bunx playwright install --with-deps chromium
+
+      - name: Run the built site against the local API
+        run: bun run test:e2e:stack
+
   web-e2e-live:
     name: Web E2E Live (Playwright)
     runs-on: ubuntu-latest
@@ -143,7 +164,11 @@ jobs:
             cat apps/api/.wrangler-dev.log
             exit 1
           fi
-          bun --cwd apps/web test:e2e:live
+          if ! bun --cwd apps/web test:e2e:live; then
+            # This suite uses the real feeds, so say which ones failed
+            grep -A 5 "models unavailable" apps/api/.wrangler-dev.log | tail -n 60 || true
+            exit 1
+          fi
 
   apple-swiftui:
     name: Apple SwiftUI (macOS 15)

@@ -9,6 +9,7 @@ import {
 import { type ReactNode, Suspense, lazy, useEffect } from "react";
 import appCss from "../index.css?url";
 import {
+  QUERY_CACHE_BUSTER,
   QUERY_CACHE_MAX_AGE_MS,
   createQueryPersister,
 } from "../lib/query-persistence";
@@ -76,6 +77,7 @@ function RootComponent() {
         queryClient,
         persister,
         maxAge: QUERY_CACHE_MAX_AGE_MS,
+        buster: QUERY_CACHE_BUSTER,
       });
       unsubscribe = unsub;
     };

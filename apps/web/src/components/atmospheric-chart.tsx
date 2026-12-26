@@ -1,6 +1,8 @@
+import { ChartDataTable } from "@/components/chart-data-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { describeAtmosphere } from "@/lib/chart-text";
 import { formatResortTime } from "@/lib/hourly";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
@@ -139,6 +141,7 @@ function AtmosphericChartCanvas({
   windUnit,
   freezingThreshold,
   windHoldThreshold,
+  summary,
 }: {
   data: AtmosphericDatum[];
   mode: AtmosphericMode;
@@ -147,6 +150,7 @@ function AtmosphericChartCanvas({
   windUnit: string;
   freezingThreshold: number;
   windHoldThreshold: number;
+  summary: string;
 }) {
   const {
     Area,
@@ -161,7 +165,7 @@ function AtmosphericChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <div role="img" aria-label="Atmospheric temperature and wind chart" className="h-full w-full">
+    <div role="img" aria-label={summary} className="h-full w-full">
       <ResponsiveContainer width="100%" height="100%">
       <ComposedChart data={data} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
         <defs>
@@ -376,6 +380,8 @@ export function AtmosphericChart({
     };
   }, [band.elevationM, band.hourly, timezone, unit]);
 
+  const text = useMemo(() => describeAtmosphere(data, mode, unit), [data, mode, unit]);
+
   const modeSelector = lockedMode ? null : (
     <Tabs value={mode} onValueChange={(v) => setSelectedMode(v as AtmosphericMode)}>
       <TabsList className="flex-wrap">
@@ -419,6 +425,7 @@ export function AtmosphericChart({
               windUnit={windUnit}
               freezingThreshold={freezingThreshold}
               windHoldThreshold={windHoldThreshold}
+              summary={text.summary}
             />
           </Suspense>
         ) : (
@@ -469,6 +476,11 @@ export function AtmosphericChart({
           </>
         )}
       </div>
+
+      <ChartDataTable
+        title={mode === "temp" ? "Temperature and wind chill" : "Wind and ridge gusts"}
+        text={text}
+      />
     </>
   );
 

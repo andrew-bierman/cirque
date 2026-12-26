@@ -145,7 +145,15 @@ function getDefaultCacheApi(): Cache | null {
   }
 }
 
-function buildCacheUrl(kind: "forecast" | "forecast-failure" | "forecast-last" | "observations" | "alerts", slug: string): string {
+export const CACHE_KINDS = [
+  "forecast",
+  "forecast-failure",
+  "forecast-last",
+  "observations",
+  "alerts",
+] as const;
+
+export function buildCacheUrl(kind: (typeof CACHE_KINDS)[number], slug: string): string {
   return `https://cache.cirque.internal/v1/${kind}/${encodeURIComponent(slug)}`;
 }
 

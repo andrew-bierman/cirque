@@ -1729,7 +1729,7 @@ test.describe("Cirque Web E2E", () => {
               headline: "Heavy mountain snow expected through Sunday evening.",
               description: "Total snow accumulations of 18 to 26 inches above 8,500 feet.",
               source: "NWS Salt Lake City",
-              expiresAt: "2026-12-20T06:00:00Z",
+              expiresAt: new Date(Date.now() + 6 * 3_600_000).toISOString(),
             },
           ],
         }),

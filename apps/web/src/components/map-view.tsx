@@ -7,6 +7,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { SnowWindow } from "@/lib/map-helpers";
+import { formatRankingAge } from "@/lib/data-source";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
 import { useMapController } from "@/lib/use-map-controller";
@@ -28,7 +29,12 @@ export interface MapPointLocation {
 export interface MapViewProps {
   resorts: Resort[];
   compareItems: CompareResortItem[];
+  /** Resorts with no current forecast, pinned without a number. */
+  unavailableResorts: Resort[];
   observations?: SnotelObservation[];
+  /** True when a linked station has no recent reading, or none could be loaded. */
+  stationsUnavailable: boolean;
+  now: number | null;
   isLoading: boolean;
   unit: UnitSystem;
   theme: ThemeMode;
@@ -44,7 +50,10 @@ const EMPTY_OBSERVATIONS: SnotelObservation[] = [];
 export function MapView({
   resorts,
   compareItems,
+  unavailableResorts,
   observations = EMPTY_OBSERVATIONS,
+  stationsUnavailable,
+  now,
   isLoading,
   unit,
   theme,
@@ -57,6 +66,7 @@ export function MapView({
   const ctrl = useMapController({
     resorts,
     compareItems,
+    unavailableResorts,
     observations,
     unit,
     theme,
@@ -117,6 +127,7 @@ export function MapView({
             activeOverlayCount={ctrl.activeOverlayCount}
             formattedSnowLine={ctrl.formattedSnowLine}
             observationsCount={observations.length}
+            stationsUnavailable={stationsUnavailable}
             radarAvailable={ctrl.radarAvailable}
             showSnowLine={ctrl.showSnowLine}
             onToggleSnowLine={() => ctrl.setShowSnowLine((prev) => !prev)}
@@ -139,6 +150,7 @@ export function MapView({
               basemap={ctrl.basemap}
               is3d={ctrl.is3d}
               filteredFallbackPins={ctrl.filteredFallbackPins}
+              unavailableResorts={ctrl.filteredUnavailableResorts}
               snowWindow={ctrl.snowWindow}
               unit={unit}
               hasActivePointLocation={Boolean(activePointLocation)}
@@ -165,6 +177,8 @@ export function MapView({
           showSlopeAngle={ctrl.showSlopeAngle}
           pinsCount={ctrl.pins.length}
           snowWindow={ctrl.snowWindow}
+          forecastAge={formatRankingAge(compareItems, now)}
+          unavailableResorts={unavailableResorts}
         />
       </Card>
     </section>

@@ -185,6 +185,7 @@ describe("api client", () => {
 
     expect(forecastResult.fromFallback).toBe(true);
     expect(forecastResult.data.resortSlug).toBe("alta");
+    expect(forecastResult.data.provenance.cacheStatus).toBe("fallback");
     expect(forecastResult.data.bands.mid.hourly.length).toBeGreaterThan(0);
 
     const accuracyResult = await fetchAccuracy(undefined, {
@@ -269,6 +270,16 @@ describe("api client", () => {
         headers: { "Content-Type": "application/json" },
       });
     }) as unknown as typeof fetch;
+
+    const sample = await fetchPointForecast(loc, {
+      baseUrl: "http://127.0.0.1:8787",
+      fetchImpl: (async () => {
+        throw new TypeError("offline");
+      }) as unknown as typeof fetch,
+      isProd: false,
+      allowFixtureFallback: true,
+    });
+    expect(sample.provenance.cacheStatus).toBe("fallback");
 
     const liveForecast = await fetchPointForecast(loc, {
       baseUrl: "http://127.0.0.1:8787",

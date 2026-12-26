@@ -1,13 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
+import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import { cn } from "@/lib/utils";
-import type { WeatherAlert } from "@cirque/contracts";
 import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 
 export interface AlertsBannerProps {
-  alerts: WeatherAlert[];
-  timezone?: string;
+  source: AlertsSource;
+  timezone: string;
+  now: number | null;
 }
 
 function formatAlertExpiry(expiresAt: string, timezone?: string): string | null {
@@ -26,19 +27,26 @@ function formatAlertExpiry(expiresAt: string, timezone?: string): string | null 
   }
 }
 
-export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
+export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
+  const { alerts } = source;
   if (alerts.length === 0) {
     return null;
   }
 
+  const lastChecked = formatLastChecked(source, timezone, now);
   const toggleAlert = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   return (
     <section aria-label="Active weather alerts" className="space-y-2.5">
+      {lastChecked && (
+        <p className="text-xs text-ink-secondary tabular-nums">
+          Alerts could not be updated. {lastChecked}
+        </p>
+      )}
       {alerts.map((alert) => {
         const severe = isSevereAlertSeverity(alert.severity);
         const isExpanded = Boolean(expandedIds[alert.id]);
@@ -93,8 +101,8 @@ export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
                   className={cn(
                     "inline-flex shrink-0 items-center gap-1 self-start rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
                     severe
-                      ? "border-rose/25 bg-surface/65 text-rose hover:bg-surface"
-                      : "border-amber/25 bg-surface/65 text-amber hover:bg-surface",
+                      ? "border-rose/25 bg-surface/65 text-rose-ink hover:bg-surface"
+                      : "border-amber/25 bg-surface/65 text-amber-ink hover:bg-surface",
                   )}
                 >
                   {isExpanded ? "Hide details" : "Details"}

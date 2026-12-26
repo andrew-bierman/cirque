@@ -400,10 +400,12 @@ export function LandingAscentStage({
 export function LandingStormLeadersSection({
   isPending,
   stormLeaders,
+  forecastAge,
   unit,
 }: {
   isPending: boolean;
   stormLeaders: CompareResortItem[];
+  forecastAge: string | null;
   unit: UnitSystem;
 }) {
   return (
@@ -412,6 +414,11 @@ export function LandingStormLeadersSection({
         <h2 id="storm-leaders-heading" className="text-lg font-semibold tracking-tight text-ink sm:text-xl">
           Live 48-hour storm leaders
         </h2>
+        {forecastAge && (
+          <p data-testid="forecast-made" className="mr-auto text-xs text-ink-muted tabular-nums">
+            {forecastAge}
+          </p>
+        )}
         <Link
           to="/compare"
           className="inline-flex items-center gap-1 text-xs font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"

@@ -7,6 +7,7 @@ import {
   WINTER_BASE_TILE_URL,
   sampleTerrariumPoint,
 } from "@/lib/map-terrain";
+import { UNKNOWN_VALUE } from "@/lib/data-source";
 import { type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { ThemeMode } from "@/lib/theme";
 import { type UnitSystem, formatSnow, mToFt } from "@/lib/units";
@@ -329,6 +330,8 @@ export interface PinMarkerConfig {
   longitude: number;
   snowCm: number | null;
   powderScore: number | null;
+  /** The resort has no current forecast, so the pin shows no number. */
+  hasNoForecast?: boolean;
   snowWindow: SnowWindow;
   unit: UnitSystem;
   isSelected: boolean;
@@ -343,6 +346,7 @@ export function createSnowPinMarker({
   longitude,
   snowCm,
   powderScore,
+  hasNoForecast = false,
   snowWindow,
   unit,
   isSelected,
@@ -353,14 +357,22 @@ export function createSnowPinMarker({
   const colors =
     powderScore !== null
       ? getPowderScoreColors(powderScore)
-      : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
+      : hasNoForecast
+        ? { bg: "#475569", border: "#94a3b8", label: "No current forecast" }
+        : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
 
-  const badgeText = snowLabel ?? (isCustomPoint ? "Peak" : "Selected");
+  const badgeText =
+    snowLabel ?? (hasNoForecast ? UNKNOWN_VALUE : isCustomPoint ? "Peak" : "Selected");
+  const description = snowLabel
+    ? `${name} — ${snowLabel} (${snowWindow})`
+    : hasNoForecast
+      ? `${name}: no current forecast`
+      : name;
   const wrapper = document.createElement("button");
   wrapper.type = "button";
   wrapper.className = "cirque-map-pin-wrapper";
-  wrapper.setAttribute("aria-label", snowLabel ? `${name} — ${snowLabel} (${snowWindow})` : name);
-  wrapper.title = snowLabel ? `${name} — ${snowLabel} (${snowWindow})` : name;
+  wrapper.setAttribute("aria-label", description);
+  wrapper.title = description;
   wrapper.style.zIndex = isSelected ? "10" : "2";
 
   const pill = document.createElement("span");
@@ -390,7 +402,9 @@ export function createSnowPinMarker({
   if (powderScore !== null) {
     tooltipLines.push(`<span>Powder Score: <strong>${powderScore.toFixed(1)}</strong> / 10</span>`);
   }
-  if (snowLabel === null && powderScore === null) {
+  if (hasNoForecast) {
+    tooltipLines.push("<span>No current forecast</span>");
+  } else if (snowLabel === null && powderScore === null) {
     tooltipLines.push(`<span class="tabular-nums">${latitude.toFixed(3)}°, ${longitude.toFixed(3)}°</span>`);
   }
 
