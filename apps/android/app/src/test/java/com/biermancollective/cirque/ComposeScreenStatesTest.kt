@@ -640,6 +640,9 @@ class ComposeScreenStatesTest {
 
     // region Compare
 
+    private fun fiveHoursOld(item: CompareResortItem) =
+        item.copy(generatedAt = Instant.now().minusSeconds(5 * 3600 + 60).toString())
+
     private fun compareItem(confidencePct: Double = 88.0) = CompareResortItem(
         slug = "alta",
         name = "Alta",
@@ -660,6 +663,7 @@ class ComposeScreenStatesTest {
     private fun setCompareScreen(
         state: CompareUiState,
         savedSlugs: Set<String> = emptySet(),
+        resortNames: Map<String, String> = emptyMap(),
         unitSystem: UnitSystem = UnitSystem.IMPERIAL,
         onSelectSort: (CompareSort) -> Unit = {},
         onToggleSavedOnly: (Boolean) -> Unit = {},
@@ -674,6 +678,7 @@ class ComposeScreenStatesTest {
                     onSelectSort = onSelectSort,
                     onToggleSavedOnly = onToggleSavedOnly,
                     onSelectResort = {},
+                    resortNames = resortNames,
                 )
             }
         }
@@ -686,6 +691,18 @@ class ComposeScreenStatesTest {
         assertSpinnerDisplayed()
         composeRule.onNodeWithText("All Featured").assertIsDisplayed()
         composeRule.onNodeWithText("No resorts available").assertDoesNotExist()
+    }
+
+    @Test
+    fun compareScreenNamesResortsWithoutAForecast() {
+        setCompareScreen(
+            state = CompareUiState(items = listOf(compareItem()), unavailableSlugs = listOf("snowbird", "brighton")),
+            resortNames = mapOf("snowbird" to "Snowbird", "brighton" to "Brighton"),
+        )
+
+        val missing = "No current forecast: Brighton, Snowbird"
+        firstList().performScrollToNode(hasText(missing))
+        composeRule.onNodeWithText(missing).assertIsDisplayed()
     }
 
     @Test
@@ -869,6 +886,8 @@ class ComposeScreenStatesTest {
 
     private fun setPowderAlertsScreen(
         rules: List<PowderAlertRule>,
+        matches: List<CompareResortItem> = emptyList(),
+        isUpdating: Boolean = false,
         resorts: List<Resort> = emptyList(),
         hasForecasts: Boolean = false,
         unitSystem: UnitSystem = UnitSystem.IMPERIAL,
@@ -881,10 +900,11 @@ class ComposeScreenStatesTest {
             CirqueTheme {
                 PowderAlertsScreen(
                     rules = rules,
-                    matches = emptyList(),
+                    matches = matches,
                     resorts = resorts,
                     hasForecasts = hasForecasts,
-                    isShowingCachedData = false,
+                    isShowingCachedData = isUpdating,
+                    isUpdating = isUpdating,
                     cachedAtEpochMs = null,
                     unitSystem = unitSystem,
                     onBack = onBack,
@@ -912,6 +932,19 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("Forecasts are not available to check yet.").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Back").performClick()
         assertEquals(1, backCount)
+    }
+
+    @Test
+    fun powderAlertsGiveTheAgeOfAnOldForecastAndDoNotCallALoadOffline() {
+        setPowderAlertsScreen(
+            rules = listOf(PowderAlertRule(id = "any")),
+            matches = listOf(fiveHoursOld(compareItem())),
+            isUpdating = true,
+            hasForecasts = true,
+        )
+
+        composeRule.onNodeWithText("5 h old").assertIsDisplayed()
+        composeRule.onNodeWithText("Updating • Showing cached data").assertIsDisplayed()
     }
 
     @Test
@@ -990,6 +1023,7 @@ class ComposeScreenStatesTest {
         leaders: List<CompareResortItem> = emptyList(),
         isLoading: Boolean = false,
         errorMessage: String? = null,
+        hasRanking: Boolean = true,
         onSelectResort: (String) -> Unit = {},
         onRetry: () -> Unit = {},
     ) {
@@ -1003,6 +1037,7 @@ class ComposeScreenStatesTest {
                     isLoading = isLoading,
                     errorMessage = errorMessage,
                     onRetry = onRetry,
+                    hasRanking = hasRanking,
                 )
             }
         }
@@ -1091,7 +1126,7 @@ class ComposeScreenStatesTest {
     @Test
     fun mapPinsAreNamedButtonsThatTellNoSnowFromNoForecast() {
         val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(3)
-        val leader = fixtureDashboard().leaders.first()
+        val leader = fixtureDashboard().leaders.first().copy(generatedAt = Instant.now().toString())
         setMapScreen(
             resorts = resorts,
             leaders = listOf(
@@ -1115,6 +1150,48 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithTag("map_pin_${resorts[2].slug}").assertIsSelected()
         composeRule.onNodeWithText(resorts[2].name).assertIsDisplayed()
         composeRule.onNodeWithText("No current forecast").assertIsDisplayed()
+    }
+
+    @Test
+    fun mapGivesTheAgeOfAnOldForecastInPinsAndList() {
+        val resorts = fixtureResorts().filter { it.region == "Utah Wasatch" }.take(2)
+        setMapScreen(resorts = resorts, leaders = listOf(fiveHoursOld(fixtureDashboard().leaders.first())))
+
+        composeRule.onNodeWithTag("map_pin_${resorts[0].slug}")
+            .assertContentDescriptionEquals("${resorts[0].name}, 5–10\" of snow in 24 hours, 5 h old")
+        composeRule.onNodeWithContentDescription("Show resorts as a list").performClick()
+        composeRule.onNodeWithText("24h 5–10\" · 5 h old").assertIsDisplayed()
+    }
+
+    @Test
+    fun mapDoesNotClaimAForecastIsMissingBeforeARankingHasLoaded() {
+        val resort = fixtureResorts().first()
+        setMapScreen(resorts = listOf(resort), hasRanking = false)
+
+        composeRule.onNodeWithTag("map_pin_${resort.slug}")
+            .assertContentDescriptionEquals("${resort.name}, forecast not loaded")
+        composeRule.onNodeWithText("Forecast not loaded").assertIsDisplayed()
+        composeRule.onNodeWithText("No current forecast").assertDoesNotExist()
+    }
+
+    @Test
+    fun forecastScreenSaysWhenRoadStatusCouldNotBeCheckedAndOffersRetryBesideSlowExtras() {
+        var retries = 0
+        val forecast = altaForecast()
+        setForecastScreen(
+            state = ForecastUiState(
+                selectedResortSlug = "alta",
+                forecast = forecast.copy(provenance = forecast.provenance.copy(cacheStatus = "stale")),
+                isLoading = true,
+                hasTravelFailed = true,
+            ),
+            onRefresh = { retries++ },
+        )
+
+        composeRule.onNodeWithText("Retry").performClick()
+        assertEquals(1, retries)
+        firstList().performScrollToNode(hasText("Road status could not be checked."))
+        composeRule.onNodeWithText("Road status could not be checked.").assertIsDisplayed()
     }
 
     @Test

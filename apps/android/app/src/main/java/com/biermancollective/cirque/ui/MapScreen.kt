@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.newestForecast
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
@@ -90,6 +91,8 @@ fun MapScreen(
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onRetry: () -> Unit = {},
+    /** False until a ranking has loaded, when a resort without a row may still have a forecast. */
+    hasRanking: Boolean = true,
     now: Long = rememberNow(),
 ) {
     val regions = remember(resorts) {
@@ -115,6 +118,7 @@ fun MapScreen(
         if (selectedRegion == ALL_REGIONS) resorts else resorts.filter { it.region == selectedRegion }
     }
     val leaderBySlug = remember(leaders) { leaders.associateBy { it.slug } }
+    val missingText = if (hasRanking) "No current forecast" else "Forecast not loaded"
     val selectedResort = remember(filteredResorts, selectedSlug) {
         filteredResorts.firstOrNull { it.slug == selectedSlug } ?: filteredResorts.firstOrNull()
     }
@@ -181,6 +185,8 @@ fun MapScreen(
                     resorts = filteredResorts,
                     leaderBySlug = leaderBySlug,
                     unitSystem = unitSystem,
+                    missingText = missingText,
+                    now = now,
                     onSelectResort = onSelectResort,
                 )
             } else {
@@ -189,6 +195,8 @@ fun MapScreen(
                     leaderBySlug = leaderBySlug,
                     selectedSlug = selectedResort?.slug,
                     unitSystem = unitSystem,
+                    missingText = missingText,
+                    now = now,
                     bounds = bounds,
                     scale = scale,
                     pan = panOffset,
@@ -292,7 +300,7 @@ fun MapScreen(
                             }
                         } else {
                             Text(
-                                text = "No current forecast",
+                                text = missingText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -307,10 +315,17 @@ fun MapScreen(
     }
 }
 
-/** "Alta Ski Area, 5–10\" of snow in 24 hours", or that there is no current forecast. */
-internal fun mapPinLabel(resort: Resort, leader: CompareResortItem?, unitSystem: UnitSystem): String {
-    val snow = leader?.let { "${CirqueUnits.formatSnowRange(it.snow24h, unitSystem)} of snow in 24 hours" }
-    return "${resort.name}, ${snow ?: "no current forecast"}"
+/** "Alta Ski Area, 5–10\" of snow in 24 hours", with the age of an old forecast, or why there is none. */
+private fun mapPinLabel(
+    resort: Resort,
+    leader: CompareResortItem?,
+    unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
+): String {
+    if (leader == null) return "${resort.name}, ${missingText.replaceFirstChar { it.lowercase() }}"
+    val snow = "${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} of snow in 24 hours"
+    return listOfNotNull(resort.name, snow, RankingStatus.oldText(leader, now)).joinToString(", ")
 }
 
 /** Colors for 24-hour snow. A resort without a forecast has none and is drawn as a ring. */
@@ -328,6 +343,8 @@ private fun ResortPins(
     leaderBySlug: Map<String, CompareResortItem>,
     selectedSlug: String?,
     unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
     bounds: GeoBounds,
     scale: Float,
     pan: Offset,
@@ -381,7 +398,7 @@ private fun ResortPins(
                 key(resort.slug) {
                     val leader = leaderBySlug[resort.slug]
                     ResortPin(
-                        label = mapPinLabel(resort, leader, unitSystem),
+                        label = mapPinLabel(resort, leader, unitSystem, missingText, now),
                         slug = resort.slug,
                         snow24hCm = leader?.snow24h?.p50Cm,
                         isSelected = resort.slug == selectedSlug,
@@ -495,6 +512,8 @@ private fun ResortList(
     resorts: List<Resort>,
     leaderBySlug: Map<String, CompareResortItem>,
     unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
     onSelectResort: (String) -> Unit,
 ) {
     LazyColumn(
@@ -521,8 +540,12 @@ private fun ResortList(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = leader?.let { "24h ${CirqueUnits.formatSnowRange(it.snow24h, unitSystem)}" }
-                        ?: "No current forecast",
+                    text = leader?.let {
+                        listOfNotNull(
+                            "24h ${CirqueUnits.formatSnowRange(it.snow24h, unitSystem)}",
+                            RankingStatus.oldText(it, now),
+                        ).joinToString(" · ")
+                    } ?: missingText,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -569,16 +592,14 @@ private fun MapEmptyState(
 
 /**
  * Snow data for the map pins. The dashboard covers the whole catalog while `/v1/compare`
- * returns only featured or saved resorts, so dashboard rows win and compare rows only
- * fill in resorts the dashboard lacks.
+ * returns only featured or saved resorts. For a resort in both, the newer forecast wins,
+ * and the dashboard row when neither is newer.
  */
 internal fun mergeMapLeaders(
     dashboardLeaders: List<CompareResortItem>,
     compareItems: List<CompareResortItem>,
-): List<CompareResortItem> {
-    val dashboardSlugs = dashboardLeaders.map { it.slug }.toSet()
-    return dashboardLeaders + compareItems.filter { it.slug !in dashboardSlugs }
-}
+): List<CompareResortItem> =
+    (dashboardLeaders + compareItems).groupBy { it.slug }.values.map(::newestForecast)
 
 private const val ALL_REGIONS = "All"
 private const val STORM_CM = 15.0

@@ -206,10 +206,7 @@ class CirqueApiClient(
         return decodeJson("track record") { json.decodeFromString(body) }
     }
 
-    suspend fun fetchCompare(slugs: List<String>? = null): List<CompareResortItem> =
-        fetchCompareAnswer(slugs).items
-
-    suspend fun fetchCompareAnswer(slugs: List<String>? = null): CompareAnswer {
+    suspend fun fetchCompare(slugs: List<String>? = null): CompareAnswer {
         val params = buildMap {
             if (!slugs.isNullOrEmpty()) {
                 put("slugs", slugs.joinToString(","))

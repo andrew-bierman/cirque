@@ -82,8 +82,8 @@ internal fun CirqueApp(
     val powderAlertMatches = remember(trackedForecasts, powderAlertRules) {
         evaluatePowderAlerts(trackedForecasts, powderAlertRules)
     }
-    val mapLeaders = remember(trackedForecasts, compareState.items) {
-        mergeMapLeaders(trackedForecasts, compareState.items)
+    val mapLeaders = remember(dashboardLeaders, compareState.items) {
+        mergeMapLeaders(dashboardLeaders, compareState.items)
     }
     val resortNames = remember(mountainsState.resorts) {
         mountainsState.resorts.associate { it.slug to it.name }
@@ -193,6 +193,7 @@ internal fun CirqueApp(
                 onToggleRule = viewModel::togglePowderAlertRule,
                 onDeleteRule = viewModel::deletePowderAlertRule,
                 onSelectResort = ::openResort,
+                isUpdating = mountainsState.isLoading || mountainsState.isRefreshing,
             )
         } else {
             Scaffold(
@@ -268,6 +269,7 @@ internal fun CirqueApp(
                                 isLoading = mountainsState.isLoading || mountainsState.isRefreshing,
                                 errorMessage = mountainsState.errorMessage,
                                 onRetry = { viewModel.loadMountains(isRefresh = true) },
+                                hasRanking = mountainsState.dashboard != null,
                             )
 
                             CirqueTab.ACCURACY -> AccuracyScreen(

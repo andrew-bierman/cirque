@@ -65,6 +65,7 @@ data class ForecastUiState(
     val forecast: ForecastResponse? = null,
     val observations: ObservationsResponse? = null,
     val travelCorridor: TravelCorridorResponse? = null,
+    val hasTravelFailed: Boolean = false,
     val alerts: AlertsResponse? = null,
     val alertsReceivedAtEpochMs: Long? = null,
     /** The last alerts request failed. [alerts] keeps what an earlier one found. */
@@ -522,7 +523,10 @@ class CirqueViewModel internal constructor(
             TravelVisibility.corridorIdForResort(slug)?.let { corridorId ->
                 launch {
                     val travel = fetchOrNull { apiClient.fetchTravelCorridor(corridorId) }
-                    updateForecast(generation) { it.copy(travelCorridor = travel) }
+                    // Road status has no age on screen, so an old one is never kept.
+                    updateForecast(generation) {
+                        it.copy(travelCorridor = travel, hasTravelFailed = travel == null)
+                    }
                 }
             }
             launch { loadTrackRecord(slug, generation) }
@@ -767,7 +771,7 @@ class CirqueViewModel internal constructor(
                 )
             }
             try {
-                val answer = apiClient.fetchCompareAnswer(requestedSlugs)
+                val answer = apiClient.fetchCompare(requestedSlugs)
                 if (generation != compareGeneration || _compareState.value.savedOnly != requestedSavedOnly) {
                     return@launch
                 }
@@ -790,7 +794,8 @@ class CirqueViewModel internal constructor(
                     return@launch
                 }
                 val savedSet = requestedSlugs?.toSet().orEmpty()
-                val dashboardLeaders = _mountainsState.value.dashboard?.leaders.orEmpty()
+                val dashboard = _mountainsState.value.dashboard
+                val dashboardLeaders = dashboard?.leaders.orEmpty()
                 val fallback = if (requestedSavedOnly) {
                     dashboardLeaders.filter { it.slug in savedSet }
                 } else {
@@ -806,10 +811,17 @@ class CirqueViewModel internal constructor(
                         current.items
                     }
                     val kept = validCurrent.ifEmpty { fallback }
+                    // The list has to come from the same answer as the rows.
+                    val unavailable = if (validCurrent.isEmpty()) {
+                        dashboard?.unavailableSlugs.orEmpty()
+                    } else {
+                        current.unavailableSlugs
+                    }
                     current.copy(
                         isLoading = false,
                         isRefreshing = false,
                         items = kept,
+                        unavailableSlugs = unavailable.filter { !requestedSavedOnly || it in savedSet },
                         errorMessage = if (kept.isEmpty()) {
                             t.message ?: "Unable to load comparison"
                         } else {
