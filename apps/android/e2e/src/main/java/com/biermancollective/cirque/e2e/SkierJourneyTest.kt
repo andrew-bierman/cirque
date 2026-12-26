@@ -2,6 +2,7 @@ package com.biermancollective.cirque.e2e
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,7 +22,9 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +42,7 @@ class SkierJourneyTest {
     @Before
     fun setUp() {
         shell("pm clear $APP_PACKAGE")
+        waitForOldTaskCleanup()
         server = startServer()
     }
 
@@ -77,6 +81,7 @@ class SkierJourneyTest {
         shell("am force-stop $APP_PACKAGE")
         server?.shutdown()
         server = null
+        waitForOldTaskCleanup()
         launchApp()
 
         find(By.textStartsWith("Offline"))
@@ -156,17 +161,37 @@ class SkierJourneyTest {
             "$APP_PACKAGE is not installed"
         }
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        assertTrue(
-            "The app did not start",
-            device.wait(Until.hasObject(By.pkg(APP_PACKAGE).depth(0)), TIMEOUT_MS),
-        )
+        assertNotNull("The app did not start", waitFor(By.pkg(APP_PACKAGE).depth(0)))
+    }
+
+    /**
+     * Android kills every process of an app one second after removing its old task, which would
+     * include an app launched in between. Nothing reports when that has passed.
+     */
+    private fun waitForOldTaskCleanup() = Thread.sleep(TASK_CLEANUP_MS)
+
+    private fun waitFor(selector: BySelector): UiObject2? {
+        val deadline = SystemClock.uptimeMillis() + TIMEOUT_MS
+        do {
+            closeDialogOfAnotherApp()
+            device.wait(Until.findObject(selector), POLL_MS)?.let { return it }
+        } while (SystemClock.uptimeMillis() < deadline)
+        return null
+    }
+
+    /** A slow emulator's home screen can stop responding, and the system dialog then covers the app. */
+    private fun closeDialogOfAnotherApp() {
+        val close = device.findObject(By.res("android", "aerr_close")) ?: return
+        val title = device.findObject(By.res("android", "alertTitle"))?.text ?: return
+        if (title.contains(APP_NAME)) fail("System dialog about the app: $title")
+        close.click()
     }
 
     /** A copy, because a selector takes its package only once and these are searched for repeatedly. */
     private fun inApp(selector: BySelector): BySelector = By.copy(selector).pkg(APP_PACKAGE)
 
     private fun find(selector: BySelector): UiObject2 =
-        requireNotNull(device.wait(Until.findObject(inApp(selector)), TIMEOUT_MS)) {
+        requireNotNull(waitFor(inApp(selector))) {
             "Not on screen: $selector"
         }
 
@@ -230,9 +255,12 @@ class SkierJourneyTest {
 
     private companion object {
         const val APP_PACKAGE = "com.biermancollective.cirque"
+        const val APP_NAME = "Cirque"
 
         /** The port in `API_BASE_URL` of the app's e2e build type. */
         const val PORT = 8099
         const val TIMEOUT_MS = 20_000L
+        const val POLL_MS = 1_000L
+        const val TASK_CLEANUP_MS = 2_000L
     }
 }
