@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The API never invents weather. When the models cannot be reached it serves the last real forecast for up to 12 hours, marked `stale`, then answers 503 `forecast_unavailable`. A failed refresh no longer overwrites the last real forecast.
+- Station observations hold only what a station reported in the last 24 hours. Unreported fields are named in `missing` and silent stations in `unavailableStations`.
+- Alerts carry a `status`: `current`, `unavailable` (the National Weather Service could not be checked) or `not_covered`. Known unexpired alerts stay visible during an outage; expired ones are never shown.
+- Rankings list resorts with no current forecast in `unavailableSlugs` (`/v1/dashboard`) or the `X-Cirque-Unavailable-Slugs` header (`/v1/compare`) instead of ranking an invented one.
+- MCP tools say when an answer is old, incomplete or not an all-clear.
+
 ### Added
 - Custom powder alerts on Web (Dashboard) and Android (bell in the top bar): device-local rules (not synced, in-app flags only, no push notifications) that flag resorts meeting a 24h snowfall and powder score threshold at mid-mountain, sharing `PowderAlertRuleSchema` in `packages/contracts`. Rules are bounded: 0-200 cm snowfall, 0-10 score, ids up to 64 characters, at most 20 rules; stored rules above 200 cm are clamped to 200 cm, other invalid stored entries are dropped individually, and Add is disabled with a visible message at 20 rules.
 - Android checks dashboard leaders plus Compare results loaded this session; Web's compare feed covers the whole catalog, so Android can match fewer resorts until the Compare tab has been opened.

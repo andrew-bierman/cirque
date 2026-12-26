@@ -83,6 +83,18 @@ flowchart TB
   api --> mcp
 ```
 
+### When a Feed Fails
+
+Every number the API serves is modeled or measured. A failed feed never turns into an estimate.
+
+| Feed | What the API answers |
+|---|---|
+| Open-Meteo | An unexpired copy, else a live forecast, else the last real one from R2 if it was made in the last 12 hours (`cacheStatus: "stale"`, `no-store`), else 503 `forecast_unavailable` with `Retry-After`. A failure is remembered for 2 minutes per resort in memory and the Cache API, never in R2. Only live forecasts are written to R2, `forecast_runs` or `forecast_ledger`. |
+| SNOTEL | Saved readings under 24 hours old, else the station is named in `unavailableStations`. Fields a station did not report are named in `missing`. |
+| NWS alerts | `status: "unavailable"` with any unexpired alerts saved in the last 12 hours. Resorts outside the US are `not_covered`. |
+
+`/v1/dashboard` lists failed resorts in `unavailableSlugs`, and `/v1/compare` names them in `X-Cirque-Unavailable-Slugs`. Both answer 503 only when every resort fails.
+
 ### ML Training, Downscaling & Verification Pipeline
 
 ```mermaid
