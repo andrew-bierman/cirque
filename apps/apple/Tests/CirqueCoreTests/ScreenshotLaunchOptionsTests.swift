@@ -63,6 +63,19 @@ struct ScreenshotLaunchOptionsTests {
         #expect(!bad.diagnostics.isEmpty)
     }
 
+    @Test("hold defaults to 3 seconds, clamps to 0...30 and ignores garbage")
+    func hold() {
+        #expect(parse(["-CirqueScreenshotTour", "map"]).hold == 3)
+        #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotHold", "5"]).hold == 5)
+        #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotHold", "0"]).hold == 0)
+        #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotHold", "-4"]).hold == 0)
+        #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotHold", "999"]).hold == 30)
+        let bad = parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotHold", "long"])
+        #expect(bad.hold == 3)
+        #expect(bad.diagnostics.contains { $0.contains("malformed") })
+        #expect(ScreenshotLaunchOptions.inactive.hold == 3)
+    }
+
     @Test("Interval parses and clamps")
     func interval() {
         #expect(parse(["-CirqueScreenshotTour", "map", "-CirqueScreenshotInterval", "45"]).interval == 45)
