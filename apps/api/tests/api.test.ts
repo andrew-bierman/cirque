@@ -32,7 +32,7 @@ import {
 } from "../src/routes/http-cache";
 import {
   refreshFeaturedResorts,
-  refreshInternationalResorts,
+  refreshModelOnlyResorts,
   refreshSnotelResorts,
 } from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
@@ -2197,15 +2197,17 @@ describe("@cirque/api routes", () => {
     );
     expect(featuredRes.failed).toEqual([]);
 
-    const intlRes = await refreshInternationalResorts(
+    const intlRes = await refreshModelOnlyResorts(
       { DB: mockDb, FORECAST_BUCKET: mockBucket },
       { fetchFn: mock.fetchFn, batchSize: 4, excludeSlugs: new Set(featuredRes.refreshed) },
     );
     expect(intlRes.failed).toEqual([]);
-    const expectedNonFeaturedIntl = RESORTS_CATALOG.filter(
-      (r) => r.country !== "US" && !featuredRes.refreshed.includes(r.slug),
-    ).length;
-    expect(intlRes.refreshed.length).toBe(expectedNonFeaturedIntl);
+    // Every resort without a station, including the ten in the US that no group used to cover
+    const expectedModelOnly = RESORTS_CATALOG.filter(
+      (r) => r.stations.length === 0 && !featuredRes.refreshed.includes(r.slug),
+    ).map((r) => r.slug);
+    expect(intlRes.refreshed.toSorted()).toEqual(expectedModelOnly.toSorted());
+    expect(intlRes.refreshed).toEqual(expect.arrayContaining(["mammoth-mountain", "jay-peak"]));
 
     // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v6
     for (const slug of ["chamonix", "zermatt", "niseko", "whistler-blackcomb"]) {

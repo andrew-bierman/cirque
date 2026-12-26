@@ -16,7 +16,7 @@ import apiPackageJson from "../package.json";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createApp } from "../src/app";
 import { createDb } from "../src/db/client";
-import { forecastLedger } from "../src/db/schema";
+import { forecastLedger, verificationScores } from "../src/db/schema";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import { buildPointForecastCacheKey } from "../src/routes/point-forecast";
 import {
@@ -230,6 +230,44 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.16));
     expect(score?.withinP10P90).toBe(true);
     expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.84, noaa_hrrr: -1.16 });
+  });
+
+  it("saves more scores in one run than a single D1 statement can hold", async () => {
+    const db = createDb(workerEnv.DB);
+    const start = Date.parse("2026-11-20T00:00:00.000Z");
+    const at = (hours: number) => new Date(start + hours * 3600_000).toISOString();
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      id: `chamonix:${at(i)}:24h:mid`,
+      resortSlug: "chamonix",
+      issuedAt: at(i),
+      targetWindowStart: at(i),
+      targetWindowEnd: at(i + 24),
+      horizonHours: 24,
+      cirqueP10Cm: 8,
+      cirqueP50Cm: 12,
+      cirqueP90Cm: 16,
+      modelTotalsJson: "{}",
+      edgeModelVersion: "test",
+    }));
+    for (const row of rows) await db.insert(forecastLedger).values(row);
+
+    const result = await scoreClosedLedgerEntries(workerEnv, {
+      now: new Date(at(60)),
+      fetchImpl: async () =>
+        Response.json({
+          hourly: {
+            time: Array.from({ length: 60 }, (_, h) => at(h).slice(0, 16)),
+            snowfall: Array.from({ length: 60 }, () => 0.5),
+          },
+        }),
+    });
+    expect(result).toEqual({ scored: 25, skipped: 0 });
+    const saved = await db
+      .select()
+      .from(verificationScores)
+      .where(eq(verificationScores.resortSlug, "chamonix"));
+    expect(saved.map(({ ledgerId }) => ledgerId).sort()).toEqual(rows.map(({ id }) => id).sort());
+    expect(saved.every(({ observedSnowCm }) => observedSnowCm === 12)).toBe(true);
   });
 
   it("serves ETag + Cache-Control and returns 304 on If-None-Match in workerd", async () => {

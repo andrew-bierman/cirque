@@ -675,8 +675,8 @@ describe("scheduled cron routing for travel snapshots", () => {
         calls.push("snotel");
         return { refreshed: ["jackson-hole"], failed: [] };
       },
-      async refreshInternationalResorts() {
-        calls.push("international");
+      async refreshModelOnlyResorts() {
+        calls.push("model-only");
         return { refreshed: ["zermatt"], failed: [] };
       },
       async scoreClosedLedgerEntries() {
@@ -704,7 +704,7 @@ describe("scheduled cron routing for travel snapshots", () => {
   test("3-hour forecast cron runs resort refreshes and scoring without travel snapshots", async () => {
     const { calls, deps } = makeDeps();
     await runScheduled({ cron: FORECAST_REFRESH_CRON }, {}, deps);
-    expect(calls).toEqual(["featured", "snotel", "international", "score"]);
+    expect(calls).toEqual(["featured", "snotel", "model-only", "score"]);
   });
 
   test("frequent travel cron isolates individual provider failures", async () => {

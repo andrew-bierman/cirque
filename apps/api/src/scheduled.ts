@@ -10,6 +10,8 @@ import type { Env } from "./types";
 
 const DEFAULT_REFRESH_BATCH_SIZE = 4;
 
+const hasSnotelStation = (resort: Resort) => resort.stations.some((s) => s.network === "SNOTEL");
+
 async function refreshResortBatch(
   resorts: Resort[],
   env: Env,
@@ -40,7 +42,7 @@ async function refreshResortBatch(
           }),
         ]);
         // Stations are a separate feed: refresh them even when the models failed
-        if (resort.stations.some((s) => s.network === "SNOTEL")) {
+        if (hasSnotelStation(resort)) {
           await getOrFetchObservations(resort, env, {
             refresh: true,
             fetchFn: options?.fetchFn,
@@ -89,22 +91,23 @@ export async function refreshSnotelResorts(
   failed: string[];
 }> {
   const snotelResorts = RESORTS_CATALOG.filter(
-    (r) => r.stations.some((s) => s.network === "SNOTEL") && !options?.excludeSlugs?.has(r.slug),
+    (r) => hasSnotelStation(r) && !options?.excludeSlugs?.has(r.slug),
   );
   return refreshResortBatch(snotelResorts, env, options);
 }
 
-export async function refreshInternationalResorts(
+/** Resorts with no SNOTEL station, in any country. */
+export async function refreshModelOnlyResorts(
   env: Env,
   options?: { fetchFn?: FetcherLike; batchSize?: number; excludeSlugs?: Set<string> },
 ): Promise<{
   refreshed: string[];
   failed: string[];
 }> {
-  const internationalResorts = RESORTS_CATALOG.filter(
-    (r) => r.country.trim().toUpperCase() !== "US" && !options?.excludeSlugs?.has(r.slug),
+  const modelOnlyResorts = RESORTS_CATALOG.filter(
+    (r) => !hasSnotelStation(r) && !options?.excludeSlugs?.has(r.slug),
   );
-  return refreshResortBatch(internationalResorts, env, options);
+  return refreshResortBatch(modelOnlyResorts, env, options);
 }
 
 export const FORECAST_REFRESH_CRON = "0 */3 * * *";
@@ -113,7 +116,7 @@ export const TRAVEL_REFRESH_CRON = "*/5 * * * *";
 export interface ScheduledDeps {
   refreshFeaturedResorts: typeof refreshFeaturedResorts;
   refreshSnotelResorts: typeof refreshSnotelResorts;
-  refreshInternationalResorts: typeof refreshInternationalResorts;
+  refreshModelOnlyResorts: typeof refreshModelOnlyResorts;
   scoreClosedLedgerEntries: typeof scoreClosedLedgerEntries;
   refreshCaltransChainSnapshot: typeof refreshCaltransChainSnapshot;
   refreshUdotTravelSnapshots: typeof refreshUdotTravelSnapshots;
@@ -122,23 +125,27 @@ export interface ScheduledDeps {
 const defaultScheduledDeps: ScheduledDeps = {
   refreshFeaturedResorts,
   refreshSnotelResorts,
-  refreshInternationalResorts,
+  refreshModelOnlyResorts,
   scoreClosedLedgerEntries,
   refreshCaltransChainSnapshot,
   refreshUdotTravelSnapshots,
 };
 
-async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<void> {
+async function refreshForecasts(env: Env, deps: ScheduledDeps): Promise<void> {
   // A resort that failed is not retried in a later group: the next run asks again
   const featured = await deps.refreshFeaturedResorts(env);
   const seen = new Set([...featured.refreshed, ...featured.failed]);
   const snotel = await deps.refreshSnotelResorts(env, { excludeSlugs: seen });
   for (const slug of [...snotel.refreshed, ...snotel.failed]) seen.add(slug);
-  await deps.refreshInternationalResorts(env, { excludeSlugs: seen });
+  await deps.refreshModelOnlyResorts(env, { excludeSlugs: seen });
+}
+
+async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<void> {
   try {
-    await deps.scoreClosedLedgerEntries(env, { maxBatch: 50 });
-  } catch {
-    // Best-effort scoring: never fail scheduled forecast refreshes
+    await refreshForecasts(env, deps);
+  } finally {
+    // Neither job may cost the other its work
+    await deps.scoreClosedLedgerEntries(env).catch(() => undefined);
   }
 }
 
