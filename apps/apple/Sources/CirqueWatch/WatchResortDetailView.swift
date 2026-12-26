@@ -22,9 +22,9 @@ struct WatchResortDetailView: View {
     }
 
     private var statusLabel: String? {
-        store.forecastSource(for: slug).flatMap {
-            WatchDataStatus.label(for: $0, isRefreshing: load.isRefreshing(slug))
-        }
+        guard let source = store.forecastSource(for: slug) else { return nil }
+        return WatchDataStatus.label(for: source, isRefreshing: store.isRefreshingForecast(for: slug))
+            ?? store.forecastStatus(for: slug)?.warning
     }
 
     /// When the forecast was made. Sample data was never made for a real day.

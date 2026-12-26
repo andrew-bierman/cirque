@@ -77,7 +77,7 @@ public struct CompareView: View {
     }
 
     private var filteredUnavailable: [Resort] {
-        store.resortsWithoutForecast.filter { isInFilter(country: $0.country, slug: $0.slug) }
+        store.compareResortsWithoutForecast.filter { isInFilter(country: $0.country, slug: $0.slug) }
     }
 
     private func isInFilter(country: String, slug: String) -> Bool {

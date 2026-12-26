@@ -214,8 +214,8 @@ public struct ResortMapView: View {
             } else if let ageText = RankingStatus.ageText(store.compareItems, now: Date()) {
                 Text(ageText)
             }
-            if !store.resortsWithoutForecast.isEmpty {
-                Text("No current forecast: \(store.resortsWithoutForecast.map(\.name).joined(separator: ", "))")
+            if !store.compareResortsWithoutForecast.isEmpty {
+                Text("No current forecast: \(store.compareResortsWithoutForecast.map(\.name).joined(separator: ", "))")
                     .lineLimit(2)
             }
             if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {

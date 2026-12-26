@@ -151,7 +151,7 @@ struct DataStatusTests {
         let missingField = missing.map { #","missing":\#($0)"# } ?? ""
         let json = """
         {"resortSlug":"alta","resortName":"Alta","updatedAt":"\(observedAt)","stations":[{
-          "stationId":"766:UT:SNTL","stationName":"Snowbird","elevationM":2938,"sweMm":0,"snowDepthCm":120,
+          "stationId":"766:UT:SNTL","stationName":"Snowbird","network":"SNOTEL","elevationM":2938,"sweMm":0,"snowDepthCm":120,
           "snow24hCm":0,"snow72hCm":12,"tempC":-4,"observedAt":"\(observedAt)"\(missingField)}]}
         """
         return try JSONDecoder().decode(ObservationsResponse.self, from: Data(json.utf8))

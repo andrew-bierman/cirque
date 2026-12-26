@@ -1018,8 +1018,9 @@ struct CirqueCoreTests {
         #expect(store.forecastCachedAt["alta"] == cachedAt)
         // A storm warning is not hidden because the forecast request failed.
         #expect(store.alerts == [live.alert])
-        // Live observations are not applied when the forecast (the gating fetch) failed.
-        #expect(store.observations["alta"] != live.observations)
+        // Neither are station readings that did arrive.
+        #expect(store.observations["alta"] == live.observations)
+        #expect(!store.hasSampleObservations(for: "alta"))
     }
 
     @Test("refreshCurrentResort: observations failure keeps the live forecast and shows no sample stations")
@@ -1050,6 +1051,7 @@ struct CirqueCoreTests {
         let live = try LivePayloads()
         var routes = live.healthyRoutes()
         routes["/v1/resorts/alta/forecast"] = .fail(503, "forecast-down")
+        routes["/v1/resorts/alta/observations"] = .fail(504, "SNOTEL timeout")
         let rig = try Self.makeRig(routes: routes)
         defer { rig.cleanup() }
         let store = rig.store

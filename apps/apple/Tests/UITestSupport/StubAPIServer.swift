@@ -55,6 +55,24 @@ final class StubAPIServer: Sendable {
         set("/v1/resorts/alta/track-record", .json(body))
     }
 
+    /// Ranks these resorts, with Alta's snow for each. The fixture ranks only Alta.
+    func setRankedResorts(_ slugs: [String]) throws {
+        let bundle = Bundle(for: StubAPIServer.self)
+        let resorts = try JSONSerialization.jsonObject(with: StubRoutes.fixture("resorts", in: bundle))
+        let dashboard = try JSONSerialization.jsonObject(with: StubRoutes.fixture("dashboard", in: bundle))
+        guard let resorts = resorts as? [[String: Any]],
+              let row = ((dashboard as? [String: Any])?["leaders"] as? [[String: Any]])?.first else {
+            throw StubError.malformedFixture("resorts or dashboard")
+        }
+        let rows = resorts.filter { slugs.contains($0["slug"] as? String ?? "") }.map { resort in
+            var ranked = row
+            for key in ["slug", "name", "region", "country"] { ranked[key] = resort[key] }
+            return ranked
+        }
+        guard rows.count == slugs.count else { throw StubError.malformedFixture("resorts") }
+        set("/v1/compare", .json(try JSONSerialization.data(withJSONObject: rows)))
+    }
+
     /// Serves Alta's forecast as another mountain's, or with another age or status.
     func setForecast(
         slug: String,

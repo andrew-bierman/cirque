@@ -18,13 +18,13 @@ struct HonestLoadingTests {
     }
 
     private static func forecast(
-        _ base: ForecastResponse, slug: String = "alta", cacheStatus: CacheStatus
+        _ base: ForecastResponse, slug: String = "alta", cacheStatus: CacheStatus, generatedAt: String? = nil
     ) -> ForecastResponse {
         ForecastResponse(
             resortSlug: slug, resortName: slug, region: base.region, timezone: base.timezone,
             briefing: base.briefing, bands: base.bands, models: base.models,
             provenance: Provenance(
-                generatedAt: base.provenance.generatedAt, engineVersion: "1", mlModelVersion: "1",
+                generatedAt: generatedAt ?? base.provenance.generatedAt, engineVersion: "1", mlModelVersion: "1",
                 modelsUsed: [], dataSources: [], cacheStatus: cacheStatus
             )
         )
@@ -174,6 +174,96 @@ struct HonestLoadingTests {
         #expect(rig.store.trackRecords["alta"] == .loaded(record))
     }
 
+    @Test("A failed forecast is reported while slower requests are still running", arguments: [true, false])
+    func failureIsNotHiddenBySlowRequests(initialLoad: Bool) async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        try await rig.cache.saveForecast(rig.live.forecast, for: "alta", cachedAt: Date(timeIntervalSinceNow: -7200))
+        rig.stub.set(Self.forecastPath, .unavailable("No current forecast."))
+        rig.stub.set(Self.alertsPath, .hang)
+
+        let load = Task {
+            if initialLoad { await rig.store.loadInitialData() } else { await rig.store.selectResort("alta") }
+        }
+        try await waitUntil {
+            rig.store.currentForecastStatus()?.warning == "Weather models could not be reached."
+        }
+        #expect(rig.store.isLoading)
+        load.cancel()
+        await load.value
+        #expect(!rig.store.isRefreshingForecast(for: "alta"))
+    }
+
+    @Test("Opening the same mountain again keeps its alerts while they cannot be checked")
+    func reselectingKeepsAlerts() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let alert = Self.alert(expiresIn: 3600)
+        rig.stub.set(Self.alertsPath, .body(try Self.answer([alert])))
+        await rig.store.selectResort("alta")
+        #expect(rig.store.activeAlerts() == [alert])
+
+        rig.stub.set(Self.alertsPath, .status(500))
+        await rig.store.selectResort("alta")
+
+        #expect(rig.store.activeAlerts() == [alert])
+        guard case .unavailable(let lastCheckedAt) = rig.store.currentAlertsState() else {
+            Issue.record("The failed check should be reported, not \(rig.store.currentAlertsState())")
+            return
+        }
+        #expect(lastCheckedAt != nil)
+    }
+
+    @Test("An all-clear lapses an hour after the check, and an expired alert is dropped")
+    func alertsLapse() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(Self.alertsPath, .body(try Self.answer([])))
+        await rig.store.refreshCurrentResort()
+        guard case .current(let checkedAt) = rig.store.currentAlertsState() else {
+            Issue.record("A finished check should be current")
+            return
+        }
+        #expect(rig.store.currentAlertsState(now: checkedAt + 3599) == .current(checkedAt: checkedAt))
+        #expect(rig.store.currentAlertsState(now: checkedAt + 3601) == .unavailable(lastCheckedAt: checkedAt))
+
+        let alert = Self.alert(expiresIn: 60)
+        rig.stub.set(Self.alertsPath, .body(try Self.answer([alert])))
+        await rig.store.refreshCurrentResort()
+        #expect(rig.store.activeAlerts() == [alert])
+        #expect(rig.store.activeAlerts(now: Date(timeIntervalSinceNow: 61)).isEmpty)
+    }
+
+    private static func alert(expiresIn seconds: TimeInterval) -> WeatherAlert {
+        WeatherAlert(
+            id: "storm", event: "Winter Storm Warning", severity: .severe, headline: "h", description: "d",
+            startsAt: Date(timeIntervalSinceNow: -3600).formatted(.iso8601),
+            expiresAt: Date(timeIntervalSinceNow: seconds).formatted(.iso8601), source: "NWS"
+        )
+    }
+
+    private static func answer(_ alerts: [WeatherAlert]) throws -> Data {
+        try JSONEncoder().encode(AlertsResponse(
+            resortSlug: "alta", resortName: "Alta", alerts: alerts, updatedAt: Date().formatted(.iso8601),
+            status: .current
+        ))
+    }
+
+    @Test("An old forecast is marked on TV cards, in their spoken labels and on the detail screen")
+    func oldForecastOnTV() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let old = Self.forecast(
+            rig.live.forecast, cacheStatus: .live, generatedAt: Date(timeIntervalSinceNow: -5 * 3600).formatted(.iso8601)
+        )
+        rig.stub.set(Self.forecastPath, .body(try JSONEncoder().encode(old)))
+        await rig.store.refreshCurrentResort()
+        #expect(
+            TVDashboardModel.forecastStatus(store: rig.store, slug: "alta", isLoading: false)?.text
+                == "This forecast is out of date."
+        )
+    }
+
     @Test("Resorts left out of the rankings are listed as having no current forecast")
     func rankingsNameMissingResorts() async throws {
         let rig = try PipelineRig()
@@ -188,6 +278,8 @@ struct HonestLoadingTests {
         await rig.store.loadInitialData()
 
         #expect(!rig.store.isCompareSample)
-        #expect(rig.store.resortsWithoutForecast.map(\.slug) == [missing.slug])
+        #expect(rig.store.compareResortsWithoutForecast.map(\.slug) == [missing.slug])
+        // The dashboard answered separately and still ranks it.
+        #expect(rig.store.dashboardResortsWithoutForecast.isEmpty)
     }
 }

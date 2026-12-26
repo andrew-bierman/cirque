@@ -125,6 +125,26 @@ public struct ForecastStatus: Sendable, Equatable {
     }
 }
 
+/// What is known about official alerts for the place on screen.
+public enum AlertsState: Sendable, Equatable {
+    case loading
+    /// The list is complete, so an empty one means no alerts.
+    case current(checkedAt: Date)
+    /// The alert service could not be checked. The date is its last answer, when there was one.
+    case unavailable(lastCheckedAt: Date?)
+    /// No alert service covers this mountain.
+    case notCovered
+    /// Cirque does not look up alerts for a point on the map.
+    case notOffered
+}
+
+/// Whether past forecasts for a resort could be read.
+public enum TrackRecordState: Sendable, Equatable {
+    case loading
+    case loaded(TrackRecordResponse)
+    case unavailable
+}
+
 /// What a ranking says about the age of its rows.
 public enum RankingStatus {
     /// "Forecasts made 12 min to 2 h ago". Nil when no row says when it was made.

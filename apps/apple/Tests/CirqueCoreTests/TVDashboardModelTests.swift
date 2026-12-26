@@ -209,6 +209,19 @@ struct TVDashboardModelTests {
 
     // MARK: Days and speech
 
+    @Test("A card read aloud says when its forecast is old")
+    func spokenAge() throws {
+        let data = try JSONEncoder().encode(row("alta", snow7d: 10))
+        var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["generatedAt"] = now.addingTimeInterval(-5 * 3600).formatted(.iso8601)
+        object["stale"] = true
+        let old = try JSONDecoder().decode(
+            CompareResortItem.self, from: JSONSerialization.data(withJSONObject: object)
+        )
+        let entry = try #require(model(dashboard: dashboard([old])).leaders.first)
+        #expect(TVDashboardModel.spokenLabel(for: entry, unit: .metric, now: now).hasSuffix(". 5 h old"))
+    }
+
     @Test("A forecast date keeps its own weekday", arguments: [
         ("2026-12-10", "Thursday, Dec 10"),
         ("2027-01-01", "Friday, Jan 1"),

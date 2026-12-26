@@ -87,7 +87,7 @@ public struct ResortDetailView: View {
                             .id(slug)
                         }
                         provenanceFooter(provenance: forecast.provenance)
-                    } else if store.isLoading {
+                    } else if store.isRefreshingCurrentForecast || (store.isLoading && store.lastError == nil) {
                         ProgressView("Loading forecast…")
                             .frame(maxWidth: .infinity)
                             .padding(.top, 48)
@@ -199,7 +199,7 @@ public struct ResortDetailView: View {
                 .font(.caption.weight(.medium))
                 .accessibilityIdentifier("forecast-status")
             Spacer()
-            if !store.isLoading {
+            if !store.isRefreshingCurrentForecast {
                 Button("Retry") {
                     Task { await store.refreshCurrentResort() }
                 }

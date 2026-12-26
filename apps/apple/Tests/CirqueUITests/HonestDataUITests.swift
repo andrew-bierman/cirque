@@ -90,6 +90,7 @@ final class HonestDataUITests: XCTestCase {
 
     func testSwitchingMountainsNeverMixesTheirData() throws {
         let server = try XCTUnwrap(server)
+        try server.setRankedResorts(["alta", "snowbird"])
         try server.setForecast(slug: "alta", name: "Alta Ski Area", bestWindow: "Alta window")
         try server.setForecast(slug: "snowbird", name: "Snowbird", bestWindow: "Snowbird window", delay: 6)
         let app = launch(screen: "forecast", apiURL: server.baseURL.absoluteString)
@@ -146,9 +147,12 @@ final class HonestDataUITests: XCTestCase {
     // MARK: - Map
 
     func testTapNearAPinsEdgeSelectsIt() throws {
-        let app = launch(screen: "map", apiURL: try XCTUnwrap(server).baseURL.absoluteString)
+        let server = try XCTUnwrap(server)
+        // Alta and a neighbour far enough away to stand clear of it.
+        try server.setRankedResorts(["alta", "brighton"])
+        let app = launch(screen: "map", apiURL: server.baseURL.absoluteString)
         let pins = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "map-pin-"))
-        XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 20), "The map should show pins")
+        XCTAssertTrue(app.buttons["map-pin-brighton"].waitForExistence(timeout: 20), "The map should show Brighton")
 
         // Alta is selected already, so opening it would prove nothing. Neighbours can cover a pin, so
         // take one whose whole target is clear of every other pin and of the bars.

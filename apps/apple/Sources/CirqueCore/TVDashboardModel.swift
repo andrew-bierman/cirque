@@ -77,7 +77,7 @@ public struct TVDashboardModel: Sendable {
             rankedRows = realDashboard.leaders.isEmpty ? Self.ranked(realCompare) : realDashboard.leaders
             summary = realDashboard
             source = dashboardCachedAt.map { .cached(at: $0) }
-                ?? .live(generatedAt: Self.date(fromTimestamp: realDashboard.generatedAt))
+                ?? .live(generatedAt: CirqueTime.date(from: realDashboard.generatedAt))
         } else if !realCompare.isEmpty {
             rows = realCompare
             rankedRows = Self.ranked(realCompare)
@@ -212,7 +212,8 @@ public struct TVDashboardModel: Sendable {
         case .stale:
             return Status(text: ForecastStatus.modelsDownText, systemImage: "exclamationmark.icloud")
         case .live:
-            return isOffline ? Status(text: "Offline · Showing last loaded forecast", systemImage: image) : nil
+            if isOffline { return Status(text: "Offline · Showing last loaded forecast", systemImage: image) }
+            return store.forecastStatus(for: slug, now: now)?.warning.map { Status(text: $0, systemImage: image) }
         }
     }
 
@@ -257,15 +258,16 @@ public struct TVDashboardModel: Sendable {
         return "\(amount) \(spokenUnit(unit, isOne: low == high && low == 1))"
     }
 
-    public static func spokenLabel(for entry: Entry, unit: UnitSystem) -> String {
+    public static func spokenLabel(for entry: Entry, unit: UnitSystem, now: Date = Date()) -> String {
         let place = "\(entry.name), \(entry.region), \(countryName(entry.country))"
         guard let forecast = entry.forecast else { return place }
         return [
             place,
             "\(spokenSnow(forecast.snow7d.p50Cm, unit: unit)) of snow expected in the next 7 days",
             "\(spokenSnowRange(forecast.snow24h, unit: unit)) in the next 24 hours",
-            "Temperature \(CirqueUnits.formatTemp(forecast.currentTempC, unit: unit))"
-        ].joined(separator: ". ")
+            "Temperature \(CirqueUnits.formatTemp(forecast.currentTempC, unit: unit))",
+            RankingStatus.oldText(forecast, now: now)
+        ].compactMap { $0 }.joined(separator: ". ")
     }
 
     // MARK: - Private
@@ -305,10 +307,5 @@ public struct TVDashboardModel: Sendable {
         case .imperial: isOne ? "inch" : "inches"
         case .metric: isOne ? "centimeter" : "centimeters"
         }
-    }
-
-    private static func date(fromTimestamp text: String) -> Date? {
-        (try? Date.ISO8601FormatStyle().parse(text))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
     }
 }

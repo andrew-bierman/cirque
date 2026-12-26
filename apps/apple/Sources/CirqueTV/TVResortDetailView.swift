@@ -86,7 +86,7 @@ struct TVResortDetailView: View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 8) {
                 if let status = TVDashboardModel.forecastStatus(
-                    store: store, slug: slug, isLoading: isLoading, now: context.date
+                    store: store, slug: slug, isLoading: store.isRefreshingForecast(for: slug), now: context.date
                 ) {
                     TVStatusLabel(status: status)
                 }

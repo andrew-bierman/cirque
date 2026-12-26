@@ -30,7 +30,7 @@ public struct DashboardView: View {
                 stormSummarySection(dashboard)
                 savedMountainsSection(dashboard)
                 stormLeadersSection(dashboard)
-                ResortsWithoutForecastSection(resorts: store.resortsWithoutForecast)
+                ResortsWithoutForecastSection(resorts: store.dashboardResortsWithoutForecast)
             }
         }
         #if os(iOS)
