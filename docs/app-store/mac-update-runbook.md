@@ -106,12 +106,21 @@ uv run --with pillow python apps/apple/scripts/frame_asc_screenshots.py   # see 
 uv run --with pillow python apps/apple/scripts/check_screenshot_quality.py docs/app-store/screenshots/macos/*map*.png
 ```
 Review the framed PNGs by eye (no blank map).
-Mac screenshots may be 1440x900 or 2880x1800, one size per set (mixed sizes are refused by `--screenshots-only`); the 1440x900 pictures live in the `macos-1440` folder from draft #514.
+Mac screenshots may be 1440x900 or 2880x1800, one size per set (mixed sizes are refused by `--screenshots-only`); the 1440x900 pictures are in `docs/app-store/screenshots/macos-1440/{plain,framed}/` from draft #514.
+
+The uploader only reads a directory named `macos` (fail-closed), so stage the set you want to upload (never mix 1440 and 2880 files) and check its pixel size:
+```sh
+mkdir -p ~/.cache/cirque/upload/macos && rm -f ~/.cache/cirque/upload/macos/*
+cp docs/app-store/screenshots/macos-1440/framed/*.png ~/.cache/cirque/upload/macos/
+sips -g pixelWidth -g pixelHeight ~/.cache/cirque/upload/macos/*.png   # all 1440x900 (or all 2880x1800)
+```
+Then pass `--screenshots-dir ~/.cache/cirque/upload` in sections 6 and 7.
 
 ## 6. Screenshots-only dry run (read-only ASC calls, zero writes)
 ```sh
 uv run --with pyjwt --with cryptography --with pillow python apps/apple/scripts/asc_submit.py \
-  --screenshots-only --platforms macos --version <VER> --dry-run
+  --screenshots-only --platforms macos --version <VER> \
+  --screenshots-dir ~/.cache/cirque/upload --dry-run
 ```
 Local validation (size + blank-map gate) runs first and aborts before any ASC
 call. Read the plan: it lists `DELETE n existing` and each `UPLOAD`.
