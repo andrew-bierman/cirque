@@ -793,14 +793,16 @@ test("slugsInputSchema trims array elements, deduplicates, scales CSV max length
       expect(csvRes.isError).toBeFalsy();
       expect(seenQueries.at(-1)).toBe("/v1/compare?slugs=alta%2Csnowbird");
 
-      // Long CSV over 1000 chars but <= 40 valid slugs succeeds for get_snow_dashboard
+      // Long CSV over 1000 chars is rejected for get_snow_dashboard, matching the API
       const twentyLongSlugs = Array.from({ length: 20 }, (_, i) => `resort-${String(i).padStart(2, "0")}-${"x".repeat(50)}`).join(",");
       expect(twentyLongSlugs.length).toBeGreaterThan(1000);
+      const countBeforeLong = seenQueries.length;
       const longCsvRes = await client.callTool({
         name: "get_snow_dashboard",
         arguments: { slugs: twentyLongSlugs },
-      });
-      expect(longCsvRes.isError).toBeFalsy();
+      }).catch(() => ({ isError: true }));
+      expect(longCsvRes.isError).toBe(true);
+      expect(seenQueries).toHaveLength(countBeforeLong);
 
       // Negative slugsInputSchema bounds tests: >15 slugs, invalid slug in array, >40 slugs
       const sixteenSlugs = Array.from({ length: 16 }, (_, i) => `resort-${i}`);
@@ -814,6 +816,8 @@ test("slugsInputSchema trims array elements, deduplicates, scales CSV max length
       const fortyOneSlugs = Array.from({ length: 41 }, (_, i) => `resort-${i}`);
       const overDashMax = await client.callTool({ name: "get_snow_dashboard", arguments: { slugs: fortyOneSlugs } }).catch(() => ({ isError: true }));
       expect(overDashMax.isError).toBe(true);
+      const sixteenDash = await client.callTool({ name: "get_snow_dashboard", arguments: { slugs: sixteenSlugs } }).catch(() => ({ isError: true }));
+      expect(sixteenDash.isError).toBe(true);
       expect(seenQueries).toHaveLength(countBeforeInvalid);
 
       // Prompt args reject whitespace-only and overly long inputs
