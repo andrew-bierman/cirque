@@ -452,7 +452,7 @@ struct CirqueCoreTests {
         #expect(store.dashboard == dashboard)
         #expect(store.dashboardCachedAt == twoHoursAgo)
         #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2h ago")
-        #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Bundled preview")
+        #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Sample data")
     }
 
     @Test("JsonRenderSpec decodes flat @cirque/ui-spec wire payload")
@@ -995,7 +995,7 @@ struct CirqueCoreTests {
         #expect(await rig.cache.loadForecast(for: "alta")?.forecast == live.forecast)
     }
 
-    @Test("refreshCurrentResort: forecast failure falls back to disk cache, clears alerts and flags offline")
+    @Test("refreshCurrentResort: forecast failure falls back to disk cache, keeps the alerts that did arrive and flags offline")
     @MainActor
     func refreshCurrentResortForecastFailureUsesCache() async throws {
         let live = try LivePayloads()
@@ -1008,7 +1008,7 @@ struct CirqueCoreTests {
         let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
         try await rig.cache.saveForecast(live.forecast, for: "alta", cachedAt: cachedAt)
         store.forecasts["alta"] = nil
-        store.alerts = [live.alert]
+        store.alerts = [Self.weatherAlert(id: "replaced")]
 
         await store.refreshCurrentResort()
 
@@ -1016,7 +1016,8 @@ struct CirqueCoreTests {
         #expect(store.lastError == "Cirque API returned HTTP 503: forecast-down")
         #expect(store.forecasts["alta"] == live.forecast)
         #expect(store.forecastCachedAt["alta"] == cachedAt)
-        #expect(store.alerts.isEmpty)
+        // A storm warning is not hidden because the forecast request failed.
+        #expect(store.alerts == [live.alert])
         // Live observations are not applied when the forecast (the gating fetch) failed.
         #expect(store.observations["alta"] != live.observations)
     }

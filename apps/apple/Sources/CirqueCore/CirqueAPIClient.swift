@@ -4,6 +4,8 @@ public enum CirqueAPIError: Error, Sendable, LocalizedError {
     case invalidURL(String)
     case httpStatus(Int, String)
     case invalidResponse
+    /// The API answered, but it has no real data to give. The text says why.
+    case unavailable(String)
 
     public var errorDescription: String? {
         switch self {
@@ -13,8 +15,16 @@ public enum CirqueAPIError: Error, Sendable, LocalizedError {
             "Cirque API returned HTTP \(code)\(body.isEmpty ? "" : ": \(body)")"
         case .invalidResponse:
             "Unexpected non-HTTP response from Cirque API"
+        case .unavailable(let message):
+            message
         }
     }
+}
+
+/// Ranked rows, and the resorts missing from them because they have no current forecast.
+public struct CompareAnswer: Sendable, Equatable {
+    public let items: [CompareResortItem]
+    public let unavailableSlugs: [String]
 }
 
 public actor CirqueAPIClient {
@@ -49,8 +59,7 @@ public actor CirqueAPIClient {
 
     public func fetchForecast(slug: String) async throws -> ForecastResponse {
         let safeSlug = try Self.pathSegment(slug)
-        let data = try await getData(path: "v1/resorts/\(safeSlug)/forecast")
-        return try decoder.decode(ForecastResponse.self, from: data)
+        return try realForecast(from: try await getData(path: "v1/resorts/\(safeSlug)/forecast"))
     }
 
     public func fetchObservations(slug: String) async throws -> ObservationsResponse {
@@ -60,7 +69,19 @@ public actor CirqueAPIClient {
     }
 
     public func fetchCompare() async throws -> [CompareResortItem] {
-        let data = try await getData(path: "v1/compare")
+        try await fetchCompareAnswer().items
+    }
+
+    public func fetchCompareAnswer() async throws -> CompareAnswer {
+        let (data, response) = try await getAnswer(path: "v1/compare")
+        let slugs = response.value(forHTTPHeaderField: "X-Cirque-Unavailable-Slugs") ?? ""
+        return CompareAnswer(
+            items: try decodeCompareItems(from: data),
+            unavailableSlugs: slugs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        )
+    }
+
+    private func decodeCompareItems(from data: Data) throws -> [CompareResortItem] {
         if let direct = try? decoder.decode([CompareResortItem].self, from: data) {
             return direct
         }
@@ -134,8 +155,22 @@ public actor CirqueAPIClient {
             URLQueryItem(name: "country", value: location.country),
             URLQueryItem(name: "timezone", value: location.timezone)
         ]
-        let data = try await getData(path: "v1/forecast/point", queryItems: queryItems)
-        return try decoder.decode(ForecastResponse.self, from: data)
+        return try realForecast(from: try await getData(path: "v1/forecast/point", queryItems: queryItems))
+    }
+
+    /// Older API versions filled an outage with invented weather marked `fallback`. That is no forecast.
+    private func realForecast(from data: Data) throws -> ForecastResponse {
+        let forecast = try decoder.decode(ForecastResponse.self, from: data)
+        guard forecast.provenance.cacheStatus != .fallback else {
+            throw CirqueAPIError.unavailable("Weather models could not be reached.")
+        }
+        return forecast
+    }
+
+    public func fetchTrackRecord(slug: String) async throws -> TrackRecordResponse {
+        let safeSlug = try Self.pathSegment(slug)
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/track-record")
+        return try decoder.decode(TrackRecordResponse.self, from: data)
     }
 
     public func fetchAlerts(slug: String) async throws -> AlertsResponse {
@@ -163,6 +198,13 @@ public actor CirqueAPIClient {
     }
 
     private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
+        try await getAnswer(path: path, queryItems: queryItems).0
+    }
+
+    private func getAnswer(
+        path: String,
+        queryItems: [URLQueryItem] = []
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let base = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw CirqueAPIError.invalidURL(path)
         }
@@ -189,9 +231,18 @@ public actor CirqueAPIClient {
             throw CirqueAPIError.invalidResponse
         }
         guard (200 ..< 300).contains(http.statusCode) else {
+            if http.statusCode == 503, let reason = try? decoder.decode(UnavailableBody.self, from: data) {
+                throw CirqueAPIError.unavailable(reason.message)
+            }
             let snippet = String(data: data.prefix(256), encoding: .utf8) ?? ""
             throw CirqueAPIError.httpStatus(http.statusCode, snippet)
         }
-        return data
+        return (data, http)
+    }
+
+    /// The 503 body the API sends when it is up but a source it needs is not.
+    private struct UnavailableBody: Decodable {
+        let error: String
+        let message: String
     }
 }

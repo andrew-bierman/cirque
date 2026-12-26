@@ -163,7 +163,7 @@ public struct TVDashboardModel: Sendable {
     @MainActor
     public func status(isLoading: Bool, isOffline: Bool, now: Date = Date()) -> Status {
         if isLoading {
-            let text = source == .bundled ? "Loading live forecasts… · Showing bundled preview" : "Refreshing…"
+            let text = source == .bundled ? "Loading live forecasts… · Showing sample data" : "Refreshing…"
             return Status(text: text, systemImage: "arrow.clockwise")
         }
         let prefix = isOffline ? "Offline" : "Couldn't refresh"
@@ -175,7 +175,7 @@ public struct TVDashboardModel: Sendable {
                 systemImage: staleImage
             )
         case .bundled:
-            return Status(text: "\(prefix) · Bundled preview", systemImage: staleImage)
+            return Status(text: "\(prefix) · Sample data", systemImage: staleImage)
         case .live(let date):
             let age = date.map { "Updated \(ResortStore.formatCachedAge(since: $0, now: now))" }
             if isOffline {
@@ -191,31 +191,29 @@ public struct TVDashboardModel: Sendable {
     /// no forecast, or a live one.
     @MainActor
     public static func forecastStatus(store: ResortStore, slug: String, isLoading: Bool, now: Date = Date()) -> Status? {
-        guard let forecast = store.forecasts[slug] else { return nil }
-        let isClimatology = forecast.provenance.cacheStatus == .fallback
-        let isBundled = !isClimatology && !store.hasLiveForecast(for: slug)
+        guard let source = store.forecastSource(for: slug) else { return nil }
         if isLoading {
             return Status(
-                text: isBundled ? "Loading live forecast… · Showing bundled preview" : "Refreshing…",
+                text: source == .bundledPreview ? "Loading live forecast… · Showing sample data" : "Refreshing…",
                 systemImage: "arrow.clockwise"
             )
         }
         let isOffline = store.usingOfflineFallback
         let prefix = isOffline ? "Offline" : "Couldn't refresh"
         let image = isOffline ? "icloud.slash" : "clock.arrow.circlepath"
-        if isBundled {
-            return Status(text: "\(prefix) · Bundled preview", systemImage: image)
-        }
-        if let cachedAt = store.forecastCachedAt[slug] {
+        switch source {
+        case .bundledPreview:
+            return Status(text: "\(prefix) · Sample data", systemImage: image)
+        case .cached(let cachedAt):
             return Status(
                 text: "\(prefix) · Cached \(ResortStore.formatCachedAge(since: cachedAt, now: now))",
                 systemImage: image
             )
+        case .stale:
+            return Status(text: ForecastStatus.modelsDownText, systemImage: "exclamationmark.icloud")
+        case .live:
+            return isOffline ? Status(text: "Offline · Showing last loaded forecast", systemImage: image) : nil
         }
-        if isClimatology {
-            return Status(text: "Weather models unavailable · Climatology estimate", systemImage: "exclamationmark.icloud")
-        }
-        return isOffline ? Status(text: "Offline · Showing last loaded forecast", systemImage: image) : nil
     }
 
     public func needsRefresh(lastAttempt: Date?, isOffline: Bool, now: Date = Date()) -> Bool {

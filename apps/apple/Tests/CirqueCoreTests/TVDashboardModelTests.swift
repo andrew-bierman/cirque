@@ -138,10 +138,10 @@ struct TVDashboardModelTests {
 
         #expect(model.source == .bundled)
         #expect(model.regions.flatMap(\.entries).count == store.resorts.count)
-        #expect(model.status(isLoading: true, isOffline: false).text.contains("bundled preview"))
+        #expect(model.status(isLoading: true, isOffline: false).text.contains("sample data"))
 
         let alta = TVDashboardModel.forecastStatus(store: store, slug: "alta", isLoading: false)
-        #expect(alta?.text == "Couldn't refresh · Bundled preview")
+        #expect(alta?.text == "Couldn't refresh · Sample data")
         #expect(TVDashboardModel.forecastStatus(store: store, slug: "snowbird", isLoading: false) == nil)
     }
 
@@ -162,7 +162,7 @@ struct TVDashboardModelTests {
         #expect(cached.status(isLoading: false, isOffline: false, now: now).text == "Couldn't refresh · Cached 2h ago")
 
         let bundled = model(dashboard: CirqueFixtures.sampleDashboard(from: []))
-        #expect(bundled.status(isLoading: false, isOffline: true, now: now).text == "Offline · Bundled preview")
+        #expect(bundled.status(isLoading: false, isOffline: true, now: now).text == "Offline · Sample data")
 
         let empty = model()
         #expect(empty.isEmpty)
