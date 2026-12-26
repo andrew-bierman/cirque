@@ -167,7 +167,7 @@ export function ResortHeader({
               copyState === "copied"
                 ? "border-glacier/40 bg-glacier-soft text-glacier"
                 : copyState === "failed"
-                  ? "border-rose/40 bg-rose/10 text-rose"
+                  ? "border-rose/40 bg-rose/10 text-rose-ink"
                   : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
             )}
           >

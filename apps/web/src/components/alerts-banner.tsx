@@ -100,8 +100,8 @@ export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
                   className={cn(
                     "inline-flex shrink-0 items-center gap-1 self-start rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
                     severe
-                      ? "border-rose/25 bg-surface/65 text-rose hover:bg-surface"
-                      : "border-amber/25 bg-surface/65 text-amber hover:bg-surface",
+                      ? "border-rose/25 bg-surface/65 text-rose-ink hover:bg-surface"
+                      : "border-amber/25 bg-surface/65 text-amber-ink hover:bg-surface",
                   )}
                 >
                   {isExpanded ? "Hide details" : "Details"}
