@@ -119,3 +119,11 @@ test.each([
   expect(AlertsResponseSchema.parse(await res.json()).alerts.map((a) => a.id)).toEqual(["cached"]);
   clearInMemoryCaches();
 });
+
+describe("search errors are never edge-cached", () => {
+  test("an over-long query is a 400 that carries no public Cache-Control", async () => {
+    const res = await createApp().request(`/v1/resorts/search?q=${"a".repeat(101)}`);
+    expect(res.status).toBe(400);
+    expect(res.headers.get("Cache-Control") ?? "").not.toContain("public");
+  });
+});
