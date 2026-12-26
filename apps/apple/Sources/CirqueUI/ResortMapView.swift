@@ -38,13 +38,14 @@ private struct ResortMapPin: Identifiable, Sendable {
 public struct ResortMapView: View {
     @Bindable private var store: ResortStore
     @State private var preset: MapCameraPreset
-    @State private var horizon: MapSnowHorizon = .h48
+    @Bindable private var screen: CirqueScreenState
     @State private var cameraPosition: MapCameraPosition
     @State private var latitudeDelta: Double = 26.0
     private let onSelectResort: ((String) -> Void)?
 
-    public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
+    public init(store: ResortStore, screen: CirqueScreenState, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
+        self.screen = screen
         self.onSelectResort = onSelectResort
         let initialState = Self.targetCameraState(for: store)
         _preset = State(initialValue: initialState.preset)
@@ -72,7 +73,7 @@ public struct ResortMapView: View {
     }
 
     private var candidates: [MapPinCandidate] {
-        allPins.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: horizon)) }
+        allPins.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: screen.mapHorizon)) }
     }
 
     private var pins: [ResortMapPin] {
@@ -86,7 +87,7 @@ public struct ResortMapView: View {
     public var body: some View {
         Map(position: $cameraPosition) {
             ForEach(pins) { pin in
-                if let snowCm = pin.snowCm(for: horizon), snowCm >= 1.0 {
+                if let snowCm = pin.snowCm(for: screen.mapHorizon), snowCm >= 1.0 {
                     let radius = min(26000.0, max(4000.0, snowCm * 450.0))
                     MapCircle(center: pin.coordinate, radius: radius)
                         .foregroundStyle(pinColor(for: pin.powderScore).opacity(0.22))
@@ -99,7 +100,7 @@ public struct ResortMapView: View {
                         pinBadge(for: pin)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(pin.resort.name), \(horizon.rawValue) snow \(pinSnowText(pin))")
+                    .accessibilityLabel("\(pin.resort.name), \(screen.mapHorizon.rawValue) snow \(pinSnowText(pin))")
                 }
             }
 
@@ -122,6 +123,7 @@ public struct ResortMapView: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             latitudeDelta = context.region.span.latitudeDelta
+            screen.mapRegion = context.region
             let followed = MapRegionPreset.resolve(
                 centerLatitude: context.region.center.latitude,
                 centerLongitude: context.region.center.longitude,
@@ -142,6 +144,12 @@ public struct ResortMapView: View {
             mapLegend
         }
         .onAppear {
+            if screen.mapFocusID == focusID, let region = screen.mapRegion {
+                // Same selection as before: return to where the map was left.
+                cameraPosition = .region(region)
+                return
+            }
+            screen.mapFocusID = focusID
             let target = Self.targetCameraState(for: store)
             preset = target.preset
             cameraPosition = target.position
@@ -188,7 +196,7 @@ public struct ResortMapView: View {
                 .labelsHidden()
             }
             Section("Snow Horizon") {
-                Picker("Snow Horizon", selection: $horizon) {
+                Picker("Snow Horizon", selection: $screen.mapHorizon) {
                     ForEach(MapSnowHorizon.allCases) { option in
                         Text(option.rawValue).tag(option)
                     }
@@ -197,17 +205,17 @@ public struct ResortMapView: View {
                 .labelsHidden()
             }
         } label: {
-            Label(horizon.rawValue, systemImage: "snowflake")
+            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
                 .labelStyle(.titleAndIcon)
         }
-        .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(horizon.rawValue)")
+        .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
         .accessibilityIdentifier("map-options-menu")
     }
 
     private var mapLegend: some View {
         VStack(alignment: .leading, spacing: 4) {
             // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
-            Text("\(horizon.rawValue) snowfall")
+            Text("\(screen.mapHorizon.rawValue) snowfall")
             if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
                 Label("Snow totals unavailable", systemImage: "snowflake.slash")
                     .accessibilityElement(children: .combine)
@@ -281,7 +289,7 @@ public struct ResortMapView: View {
     }
 
     private func pinSnowText(_ pin: ResortMapPin) -> String {
-        guard let snow = pin.snowCm(for: horizon) else { return "--" }
+        guard let snow = pin.snowCm(for: screen.mapHorizon) else { return "--" }
         return store.formatSnow(snow, decimals: 0)
     }
 
@@ -297,7 +305,14 @@ public struct ResortMapView: View {
         return .gray
     }
 
+    private var focusID: String? {
+        store.activePointLocation?.id ?? store.selectedResort?.slug
+    }
+
     private func animateCameraToSelection() {
+        screen.mapFocusID = focusID
+        // Forget the old view: a hidden map may not report the move before it is rebuilt.
+        screen.mapRegion = nil
         let target = Self.targetCameraState(for: store)
         withAnimation(.easeInOut(duration: 0.45)) {
             preset = target.preset
