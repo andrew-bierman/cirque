@@ -9,6 +9,7 @@ import {
 import { buildForecastBriefingSpec, renderUiSpecToMarkdown } from "@cirque/ui-spec";
 import whitePaperMarkdown from "../../../../docs/research/cirque-mountain-snowfall-paper.md?raw";
 import engineeringOverviewMarkdown from "../../../../docs/research/how-cirque-works.md?raw";
+import { getEnvApiBaseUrl } from "./api";
 import {
   type DocBlock,
   type StructuredPageDoc,
@@ -20,7 +21,6 @@ import { CIRQUE_BENCHMARKS, HOLDOUT_METRICS } from "./site-content";
 type ResortCatalogItem = (typeof RESORTS_CATALOG)[number];
 
 const SITE_ORIGIN = "https://cirque.ski";
-const DEFAULT_API_ORIGIN = "https://api.cirque.ski";
 
 export type LlmFormat = "md" | "json";
 
@@ -487,7 +487,7 @@ export function isEligibleLlmRoute(pathname: string): boolean {
 
 export async function buildLlmPageDocument(
   pagePath: string,
-  apiOrigin: string = DEFAULT_API_ORIGIN,
+  apiOrigin: string = getEnvApiBaseUrl(),
 ): Promise<LlmPageDocument | null> {
   const spec = PAGE_MAP.get(pagePath);
   if (spec) {

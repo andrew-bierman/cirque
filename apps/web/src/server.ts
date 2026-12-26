@@ -1,4 +1,5 @@
 import handler from "@tanstack/react-start/server-entry";
+import { getEnvApiBaseUrl } from "./lib/api";
 import {
   buildLlmPageDocument,
   buildLlmsFullTxt,
@@ -35,7 +36,8 @@ export default {
         const { pagePath, explicitFormat } = normalizePagePath(url.pathname);
         const targetFormat = explicitFormat ?? negotiateAcceptFormat(request.headers.get("Accept"));
         if (targetFormat) {
-          const doc = await buildLlmPageDocument(pagePath);
+          // With no API configured, use this server's own /v1 proxy rather than production
+          const doc = await buildLlmPageDocument(pagePath, getEnvApiBaseUrl() || url.origin);
           if (doc) {
             return formatLlmResponse(doc, targetFormat);
           }
