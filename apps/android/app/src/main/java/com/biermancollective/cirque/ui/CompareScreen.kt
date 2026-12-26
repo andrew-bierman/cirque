@@ -46,6 +46,9 @@ fun CompareScreen(
     onSelectSort: (CompareSort) -> Unit,
     onToggleSavedOnly: (Boolean) -> Unit,
     onSelectResort: (String) -> Unit,
+    /** Names for the resorts the API lists only by slug. */
+    resortNames: Map<String, String> = emptyMap(),
+    now: Long = rememberNow(),
 ) {
     val sortedItems = remember(state.items, state.sortBy) {
         sortCompareItems(state.items, state.sortBy)
@@ -160,11 +163,32 @@ fun CompareScreen(
                     }
                 }
             } else {
+                RankingStatus.ageText(sortedItems, now)?.let { ageText ->
+                    item {
+                        Text(
+                            text = ageText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 items(sortedItems, key = { it.slug }) { item ->
                     CompareResortCard(
                         item = item,
+                        oldText = RankingStatus.oldText(item, now),
                         unitSystem = unitSystem,
                         onClick = { onSelectResort(item.slug) },
+                    )
+                }
+            }
+
+            if (!state.isLoading && state.unavailableSlugs.isNotEmpty()) {
+                item {
+                    val names = state.unavailableSlugs.map { resortNames[it] ?: it }.sorted()
+                    Text(
+                        text = "No current forecast: ${names.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -187,6 +211,7 @@ internal fun sortCompareItems(
 @Composable
 private fun CompareResortCard(
     item: CompareResortItem,
+    oldText: String?,
     unitSystem: UnitSystem,
     onClick: () -> Unit,
 ) {
@@ -215,6 +240,13 @@ private fun CompareResortCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (oldText != null) {
+                        Text(
+                            text = oldText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Surface(
                     shape = MaterialTheme.shapes.small,

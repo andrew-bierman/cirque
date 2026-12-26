@@ -22,13 +22,15 @@ import java.util.Date
 fun OfflineCacheBanner(
     cachedAtEpochMs: Long?,
     modifier: Modifier = Modifier,
+    isUpdating: Boolean = false,
 ) {
+    val state = if (isUpdating) "Updating" else "Offline"
     val label = if (cachedAtEpochMs != null) {
         val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
             .format(Date(cachedAtEpochMs))
-        "Offline • Showing cached data ($formatted)"
+        "$state • Showing cached data ($formatted)"
     } else {
-        "Offline • Showing cached data"
+        "$state • Showing cached data"
     }
 
     Surface(
@@ -43,7 +45,7 @@ fun OfflineCacheBanner(
         ) {
             Icon(
                 imageVector = Icons.Default.CloudOff,
-                contentDescription = "Offline cached data",
+                contentDescription = if (isUpdating) null else "Offline cached data",
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(18.dp),
             )

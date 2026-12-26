@@ -37,7 +37,9 @@ class ForecastDiskCache(
 
     suspend fun loadForecast(slug: String): CachedEntry<ForecastResponse>? {
         val safeSlug = sanitizeKey(slug)
-        return readEntry(File(cacheDir, "forecast_$safeSlug.json"))
+        return readEntry<ForecastResponse>(File(cacheDir, "forecast_$safeSlug.json"))
+            // Earlier app versions saved the invented weather the API sent during an outage.
+            ?.takeUnless { it.data.provenance.cacheStatus == CirqueApiClient.INVENTED_FORECAST_STATUS }
     }
 
     suspend fun saveDashboard(dashboard: DashboardResponse) {
