@@ -220,11 +220,22 @@ def upload_screenshots(
     localization_id: str,
     screenshot_dir: Path,
     display_type: str = "APP_IPHONE_67",
+    preflight: Any = None,
 ) -> None:
-    pngs = sorted(screenshot_dir.glob("*.png"))
+    if getattr(client, "read_only", False):
+        raise RuntimeError("upload_screenshots refuses to run with a read-only/dry-run client")
+    pngs = list_screenshot_files(screenshot_dir)
     if not pngs:
-        print(f"No PNGs found in {screenshot_dir}, skipping screenshot upload.")
+        print(f"No screenshots found in {screenshot_dir}, skipping screenshot upload.")
         return
+    if preflight is not None:
+        # Re-validate immediately before any ASC mutation (files may have changed since the first check).
+        problems = preflight()
+        if problems:
+            raise RuntimeError(
+                "Screenshot re-validation failed before upload; nothing was changed:\n  - "
+                + "\n  - ".join(problems)
+            )
 
     sets_resp = client.request(
         "GET",
@@ -236,6 +247,7 @@ def upload_screenshots(
             set_id = item["id"]
             break
 
+    old_ids: list[str] = []
     if not set_id:
         created = client.request(
             "POST",
@@ -259,10 +271,58 @@ def upload_screenshots(
         print(f"Created {display_type} screenshot set: {set_id}")
     else:
         existing = client.request("GET", f"/appScreenshotSets/{set_id}/appScreenshots")
-        for shot in existing.get("data", []):
-            client.request("DELETE", f"/appScreenshots/{shot['id']}")
-        print(f"Cleared {len(existing.get('data', []))} existing screenshots in {set_id}")
+        old_ids = [shot["id"] for shot in existing.get("data", [])]
 
+    # Upload-first when the set has room for old + new; otherwise delete-first (ASC caps a set at 10).
+    upload_first = len(old_ids) + len(pngs) <= MAX_SCREENSHOTS_PER_SET
+
+    def incomplete_banner(reason: str) -> None:
+        print(
+            "\n".join(
+                [
+                    "!" * 72,
+                    f"!! screenshot set {set_id} ({display_type}) is now incomplete on the editable version.",
+                    f"!! Reason: {reason}",
+                    "!! Rerun the same command to finish. Nothing was submitted.",
+                    "!" * 72,
+                ]
+            ),
+            file=sys.stderr,
+        )
+
+    def delete_old() -> None:
+        for shot_id in old_ids:
+            client.request("DELETE", f"/appScreenshots/{shot_id}")
+        print(f"Cleared {len(old_ids)} previous screenshots in {set_id}")
+
+    if not upload_first and old_ids:
+        try:
+            delete_old()
+        except Exception as exc:
+            incomplete_banner(f"delete failed: {exc}")
+            raise
+
+    try:
+        _upload_files(client, set_id, pngs)
+    except Exception as exc:
+        if upload_first:
+            print(
+                f"Upload failed; previous screenshots in {set_id} were kept. Rerun to finish: {exc}",
+                file=sys.stderr,
+            )
+        else:
+            incomplete_banner(f"upload failed: {exc}")
+        raise
+
+    if upload_first and old_ids:
+        try:
+            delete_old()
+        except Exception as exc:
+            incomplete_banner(f"new screenshots uploaded but old ones were not removed: {exc}")
+            raise
+
+
+def _upload_files(client: ASCClient, set_id: str, pngs: list[Path]) -> None:
     for png in pngs:
         payload_bytes = png.read_bytes()
         md5_hex = hashlib.md5(payload_bytes).hexdigest()
@@ -517,8 +577,12 @@ def upload_all_screenshots(
     localization_id: str,
     screenshots_root: Path,
     screenshot_targets: tuple[tuple[str, str], ...],
+    preflight: Any = None,
 ) -> None:
-    """Upload framed screenshots for the configured display sets."""
+    """Upload framed screenshots for the configured display sets.
+
+    `preflight(subdir, target_dir) -> list[str]` (optional) re-validates files right before each upload.
+    """
     for subdir, display_type in screenshot_targets:
         target_dir = (
             screenshots_root
@@ -528,7 +592,13 @@ def upload_all_screenshots(
         if not target_dir.is_dir():
             print(f"Screenshot directory {target_dir} not found, skipping {display_type}.")
             continue
-        upload_screenshots(client, localization_id, target_dir, display_type=display_type)
+        upload_screenshots(
+            client,
+            localization_id,
+            target_dir,
+            display_type=display_type,
+            preflight=(lambda sd=subdir, td=target_dir: preflight(sd, td)) if preflight else None,
+        )
 
 
 def print_status(client: ASCClient, app_id: str) -> None:
@@ -970,9 +1040,10 @@ def process_platform(
     return 0
 
 
-VERSION_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
+VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)(\.(0|[1-9]\d*))?$", re.ASCII)
 SCREENSHOT_SETTINGS_PATH = Path(__file__).resolve().parent / "screenshots.json"
 MAX_SCREENSHOTS_PER_SET = 10
+SCREENSHOT_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 EDITABLE_VERSION_STATES = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
 
 
@@ -984,14 +1055,31 @@ def validate_version_string(value: str) -> str:
     return cleaned
 
 
-def resolve_target_version(cli_version: str | None, env: dict[str, str] | None = None) -> tuple[str, str]:
-    """Return (version, source). Explicit --version / ASC_TARGET_VERSION beats project.yml."""
-    env = os.environ if env is None else env
-    explicit = (cli_version or "").strip() or env.get("ASC_TARGET_VERSION", "").strip()
+def resolve_target_version(cli_version: str | None) -> tuple[str, str]:
+    """Return (version, source). Only an explicit --version overrides project.yml (no env var)."""
+    explicit = (cli_version or "").strip()
     if explicit:
-        source = "--version" if (cli_version or "").strip() else "ASC_TARGET_VERSION"
-        return validate_version_string(explicit), source
+        return validate_version_string(explicit), "--version"
     return read_marketing_version(), "project.yml"
+
+
+def list_screenshot_files(directory: Path) -> list[Path]:
+    return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in SCREENSHOT_EXTENSIONS)
+
+
+def image_dimensions(path: Path) -> tuple[int, int]:
+    """PNG via header; JPEG via Pillow (fails closed if unavailable)."""
+    if path.suffix.lower() == ".png":
+        return png_dimensions(path)
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError(f"{path}: cannot read JPEG size without Pillow ({exc})") from exc
+    try:
+        with Image.open(path) as img:
+            return img.size
+    except OSError as exc:
+        raise ValueError(f"{path} is not a valid image: {exc}") from exc
 
 
 def png_dimensions(path: Path) -> tuple[int, int]:
@@ -1024,30 +1112,38 @@ def validate_screenshot_dir(
     """
     if not directory.is_dir():
         return [f"{directory}: directory not found"]
-    pngs = sorted(directory.glob("*.png"))
-    if not pngs:
-        return [f"{directory}: no PNG files"]
     problems: list[str] = []
-    if len(pngs) > MAX_SCREENSHOTS_PER_SET:
-        problems.append(f"{directory}: {len(pngs)} PNGs exceeds the {MAX_SCREENSHOTS_PER_SET}-per-set limit")
-    for png in pngs:
+    files = list_screenshot_files(directory)
+    for other in sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() not in SCREENSHOT_EXTENSIONS):
+        if other.name.startswith("."):
+            continue
+        problems.append(f"{other}: unsupported extension {other.suffix or '(none)'}; use .png/.jpg/.jpeg")
+    if not files:
+        return problems + [f"{directory}: no PNG/JPG files"]
+    if len(files) > MAX_SCREENSHOTS_PER_SET:
+        problems.append(f"{directory}: {len(files)} images exceeds the {MAX_SCREENSHOTS_PER_SET}-per-set limit")
+    for image in files:
         try:
-            size = png_dimensions(png)
+            size = image_dimensions(image)
         except (OSError, ValueError) as exc:
             problems.append(str(exc))
             continue
         if size != expected_size:
-            problems.append(f"{png}: {size[0]}x{size[1]}, expected {expected_size[0]}x{expected_size[1]}")
+            problems.append(f"{image}: {size[0]}x{size[1]}, expected {expected_size[0]}x{expected_size[1]}")
             continue
-        if "map" in png.stem.lower():
-            failure = (quality_check or map_quality_failure)(png, quality_preset)
-            if failure:
-                problems.append(f"{png}: {failure}")
+        # Blank-image gate on EVERY image: map slides use the map region, others the whole image.
+        preset = quality_preset if "map" in image.stem.lower() else None
+        failure = (quality_check or map_quality_failure)(image, preset)
+        if failure:
+            problems.append(f"{image}: {failure}")
     return problems
 
 
-def map_quality_failure(png: Path, preset: str) -> str | None:
-    """Run the blank-map gate from check_screenshot_quality.py; fail closed if Pillow is missing."""
+def map_quality_failure(png: Path, preset: str | None) -> str | None:
+    """Run the blank-image gate from check_screenshot_quality.py; preset None = whole image.
+
+    Fails closed if Pillow is missing.
+    """
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import check_screenshot_quality as quality
@@ -1056,13 +1152,17 @@ def map_quality_failure(png: Path, preset: str) -> str | None:
         return f"cannot run quality check ({exc}); run with `uv run --with pillow`"
     with Image.open(png) as img:
         blank, reason, _ = quality.is_blank_map(
-            img, quality.PRESETS[preset], quality.MAX_DOMINANT_FRACTION, quality.MIN_LUMA_STDDEV
+            img,
+            quality.PRESETS[preset] if preset else (0.0, 0.0, 1.0, 1.0),
+            quality.MAX_DOMINANT_FRACTION, quality.MIN_LUMA_STDDEV
         )
-    return f"blank map: {reason}" if blank else None
+    return f"blank image: {reason}" if blank else None
 
 
 class ReadOnlyClient:
     """Wraps an ASC client and refuses every non-GET request (used by --dry-run)."""
+
+    read_only = True
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner
@@ -1097,7 +1197,7 @@ def plan_screenshot_replacement(
     lines: list[str] = []
     sets = client.request("GET", f"/appStoreVersionLocalizations/{localization_id}/appScreenshotSets").get("data", [])
     for subdir, display_type in targets:
-        pngs = sorted(_screenshot_dir(root, subdir).glob("*.png"))
+        pngs = list_screenshot_files(_screenshot_dir(root, subdir))
         existing = next(
             (s for s in sets if s.get("attributes", {}).get("screenshotDisplayType") == display_type), None
         )
@@ -1154,7 +1254,15 @@ def run_screenshots_only(
     if dry_run:
         print("Dry run: no App Store Connect writes were made.")
         return 0
-    upload_all_screenshots(client, en_loc["id"], screenshots_dir, cfg["screenshot_targets"])
+    sizes = expected_screenshot_sizes()
+    framed = "framed-macos" if platform_key == "macos" else "framed-ios"
+    upload_all_screenshots(
+        client,
+        en_loc["id"],
+        screenshots_dir,
+        cfg["screenshot_targets"],
+        preflight=lambda subdir, target_dir: validate_screenshot_dir(target_dir, sizes[subdir], framed),
+    )
     return 0
 
 
@@ -1191,7 +1299,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--version",
-        help="Explicit marketing version (X.Y.Z) overriding apps/apple/project.yml; also ASC_TARGET_VERSION",
+        help="Explicit marketing version (X.Y.Z) overriding apps/apple/project.yml",
     )
     parser.add_argument(
         "--screenshots-only",
@@ -1212,7 +1320,7 @@ def main() -> int:
             parser.error("--screenshots-only cannot be combined with --submit/--status-only/--next-build-number")
     try:
         explicit_version = None
-        if args.version or os.environ.get("ASC_TARGET_VERSION", "").strip():
+        if args.version:
             explicit_version, _ = resolve_target_version(args.version)
     except ValueError as exc:
         parser.error(str(exc))
