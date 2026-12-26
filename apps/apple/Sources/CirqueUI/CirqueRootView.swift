@@ -103,6 +103,11 @@ private enum CirqueScreenshotTarget {
     }
 }
 
+@MainActor
+private enum ScreenshotTourGate {
+    static var started = false
+}
+
 public struct CirqueRootView: View {
     @State private var store: ResortStore
     @State private var selectedSection: CirqueSection? = .dashboard
@@ -220,9 +225,15 @@ public struct CirqueRootView: View {
     /// time so an external `screencapture -l` knows when to shoot. No-op without the tour flag.
     private func runScreenshotTour() async {
         let options = screenshotOptions
-        guard options.isActive else { return }
         for note in options.diagnostics {
             FileHandle.standardError.write(Data("[cirque-tour] \(note)\n".utf8))
+        }
+        guard options.isActive else { return }
+        // A second window must not restart the tour.
+        guard !ScreenshotTourGate.started else { return }
+        ScreenshotTourGate.started = true
+        if let dir = options.markerDirectory, let problem = ScreenshotLaunchOptions.markerDirectoryProblem(dir) {
+            FileHandle.standardError.write(Data("[cirque-tour] ERROR: \(problem)\n".utf8))
         }
         for (index, screen) in options.tour.enumerated() {
             activeMoreSheet = nil

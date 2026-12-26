@@ -22,7 +22,7 @@ private enum HourlyHorizon: String, CaseIterable, Identifiable {
 }
 
 /// A one-shot scroll request used by the screenshot tour (nil in normal use).
-public struct ResortDetailScrollRequest: Equatable, Sendable {
+public struct ResortDetailScrollRequest: Hashable, Sendable {
     public enum Anchor: Sendable { case top, charts }
     public let id: Int
     public let anchor: Anchor
@@ -31,6 +31,11 @@ public struct ResortDetailScrollRequest: Equatable, Sendable {
         self.id = id
         self.anchor = anchor
     }
+}
+
+private struct ScrollTaskKey: Hashable {
+    let request: ResortDetailScrollRequest?
+    let slug: String?
 }
 
 public struct ResortDetailView: View {
@@ -122,8 +127,13 @@ public struct ResortDetailView: View {
                 }
                 .padding()
             }
-            .onChange(of: scrollRequest) { _, request in
-                guard let request else { return }
+            // Runs for a request that was already set when this view was created (the tour step
+            // that creates Forecast) and again once the forecast content exists, which is what
+            // makes the scroll targets resolvable.
+            .task(id: ScrollTaskKey(request: scrollRequest, slug: store.currentForecast?.resortSlug)) {
+                guard let request = scrollRequest, store.currentForecast != nil else { return }
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
                 withAnimation(.none) {
                     proxy.scrollTo(request.anchor == .charts ? "charts" : "hero", anchor: .top)
                 }
