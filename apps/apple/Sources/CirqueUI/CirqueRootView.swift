@@ -108,6 +108,8 @@ public struct CirqueRootView: View {
     @State private var selectedSection: CirqueSection? = .dashboard
     @State private var activeTab: CirqueSection = .dashboard
     @State private var activeMoreSheet: CirqueMoreDestination?
+    /// macOS shows Accuracy inline in the detail column; a sheet would clip it and dim the window.
+    @State private var showsAccuracyDetail = false
     @State private var hasLoaded = false
     /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
     @State private var pendingLinkSlug: String?
@@ -128,7 +130,12 @@ public struct CirqueRootView: View {
             case .sheet(let destination):
                 _selectedSection = State(initialValue: .dashboard)
                 _activeTab = State(initialValue: .dashboard)
+                #if os(macOS)
+                _showsAccuracyDetail = State(initialValue: destination == .accuracy)
+                _activeMoreSheet = State(initialValue: destination == .accuracy ? nil : destination)
+                #else
                 _activeMoreSheet = State(initialValue: destination)
+                #endif
                 self.initialFocusCharts = false
             }
         } else {
@@ -158,6 +165,9 @@ public struct CirqueRootView: View {
         .onChange(of: selectedSection) { _, newValue in
             if let newValue, activeTab != newValue {
                 activeTab = newValue
+            }
+            if newValue != nil {
+                showsAccuracyDetail = false
             }
         }
         .task {
@@ -210,6 +220,15 @@ public struct CirqueRootView: View {
         #endif
     }
 
+    private func openAccuracy() {
+        #if os(macOS)
+        selectedSection = nil
+        showsAccuracyDetail = true
+        #else
+        activeMoreSheet = .accuracy
+        #endif
+    }
+
     private func openResort(_ slug: String) {
         guard store.resorts.contains(where: { $0.slug == slug }) else {
             pendingLinkSlug = slug
@@ -217,6 +236,7 @@ public struct CirqueRootView: View {
         }
         pendingLinkSlug = nil
         activeMoreSheet = nil
+        showsAccuracyDetail = false
         activeTab = .forecast
         selectedSection = .forecast
         Task { await store.selectResort(slug) }
@@ -308,7 +328,7 @@ public struct CirqueRootView: View {
 
                 Section("Tools") {
                     Button {
-                        activeMoreSheet = .accuracy
+                        openAccuracy()
                     } label: {
                         Label("Accuracy & Verification", systemImage: "chart.xyaxis.line")
                             .lineLimit(1)
@@ -388,7 +408,13 @@ public struct CirqueRootView: View {
             #endif
         } detail: {
             NavigationStack {
-                detailContent(for: selectedSection ?? .forecast)
+                Group {
+                    if showsAccuracyDetail {
+                        AccuracyView(store: store)
+                    } else {
+                        detailContent(for: selectedSection ?? .forecast)
+                    }
+                }
                     .toolbar { sharedToolbarContent }
             }
         }
@@ -501,7 +527,7 @@ public struct CirqueRootView: View {
                 }
                 Divider()
                 Button {
-                    activeMoreSheet = .accuracy
+                    openAccuracy()
                 } label: {
                     Label("Model Accuracy", systemImage: "chart.xyaxis.line")
                 }
