@@ -8,6 +8,7 @@ import {
   LiveVerificationSummarySchema,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
+  TrackRecordResponseSchema,
 } from "@cirque/contracts";
 import { type D1Migration, SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
@@ -16,7 +17,7 @@ import apiPackageJson from "../package.json";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createApp } from "../src/app";
 import { createDb } from "../src/db/client";
-import { forecastLedger } from "../src/db/schema";
+import { forecastLedger, verificationScores } from "../src/db/schema";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import { buildPointForecastCacheKey } from "../src/routes/point-forecast";
 import {
@@ -232,6 +233,129 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(score?.crpsCm).toBe(1.146);
     expect(score?.withinP10P90).toBe(true);
     expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.84, noaa_hrrr: -1.16 });
+  });
+
+  it("saves more scores in one run than a single D1 statement can hold", async () => {
+    const db = createDb(workerEnv.DB);
+    const start = Date.parse("2026-11-20T00:00:00.000Z");
+    const at = (hours: number) => new Date(start + hours * 3600_000).toISOString();
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      id: `chamonix:${at(i)}:24h:mid`,
+      resortSlug: "chamonix",
+      issuedAt: at(i),
+      targetWindowStart: at(i),
+      targetWindowEnd: at(i + 24),
+      horizonHours: 24,
+      cirqueP10Cm: 8,
+      cirqueP50Cm: 12,
+      cirqueP90Cm: 16,
+      modelTotalsJson: "{}",
+      edgeModelVersion: "test",
+    }));
+    for (const row of rows) await db.insert(forecastLedger).values(row);
+
+    const result = await scoreClosedLedgerEntries(workerEnv, {
+      now: new Date(at(60)),
+      fetchImpl: async () =>
+        Response.json({
+          hourly: {
+            time: Array.from({ length: 60 }, (_, h) => at(h).slice(0, 16)),
+            snowfall: Array.from({ length: 60 }, () => 0.5),
+          },
+        }),
+    });
+    expect(result).toEqual({ scored: 25, skipped: 0 });
+    const saved = await db
+      .select()
+      .from(verificationScores)
+      .where(eq(verificationScores.resortSlug, "chamonix"));
+    expect(saved.map(({ ledgerId }) => ledgerId).sort()).toEqual(rows.map(({ id }) => id).sort());
+    expect(saved.every(({ observedSnowCm }) => observedSnowCm === 12)).toBe(true);
+  });
+
+  it("serves a resort's track record from D1, and says so when D1 cannot be read", async () => {
+    const path = "/v1/resorts/jackson-hole/track-record";
+    const app = createApp({ now: () => Date.parse("2027-01-02T18:00:00.000Z") });
+    const empty = TrackRecordResponseSchema.parse(
+      await (await SELF.fetch(`https://cirque-api.local${path}`)).json(),
+    );
+    expect(empty).toMatchObject({
+      headline: "Not enough checked forecasts yet.",
+      score: null,
+      days: [],
+    });
+
+    const db = createDb(workerEnv.DB);
+    const start = Date.parse("2026-12-27T12:00:00.000Z");
+    for (let day = 0; day < 6; day++) {
+      for (const [horizonHours, bandKey] of [[48, "mid"], [24, "base"], [24, "mid"]] as const) {
+        const issuedMs = start + day * 24 * 3600_000;
+        const issuedAt = new Date(issuedMs).toISOString();
+        const id = `jackson-hole:${issuedAt}:${horizonHours}h:${bandKey}`;
+        // Other horizons and elevations hold numbers that would show if they were read
+        const isWanted = horizonHours === 24 && bandKey === "mid";
+        await db.insert(forecastLedger).values({
+          id,
+          resortSlug: "jackson-hole",
+          issuedAt,
+          targetWindowStart: issuedAt,
+          targetWindowEnd: new Date(issuedMs + horizonHours * 3600_000).toISOString(),
+          horizonHours,
+          bandKey,
+          cirqueP10Cm: isWanted ? 5 : 90,
+          cirqueP50Cm: isWanted ? 10 : 95,
+          cirqueP90Cm: isWanted ? 20 : 99,
+          modelTotalsJson: "{}",
+          edgeModelVersion: "test",
+        });
+        // The newest day is still waiting for its score, and the oldest was a miss
+        if (day === 5) continue;
+        await db.insert(verificationScores).values({
+          id: `score:${id}`,
+          ledgerId: id,
+          resortSlug: "jackson-hole",
+          observedSnowCm: !isWanted ? 0 : day === 0 ? 40 : 12,
+          cirqueErrorCm: 0,
+          crpsCm: 0,
+          withinP10P90: 1,
+          rawModelErrorsJson: "{}",
+        });
+      }
+    }
+
+    const res = await app.request(path, undefined, workerEnv);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("max-age=300");
+    const record = TrackRecordResponseSchema.parse(await res.json());
+    expect(record.headline).toBe("4 of 5 snow days landed in the forecast range.");
+    expect(record.days.map(({ date }) => date)).toEqual([
+      "2026-12-31",
+      "2026-12-30",
+      "2026-12-29",
+      "2026-12-28",
+      "2026-12-27",
+    ]);
+    expect(record.days.map(({ p50Cm, observedCm }) => [p50Cm, observedCm])).toEqual([
+      ...Array.from({ length: 4 }, () => [10, 12]),
+      [10, 40],
+    ]);
+
+    const muchLater = createApp({ now: () => Date.parse("2027-03-01T18:00:00.000Z") });
+    const old = await muchLater.request(path, undefined, workerEnv);
+    expect(TrackRecordResponseSchema.parse(await old.json()).days).toEqual([]);
+
+    const broken = {
+      prepare: () => {
+        throw new Error("D1 is down");
+      },
+    } as unknown as D1Database;
+    for (const env of [{ DB: broken }, {}]) {
+      const down = await app.request(path, undefined, env);
+      expect(down.status).toBe(503);
+      expect(down.headers.get("Cache-Control")).toBe("no-store");
+      expect(await down.json()).toMatchObject({ error: "track_record_unavailable" });
+    }
+    expect((await app.request("/v1/resorts/nowhere/track-record", undefined, {})).status).toBe(404);
   });
 
   it("serves ETag + Cache-Control and returns 304 on If-None-Match in workerd", async () => {

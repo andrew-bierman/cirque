@@ -505,7 +505,7 @@ describe("scoreClosedLedgerEntries backlog", () => {
     const deps: ScheduledDeps = {
       refreshFeaturedResorts: refreshed,
       refreshSnotelResorts: refreshed,
-      refreshInternationalResorts: refreshed,
+      refreshModelOnlyResorts: refreshed,
       scoreClosedLedgerEntries: async (_env, options) => {
         maxBatch = options?.maxBatch ?? 0;
         return { scored: 0, skipped: 0 };

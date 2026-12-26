@@ -8,6 +8,7 @@ import {
   formatTemp,
   formatWind,
 } from "@/lib/units";
+import type { TrackRecordResponse, TrackRecordTruth } from "@cirque/contracts";
 
 /** What a chart shows, in words and as a table. */
 export interface ChartText {
@@ -233,6 +234,45 @@ export function describeModels(points: ModelPoint[], unit: UnitSystem): ChartTex
   };
   return {
     summary: `Snowfall from ${points.length} models. ${describeSpread("24 hours", ({ raw24hCm }) => raw24hCm)} ${describeSpread("48 hours", ({ raw48hCm }) => raw48hCm)}`,
+    columns,
+    rows,
+  };
+}
+
+/** What to call the amount a forecast is compared with. An estimate is never called measured. */
+export const OBSERVED_LABELS: Record<TrackRecordTruth, string> = {
+  station: "Measured",
+  model_analysis: "Estimated",
+};
+
+const TRACK_RECORD_DAY = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
+/** "Sun, Dec 27" for a `YYYY-MM-DD` day. */
+export const formatTrackRecordDay = (date: string) =>
+  TRACK_RECORD_DAY.format(new Date(`${date}T00:00:00Z`));
+
+export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSystem): ChartText {
+  const { days, headline, truth } = record;
+  const snow = (cm: number) => formatSnow(cm, unit);
+  const observedLabel = OBSERVED_LABELS[truth];
+  const columns = ["Day", "Low", "Expected", "High", observedLabel, "In range"];
+  const rows = days.map((day) => [
+    formatTrackRecordDay(day.date),
+    snow(day.p10Cm),
+    snow(day.p50Cm),
+    snow(day.p90Cm),
+    snow(day.observedCm),
+    day.isInRange ? "Yes" : "No",
+  ]);
+  const snowiest = findPeak(days, ({ observedCm }) => observedCm);
+  if (!snowiest) return { summary: headline, columns, rows };
+  return {
+    summary: `${headline} ${days.length} checked ${days.length === 1 ? "day" : "days"}. Snowiest: ${formatTrackRecordDay(snowiest.date)}, ${observedLabel.toLowerCase()} ${spellInches(snow(snowiest.observedCm))}, forecast ${spellInches(snow(snowiest.p10Cm))} to ${spellInches(snow(snowiest.p90Cm))}.`,
     columns,
     rows,
   };

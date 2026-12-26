@@ -12,6 +12,8 @@ export interface Env {
 
 export interface RuntimeDeps {
   fetchFn?: FetcherLike;
+  /** The clock the track record counts recent days from. */
+  now?: () => number;
 }
 
 export interface AppBindings {

@@ -107,12 +107,12 @@ after(async () => {
 
 const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 
-test("real Worker: SDK lists and calls the eleven read-only tools through the fixture API", async () => {
+test("real Worker: SDK lists and calls the twelve read-only tools through the fixture API", async () => {
   const client = new Client({ name: "cirque-worker-test", version: "0.1.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 11);
+    assert.equal(tools.length, 12);
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
     const search = await client.callTool({ name: "search_resorts", arguments: { query: "Alta" } });
 

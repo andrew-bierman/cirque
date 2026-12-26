@@ -1,4 +1,5 @@
 import { getResortBySlug, type Resort } from "@cirque/contracts";
+import { hasSnotelStation } from "@cirque/weather-core";
 import { and, desc, eq, gte, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
@@ -14,11 +15,14 @@ import type { Env } from "../types";
 
 const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_OBS_TIMEOUT_MS = 10_000;
-/**
- * Windows still unscored after this long are given up on. One old row would otherwise stretch its
- * resort's observation request over months and time out the recent rows with it.
- */
-const MAX_UNSCORED_AGE_MS = 14 * 24 * 3600_000;
+/** A run archives two rows for each of the 40 resorts, so this also works off a missed run. */
+const DEFAULT_MAX_BATCH = 200;
+/** A row that still cannot be scored by then never will be, so stop asking. */
+const MAX_ROW_AGE_MS = 10 * 24 * 3600_000;
+/** D1 allows 100 bound values in a statement, and a score has 10 columns. */
+const SCORES_PER_INSERT = 10;
+/** Stations report late, and a saved score is never revised, so a closed window waits this long. */
+const READINGS_DUE_MS = 3 * 3600_000;
 
 export interface ScoreClosedLedgerOptions {
   now?: Date;
@@ -147,50 +151,114 @@ function integrateWindowSnowfallCm(
   return roundTo(sum, 2);
 }
 
-async function persistVerificationScore(
-  db: ReturnType<typeof createDb>,
-  row: typeof forecastLedger.$inferSelect,
+type LedgerRow = typeof forecastLedger.$inferSelect;
+type ScoreRow = typeof verificationScores.$inferInsert;
+
+function buildScoreRow(
+  row: LedgerRow,
   observedSnowCm: number,
   observedSweMm: number | null,
   nowIso: string,
-): Promise<void> {
-  const cirqueErrorCm = roundTo(row.cirqueP50Cm - observedSnowCm, 2);
-  const crpsCm = computePinballCrpsCm(
-    row.cirqueP10Cm,
-    row.cirqueP50Cm,
-    row.cirqueP90Cm,
-    observedSnowCm,
-  );
-  const withinP10P90 =
-    observedSnowCm >= row.cirqueP10Cm && observedSnowCm <= row.cirqueP90Cm ? 1 : 0;
-
+): ScoreRow {
   const modelTotals = parseNumericRecord(row.modelTotalsJson);
-  const rawModelErrors: Record<string, number> = {};
-  for (const [modelId, modelTotal] of Object.entries(modelTotals)) {
-    rawModelErrors[modelId] = roundTo(modelTotal - observedSnowCm, 2);
+  const rawModelErrors = Object.fromEntries(
+    Object.entries(modelTotals).map(([modelId, total]) => [
+      modelId,
+      roundTo(total - observedSnowCm, 2),
+    ]),
+  );
+  return {
+    id: `score:${row.id}`,
+    ledgerId: row.id,
+    resortSlug: row.resortSlug,
+    observedSnowCm,
+    observedSweMm,
+    cirqueErrorCm: roundTo(row.cirqueP50Cm - observedSnowCm, 2),
+    crpsCm: computePinballCrpsCm(
+      row.cirqueP10Cm,
+      row.cirqueP50Cm,
+      row.cirqueP90Cm,
+      observedSnowCm,
+    ),
+    withinP10P90: observedSnowCm >= row.cirqueP10Cm && observedSnowCm <= row.cirqueP90Cm ? 1 : 0,
+    rawModelErrorsJson: JSON.stringify(rawModelErrors),
+    scoredAt: nowIso,
+  };
+}
+
+async function saveScores(db: ReturnType<typeof createDb>, scores: ScoreRow[]): Promise<void> {
+  for (let i = 0; i < scores.length; i += SCORES_PER_INSERT) {
+    await db
+      .insert(verificationScores)
+      .values(scores.slice(i, i + SCORES_PER_INSERT))
+      .onConflictDoNothing({ target: verificationScores.id });
+  }
+}
+
+async function scoreResortRows(
+  resort: Resort,
+  rows: LedgerRow[],
+  now: Date,
+  fetchFn: FetcherLike,
+): Promise<ScoreRow[]> {
+  const nowIso = now.toISOString();
+  const hours = 3600_000;
+  const earliestStartMs = Math.min(
+    now.getTime(),
+    ...rows.map((row) => Date.parse(row.targetWindowStart)).filter(Number.isFinite),
+  );
+
+  if (!hasSnotelStation(resort)) {
+    // No station to compare with: use Open-Meteo's own past hourly snowfall
+    const pastDays = Math.ceil((now.getTime() - earliestStartMs) / (24 * hours)) + 1;
+    const series = await fetchOpenMeteoPastSnowfall(resort, pastDays, fetchFn);
+    if (!series) return [];
+    return rows.flatMap((row) => {
+      const observedSnowCm = integrateWindowSnowfallCm(
+        series,
+        row.targetWindowStart,
+        row.targetWindowEnd,
+        row.horizonHours,
+      );
+      return observedSnowCm === null ? [] : [buildScoreRow(row, observedSnowCm, null, nowIso)];
+    });
   }
 
-  await db
-    .insert(verificationScores)
-    .values({
-      id: `score:${row.id}`,
-      ledgerId: row.id,
-      resortSlug: row.resortSlug,
-      observedSnowCm,
-      observedSweMm,
-      cirqueErrorCm,
-      crpsCm,
-      withinP10P90,
-      rawModelErrorsJson: JSON.stringify(rawModelErrors),
-      scoredAt: nowIso,
-    })
-    .onConflictDoNothing({ target: verificationScores.id });
+  const latestEndMs = Math.max(
+    earliestStartMs,
+    ...rows.map((row) => Date.parse(row.targetWindowEnd)).filter(Number.isFinite),
+  );
+  const stationSeriesList = await fetchSnotelHourlySeries(resort, {
+    beginDate: new Date(earliestStartMs - 24 * hours),
+    endDate: new Date(Math.min(now.getTime(), latestEndMs + 24 * hours)),
+    fetchFn,
+  });
+  if (!stationSeriesList) return [];
+
+  return rows.flatMap((row) => {
+    const windowStartMs = Date.parse(row.targetWindowStart);
+    const windowEndMs = Date.parse(row.targetWindowEnd);
+    const bandElevationM = resolveBandElevationM(resort, row.bandKey);
+    const nearestFirst = [...stationSeriesList].sort(
+      (a, b) =>
+        Math.abs(a.station.elevationM - bandElevationM) -
+        Math.abs(b.station.elevationM - bandElevationM),
+    );
+    for (const { snwdCm, wteqMm } of nearestFirst) {
+      const depthChangeCm = computeWindowDepthDeltaCm(snwdCm, windowStartMs, windowEndMs);
+      if (depthChangeCm === null) continue;
+      const swe = findNearestSeriesValue(wteqMm, windowEndMs);
+      const sweMm = swe ? roundTo(Math.max(0, swe.value), 2) : null;
+      return [buildScoreRow(row, depthChangeCm, sweMm, nowIso)];
+    }
+    return [];
+  });
 }
 
 /**
- * Scores closed, unverified `forecast_ledger` windows against live SNOTEL observations
- * (for US SNOTEL-backed resorts) or Open-Meteo recent hourly snowfall (for international
- * resorts) and persists results into `verification_scores`.
+ * Scores closed, unverified `forecast_ledger` windows against live SNOTEL observations, or
+ * Open-Meteo recent hourly snowfall for a resort without a SNOTEL station, and persists the
+ * results into `verification_scores`.
  */
 export async function scoreClosedLedgerEntries(
   env: Env,
@@ -200,14 +268,13 @@ export async function scoreClosedLedgerEntries(
     return { scored: 0, skipped: 0 };
   }
 
-  const rawMaxBatch = options?.maxBatch ?? 25;
+  const rawMaxBatch = options?.maxBatch ?? DEFAULT_MAX_BATCH;
   if (!Number.isFinite(rawMaxBatch) || rawMaxBatch <= 0) {
     return { scored: 0, skipped: 0 };
   }
   const maxBatch = Math.floor(rawMaxBatch);
 
   const now = options?.now ?? new Date();
-  const nowIso = now.toISOString();
   const db = createDb(env.DB);
 
   const pendingRows = await db
@@ -215,10 +282,13 @@ export async function scoreClosedLedgerEntries(
     .from(forecastLedger)
     .where(
       and(
-        lte(forecastLedger.targetWindowEnd, nowIso),
+        lte(
+          forecastLedger.targetWindowEnd,
+          new Date(now.getTime() - READINGS_DUE_MS).toISOString(),
+        ),
         gte(
           forecastLedger.targetWindowEnd,
-          new Date(now.getTime() - MAX_UNSCORED_AGE_MS).toISOString(),
+          new Date(now.getTime() - MAX_ROW_AGE_MS).toISOString(),
         ),
         notExists(
           db
@@ -235,7 +305,7 @@ export async function scoreClosedLedgerEntries(
     return { scored: 0, skipped: 0 };
   }
 
-  const byResort = new Map<string, typeof pendingRows>();
+  const byResort = new Map<string, LedgerRow[]>();
   for (const row of pendingRows) {
     const existing = byResort.get(row.resortSlug);
     if (existing) {
@@ -251,112 +321,22 @@ export async function scoreClosedLedgerEntries(
 
   for (const [resortSlug, rows] of byResort) {
     const resort = getResortBySlug(resortSlug);
-    if (!resort) {
-      skipped += rows.length;
-      continue;
-    }
-
-    const hasSnotel = resort.stations.some((s) => s.network === "SNOTEL");
-
-    if (hasSnotel) {
-      const earliestStartMs = rows.reduce((minMs, r) => {
-        const ms = Date.parse(r.targetWindowStart);
-        return Number.isFinite(ms) && ms < minMs ? ms : minMs;
-      }, now.getTime());
-      const latestEndMs = rows.reduce((maxMs, r) => {
-        const ms = Date.parse(r.targetWindowEnd);
-        return Number.isFinite(ms) && ms > maxMs ? ms : maxMs;
-      }, earliestStartMs);
-
-      const beginDate = new Date(earliestStartMs - 24 * 3600_000);
-      const endDate = new Date(Math.min(now.getTime(), latestEndMs + 24 * 3600_000));
-
-      const stationSeriesList = await fetchSnotelHourlySeries(resort, {
-        beginDate,
-        endDate,
-        fetchFn,
-      });
-
-      if (!stationSeriesList || stationSeriesList.length === 0) {
-        skipped += rows.length;
-        continue;
-      }
-
-      for (const row of rows) {
-        const windowStartMs = Date.parse(row.targetWindowStart);
-        const windowEndMs = Date.parse(row.targetWindowEnd);
-        const bandElevationM = resolveBandElevationM(resort, row.bandKey);
-
-        const rankedStations = [...stationSeriesList].sort((a, b) => {
-          const diffA = Math.abs(a.station.elevationM - bandElevationM);
-          const diffB = Math.abs(b.station.elevationM - bandElevationM);
-          return diffA - diffB;
-        });
-
-        let observedSnowCm: number | null = null;
-        let observedSweMm: number | null = null;
-
-        for (const stationSeries of rankedStations) {
-          const delta = computeWindowDepthDeltaCm(
-            stationSeries.snwdCm,
-            windowStartMs,
-            windowEndMs,
-          );
-          if (delta === null) continue;
-
-          observedSnowCm = delta;
-          const swePt = findNearestSeriesValue(stationSeries.wteqMm, windowEndMs);
-          observedSweMm = swePt ? roundTo(Math.max(0, swePt.value), 2) : null;
-          break;
-        }
-
-        if (observedSnowCm === null) {
-          skipped += 1;
-          continue;
-        }
-
-        await persistVerificationScore(db, row, observedSnowCm, observedSweMm, nowIso);
-        scored += 1;
-      }
-      continue;
-    }
-
-    // International / non-SNOTEL resorts: verify against Open-Meteo past hourly snowfall
-    const earliestStartMs = rows.reduce((minMs, r) => {
-      const ms = Date.parse(r.targetWindowStart);
-      return Number.isFinite(ms) && ms < minMs ? ms : minMs;
-    }, now.getTime());
-    const pastDays = Math.ceil((now.getTime() - earliestStartMs) / 86_400_000) + 1;
-
-    let series: OpenMeteoHourlySnowfall | null;
     try {
-      series = await fetchOpenMeteoPastSnowfall(resort, pastDays, fetchFn);
-    } catch {
+      const scores = resort ? await scoreResortRows(resort, rows, now, fetchFn) : [];
+      await saveScores(db, scores);
+      scored += scores.length;
+      skipped += rows.length - scores.length;
+    } catch (error) {
+      // One resort's feed or write must not cost the others their scores; the next run retries it
+      console.warn("[ledger-scorer] resort not scored", {
+        resortSlug,
+        rows: rows.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
       skipped += rows.length;
-      continue;
-    }
-
-    if (!series) {
-      skipped += rows.length;
-      continue;
-    }
-
-    for (const row of rows) {
-      const observedSnowCm = integrateWindowSnowfallCm(
-        series,
-        row.targetWindowStart,
-        row.targetWindowEnd,
-        row.horizonHours,
-      );
-      if (observedSnowCm === null) {
-        skipped += 1;
-        continue;
-      }
-
-      await persistVerificationScore(db, row, observedSnowCm, null, nowIso);
-      scored += 1;
     }
   }
 
+  if (skipped > 0) console.warn("[ledger-scorer] rows left unscored", { scored, skipped });
   return { scored, skipped };
 }

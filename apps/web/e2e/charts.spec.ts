@@ -95,6 +95,24 @@ test.describe("charts without sight", () => {
     await expect(table).toHaveCount(0);
   });
 
+  test("the track record table opens by keyboard and follows the units", async ({ page }) => {
+    await page.goto("/forecast/alta");
+    const table = await openTable(page, "Forecast track record");
+    const missed = table.getByRole("row", { name: /Mon, Jan 4/ });
+    await expect(missed.getByRole("cell")).toHaveText(['0.8"', '2"', '3.5"', '5.9"', "No"]);
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page
+      .getByRole("dialog", { name: "Settings" })
+      .getByRole("group", { name: "Units" })
+      .getByRole("button", { name: /metric|cm/i })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(missed.getByRole("cell")).toHaveText(["2 cm", "5 cm", "9 cm", "15 cm", "No"]);
+    await expect(
+      page.getByRole("img", { name: /Snowiest: Fri, Jan 8, measured 33 cm, forecast 18 cm to 41 cm/ }),
+    ).toBeVisible();
+  });
+
   for (const colorScheme of ["light", "dark"] as const) {
     for (const width of [390, 1280]) {
       test(`every chart label holds numbers and passes axe at ${width} px, ${colorScheme}`, async ({
@@ -104,6 +122,8 @@ test.describe("charts without sight", () => {
         await page.emulateMedia({ colorScheme });
         await page.goto("/forecast/alta");
         await expect(page.getByRole("button", { name: "Details" })).toHaveCount(2);
+
+        await openTable(page, "Forecast track record");
 
         for (const { name, tables } of TABS) {
           await openTab(page, name);

@@ -1,5 +1,7 @@
-import { RESORTS_CATALOG } from "@cirque/contracts";
+import { RESORTS_CATALOG, type TrackRecordDay } from "@cirque/contracts";
 import { createApp } from "../../src/app";
+import { createDb } from "../../src/db/client";
+import { forecastLedger, verificationScores } from "../../src/db/schema";
 import type { FetcherLike } from "../../src/pipeline/fetch-types";
 import { CACHE_KINDS, buildCacheUrl, clearInMemoryCaches } from "../../src/storage/cache";
 import type { Env } from "../../src/types";
@@ -9,11 +11,14 @@ import type { Env } from "../../src/types";
  * goes to the local feed stub, which answers for known hosts and records any other.
  */
 interface E2eEnv extends Env {
+  DB: D1Database;
   FORECAST_BUCKET: R2Bucket;
   FEED_STUB_URL: string;
 }
 
 const HOUR_MS = 3_600_000;
+/** The day after the newest day in the track record fixture. */
+const TRACK_RECORD_NOW = Date.parse("2027-01-11T18:00:00.000Z");
 
 function createStubbedFetch(stubUrl: string): FetcherLike {
   return (input, init) => {
@@ -30,7 +35,7 @@ function getApp(env: E2eEnv): ReturnType<typeof createApp> {
     const fetchFn = createStubbedFetch(env.FEED_STUB_URL);
     // Code that ignores the injected fetcher must not reach the internet either
     globalThis.fetch = fetchFn as typeof fetch;
-    app = createApp({ fetchFn });
+    app = createApp({ fetchFn, now: () => TRACK_RECORD_NOW });
   }
   return app;
 }
@@ -80,6 +85,48 @@ async function ageStoredCopies(bucket: R2Bucket, hours: number): Promise<void> {
   }
 }
 
+/** Local tables only: this Worker has no account and no real database ID. */
+async function clearTrackRecords(env: E2eEnv): Promise<void> {
+  const db = createDb(env.DB);
+  await db.delete(verificationScores);
+  await db.delete(forecastLedger);
+}
+
+/** Stores forecasts as if they had been archived and then scored. */
+async function saveCheckedForecasts(
+  env: E2eEnv,
+  resortSlug: string,
+  forecasts: TrackRecordDay[],
+): Promise<void> {
+  const db = createDb(env.DB);
+  for (const { issuedAt, p10Cm, p50Cm, p90Cm, observedCm } of forecasts) {
+    const id = `${resortSlug}:${issuedAt}:24h:mid`;
+    await db.insert(forecastLedger).values({
+      id,
+      resortSlug,
+      issuedAt,
+      targetWindowStart: issuedAt,
+      targetWindowEnd: new Date(Date.parse(issuedAt) + 24 * HOUR_MS).toISOString(),
+      horizonHours: 24,
+      cirqueP10Cm: p10Cm,
+      cirqueP50Cm: p50Cm,
+      cirqueP90Cm: p90Cm,
+      modelTotalsJson: "{}",
+      edgeModelVersion: "e2e",
+    });
+    await db.insert(verificationScores).values({
+      id: `score:${id}`,
+      ledgerId: id,
+      resortSlug,
+      observedSnowCm: observedCm,
+      cirqueErrorCm: p50Cm - observedCm,
+      crpsCm: 0,
+      withinP10P90: observedCm >= p10Cm && observedCm <= p90Cm ? 1 : 0,
+      rawModelErrorsJson: "{}",
+    });
+  }
+}
+
 export default {
   async fetch(request: Request, env: E2eEnv, ctx: ExecutionContext): Promise<Response> {
     const api = getApp(env);
@@ -93,6 +140,12 @@ export default {
       const keys = await listKeys(env.FORECAST_BUCKET);
       if (keys.length > 0) await env.FORECAST_BUCKET.delete(keys);
       await clearCaches();
+      await clearTrackRecords(env);
+      return Response.json({ ok: true });
+    }
+    if (request.method === "POST" && url.pathname === "/__e2e/track-record") {
+      const slug = url.searchParams.get("slug") ?? "";
+      await saveCheckedForecasts(env, slug, (await request.json()) as TrackRecordDay[]);
       return Response.json({ ok: true });
     }
     // Each request counts as a new visitor, so a long run never meets the per-visitor rate limit

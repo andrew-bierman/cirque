@@ -4,6 +4,7 @@ import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
 import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { ResortHeader } from "@/components/resort-header";
+import { TrackRecordCard } from "@/components/track-record-card";
 import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -285,6 +286,8 @@ export function ForecastView({
           onHorizonChange={handleHorizonChange}
         />
       </section>
+
+      {!pointLocation && <TrackRecordCard resortSlug={resort.slug} unit={unit} />}
 
       {!pointLocation && <TravelCorridorCard resortSlug={resort.slug} />}
     </div>

@@ -284,7 +284,7 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists all eleven read-only tools", async () => {
+test("stdio negotiates and lists all twelve read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
     "compare_resorts",
@@ -294,6 +294,7 @@ test("stdio negotiates and lists all eleven read-only tools", async () => {
     "get_resort_alerts",
     "get_resort_forecast",
     "get_resort_observations",
+    "get_resort_track_record",
     "get_snow_dashboard",
     "get_travel_corridor",
     "list_travel_corridors",
@@ -859,6 +860,19 @@ test("evaluate_powder_alerts applies the shared powder alert semantics to compar
     const down = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules: [{}] } });
     expect(down.isError).toBe(true);
     expect(down.structuredContent).toMatchObject({ status: "unknown", reason: "upstream_unavailable" });
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
+test("get_resort_track_record refuses a record that does not say what it was compared with", async () => {
+  const record = { resortSlug: "alta", headline: "3 of 4 snow days landed in the forecast range.", days: [] };
+  routeOverrides.set("/v1/resorts/alta/track-record", () => Response.json(record));
+  try {
+    const result = await client.callTool({ name: "get_resort_track_record", arguments: { resort: "alta" } });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+    expect(JSON.stringify(result)).not.toContain("3 of 4");
   } finally {
     routeOverrides.clear();
   }
