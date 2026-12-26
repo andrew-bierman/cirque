@@ -64,10 +64,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.AlertSeverity
-import com.biermancollective.cirque.model.AlertsResponse
 import com.biermancollective.cirque.model.BandForecast
 import com.biermancollective.cirque.model.HourlyHighlights
 import com.biermancollective.cirque.model.HourlyPoint
@@ -96,7 +97,14 @@ fun ResortForecastScreen(
     onRefresh: () -> Unit,
     onSelectBand: (ElevationBandKey) -> Unit,
     onToggleSave: (() -> Unit)?,
+    onRetryTrackRecord: () -> Unit = {},
+    now: Long = rememberNow(),
 ) {
+    val status = state.forecastStatus(now)
+    val activeAlerts = state.activeAlerts(now)
+    val alertsMessage = state.alertsMessage(now)
+    val observations = state.observations?.keepingRecentReadings(now)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -192,9 +200,15 @@ fun ResortForecastScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        if (state.isShowingCachedData) {
+                        status?.warning?.let { warning ->
                             item {
-                                OfflineCacheBanner(cachedAtEpochMs = state.cachedAtEpochMs)
+                                ForecastStatusBanner(
+                                    text = "$warning ${status.madeLabel}",
+                                    // Slow extras can still be loading after the forecast itself has arrived.
+                                    onRetry = onRefresh.takeUnless {
+                                        state.isRefreshing || (state.isLoading && state.isShowingCachedData)
+                                    },
+                                )
                             }
                         }
 
@@ -210,12 +224,23 @@ fun ResortForecastScreen(
                                 forecast = forecast,
                                 band = bandForecast,
                                 unitSystem = unitSystem,
+                                madeLabel = status?.takeIf { it.warning == null }?.madeLabel,
                             )
                         }
 
-                        state.alerts?.takeIf { it.alerts.isNotEmpty() }?.let { alertsResponse ->
+                        if (activeAlerts.isNotEmpty()) {
                             item {
-                                WeatherAlertsPanel(alertsResponse = alertsResponse)
+                                WeatherAlertsPanel(resortSlug = forecast.resortSlug, alerts = activeAlerts)
+                            }
+                        }
+                        if (alertsMessage != null) {
+                            item {
+                                Text(
+                                    text = alertsMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("alerts_status"),
+                                )
                             }
                         }
 
@@ -239,11 +264,23 @@ fun ResortForecastScreen(
                             }
                         }
 
-                        state.observations?.takeIf { it.stations.isNotEmpty() }?.let { obs ->
+                        observations?.takeIf {
+                            it.stations.isNotEmpty() || it.unavailableStations.isNotEmpty()
+                        }?.let { obs ->
                             item {
                                 Past24hObservationsCard(
                                     observations = obs,
                                     unitSystem = unitSystem,
+                                )
+                            }
+                        }
+
+                        if (observations == null && state.haveObservationsFailed) {
+                            item {
+                                Text(
+                                    text = "Station readings could not be loaded.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -255,6 +292,15 @@ fun ResortForecastScreen(
                                     TravelCorridorCard(data = travel)
                                 }
                             }
+                        if (state.hasTravelFailed) {
+                            item {
+                                Text(
+                                    text = "Road status could not be checked.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
 
                         if (bandForecast.daily.isNotEmpty()) {
                             item {
@@ -269,6 +315,17 @@ fun ResortForecastScreen(
                                 key = { it.date },
                             ) { day ->
                                 DailyForecastCard(day = day, unitSystem = unitSystem)
+                            }
+                        }
+
+                        if (state.selectedPointLocation == null) {
+                            item {
+                                TrackRecordCard(
+                                    record = state.trackRecord,
+                                    hasFailed = state.hasTrackRecordFailed,
+                                    unitSystem = unitSystem,
+                                    onRetry = onRetryTrackRecord,
+                                )
                             }
                         }
 
@@ -349,6 +406,7 @@ private fun HeroSnowfallCard(
     forecast: ForecastResponse,
     band: BandForecast,
     unitSystem: UnitSystem,
+    madeLabel: String?,
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -387,6 +445,14 @@ private fun HeroSnowfallCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (madeLabel != null) {
+                    Text(
+                        text = madeLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("forecast_made_at"),
+                    )
+                }
             }
 
             Row(
@@ -422,6 +488,36 @@ private fun HeroSnowfallCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun ForecastStatusBanner(text: String, onRetry: (() -> Unit)?) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("forecast_status"),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 6.dp),
+            )
+            if (onRetry != null) {
+                TextButton(onClick = onRetry) {
+                    Text("Retry")
+                }
+            }
         }
     }
 }
@@ -468,6 +564,8 @@ private fun Past24hObservationsCard(
                 fontWeight = FontWeight.SemiBold,
             )
             observations.stations.take(3).forEach { station ->
+                val snow24h = station.takeUnless { it.isMissing(StationReading.SNOW_24H) }
+                    ?.let { CirqueUnits.formatSnow(it.snow24hCm, unitSystem) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -486,10 +584,14 @@ private fun Past24hObservationsCard(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "Past 24h: ${CirqueUnits.formatSnow(station.snow24hCm, unitSystem)}",
+                            text = "Past 24h: ${snow24h ?: UNKNOWN_VALUE}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
+                            // A dash would be read out as punctuation, or not at all.
+                            modifier = Modifier.semantics {
+                                if (snow24h == null) contentDescription = "Past 24h: not reported"
+                            },
                         )
                         Text(
                             text = "Base: ${CirqueUnits.formatSnow(station.snowDepthCm, unitSystem, decimals = 0)}",
@@ -498,6 +600,14 @@ private fun Past24hObservationsCard(
                         )
                     }
                 }
+            }
+            if (observations.unavailableStations.isNotEmpty()) {
+                val names = observations.unavailableStations.joinToString(", ") { it.stationName }
+                Text(
+                    text = "No recent reading from $names.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -722,7 +832,7 @@ private fun ModelsAndPhysicsCard(
 
                     HorizontalDivider()
                     Text(
-                        text = "Engine ${forecast.provenance.engineVersion} • ML ${forecast.provenance.mlModelVersion} • Cache: ${forecast.provenance.cacheStatus}",
+                        text = "Engine ${forecast.provenance.engineVersion} • ML ${forecast.provenance.mlModelVersion}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -733,9 +843,9 @@ private fun ModelsAndPhysicsCard(
 }
 
 @Composable
-private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
-    var expanded by rememberSaveable(alertsResponse.resortSlug) { mutableStateOf(false) }
-    val topAlert = alertsResponse.alerts.minByOrNull { it.severity.ordinal }
+private fun WeatherAlertsPanel(resortSlug: String, alerts: List<WeatherAlert>) {
+    var expanded by rememberSaveable(resortSlug) { mutableStateOf(false) }
+    val topAlert = alerts.minByOrNull { it.severity.ordinal }
     val topSeverity = topAlert?.severity ?: AlertSeverity.UNKNOWN
     val containerColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.errorContainer
@@ -775,7 +885,7 @@ private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
                     Icon(Icons.Default.Warning, contentDescription = "Weather Alert")
                     Column {
                         Text(
-                            text = "${alertsResponse.alerts.size} Active Weather Alert${if (alertsResponse.alerts.size == 1) "" else "s"}",
+                            text = "${alerts.size} Active Weather Alert${if (alerts.size == 1) "" else "s"}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -795,7 +905,7 @@ private fun WeatherAlertsPanel(alertsResponse: AlertsResponse) {
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    alertsResponse.alerts.forEach { alert ->
+                    alerts.forEach { alert ->
                         HorizontalDivider(color = contentColor.copy(alpha = 0.25f))
                         AlertItemRow(alert = alert)
                     }
