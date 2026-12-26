@@ -21,6 +21,23 @@ private enum HourlyHorizon: String, CaseIterable, Identifiable {
     }
 }
 
+/// A one-shot scroll request used by the screenshot tour (nil in normal use).
+public struct ResortDetailScrollRequest: Hashable, Sendable {
+    public enum Anchor: Sendable { case top, charts }
+    public let id: Int
+    public let anchor: Anchor
+
+    public init(id: Int, anchor: Anchor) {
+        self.id = id
+        self.anchor = anchor
+    }
+}
+
+private struct ScrollTaskKey: Hashable {
+    let request: ResortDetailScrollRequest?
+    let slug: String?
+}
+
 public struct ResortDetailView: View {
     @Bindable private var store: ResortStore
     @State private var alertsExpanded = false
@@ -28,6 +45,7 @@ public struct ResortDetailView: View {
     @State private var hourlyHorizon: HourlyHorizon = .h24
     @State private var didScrollToInitialCharts = false
     private let initialFocusCharts: Bool
+    private let scrollRequest: ResortDetailScrollRequest?
 
     #if os(iOS)
     @Environment(StormActivityController.self) private var stormActivity: StormActivityController?
@@ -45,9 +63,14 @@ public struct ResortDetailView: View {
         #endif
     }
 
-    public init(store: ResortStore, initialFocusCharts: Bool = false) {
+    public init(
+        store: ResortStore,
+        initialFocusCharts: Bool = false,
+        scrollRequest: ResortDetailScrollRequest? = nil
+    ) {
         self.store = store
         self.initialFocusCharts = initialFocusCharts
+        self.scrollRequest = scrollRequest
     }
 
     public var body: some View {
@@ -66,6 +89,7 @@ public struct ResortDetailView: View {
                         }
 
                         heroHeader(forecast: forecast, band: band)
+                            .id("hero")
                         elevationPicker(
                             resort: store.activePointLocation == nil ? store.selectedResort : nil,
                             forecast: forecast
@@ -102,6 +126,17 @@ public struct ResortDetailView: View {
                     }
                 }
                 .padding()
+            }
+            // Runs for a request that was already set when this view was created (the tour step
+            // that creates Forecast) and again once the forecast content exists, which is what
+            // makes the scroll targets resolvable.
+            .task(id: ScrollTaskKey(request: scrollRequest, slug: store.currentForecast?.resortSlug)) {
+                guard let request = scrollRequest, store.currentForecast != nil else { return }
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
+                withAnimation(.none) {
+                    proxy.scrollTo(request.anchor == .charts ? "charts" : "hero", anchor: .top)
+                }
             }
             .task(id: store.currentForecast?.resortSlug) {
                 guard initialFocusCharts, !didScrollToInitialCharts, store.currentForecast != nil else { return }
