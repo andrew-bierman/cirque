@@ -115,10 +115,14 @@ private enum ScreenshotTourGate {
     /// Accessibility, AppleScript or other permission is involved.
     static func activateOwnWindow() {
         #if os(macOS) && DEBUG
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         let windows = NSApplication.shared.windows
         let window = windows.first { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) } ?? windows.first { $0.canBecomeMain }
-        window?.makeKeyAndOrderFront(nil)
+        if let sheet = window?.attachedSheet {
+            sheet.makeKeyAndOrderFront(nil)  // keep the accuracy sheet lit
+        } else {
+            window?.makeKeyAndOrderFront(nil)
+        }
         #endif
     }
 }
