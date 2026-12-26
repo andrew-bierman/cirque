@@ -8,6 +8,7 @@ import {
   LiveVerificationSummarySchema,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
+  TrackRecordResponseSchema,
 } from "@cirque/contracts";
 import { type D1Migration, SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
@@ -268,6 +269,79 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       .where(eq(verificationScores.resortSlug, "chamonix"));
     expect(saved.map(({ ledgerId }) => ledgerId).sort()).toEqual(rows.map(({ id }) => id).sort());
     expect(saved.every(({ observedSnowCm }) => observedSnowCm === 12)).toBe(true);
+  });
+
+  it("serves a resort's track record from D1, and says so when D1 cannot be read", async () => {
+    const url = "https://cirque-api.local/v1/resorts/jackson-hole/track-record";
+    const empty = TrackRecordResponseSchema.parse(await (await SELF.fetch(url)).json());
+    expect(empty).toMatchObject({
+      headline: "Not enough checked forecasts yet.",
+      score: null,
+      days: [],
+    });
+
+    const db = createDb(workerEnv.DB);
+    const start = Date.parse("2026-12-27T12:00:00.000Z");
+    for (let day = 0; day < 6; day++) {
+      for (const [horizonHours, bandKey] of [[24, "mid"], [48, "mid"], [24, "base"]] as const) {
+        const issuedMs = start + day * 24 * 3600_000;
+        const issuedAt = new Date(issuedMs).toISOString();
+        const id = `jackson-hole:${issuedAt}:${horizonHours}h:${bandKey}`;
+        await db.insert(forecastLedger).values({
+          id,
+          resortSlug: "jackson-hole",
+          issuedAt,
+          targetWindowStart: issuedAt,
+          targetWindowEnd: new Date(issuedMs + horizonHours * 3600_000).toISOString(),
+          horizonHours,
+          bandKey,
+          cirqueP10Cm: 5,
+          cirqueP50Cm: 10,
+          cirqueP90Cm: 20,
+          modelTotalsJson: "{}",
+          edgeModelVersion: "test",
+        });
+        // The newest day is still waiting for its score, and the oldest was a miss
+        if (day === 5) continue;
+        await db.insert(verificationScores).values({
+          id: `score:${id}`,
+          ledgerId: id,
+          resortSlug: "jackson-hole",
+          observedSnowCm: day === 0 ? 40 : 12,
+          cirqueErrorCm: 0,
+          crpsCm: 0,
+          withinP10P90: 1,
+          rawModelErrorsJson: "{}",
+        });
+      }
+    }
+
+    const res = await SELF.fetch(url);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("max-age=300");
+    const record = TrackRecordResponseSchema.parse(await res.json());
+    expect(record.headline).toBe("4 of 5 snow days landed in the forecast range.");
+    expect(record.days.map(({ date }) => date)).toEqual([
+      "2026-12-31",
+      "2026-12-30",
+      "2026-12-29",
+      "2026-12-28",
+      "2026-12-27",
+    ]);
+
+    const app = createApp();
+    const broken = {
+      prepare: () => {
+        throw new Error("D1 is down");
+      },
+    } as unknown as D1Database;
+    for (const env of [{ DB: broken }, {}]) {
+      const down = await app.request("/v1/resorts/jackson-hole/track-record", undefined, env);
+      expect(down.status).toBe(503);
+      expect(down.headers.get("Cache-Control")).toBe("no-store");
+      expect(await down.json()).toMatchObject({ error: "track_record_unavailable" });
+    }
+    expect((await app.request("/v1/resorts/nowhere/track-record", undefined, {})).status).toBe(404);
   });
 
   it("serves ETag + Cache-Control and returns 304 on If-None-Match in workerd", async () => {
