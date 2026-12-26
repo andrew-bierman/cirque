@@ -112,7 +112,7 @@ test("real Worker: SDK lists and calls the eleven read-only tools through the fi
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 11);
+    assert.equal(tools.length, 12);
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
     const search = await client.callTool({ name: "search_resorts", arguments: { query: "Alta" } });
 

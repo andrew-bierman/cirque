@@ -40,7 +40,7 @@ function createBucket() {
   } as never;
 }
 
-async function callTool(name: string, args: Record<string, unknown>, feeds: Feeds, bucket = createBucket()) {
+async function callTool(name: string, args: Record<string, unknown>, feeds: Feeds, bucket = createBucket(), db?: D1Database) {
   const app = createApp({
     fetchFn: async (input) => {
       const url = new URL(String(input));
@@ -50,7 +50,7 @@ async function callTool(name: string, args: Record<string, unknown>, feeds: Feed
     },
   });
   const server = createCirqueServer("http://localhost", ((input: URL, init?: RequestInit) =>
-    app.fetch(new Request(input, init), { FORECAST_BUCKET: bucket })) as typeof fetch);
+    app.fetch(new Request(input, init), { FORECAST_BUCKET: bucket, DB: db })) as typeof fetch);
   const client = new Client({ name: "cirque-api-contract", version: "0.1.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -212,4 +212,28 @@ test("observations tool turns unreported values into null and names silent stati
     { stationId: "766:UT:SNTL", snowDepthCm: 203.2, snow24hCm: null, tempC: null, sweMm: null },
   ]);
   expect(content.data?.unavailableStations).toHaveLength(1);
+});
+
+test("track record tool passes on the result and what it was compared with", async () => {
+  // Rows as D1 returns them: issued at, low, expected, high, fallen
+  const rows = Array.from({ length: 6 }, (_, day) => [
+    new Date(Date.UTC(2026, 11, 27 + day, 21)).toISOString(), 5, 10, 20, day === 0 ? 40 : 12,
+  ]);
+  const db = { prepare: () => ({ bind: () => ({ raw: async () => rows }) }) } as unknown as D1Database;
+  const { isError, content } = await callTool("get_resort_track_record", { resort: "niseko" }, {}, undefined, db);
+  expect(isError).toBe(false);
+  expect(content.data).toMatchObject({
+    truth: "model_analysis",
+    truthNote: expect.stringContaining("It is not a measurement."),
+    headline: "5 of 6 snow days landed in the forecast range.",
+    score: { snowDays: 6, inRange: 5 },
+  });
+  expect(content.data?.days).toHaveLength(6);
+});
+
+test("track record tool reports an unreadable record, not an empty one", async () => {
+  const { isError, content } = await callTool("get_resort_track_record", { resort: "alta" }, {});
+  expect(isError).toBe(true);
+  expect(content.reason).toBe("track_record_unavailable");
+  expect(content.data).toBeUndefined();
 });

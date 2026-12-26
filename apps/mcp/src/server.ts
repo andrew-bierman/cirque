@@ -34,6 +34,8 @@ const MESSAGES: Record<string, string> = {
   upstream_unavailable: "The Cirque API did not answer in time. Try again shortly.",
   forecast_unavailable:
     "Weather models could not be reached and there is no recent forecast. Do not estimate conditions. Try again in a few minutes.",
+  track_record_unavailable:
+    "The record of past forecasts could not be read. This says nothing about how accurate they were. Try again in a few minutes.",
   invalid_response: "The Cirque API returned data in an unexpected shape, so nothing is reported.",
   response_too_large: "The Cirque API response was too large to return safely.",
   invalid_slug: "That resort identifier is not valid. Use a lowercase slug such as alta.",
@@ -250,11 +252,15 @@ function isValidLiveSummaryData(data: JsonObject): boolean {
   return hasCanonicalShape || hasCountShape;
 }
 
-function isForecastUnavailable(body: string): boolean {
+const UNAVAILABLE_REASONS = ["forecast_unavailable", "track_record_unavailable"];
+
+/** The reason in a 503 body, when it is one the API is known to send. */
+function readUnavailableReason(body: string): string | undefined {
   try {
-    return obj.safeParse(JSON.parse(body)).data?.error === "forecast_unavailable";
+    const error = obj.safeParse(JSON.parse(body)).data?.error;
+    return UNAVAILABLE_REASONS.find((reason) => reason === error);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -424,9 +430,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (!res.ok) {
         if (res.status === 503 && res.body && res.headers.get("content-type")?.includes("json")) {
           const body = await readApiBody(res.body);
-          if (body.ok && isForecastUnavailable(body.text)) {
-            return { source, reason: "forecast_unavailable" } as const;
-          }
+          const reason = body.ok ? readUnavailableReason(body.text) : undefined;
+          if (reason) return { source, reason };
         } else {
           await res.body?.cancel().catch(() => {});
         }
@@ -708,6 +713,23 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         ? ALERT_NOTES[status]
         : UNKNOWN_ALERT_STATUS_NOTE;
       return result({ source: res.source, data: res.data, note });
+    },
+  );
+
+  server.registerTool(
+    "get_resort_track_record",
+    {
+      title: "Get Forecast Track Record",
+      description: "Read how recent Cirque 24-hour forecasts for a resort compared with the snow that then fell, one per day for up to 14 days. Always report truthNote with the numbers. When truth is model_analysis, observedCm is an estimate, not a measurement. A null score means there is nothing to score yet, not a poor result.",
+      inputSchema: z.object({ resort: identifier }),
+      annotations: readOnly,
+    },
+    async ({ resort }, ctx) => {
+      const res = await get(`/v1/resorts/${resort}/track-record`, undefined, false, ctx.mcpReq.signal);
+      if (res.data && (typeof res.data.truthNote !== "string" || typeof res.data.headline !== "string" || !Array.isArray(res.data.days))) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
     },
   );
 

@@ -284,7 +284,7 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists all eleven read-only tools", async () => {
+test("stdio negotiates and lists all twelve read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
     "compare_resorts",
@@ -294,6 +294,7 @@ test("stdio negotiates and lists all eleven read-only tools", async () => {
     "get_resort_alerts",
     "get_resort_forecast",
     "get_resort_observations",
+    "get_resort_track_record",
     "get_snow_dashboard",
     "get_travel_corridor",
     "list_travel_corridors",
