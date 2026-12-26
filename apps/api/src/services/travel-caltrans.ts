@@ -70,7 +70,8 @@ async function fetchQualifiedCaltransPayload(
 ): Promise<{ payload: unknown; rawText: string } | null> {
   try {
     const response = await fetcher(CALTRANS_CHAIN_FEED, {
-      redirect: "error",
+      // Workers rejects "error". A redirect answer is not ok, so it still counts as a failure
+      redirect: "manual",
       headers: { "User-Agent": "CirqueWeather/1.0 (+https://cirque.ski)" },
       signal: AbortSignal.timeout(5000),
     });

@@ -490,7 +490,8 @@ async function fetchQualifiedJson(
 ): Promise<{ payload: unknown; rawText: string } | null> {
   try {
     const response = await fetcher(url, {
-      redirect: "error",
+      // Workers rejects "error". A redirect answer is not ok, so it still counts as a failure
+      redirect: "manual",
       headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
       signal: AbortSignal.timeout(5000),
     });
