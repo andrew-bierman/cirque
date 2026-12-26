@@ -355,3 +355,46 @@ def test_observations_schema_camel_case() -> None:
 def test_get_resort_unknown_raises() -> None:
     with pytest.raises(KeyError):
         get_resort("non-existent-resort")
+
+
+def test_optional_source_status_fields_roundtrip() -> None:
+    station = {
+        "stationId": "628:UT:SNTL",
+        "stationName": "Mill-D North",
+        "network": "SNOTEL",
+        "elevationM": 2733,
+        "observedAt": "2026-12-10T05:00:00Z",
+        "snowDepthCm": 80,
+        "sweMm": 0,
+        "snow24hCm": 0,
+        "snow72hCm": 4,
+        "tempC": -6,
+        "missing": ["sweMm"],
+    }
+    observations = {
+        "resortSlug": "alta",
+        "resortName": "Alta Ski Area",
+        "stations": [station],
+        "updatedAt": "2026-12-10T05:00:00Z",
+        "unavailableStations": [{"stationId": "766:UT:SNTL", "stationName": "Snowbird"}],
+    }
+    parsed = ObservationsResponse.model_validate(observations)
+    assert json.loads(parsed.model_dump_json(by_alias=True)) == observations
+
+    alerts = {
+        "resortSlug": "alta",
+        "resortName": "Alta Ski Area",
+        "alerts": [],
+        "updatedAt": "2026-12-10T05:00:00Z",
+        "status": "unavailable",
+    }
+    assert (
+        json.loads(AlertsResponse.model_validate(alerts).model_dump_json(by_alias=True)) == alerts
+    )
+    with pytest.raises(ValidationError):
+        AlertsResponse.model_validate({**alerts, "status": "fine"})
+
+    del alerts["status"]
+    assert (
+        json.loads(AlertsResponse.model_validate(alerts).model_dump_json(by_alias=True)) == alerts
+    )

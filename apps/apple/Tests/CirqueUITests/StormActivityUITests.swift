@@ -46,7 +46,7 @@ final class StormActivityUITests: XCTestCase {
             "Forecast should say it is offline when the API is unreachable"
         )
         XCTAssertTrue(
-            banner.label.contains("Bundled preview"),
+            banner.label.contains("Sample data"),
             "This test needs an empty forecast cache, but the app shows \"\(banner.label)\". "
                 + "The app must honour CIRQUE_OFFLINE_CACHE_NAME, or be uninstalled first."
         )

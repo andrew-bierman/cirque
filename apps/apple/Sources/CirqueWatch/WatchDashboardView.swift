@@ -54,6 +54,11 @@ struct WatchDashboardView: View {
                                         Text(item.region)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                        if let oldText = RankingStatus.oldText(item, now: Date()) {
+                                            Label(oldText, systemImage: "clock.arrow.circlepath")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer()
                                     Text(store.formatSnow(item.snow7d.p50Cm, decimals: 0))
@@ -61,6 +66,15 @@ struct WatchDashboardView: View {
                                         .monospacedDigit()
                                 }
                             }
+                        }
+                    }
+                }
+
+                let missing = store.dashboardResortsWithoutForecast
+                if !missing.isEmpty {
+                    Section("No Current Forecast") {
+                        ForEach(missing) { resort in
+                            NavigationLink(resort.name, value: resort.slug)
                         }
                     }
                 }

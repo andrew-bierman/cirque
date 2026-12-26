@@ -9,18 +9,20 @@ struct FormattingTests {
     func formatCachedAgeBoundaries() {
         let now = Date(timeIntervalSince1970: 1_765_351_200)
         let cases: [(TimeInterval, String)] = [
-            (0, "<1m ago"),
-            (59, "<1m ago"),
-            (59.9, "<1m ago"),
-            (60, "1m ago"),
-            (119, "1m ago"),
-            (3599, "59m ago"),
-            (3600, "1h ago"),
-            (7199, "1h ago"),
-            (86_399, "23h ago"),
-            (86_400, "1d ago"),
-            (172_799, "1d ago"),
-            (2_592_000, "30d ago")
+            (0, "1 min ago"),
+            (59, "1 min ago"),
+            (59.9, "1 min ago"),
+            (60, "1 min ago"),
+            (119, "1 min ago"),
+            (120, "2 min ago"),
+            (3599, "59 min ago"),
+            (3600, "1 h ago"),
+            (7199, "1 h ago"),
+            (86_399, "23 h ago"),
+            (86_400, "24 h ago"),
+            (172_799, "47 h ago"),
+            (172_800, "2 days ago"),
+            (2_592_000, "30 days ago")
         ]
         for (elapsed, expected) in cases {
             let label = ResortStore.formatCachedAge(since: now.addingTimeInterval(-elapsed), now: now)
@@ -32,8 +34,8 @@ struct FormattingTests {
     @MainActor
     func formatCachedAgeFutureDate() {
         let now = Date(timeIntervalSince1970: 1_765_351_200)
-        #expect(ResortStore.formatCachedAge(since: now.addingTimeInterval(1), now: now) == "<1m ago")
-        #expect(ResortStore.formatCachedAge(since: now.addingTimeInterval(86_400), now: now) == "<1m ago")
+        #expect(ResortStore.formatCachedAge(since: now.addingTimeInterval(1), now: now) == "1 min ago")
+        #expect(ResortStore.formatCachedAge(since: now.addingTimeInterval(86_400), now: now) == "1 min ago")
     }
 
     @Test("UnitSystem exposes stable raw values and labels")

@@ -18,9 +18,7 @@ struct TVResortDetailView: View {
 
     /// The store seeds sample readings for one resort; those are never shown as observed.
     private var observedStation: SnotelObservation? {
-        guard let observations = store.observations[slug] else { return nil }
-        if let resort, observations == CirqueFixtures.sampleObservations(for: resort) { return nil }
-        return observations.stations.first
+        store.stationReadings(for: slug)?.stations.first
     }
 
     private var isLoading: Bool {
@@ -86,10 +84,17 @@ struct TVResortDetailView: View {
         .accessibilityIdentifier("tv-band-picker")
 
         TimelineView(.everyMinute) { context in
-            if let status = TVDashboardModel.forecastStatus(
-                store: store, slug: slug, isLoading: isLoading, now: context.date
-            ) {
-                TVStatusLabel(status: status)
+            VStack(alignment: .leading, spacing: 8) {
+                if let status = TVDashboardModel.forecastStatus(
+                    store: store, slug: slug, isLoading: store.isRefreshingForecast(for: slug), now: context.date
+                ) {
+                    TVStatusLabel(status: status)
+                }
+                if let status = store.forecastStatus(for: slug, now: context.date), status.state != .sample {
+                    Text(status.madeLabel)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
 
@@ -176,14 +181,18 @@ struct TVResortDetailView: View {
                 .foregroundStyle(.secondary)
             TVMetricGrid {
                 TVMetricBlock(
-                    title: "Past 24h", value: store.formatSnow(station.snow24hCm),
+                    title: "Past 24h", value: station.text(.snow24hCm) { store.formatSnow($0) },
                     spokenTitle: "Snow in the past 24 hours",
-                    spokenValue: TVDashboardModel.spokenSnow(station.snow24hCm, unit: unit, decimals: 1)
+                    spokenValue: station.spokenText(.snow24hCm) {
+                        TVDashboardModel.spokenSnow($0, unit: unit, decimals: 1)
+                    }
                 )
                 TVMetricBlock(
-                    title: "Past 72h", value: store.formatSnow(station.snow72hCm),
+                    title: "Past 72h", value: station.text(.snow72hCm) { store.formatSnow($0) },
                     spokenTitle: "Snow in the past 72 hours",
-                    spokenValue: TVDashboardModel.spokenSnow(station.snow72hCm, unit: unit, decimals: 1)
+                    spokenValue: station.spokenText(.snow72hCm) {
+                        TVDashboardModel.spokenSnow($0, unit: unit, decimals: 1)
+                    }
                 )
                 TVMetricBlock(
                     title: "Snow Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0),

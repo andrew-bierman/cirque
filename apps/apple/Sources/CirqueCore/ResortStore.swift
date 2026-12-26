@@ -188,7 +188,9 @@ public enum CirqueUnits: Sendable {
 /// Where the forecast held for a resort came from.
 public enum ForecastSource: Sendable, Equatable {
     case live
-    /// Real data from an earlier fetch, shown because the latest refresh failed.
+    /// The last real forecast, which the API sent because the weather models could not be reached.
+    case stale
+    /// Real data from an earlier fetch, shown until a refresh succeeds.
     case cached(Date)
     /// The sample shipped in the app. Never real conditions.
     case bundledPreview
@@ -206,13 +208,16 @@ public final class ResortStore {
     }
 
     /// Matches web and Android, which request the full leaderboard instead of the API default of 20.
-    private enum DashboardRequest {
+    enum DashboardRequest {
         static let leaderLimit = 100
     }
 
     public var resorts: [Resort] = []
     public var selectedResortSlug: String {
-        didSet { defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort) }
+        didSet {
+            defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort)
+            if selectedResortSlug != oldValue { clearAlerts() }
+        }
     }
     public var selectedBand: ElevationBandKey {
         didSet { defaults.set(selectedBand.rawValue, forKey: DefaultsKey.selectedBand) }
@@ -230,11 +235,17 @@ public final class ResortStore {
     public var forecasts: [String: ForecastResponse] = [:]
     public var observations: [String: ObservationsResponse] = [:]
     public var travelCorridors: [String: TravelCorridorResponse] = [:]
+    var failedTravelCorridors: Set<String> = []
     public var compareItems: [CompareResortItem] = []
     public var dashboard: DashboardResponse?
     public var accuracyScorecard: AccuracyScorecard?
     public var liveVerificationSummary: LiveVerificationSummary?
+    /// Alerts for the place on screen, as last received. Show `activeAlerts`, which drops expired ones.
     public var alerts: [WeatherAlert] = []
+    var alertsState: AlertsState = .loading
+    public internal(set) var trackRecords: [String: TrackRecordState] = [:]
+    /// Resorts the last rankings answer left out because they have no current forecast.
+    var compareUnavailableSlugs: [String] = []
     public var forecastCachedAt: [String: Date] = [:]
     public var dashboardCachedAt: Date?
 
@@ -246,28 +257,38 @@ public final class ResortStore {
     public var searchResults: [SearchLocationResult] = []
     /// Query that `searchResults` was fetched for. Remote rows are hidden when it disagrees with `searchQuery`.
     private var searchResultsQuery: String = ""
-    public var activePointLocation: SearchLocationResult?
-    private var activePointForecast: ForecastResponse?
+    public var activePointLocation: SearchLocationResult? {
+        didSet {
+            if activePointLocation != oldValue { clearAlerts() }
+        }
+    }
+    var activePointForecast: ForecastResponse?
     /// Slugs whose `forecasts` entry is the bundled preview fixture, not live or disk-cached data.
     /// Powder alerts never evaluate these.
-    private var bundledForecastSlugs: Set<String> = []
-    private var sampleObservationSlugs: Set<String> = []
-    private var compareItemsAreSample = false
-    private var dashboardIsSample = false
+    var bundledForecastSlugs: Set<String> = []
+    var sampleObservationSlugs: Set<String> = []
+    var compareItemsAreSample = false
+    var dashboardIsSample = false
+    var accuracyIsSample = false
+    var liveVerificationIsSample = false
+    /// Resorts whose last refresh failed because the API had no forecast, not because it was unreachable.
+    var modelsDownSlugs: Set<String> = []
     /// When the real forecast or dashboard held in memory was fetched.
-    private var forecastFetchedAt: [String: Date] = [:]
-    private var dashboardFetchedAt: Date?
+    var forecastFetchedAt: [String: Date] = [:]
+    var dashboardFetchedAt: Date?
     /// Count of live results applied, so a failure that started earlier can tell it has been superseded.
-    private var liveForecastRevisions: [String: Int] = [:]
-    private var liveDashboardRevision = 0
+    var liveForecastRevisions: [String: Int] = [:]
+    var liveDashboardRevision = 0
+    /// Forecast requests in flight per resort. `isLoading` also covers slower optional requests.
+    var forecastLoads: [String: Int] = [:]
     /// Loads overlap (launch plus a resort tap), so `isLoading` clears only when the last one ends.
-    private var activeLoads = 0 {
+    var activeLoads = 0 {
         didSet { isLoading = activeLoads > 0 }
     }
 
-    private let apiClient: CirqueAPIClient
+    let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
-    private let diskCache: ForecastDiskCache
+    let diskCache: ForecastDiskCache
 
     public init(
         apiClient: CirqueAPIClient = CirqueAPIClient(),
@@ -339,7 +360,13 @@ public final class ResortStore {
         if activePointLocation != nil {
             return nil
         }
-        return observations[selectedResortSlug]
+        return stationReadings(for: selectedResortSlug)
+    }
+
+    /// Recent station readings. Nil while there are none to show, including while only samples are held.
+    public func stationReadings(for slug: String, now: Date = Date()) -> ObservationsResponse? {
+        guard !hasSampleObservations(for: slug) else { return nil }
+        return observations[slug]?.keepingRecentReadings(now: now)
     }
 
     public var currentTravelCorridor: TravelCorridorResponse? {
@@ -352,11 +379,11 @@ public final class ResortStore {
         return corridor
     }
 
-    public var currentForecastCachedAt: Date? {
-        if activePointLocation != nil {
-            return nil
-        }
-        return forecastCachedAt[selectedResortSlug]
+    /// True when the road to the mountain on screen has an official feed that could not be read.
+    public var hasTravelCheckFailed: Bool {
+        guard activePointLocation == nil,
+              let corridorId = TravelVisibility.corridorId(forResort: selectedResortSlug) else { return false }
+        return failedTravelCorridors.contains(corridorId)
     }
 
     /// Nil when no forecast is held for `slug`.
@@ -364,7 +391,91 @@ public final class ResortStore {
         guard forecasts[slug] != nil else { return nil }
         if bundledForecastSlugs.contains(slug) { return .bundledPreview }
         if let cachedAt = forecastCachedAt[slug] { return .cached(cachedAt) }
-        return .live
+        return forecasts[slug]?.provenance.cacheStatus == .stale ? .stale : .live
+    }
+
+    /// "5 h old", or nil when the forecast held for `slug` is current or there is none.
+    public func oldForecastText(for slug: String, now: Date = Date()) -> String? {
+        guard let forecast = forecasts[slug], let source = forecastSource(for: slug), source != .bundledPreview else {
+            return nil
+        }
+        return RankingStatus.oldText(
+            madeAt: forecast.provenance.generatedDate, isStale: source == .stale, now: now
+        )
+    }
+
+    /// True while a newer forecast for `slug` is on its way.
+    public func isRefreshingForecast(for slug: String) -> Bool {
+        forecastLoads[slug, default: 0] > 0
+    }
+
+    /// The same for the place on screen, a resort or a point on the map.
+    public var isRefreshingCurrentForecast: Bool {
+        activePointLocation == nil ? isRefreshingForecast(for: selectedResortSlug) : isLoading
+    }
+
+    /// What to say about the forecast held for `slug`. Nil when there is none.
+    public func forecastStatus(for slug: String, now: Date = Date()) -> ForecastStatus? {
+        guard let forecast = forecasts[slug], let source = forecastSource(for: slug) else { return nil }
+        return ForecastStatus(
+            forecast: forecast,
+            source: source,
+            connection: ForecastStatus.Connection(
+                isRefreshing: isRefreshingForecast(for: slug),
+                isOffline: usingOfflineFallback,
+                areModelsDown: modelsDownSlugs.contains(slug)
+            ),
+            now: now
+        )
+    }
+
+    /// What to say about the forecast on screen, for a resort or a point on the map.
+    public func currentForecastStatus(now: Date = Date()) -> ForecastStatus? {
+        guard activePointLocation != nil else { return forecastStatus(for: selectedResortSlug, now: now) }
+        guard let forecast = activePointForecast else { return nil }
+        return ForecastStatus(
+            forecast: forecast,
+            source: forecast.provenance.cacheStatus == .stale ? .stale : .live,
+            connection: ForecastStatus.Connection(isRefreshing: isLoading, isOffline: usingOfflineFallback),
+            now: now
+        )
+    }
+
+    /// Unexpired alerts for the place on screen.
+    public func activeAlerts(now: Date = Date()) -> [WeatherAlert] {
+        alerts.filter { alert in
+            guard let expiresAt = CirqueTime.date(from: alert.expiresAt) else { return true }
+            return expiresAt > now
+        }
+    }
+
+    /// An all-clear only stands for an hour after the alert service was last checked.
+    public func currentAlertsState(now: Date = Date()) -> AlertsState {
+        if activePointLocation != nil { return .notOffered }
+        if case .current(let checkedAt) = alertsState, now.timeIntervalSince(checkedAt) > 3600 {
+            return .unavailable(lastCheckedAt: checkedAt)
+        }
+        return alertsState
+    }
+
+    /// True while `compareItems` are the bundled samples.
+    public var isCompareSample: Bool { compareItemsAreSample && !compareItems.isEmpty }
+    public var isAccuracySample: Bool { accuracyIsSample && accuracyScorecard != nil }
+    public var isLiveVerificationSample: Bool { liveVerificationIsSample && liveVerificationSummary != nil }
+
+    /// Resorts the dashboard has no current forecast for, so it can list them instead of leaving them out.
+    public var dashboardResortsWithoutForecast: [Resort] {
+        resorts(in: dashboard?.unavailableSlugs ?? [], missingFrom: dashboard?.leaders ?? [])
+    }
+
+    /// The same for the rows behind Compare and the map, which can be from another time than the dashboard.
+    public var compareResortsWithoutForecast: [Resort] {
+        resorts(in: compareUnavailableSlugs, missingFrom: compareItems)
+    }
+
+    private func resorts(in slugs: [String], missingFrom rows: [CompareResortItem]) -> [Resort] {
+        let missing = Set(slugs).subtracting(rows.map(\.slug))
+        return resorts.filter { missing.contains($0.slug) }
     }
 
     /// True while `observations[slug]` is the bundled sample, not station data.
@@ -377,24 +488,16 @@ public final class ResortStore {
         dashboard != nil && dashboardIsSample
     }
 
+    /// "2 h ago", in the same words as the time a forecast was made.
     public static func formatCachedAge(since date: Date, now: Date = Date()) -> String {
-        let elapsed = max(0, Int(exactly: now.timeIntervalSince(date).rounded(.down)) ?? 0)
-        if elapsed < 60 {
-            return "<1m ago"
-        } else if elapsed < 3600 {
-            return "\(elapsed / 60)m ago"
-        } else if elapsed < 86_400 {
-            return "\(elapsed / 3600)h ago"
-        } else {
-            return "\(elapsed / 86_400)d ago"
-        }
+        "\(CirqueTime.duration(since: date, now: now)) ago"
     }
 
     public func offlineStatusLabel(for cachedAt: Date?, now: Date = Date()) -> String {
         if let cachedAt {
             return "Offline · Cached \(Self.formatCachedAge(since: cachedAt, now: now))"
         }
-        return "Offline · Bundled preview"
+        return "Offline · Sample data"
     }
 
     public var activeDisplayName: String {
@@ -413,7 +516,7 @@ public final class ResortStore {
 
     public var alertMatches: [PowderAlertMatch] {
         let activeForecasts = forecasts
-            .filter { !bundledForecastSlugs.contains($0.key) }
+            .filter { hasLiveForecast(for: $0.key) }
             .sorted { $0.key < $1.key }
             .map(\.value)
         return PowderAlertEngine.evaluate(forecasts: activeForecasts, rules: alertRules)
@@ -442,333 +545,6 @@ public final class ResortStore {
 
     public func removeAlertRule(_ id: UUID) {
         alertRules.removeAll { $0.id == id }
-    }
-
-    public func loadInitialData() async {
-        activeLoads += 1
-        lastError = nil
-        defer { activeLoads -= 1 }
-
-        // Independent fetches run in a task group (not `async let`, whose stack-allocated
-        // children abort on Swift 6.1: "freed pointer was not the last allocation").
-        // Each child returns a tagged outcome so one failure never affects the others.
-        let client = apiClient
-        let slug = selectedResortSlug
-        let forecastRevision = liveForecastRevisions[slug, default: 0]
-        let dashboardRevision = liveDashboardRevision
-        var resortsResult: Result<[Resort], Error> = .failure(CancellationError())
-        var compareResult: Result<[CompareResortItem], Error> = .failure(CancellationError())
-        var accuracyResult: Result<AccuracyScorecard, Error> = .failure(CancellationError())
-        var liveVerificationResult: Result<LiveVerificationSummary, Error> = .failure(CancellationError())
-        var forecastResult: Result<ForecastResponse, Error> = .failure(CancellationError())
-        var observationsResult: Result<ObservationsResponse, Error> = .failure(CancellationError())
-        var liveAlerts: [WeatherAlert] = []
-        var liveTravel: (String, TravelCorridorResponse)?
-        var liveDashboard: DashboardResponse?
-
-        await withTaskGroup(of: InitialFetchOutcome.self) { group in
-            group.addTask { .resorts(await Self.settle { try await client.fetchResorts() }) }
-            group.addTask { .compare(await Self.settle { try await client.fetchCompare() }) }
-            group.addTask { .accuracy(await Self.settle { try await client.fetchAccuracy() }) }
-            group.addTask {
-                .liveVerification(await Self.settle { try await client.fetchLiveVerificationSummary() })
-            }
-            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug) }) }
-            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
-            group.addTask { .alerts(await Self.fetchAlerts(client: client, slug: slug)) }
-            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
-            group.addTask {
-                .dashboard(try? await client.fetchDashboard(limit: DashboardRequest.leaderLimit))
-            }
-
-            for await outcome in group {
-                switch outcome {
-                case .resorts(let r): resortsResult = r
-                case .compare(let r): compareResult = r
-                case .accuracy(let r): accuracyResult = r
-                case .liveVerification(let r): liveVerificationResult = r
-                case .forecast(let r): forecastResult = r
-                case .observations(let r): observationsResult = r
-                case .alerts(let a): liveAlerts = a
-                case .travel(let t): liveTravel = t.map { ($0.corridorId, $0.response) }
-                case .dashboard(let d): liveDashboard = d
-                }
-            }
-        }
-
-        // A cancelled load is not an outage: live results still apply, failures change nothing.
-        let wasCancelled = Task.isCancelled
-        var anyCoreSucceeded = false
-        var firstError: Error?
-
-        switch resortsResult {
-        case .success(let liveResorts):
-            self.resorts = liveResorts
-            anyCoreSucceeded = true
-        case .failure(let error):
-            firstError = firstError ?? error
-            if resorts.isEmpty {
-                seedBundledFixtures()
-            }
-        }
-
-        switch compareResult {
-        case .success(let liveCompare):
-            self.compareItems = liveCompare
-            self.compareItemsAreSample = false
-            anyCoreSucceeded = true
-        case .failure(let error):
-            firstError = firstError ?? error
-        }
-
-        if case .success(let liveAccuracy) = accuracyResult {
-            self.accuracyScorecard = liveAccuracy
-        }
-
-        if case .success(let liveSummary) = liveVerificationResult {
-            self.liveVerificationSummary = liveSummary
-        }
-
-        switch forecastResult {
-        // Store under the slug that was fetched: the selection can change while the load is in flight.
-        case .success(let liveForecast):
-            anyCoreSucceeded = true
-            await applyLiveForecast(liveForecast, for: slug)
-        case .failure(let error):
-            firstError = firstError ?? error
-            if !wasCancelled, !Self.isCancellation(error) {
-                await applyForecastFallback(for: slug, since: forecastRevision)
-            }
-        }
-
-        if case .success(let liveObservations) = observationsResult {
-            applyLiveObservations(liveObservations, for: slug)
-        }
-
-        // `alerts` is global, so it only takes this resort's alerts while this resort is still shown.
-        if !wasCancelled, slug == selectedResortSlug, activePointLocation == nil {
-            self.alerts = liveAlerts
-        }
-        if let (corridorId, travel) = liveTravel {
-            self.travelCorridors[corridorId] = travel
-        }
-
-        if let liveDashboard {
-            anyCoreSucceeded = true
-            await applyLiveDashboard(liveDashboard)
-        } else if !wasCancelled {
-            await applyDashboardFallback(since: dashboardRevision)
-        }
-
-        if anyCoreSucceeded {
-            self.usingOfflineFallback = false
-        } else if !wasCancelled {
-            self.usingOfflineFallback = true
-            self.lastError = firstError?.localizedDescription
-        }
-    }
-
-    public func selectResort(_ slug: String) async {
-        activePointLocation = nil
-        activePointForecast = nil
-        selectedResortSlug = slug
-        alerts = []
-        await refreshCurrentResort()
-    }
-
-    public func refreshCurrentResort() async {
-        activeLoads += 1
-        lastError = nil
-        defer { activeLoads -= 1 }
-
-        if let pointLocation = activePointLocation {
-            alerts = []
-            do {
-                let forecast = try await apiClient.fetchPointForecast(location: pointLocation)
-                guard activePointLocation == pointLocation else { return }
-                activePointForecast = forecast
-                usingOfflineFallback = false
-            } catch {
-                guard activePointLocation == pointLocation else { return }
-                if Task.isCancelled || Self.isCancellation(error) { return }
-                usingOfflineFallback = true
-                lastError = error.localizedDescription
-            }
-            return
-        }
-
-        let slug = selectedResortSlug
-        let forecastRevision = liveForecastRevisions[slug, default: 0]
-        let client = apiClient
-        var forecastResult: Result<ForecastResponse, Error> = .failure(CancellationError())
-        var obsResult: Result<ObservationsResponse, Error> = .failure(CancellationError())
-        var liveAlerts: [WeatherAlert] = []
-        var liveTravel: (String, TravelCorridorResponse)?
-
-        await withTaskGroup(of: InitialFetchOutcome.self) { group in
-            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug) }) }
-            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
-            group.addTask { .alerts(await Self.fetchAlerts(client: client, slug: slug)) }
-            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
-
-            for await outcome in group {
-                switch outcome {
-                case .forecast(let r): forecastResult = r
-                case .observations(let r): obsResult = r
-                case .alerts(let a): liveAlerts = a
-                case .travel(let t): liveTravel = t.map { ($0.corridorId, $0.response) }
-                default: break
-                }
-            }
-        }
-
-        // Per-slug dictionaries always take the response. `alerts`, `usingOfflineFallback` and
-        // `lastError` are global, so a late response for a resort that is no longer shown leaves them alone.
-        let isCurrent = slug == selectedResortSlug && activePointLocation == nil
-
-        switch forecastResult {
-        case .success(let liveForecast):
-            // A failed observations fetch keeps earlier station data; sample data is never shown as live.
-            if case .success(let liveObs) = obsResult {
-                applyLiveObservations(liveObs, for: slug)
-            }
-            if let (corridorId, travel) = liveTravel {
-                travelCorridors[corridorId] = travel
-            } else if let corridorId = TravelVisibility.corridorId(forResort: slug) {
-                travelCorridors[corridorId] = nil
-            }
-            if isCurrent {
-                alerts = liveAlerts
-                usingOfflineFallback = false
-            }
-            await applyLiveForecast(liveForecast, for: slug)
-        case .failure(let error):
-            // A cancelled refresh is not an outage: keep the current state.
-            if Task.isCancelled || Self.isCancellation(error) { return }
-            // A newer overlapping refresh already delivered live data for this resort.
-            guard liveForecastRevisions[slug, default: 0] == forecastRevision else { return }
-            if isCurrent {
-                usingOfflineFallback = true
-                lastError = error.localizedDescription
-                alerts = []
-            }
-            if let corridorId = TravelVisibility.corridorId(forResort: slug) {
-                travelCorridors[corridorId] = nil
-            }
-            await applyForecastFallback(for: slug, since: forecastRevision)
-        }
-    }
-
-    /// Refetches one resort's forecast in the background. Selection, loading, error and offline
-    /// state stay as they are, and a failure or synthetic fallback keeps the forecast already held.
-    public func refreshForecast(for slug: String) async {
-        guard let forecast = try? await apiClient.fetchForecast(slug: slug),
-              forecast.provenance.cacheStatus != .fallback else { return }
-        forecasts[slug] = forecast
-        forecastCachedAt[slug] = nil
-        bundledForecastSlugs.remove(slug)
-        try? await diskCache.saveForecast(forecast, for: slug)
-    }
-
-    public func refreshDashboard() async {
-        activeLoads += 1
-        lastError = nil
-        defer { activeLoads -= 1 }
-
-        let dashboardRevision = liveDashboardRevision
-        do {
-            let liveDashboard = try await apiClient.fetchDashboard(limit: DashboardRequest.leaderLimit)
-            self.usingOfflineFallback = false
-            await applyLiveDashboard(liveDashboard)
-        } catch {
-            if Task.isCancelled || Self.isCancellation(error) { return }
-            guard liveDashboardRevision == dashboardRevision else { return }
-            self.usingOfflineFallback = true
-            self.lastError = error.localizedDescription
-            await applyDashboardFallback(since: dashboardRevision)
-        }
-    }
-
-    // MARK: - Applying live and cached results
-
-    private func applyLiveForecast(_ forecast: ForecastResponse, for slug: String) async {
-        let fetchedAt = Date()
-        forecasts[slug] = forecast
-        forecastFetchedAt[slug] = fetchedAt
-        forecastCachedAt[slug] = nil
-        liveForecastRevisions[slug, default: 0] += 1
-        markForecastReal(slug)
-        try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
-    }
-
-    /// Shows the newest real forecast after a failed fetch: the disk copy, or the one in memory if that is newer.
-    private func applyForecastFallback(for slug: String, since revision: Int) async {
-        let cached = await diskCache.loadForecast(for: slug)
-        // A live result can land while the disk is read.
-        guard liveForecastRevisions[slug, default: 0] == revision else { return }
-        if forecasts[slug] != nil, let fetchedAt = forecastFetchedAt[slug],
-           Self.isMemoryNewer(fetchedAt: fetchedAt, than: cached?.cachedAt) {
-            forecastCachedAt[slug] = fetchedAt
-        } else if let cached {
-            forecasts[slug] = cached.forecast
-            forecastFetchedAt[slug] = cached.cachedAt
-            forecastCachedAt[slug] = cached.cachedAt
-            markForecastReal(slug)
-        }
-    }
-
-    /// Sample stations go away with the sample forecast, so they never sit beside real numbers.
-    private func markForecastReal(_ slug: String) {
-        bundledForecastSlugs.remove(slug)
-        if sampleObservationSlugs.remove(slug) != nil {
-            observations[slug] = nil
-        }
-    }
-
-    private func applyLiveObservations(_ response: ObservationsResponse, for slug: String) {
-        observations[slug] = response
-        sampleObservationSlugs.remove(slug)
-    }
-
-    private func applyLiveDashboard(_ live: DashboardResponse) async {
-        let fetchedAt = Date()
-        dashboard = live
-        dashboardFetchedAt = fetchedAt
-        dashboardCachedAt = nil
-        dashboardIsSample = false
-        liveDashboardRevision += 1
-        try? await diskCache.saveDashboard(live, cachedAt: fetchedAt)
-    }
-
-    private func applyDashboardFallback(since revision: Int) async {
-        let cached = await diskCache.loadDashboard()
-        guard liveDashboardRevision == revision else { return }
-        if dashboard != nil, let fetchedAt = dashboardFetchedAt,
-           Self.isMemoryNewer(fetchedAt: fetchedAt, than: cached?.cachedAt) {
-            dashboardCachedAt = fetchedAt
-        } else if let cached {
-            dashboard = cached.dashboard
-            dashboardFetchedAt = cached.cachedAt
-            dashboardCachedAt = cached.cachedAt
-            dashboardIsSample = false
-        } else if dashboard == nil || dashboardIsSample {
-            showDashboardFromCompareItems()
-        }
-    }
-
-    private func showDashboardFromCompareItems() {
-        guard !compareItems.isEmpty else { return }
-        dashboard = CirqueFixtures.sampleDashboard(from: compareItems)
-        dashboardFetchedAt = nil
-        dashboardCachedAt = nil
-        dashboardIsSample = compareItemsAreSample
-    }
-
-    /// Disk dates are whole seconds, so a sub-second lead is the same entry.
-    /// A disk date in the future comes from a clock change and cannot be trusted over memory.
-    private static func isMemoryNewer(fetchedAt: Date, than diskDate: Date?) -> Bool {
-        guard let diskDate else { return true }
-        return fetchedAt.timeIntervalSince(diskDate) >= 1 || diskDate > Date()
     }
 
     /// Curated catalog rows for the current query. Empty when the query is blank.
@@ -857,53 +633,9 @@ public final class ResortStore {
         } catch {
             guard activePointLocation == location else { return }
             if Task.isCancelled || Self.isCancellation(error) { return }
-            usingOfflineFallback = true
+            usingOfflineFallback = !Self.isUnavailable(error)
             lastError = error.localizedDescription
         }
-    }
-
-    private struct TravelOutcome: Sendable {
-        let corridorId: String
-        let response: TravelCorridorResponse
-    }
-
-    private enum InitialFetchOutcome: Sendable {
-        case resorts(Result<[Resort], Error>)
-        case compare(Result<[CompareResortItem], Error>)
-        case accuracy(Result<AccuracyScorecard, Error>)
-        case liveVerification(Result<LiveVerificationSummary, Error>)
-        case forecast(Result<ForecastResponse, Error>)
-        case observations(Result<ObservationsResponse, Error>)
-        case alerts([WeatherAlert])
-        case travel(TravelOutcome?)
-        case dashboard(DashboardResponse?)
-    }
-
-    private nonisolated static func settle<T: Sendable>(
-        _ body: @Sendable () async throws -> T
-    ) async -> Result<T, Error> {
-        do { return .success(try await body()) } catch { return .failure(error) }
-    }
-
-    private nonisolated static func isCancellation(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
-        return false
-    }
-
-    private nonisolated static func fetchAlerts(client: CirqueAPIClient, slug: String) async -> [WeatherAlert] {
-        (try? await client.fetchAlerts(slug: slug).alerts) ?? []
-    }
-
-    private nonisolated static func fetchTravelCorridor(
-        client: CirqueAPIClient,
-        forResort slug: String
-    ) async -> TravelOutcome? {
-        guard let corridorId = TravelVisibility.corridorId(forResort: slug),
-              let response = try? await client.fetchTravelCorridor(id: corridorId) else {
-            return nil
-        }
-        return TravelOutcome(corridorId: corridorId, response: response)
     }
 
     public func requestNotificationAuthorization() async -> Bool {
@@ -943,7 +675,7 @@ public final class ResortStore {
     // MARK: - Private
 
     /// Fills only what is missing. It also runs after a failed load, when live data may already be held.
-    private func seedBundledFixtures() {
+    func seedBundledFixtures() {
         if resorts.isEmpty, let loadedResorts = try? CirqueFixtures.loadResorts() {
             self.resorts = loadedResorts
         }
@@ -962,9 +694,11 @@ public final class ResortStore {
         }
         if accuracyScorecard == nil, let scorecard = try? CirqueFixtures.loadAccuracyScorecard() {
             self.accuracyScorecard = scorecard
+            self.accuracyIsSample = true
         }
         if liveVerificationSummary == nil, let liveSummary = try? CirqueFixtures.loadLiveVerificationSummary() {
             self.liveVerificationSummary = liveSummary
+            self.liveVerificationIsSample = true
         }
         if observations["alta"] == nil, bundledForecastSlugs.contains("alta"),
            let alta = resorts.first(where: { $0.slug == "alta" }) {

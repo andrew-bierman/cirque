@@ -74,8 +74,7 @@ public struct StormActivityState: Codable, Sendable, Equatable, Hashable {
 extension Provenance {
     /// `generatedAt` as a date, or nil when it is not ISO 8601.
     public var generatedDate: Date? {
-        (try? Date.ISO8601FormatStyle().parse(generatedAt))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(generatedAt))
+        CirqueTime.date(from: generatedAt)
     }
 }
 

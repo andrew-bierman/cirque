@@ -57,6 +57,8 @@ public enum WatchDataStatus {
         switch source {
         case .live:
             return nil
+        case .stale:
+            return isRefreshing ? "Old forecast · Updating…" : ForecastStatus.modelsDownText
         case .cached(let date):
             let age = "Cached \(ResortStore.formatCachedAge(since: date, now: now))"
             return isRefreshing ? "\(age) · Updating…" : "Couldn't refresh · \(age)"

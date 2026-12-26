@@ -37,13 +37,7 @@ public struct ResortDetailView: View {
                     if let forecast = store.currentForecast {
                         let band = forecast.bands[store.selectedBand]
 
-                        if store.usingOfflineFallback || store.currentForecastCachedAt != nil {
-                            offlineBanner
-                        }
-
-                        if !store.alerts.isEmpty {
-                            weatherAlertsBanner(alerts: store.alerts)
-                        }
+                        statusSection(timezone: forecast.timezone)
 
                         heroHeader(forecast: forecast, band: band)
                         elevationPicker(
@@ -56,6 +50,11 @@ public struct ResortDetailView: View {
                             .column(.trailing)
                         if let travelCorridor = store.currentTravelCorridor {
                             TravelCorridorCard(data: travelCorridor)
+                                .column(.trailing)
+                        } else if store.hasTravelCheckFailed {
+                            Text("Road status could not be checked.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                                 .column(.trailing)
                         }
                         snowfallChartSection(band: band)
@@ -72,8 +71,18 @@ public struct ResortDetailView: View {
                             .column(.leading)
                         snotelObservationsSection(observations: store.currentObservations)
                             .column(.trailing)
+                        if store.activePointLocation == nil {
+                            let slug = store.selectedResortSlug
+                            TrackRecordSection(
+                                state: store.trackRecords[slug] ?? .loading,
+                                unit: store.unitSystem,
+                                retry: { Task { await store.refreshTrackRecord(for: slug) } }
+                            )
+                            .id(slug)
+                            .column(.trailing)
+                        }
                         provenanceFooter(provenance: forecast.provenance)
-                    } else if store.isLoading {
+                    } else if store.isRefreshingCurrentForecast || (store.isLoading && store.lastError == nil) {
                         ProgressView("Loading forecast…")
                             .frame(maxWidth: .infinity)
                             .padding(.top, 48)
@@ -145,22 +154,53 @@ public struct ResortDetailView: View {
         #endif
     }
 
-    /// Offline wording when nothing is reachable; otherwise only this forecast failed to refresh.
-    private var staleStatusLabel: String {
-        if !store.usingOfflineFallback, let cachedAt = store.currentForecastCachedAt {
-            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+    /// When the forecast was made, what is wrong with it, and what is known about alerts.
+    private func statusSection(timezone: String) -> some View {
+        TimelineView(.everyMinute) { context in
+            VStack(alignment: .leading, spacing: 12) {
+                if let status = store.currentForecastStatus(now: context.date) {
+                    if let bannerText = status.bannerText {
+                        statusBanner(bannerText, isSample: status.state == .sample)
+                    } else {
+                        Text(status.madeLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("forecast-made-at")
+                    }
+                }
+
+                let alerts = store.activeAlerts(now: context.date)
+                if !alerts.isEmpty {
+                    weatherAlertsBanner(alerts: alerts)
+                }
+                if let message = store.currentAlertsState(now: context.date).message(
+                    hasAlerts: !alerts.isEmpty, timezone: timezone, now: context.date
+                ) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("alerts-status")
+                }
+            }
         }
-        return store.offlineStatusLabel(for: store.currentForecastCachedAt)
     }
 
-    private var offlineBanner: some View {
+    private func statusBanner(_ text: String, isSample: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: store.usingOfflineFallback ? "icloud.slash" : "clock.arrow.circlepath")
+            Image(systemName: isSample ? "exclamationmark.triangle" : "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
-            Text(staleStatusLabel)
+                .accessibilityHidden(true)
+            Text(text)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("forecast-status")
             Spacer()
+            if !store.isRefreshingCurrentForecast {
+                Button("Retry") {
+                    Task { await store.refreshCurrentResort() }
+                }
+                .font(.caption.weight(.semibold))
+                .accessibilityLabel("Retry loading the forecast")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -337,7 +377,8 @@ public struct ResortDetailView: View {
 
     /// One line when it fits, otherwise two. A sidebar can leave this card narrow at any size class.
     private func stationSummary(_ station: SnotelObservation) -> some View {
-        let reading = Text("Past 24h: \(store.formatSnow(station.snow24hCm)) • Base: \(store.formatSnow(station.snowDepthCm))")
+        let reading = Text("Past 24h: \(snow24hText(station)) • Base: \(store.formatSnow(station.snowDepthCm))")
+            .accessibilityLabel(spokenStationText(station))
             .font(.caption.weight(.semibold))
             .monospacedDigit()
         let source = Text("\(station.stationName) (\(station.network))")
@@ -1369,10 +1410,19 @@ public struct ResortDetailView: View {
 
                         HStack(spacing: 16) {
                             Label("Depth \(store.formatSnow(station.snowDepthCm, decimals: 0))", systemImage: "ruler")
-                            Label("24h \(store.formatSnow(station.snow24hCm))", systemImage: "snowflake")
-                            Label("SWE \(Int(station.sweMm.rounded())) mm", systemImage: "drop.fill")
+                            Label("24h \(snow24hText(station))", systemImage: "snowflake")
+                                .accessibilityLabel(
+                                    "24h snow \(station.spokenText(.snow24hCm) { store.formatSnow($0) })"
+                                )
+                            Label("SWE \(sweText(station))", systemImage: "drop.fill")
+                                .accessibilityLabel(
+                                    "Snow water \(station.spokenText(.sweMm) { "\(Int($0.rounded())) mm" })"
+                                )
                             Spacer()
-                            Text(store.formatTemp(station.tempC))
+                            Text(station.text(.tempC) { store.formatTemp($0) })
+                                .accessibilityLabel(
+                                    "Temperature \(station.spokenText(.tempC) { store.formatTemp($0) })"
+                                )
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1380,14 +1430,49 @@ public struct ResortDetailView: View {
                     .padding(12)
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-            } else {
-                Text("No nearby weather stations linked for this mountain.")
+            } else if observations?.silentStationsText == nil {
+                Text(noStationsText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let silentStationsText = observations?.silentStationsText {
+                Text(silentStationsText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .padding(16)
         .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private var noStationsText: String {
+        if store.activePointLocation != nil || store.selectedResort?.stations.isEmpty == true {
+            return "No nearby weather stations linked for this mountain."
+        }
+        if store.currentObservations != nil { return "No recent station readings." }
+        return store.isLoading ? "Loading station readings…" : "Station readings could not be loaded."
+    }
+
+    private func snow24hText(_ station: SnotelObservation) -> String {
+        station.text(.snow24hCm) { store.formatSnow($0) }
+    }
+
+    private func sweText(_ station: SnotelObservation) -> String {
+        station.text(.sweMm) { "\(Int($0.rounded())) mm" }
+    }
+
+    private func spokenStationText(_ station: SnotelObservation) -> String {
+        let past24h = station.spokenText(.snow24hCm) { store.formatSnow($0) }
+        return "Past 24h: \(past24h). Base: \(store.formatSnow(station.snowDepthCm))"
+    }
+
+    private func snowpackText(_ station: SnotelObservation) -> String {
+        let water = station.isMissing(.sweMm) ? "" : " (\(sweText(station)) SWE)"
+        let depth = "Snowpack: \(station.stationName) reports "
+            + "\(store.formatSnow(station.snowDepthCm, decimals: 0)) depth\(water)"
+        return station.isMissing(.snow24hCm)
+            ? "\(depth). It did not report the last 24h."
+            : "\(depth) and \(snow24hText(station)) in the last 24h."
     }
 
     private func mountainReportSection(
@@ -1424,9 +1509,7 @@ public struct ResortDetailView: View {
                 .foregroundStyle(.secondary)
 
                 if let station = primaryStation {
-                    Text(
-                        "Snowpack: \(station.stationName) reports \(store.formatSnow(station.snowDepthCm, decimals: 0)) depth (\(Int(station.sweMm.rounded())) mm SWE) and \(store.formatSnow(station.snow24hCm)) in the last 24h."
-                    )
+                    Text(snowpackText(station))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -1438,7 +1521,7 @@ public struct ResortDetailView: View {
 
     private func provenanceFooter(provenance: Provenance) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Cirque Engine \(provenance.engineVersion) • ML \(provenance.mlModelVersion) • Cache: \(provenance.cacheStatus.rawValue)")
+            Text("Cirque Engine \(provenance.engineVersion) • ML \(provenance.mlModelVersion)")
             Text("Sources: \(provenance.dataSources.joined(separator: ", "))")
         }
         .font(.caption2)
