@@ -47,6 +47,7 @@ class CheckerTests(unittest.TestCase):
 
     def test_auto_preset_picks_macos_for_framed_size(self):
         self.assertEqual(c.auto_preset((2880, 1800)), "framed-macos")
+        self.assertEqual(c.auto_preset((1440, 900)), "framed-macos")
         self.assertEqual(c.auto_preset((1320, 2868)), "raw-ios")
 
     def test_cli_exit_codes(self):
