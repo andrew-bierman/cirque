@@ -665,7 +665,7 @@ class ComposeScreenStatesTest {
 
         composeRule.onNodeWithText("How Cirque Measures Up").assertIsDisplayed()
         composeRule.onNodeWithText("Cirque calibrates raw weather models", substring = true).assertExists()
-        val emptyCopy = "Live verification rows will appear as D1 collects daily SNOTEL matches."
+        val emptyCopy = "Live verification rows will appear as D1 collects daily SNOTEL and station matches."
         firstList().performScrollToNode(hasText(emptyCopy))
         composeRule.onNodeWithText(emptyCopy).assertIsDisplayed()
         composeRule.onNodeWithText("0 samples").assertExists()
