@@ -3,9 +3,9 @@ name: Cirque MCP
 on:
   push:
     branches: [main]
-    paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
+    paths: ["apps/mcp/**", "apps/api/**", "packages/**", ".github/workflows/mcp.yml"]
   pull_request:
-    paths: ["apps/mcp/**", ".github/workflows/mcp.yml"]
+    paths: ["apps/mcp/**", "apps/api/**", "packages/**", ".github/workflows/mcp.yml"]
 
 permissions:
   contents: read
@@ -28,6 +28,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "canary"
+      # The contract tests run the tools against the real API app, which needs the workspace packages
+      - run: bun install --frozen-lockfile
+        working-directory: .
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
