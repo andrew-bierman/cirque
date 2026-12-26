@@ -112,6 +112,9 @@ public struct CirqueRootView: View {
     /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
     @State private var pendingLinkSlug: String?
     private let initialFocusCharts: Bool
+    /// Screenshot-only tour (macOS Debug, `-CirqueScreenshotTour`); `.inactive` otherwise.
+    private let screenshotOptions = ScreenshotLaunchOptions.current
+    @State private var detailScrollRequest: ResortDetailScrollRequest?
 
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -173,6 +176,9 @@ public struct CirqueRootView: View {
             guard case .resort(let slug)? = CirqueDeepLink(url: url) else { return }
             openResort(slug)
         }
+        .task {
+            await runScreenshotTour()
+        }
         .task(id: store.searchQuery) {
             let trimmed = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -208,6 +214,42 @@ public struct CirqueRootView: View {
         #if os(iOS)
         .modifier(StormActivityModifier(store: store))
         #endif
+    }
+
+    /// Steps through the requested store screens and drops `<screen>.ready` after each settle
+    /// time so an external `screencapture -l` knows when to shoot. No-op without the tour flag.
+    private func runScreenshotTour() async {
+        let options = screenshotOptions
+        guard options.isActive else { return }
+        for note in options.diagnostics {
+            FileHandle.standardError.write(Data("[cirque-tour] \(note)\n".utf8))
+        }
+        for (index, screen) in options.tour.enumerated() {
+            activeMoreSheet = nil
+            switch screen {
+            case .forecast:
+                selectedSection = .forecast
+                detailScrollRequest = ResortDetailScrollRequest(id: index, anchor: .top)
+            case .charts:
+                selectedSection = .forecast
+                detailScrollRequest = ResortDetailScrollRequest(id: index, anchor: .charts)
+            case .map:
+                selectedSection = .map
+            case .compare:
+                selectedSection = .compare
+            case .accuracy:
+                activeMoreSheet = .accuracy
+            }
+            try? await Task.sleep(for: .seconds(options.interval))
+            guard !Task.isCancelled else { return }
+            if let dir = options.markerDirectory {
+                do {
+                    try ScreenshotLaunchOptions.writeMarker(for: screen, in: dir)
+                } catch {
+                    FileHandle.standardError.write(Data("[cirque-tour] marker write failed: \(error)\n".utf8))
+                }
+            }
+        }
     }
 
     private func openResort(_ slug: String) {
@@ -405,9 +447,16 @@ public struct CirqueRootView: View {
                 }
             }
         case .forecast:
-            ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
+            ResortDetailView(
+                store: store,
+                initialFocusCharts: initialFocusCharts,
+                scrollRequest: detailScrollRequest
+            )
         case .map:
-            ResortMapView(store: store) { slug in
+            ResortMapView(
+                store: store,
+                screenshotRegion: screenshotOptions.tour.contains(.map) ? screenshotOptions.mapRegion : nil
+            ) { slug in
                 Task {
                     selectedSection = .forecast
                     await store.selectResort(slug)
