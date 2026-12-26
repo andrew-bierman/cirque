@@ -297,7 +297,8 @@ class CirqueApiClient(
     }
 
     private fun failureFor(response: Response): CirqueApiException {
-        val reason = if (response.code == 503) {
+        // An error page from anything in between is not the API's answer, so its body stays unread.
+        val reason = if (response.code == 503 && response.body?.contentType()?.subtype == "json") {
             runCatching {
                 json.decodeFromString<UnavailableBody>(response.body?.string().orEmpty())
             }.getOrNull()

@@ -117,9 +117,9 @@ class SkierJourneyTest {
     private fun openUtahOnTheMap() {
         find(By.text("Map")).click()
         find(By.desc("Show resorts as a list"))
-        val region = By.text("Utah Wasatch").pkg(APP_PACKAGE)
+        val region = By.text("Utah Wasatch")
         repeat(12) {
-            if (device.hasObject(region)) return@repeat
+            if (device.hasObject(inApp(region))) return@repeat
             find(By.scrollable(true)).scroll(Direction.RIGHT, 0.7f)
         }
         find(region).click()
@@ -136,14 +136,17 @@ class SkierJourneyTest {
         )
     }
 
+    /** A copy, because a selector takes its package only once and these are searched for repeatedly. */
+    private fun inApp(selector: BySelector): BySelector = By.copy(selector).pkg(APP_PACKAGE)
+
     private fun find(selector: BySelector): UiObject2 =
-        requireNotNull(device.wait(Until.findObject(selector.pkg(APP_PACKAGE)), TIMEOUT_MS)) {
+        requireNotNull(device.wait(Until.findObject(inApp(selector)), TIMEOUT_MS)) {
             "Not on screen: $selector"
         }
 
     private fun scrollTo(selector: BySelector): UiObject2 {
         repeat(25) {
-            device.findObject(selector.pkg(APP_PACKAGE))?.let { return it }
+            device.findObject(inApp(selector))?.let { return it }
             find(By.scrollable(true)).scroll(Direction.DOWN, 0.6f)
             device.waitForIdle()
         }

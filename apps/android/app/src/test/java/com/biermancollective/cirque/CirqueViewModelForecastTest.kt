@@ -453,11 +453,11 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
             viewModel.openResortForecast("alta")
             val early = viewModel.forecastState.first { it.forecast != null }
             assertEquals(saved, early.forecast)
-            // Made 2026-12-10T05:00Z, five hours before.
+            // Made 2026-12-10T03:00Z, seven hours before.
             val now = Instant.parse("2026-12-10T10:00:00Z").toEpochMilli()
             val status = early.forecastStatus(now)
             assertEquals("Saved forecast, updating now.", status?.warning)
-            assertEquals("Made 10:00 PM MST (5 h ago)", status?.madeLabel)
+            assertEquals("Made 8:00 PM MST (7 h ago)", status?.madeLabel)
 
             gate.release.countDown()
             val fresh = viewModel.forecastState.first { !it.isLoading }

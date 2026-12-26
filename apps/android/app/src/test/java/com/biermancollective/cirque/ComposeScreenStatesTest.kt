@@ -153,7 +153,7 @@ class ComposeScreenStatesTest {
     // region Forecast
 
     /** One hour after the fixture forecast was made. */
-    private val fixtureNow = Instant.parse("2026-12-10T06:00:00Z").toEpochMilli()
+    private val fixtureNow = Instant.parse("2026-12-10T04:00:00Z").toEpochMilli()
 
     private fun setForecastScreen(
         state: ForecastUiState,
@@ -311,7 +311,7 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("Most likely: 7.2\" (p10–p90 spread)").assertIsDisplayed()
         composeRule.onNodeWithText("17°F • 15 mph").assertExists()
         composeRule.onNodeWithTag("forecast_status").assertDoesNotExist()
-        composeRule.onNodeWithText("Made 10:00 PM MST (1 h ago)").assertExists()
+        composeRule.onNodeWithText("Made 8:00 PM MST (1 h ago)").assertExists()
 
         composeRule.onNodeWithText("Summit").performSemanticsAction(SemanticsActions.OnClick)
 
@@ -352,7 +352,7 @@ class ComposeScreenStatesTest {
             ),
         )
 
-        composeRule.onNodeWithText("Offline, showing a saved forecast. Made 10:00 PM MST (1 h ago)").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline, showing a saved forecast. Made 8:00 PM MST (1 h ago)").assertIsDisplayed()
         composeRule.onNodeWithTag("forecast_made_at").assertDoesNotExist()
         composeRule.onNodeWithText("Retry").performClick()
         assertEquals(1, refreshCount)
@@ -408,7 +408,7 @@ class ComposeScreenStatesTest {
         assertNoListItem(hasTestTag("alerts_status"))
 
         fun answer(status: AlertsStatus) = state.copy(
-            alerts = AlertsResponse("alta", "Alta", updatedAt = "2026-12-10T06:00:00Z", status = status),
+            alerts = AlertsResponse("alta", "Alta", updatedAt = "2026-12-10T04:00:00Z", status = status),
             alertsReceivedAtEpochMs = fixtureNow,
         )
         val messages = mapOf(
