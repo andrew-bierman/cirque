@@ -92,6 +92,36 @@ struct ForecastPipelineTests {
         #expect(!rig.store.hasSampleObservations(for: "alta"))
     }
 
+    @Test("One failing endpoint never drops the live data from the others", arguments: [true, false], [
+        "/v1/resorts", "/v1/compare", "/v1/resorts/alta/observations", "/v1/dashboard",
+    ])
+    func oneFailedEndpointKeepsLiveForecast(initialLoad: Bool, failing: String) async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(failing, .status(500))
+
+        if initialLoad {
+            await rig.store.loadInitialData()
+        } else {
+            await rig.store.refreshCurrentResort()
+        }
+
+        #expect(rig.store.forecastSource(for: "alta") == .live)
+        #expect(rig.store.forecasts["alta"] == rig.live.forecast)
+    }
+
+    @Test("A failing forecast does not discard live resorts and compare rows")
+    func failedForecastKeepsLiveLists() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(Self.forecastPath, .status(500))
+
+        await rig.store.loadInitialData()
+
+        #expect(rig.store.resorts == rig.live.resorts)
+        #expect(rig.store.compareItems == rig.live.compare)
+    }
+
     @Test("A dashboard rebuilt from live compare rows is not a sample")
     func dashboardFromLiveCompareIsNotSample() async throws {
         let rig = try PipelineRig()
