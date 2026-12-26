@@ -1519,9 +1519,13 @@ test.describe("Cirque Web E2E", () => {
 
     await page.goto("/forecast/point?lat=abc&lon=def");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Unable to load view" }),
+      page.getByRole("heading", { level: 1, name: "Coordinates required for point forecast" }),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
+
+    await page.goto("/forecast/point?lat=999&lon=-111.638");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Coordinates required for point forecast" }),
+    ).toBeVisible();
 
     await page.route("**/v1/forecast/point*", async (route) => {
       return route.fulfill({
@@ -1530,7 +1534,7 @@ test.describe("Cirque Web E2E", () => {
         body: JSON.stringify({ error: "Latitude must be between -90 and 90" }),
       });
     });
-    await page.goto("/forecast/point?lat=999&lon=-111.638");
+    await page.goto("/forecast/point?lat=40.589&lon=-111.638");
     await expect(page.getByText(/Unable to load forecast/)).toBeVisible();
     await expect(page.getByText("Latitude must be between -90 and 90")).toBeVisible();
   });

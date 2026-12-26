@@ -37,18 +37,45 @@ def test_regional_model_specs_registered() -> None:
 @pytest.mark.parametrize(
     ("slug", "expected_ids"),
     [
-        ("alta", ["ecmwf_ifs025", "ecmwf_aifs025_single", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"]),
+        (
+            "alta",
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "ncep_hrrr_conus",
+                "ncep_nbm_conus",
+                "gfs_seamless",
+            ],
+        ),
         (
             "whistler-blackcomb",
-            ["ecmwf_ifs025", "ecmwf_aifs025_single", "gem_seamless", "gfs_seamless", "icon_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "gem_seamless",
+                "gfs_seamless",
+                "icon_seamless",
+            ],
         ),
         (
             "chamonix",
-            ["ecmwf_ifs025", "ecmwf_aifs025_single", "icon_eu", "meteofrance_seamless", "gfs_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "icon_eu",
+                "meteofrance_seamless",
+                "gfs_seamless",
+            ],
         ),
         (
             "niseko",
-            ["ecmwf_ifs025", "ecmwf_aifs025_single", "jma_seamless", "gfs_seamless", "icon_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "jma_seamless",
+                "gfs_seamless",
+                "icon_seamless",
+            ],
         ),
         ("portillo", ["ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "gfs_seamless"]),
     ],
