@@ -112,9 +112,11 @@ final class FoldableUITests: XCTestCase {
         // For the device, landscape is what makes the inner display taller than it is wide.
         XCUIDevice.shared.orientation = .landscapeLeft
         pose(.open)
-        attachScreenshot(of: app, named: "forecast-unfolded-portrait")
         let baseElevation = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Base ")).firstMatch
         XCTAssertTrue(baseElevation.waitForExistence(timeout: 15))
+        // Give a sidebar that opens late the time to appear.
+        Thread.sleep(forTimeInterval: 2)
+        attachScreenshot(of: app, named: "forecast-unfolded-portrait")
         XCTAssertTrue(baseElevation.isHittable, "The sidebar should not open over the forecast")
     }
 
