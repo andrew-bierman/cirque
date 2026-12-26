@@ -18,14 +18,19 @@ struct WatchResortDetailView: View {
 
     /// Bundled sample readings are never shown as observed.
     private var observedStation: SnotelObservation? {
-        guard !store.hasSampleObservations(for: slug) else { return nil }
-        return store.observations[slug]?.stations.first
+        store.stationReadings(for: slug)?.stations.first
     }
 
     private var statusLabel: String? {
         store.forecastSource(for: slug).flatMap {
             WatchDataStatus.label(for: $0, isRefreshing: load.isRefreshing(slug))
         }
+    }
+
+    /// When the forecast was made. Sample data was never made for a real day.
+    private var madeLabel: String? {
+        guard let status = store.forecastStatus(for: slug), status.state != .sample else { return nil }
+        return status.madeLabel
     }
 
     /// `lastError` describes the selected resort, which may no longer be this one.
@@ -44,9 +49,14 @@ struct WatchResortDetailView: View {
             if let forecast {
                 let band = forecast.bands[selectedBand]
 
-                if let statusLabel {
-                    Section {
+                Section {
+                    if let statusLabel {
                         Text(statusLabel)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let madeLabel {
+                        Text(madeLabel)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -103,7 +113,8 @@ struct WatchResortDetailView: View {
 
             if let station = observedStation {
                 Section {
-                    LabeledContent("Past 24h", value: store.formatSnow(station.snow24hCm))
+                    LabeledContent("Past 24h", value: station.text(.snow24hCm) { store.formatSnow($0) })
+                        .accessibilityValue(station.spokenText(.snow24hCm) { store.formatSnow($0) })
                     LabeledContent("Depth", value: store.formatSnow(station.snowDepthCm, decimals: 0))
                 } header: {
                     Text("Observed")

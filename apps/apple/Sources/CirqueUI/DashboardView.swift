@@ -13,9 +13,16 @@ public struct DashboardView: View {
 
     public var body: some View {
         List {
-            if store.usingOfflineFallback || store.dashboardCachedAt != nil {
+            if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
                 Section {
                     offlineStatusRow
+                }
+            }
+            if let ageText = store.dashboard.flatMap({ RankingStatus.ageText($0.leaders, now: Date()) }) {
+                Section {
+                    Text(ageText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -23,6 +30,7 @@ public struct DashboardView: View {
                 stormSummarySection(dashboard)
                 savedMountainsSection(dashboard)
                 stormLeadersSection(dashboard)
+                ResortsWithoutForecastSection(resorts: store.resortsWithoutForecast)
             }
         }
         #if os(iOS)
@@ -69,7 +77,11 @@ public struct DashboardView: View {
 
     /// Offline wording when nothing is reachable; otherwise only the dashboard failed to refresh.
     private var staleStatusLabel: String {
+        if store.isDashboardSample, !store.usingOfflineFallback {
+            return "Sample data, not a forecast"
+        }
         if !store.usingOfflineFallback, let cachedAt = store.dashboardCachedAt {
+            if store.isLoading { return "Updating · Cached \(ResortStore.formatCachedAge(since: cachedAt))" }
             return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
         }
         return store.offlineStatusLabel(for: store.dashboardCachedAt)
@@ -270,6 +282,11 @@ public struct DashboardView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
+                if let oldText = RankingStatus.oldText(item, now: Date()) {
+                    Text(oldText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer(minLength: 8)

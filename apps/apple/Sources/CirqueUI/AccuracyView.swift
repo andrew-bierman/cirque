@@ -11,6 +11,13 @@ public struct AccuracyView: View {
 
     public var body: some View {
         List {
+            if store.isAccuracySample || store.isLiveVerificationSample {
+                Section {
+                    Label("Sample data, not current results", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let scorecard = store.accuracyScorecard {
                 overviewSection(scorecard)
                 plainEnglishSection(scorecard)

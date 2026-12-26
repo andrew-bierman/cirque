@@ -65,23 +65,7 @@ public struct CompareView: View {
     }
 
     private var filteredItems: [CompareResortItem] {
-        let base = store.compareItems.filter { item in
-            let country = item.country.uppercased()
-            switch regionFilter {
-            case .all:
-                return true
-            case .northAmerica:
-                return ["US", "CA", "MX", "USA", "CANADA"].contains(country)
-            case .europe:
-                return ["FR", "AT", "CH", "IT", "SE", "NO", "ES", "AD", "DE", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"].contains(country)
-            case .japan:
-                return country == "JP"
-            case .southernHemisphere:
-                return ["CL", "AR", "NZ", "AU"].contains(country)
-            case .saved:
-                return store.favoriteSlugs.contains(item.slug)
-            }
-        }
+        let base = store.compareItems.filter { isInFilter(country: $0.country, slug: $0.slug) }
         return base.sorted { lhs, rhs in
             switch sortBy {
             case .snow24h: lhs.snow24h.p50Cm > rhs.snow24h.p50Cm
@@ -89,6 +73,28 @@ public struct CompareView: View {
             case .snow7d: lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
             case .powderScore: lhs.powderScore > rhs.powderScore
             }
+        }
+    }
+
+    private var filteredUnavailable: [Resort] {
+        store.resortsWithoutForecast.filter { isInFilter(country: $0.country, slug: $0.slug) }
+    }
+
+    private func isInFilter(country: String, slug: String) -> Bool {
+        let country = country.uppercased()
+        switch regionFilter {
+        case .all:
+            return true
+        case .northAmerica:
+            return ["US", "CA", "MX", "USA", "CANADA"].contains(country)
+        case .europe:
+            return ["FR", "AT", "CH", "IT", "SE", "NO", "ES", "AD", "DE", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"].contains(country)
+        case .japan:
+            return country == "JP"
+        case .southernHemisphere:
+            return ["CL", "AR", "NZ", "AU"].contains(country)
+        case .saved:
+            return store.favoriteSlugs.contains(slug)
         }
     }
 
@@ -129,6 +135,7 @@ public struct CompareView: View {
             } header: {
                 activeFilterLine
             }
+            ResortsWithoutForecastSection(resorts: filteredUnavailable)
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
@@ -156,6 +163,11 @@ public struct CompareView: View {
                             resortButton(item, isCard: true)
                         }
                     }
+                }
+                if !filteredUnavailable.isEmpty {
+                    Text("No current forecast: \(filteredUnavailable.map(\.name).joined(separator: ", "))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding()
@@ -191,9 +203,16 @@ public struct CompareView: View {
     }
 
     private var activeFilterLine: some View {
-        Text("\(regionFilter.title) · Sorted by \(sortBy.title)")
-            .textCase(nil)
-            .accessibilityIdentifier("compare-active-filter")
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(regionFilter.title) · Sorted by \(sortBy.title)")
+                .accessibilityIdentifier("compare-active-filter")
+            if store.isCompareSample {
+                Text("Sample data, not a forecast")
+            } else if let ageText = RankingStatus.ageText(store.compareItems, now: Date()) {
+                Text(ageText)
+            }
+        }
+        .textCase(nil)
     }
 
     private var filterMenu: some View {
@@ -267,6 +286,9 @@ public struct CompareView: View {
                 Text("•")
                 Text(store.formatTemp(item.currentTempC))
                 Spacer()
+                if let oldText = RankingStatus.oldText(item, now: Date()) {
+                    Text(oldText)
+                }
                 Text("\(Int(item.confidencePct.rounded()))% conf")
                     .foregroundStyle(.secondary)
             }
@@ -287,5 +309,20 @@ public struct CompareView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Closes a ranking with the resorts that have no current forecast, so they never look like 0.
+struct ResortsWithoutForecastSection: View {
+    let resorts: [Resort]
+
+    var body: some View {
+        if !resorts.isEmpty {
+            Section("No Current Forecast") {
+                ForEach(resorts) { resort in
+                    LabeledContent(resort.name, value: resort.region)
+                }
+            }
+        }
     }
 }
