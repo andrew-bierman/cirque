@@ -51,7 +51,7 @@ ELEVATION-BAND FORECASTS & LIVE SNOTEL
 
 7-DAY HOURLY EXPLORER & MULTI-MODEL CONSENSUS
 • Inspect hour-by-hour snowfall, temperature, wind gusts, and snow line across 24h, 48h, 72h, and 7-day horizons.
-• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storm rows.
+• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storms (dataset rows, including 26,728 holdout storms).
 
 INTERACTIVE MAP, COMPARE, WIDGETS & CACHED FORECASTS
 • Browse snow totals and powder scores for resorts worldwide on an interactive MapKit map, and rank resorts side by side.
