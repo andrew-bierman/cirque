@@ -17,6 +17,8 @@ interface E2eEnv extends Env {
 }
 
 const HOUR_MS = 3_600_000;
+/** The day after the newest day in the track record fixture. */
+const TRACK_RECORD_NOW = Date.parse("2027-01-11T18:00:00.000Z");
 
 function createStubbedFetch(stubUrl: string): FetcherLike {
   return (input, init) => {
@@ -33,7 +35,7 @@ function getApp(env: E2eEnv): ReturnType<typeof createApp> {
     const fetchFn = createStubbedFetch(env.FEED_STUB_URL);
     // Code that ignores the injected fetcher must not reach the internet either
     globalThis.fetch = fetchFn as typeof fetch;
-    app = createApp({ fetchFn });
+    app = createApp({ fetchFn, now: () => TRACK_RECORD_NOW });
   }
   return app;
 }

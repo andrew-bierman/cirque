@@ -13,16 +13,20 @@ import { and, eq, gte } from "drizzle-orm";
 import { Elysia, status, t } from "elysia";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
-import type { Env } from "../types";
+import type { Env, RuntimeDeps } from "../types";
 import { getRequestRuntime } from "./runtime";
 
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
 const DAY_MS = 24 * 3600_000;
 
-async function readTrackRecord(env: Env, resort: Resort): Promise<TrackRecordResponse> {
+async function readTrackRecord(
+  env: Env,
+  resort: Resort,
+  now: number,
+): Promise<TrackRecordResponse> {
   if (!env.DB) throw new Error("No database is bound");
   // A window takes a day to close, and the first and last local days may be partial
-  const earliest = new Date(Date.now() - (TRACK_RECORD_MAX_DAYS + 3) * DAY_MS).toISOString();
+  const earliest = new Date(now - (TRACK_RECORD_MAX_DAYS + 3) * DAY_MS).toISOString();
   const rows = await createDb(env.DB)
     .select({
       issuedAt: forecastLedger.issuedAt,
@@ -48,7 +52,7 @@ async function readTrackRecord(env: Env, resort: Resort): Promise<TrackRecordRes
 }
 
 /** Creates the track record router (`GET /v1/resorts/:slug/track-record`). */
-export function createTrackRecordRouter() {
+export function createTrackRecordRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/track-record",
     async ({ params, set }) => {
@@ -57,7 +61,11 @@ export function createTrackRecordRouter() {
         return status(404, { error: "Resort not found", slug: params.slug });
       }
       try {
-        const trackRecord = await readTrackRecord(getRequestRuntime().env, resort);
+        const trackRecord = await readTrackRecord(
+          getRequestRuntime().env,
+          resort,
+          deps?.now?.() ?? Date.now(),
+        );
         set.headers["Cache-Control"] = TRACK_RECORD_CACHE_CONTROL;
         return trackRecord;
       } catch (error) {

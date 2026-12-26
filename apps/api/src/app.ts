@@ -190,7 +190,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
       .use(createForecastRouter(deps))
       .use(createObservationsRouter(deps))
       .use(createAlertsRouter(deps))
-      .use(createTrackRecordRouter())
+      .use(createTrackRecordRouter(deps))
       .use(createPointForecastRouter(deps))
       .use(createCompareRouter(deps))
       .use(createDashboardRouter(deps))

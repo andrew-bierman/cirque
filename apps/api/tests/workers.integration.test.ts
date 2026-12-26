@@ -272,8 +272,11 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
   });
 
   it("serves a resort's track record from D1, and says so when D1 cannot be read", async () => {
-    const url = "https://cirque-api.local/v1/resorts/jackson-hole/track-record";
-    const empty = TrackRecordResponseSchema.parse(await (await SELF.fetch(url)).json());
+    const path = "/v1/resorts/jackson-hole/track-record";
+    const app = createApp({ now: () => Date.parse("2027-01-02T18:00:00.000Z") });
+    const empty = TrackRecordResponseSchema.parse(
+      await (await SELF.fetch(`https://cirque-api.local${path}`)).json(),
+    );
     expect(empty).toMatchObject({
       headline: "Not enough checked forecasts yet.",
       score: null,
@@ -283,10 +286,12 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     const db = createDb(workerEnv.DB);
     const start = Date.parse("2026-12-27T12:00:00.000Z");
     for (let day = 0; day < 6; day++) {
-      for (const [horizonHours, bandKey] of [[24, "mid"], [48, "mid"], [24, "base"]] as const) {
+      for (const [horizonHours, bandKey] of [[48, "mid"], [24, "base"], [24, "mid"]] as const) {
         const issuedMs = start + day * 24 * 3600_000;
         const issuedAt = new Date(issuedMs).toISOString();
         const id = `jackson-hole:${issuedAt}:${horizonHours}h:${bandKey}`;
+        // Other horizons and elevations hold numbers that would show if they were read
+        const isWanted = horizonHours === 24 && bandKey === "mid";
         await db.insert(forecastLedger).values({
           id,
           resortSlug: "jackson-hole",
@@ -295,9 +300,9 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
           targetWindowEnd: new Date(issuedMs + horizonHours * 3600_000).toISOString(),
           horizonHours,
           bandKey,
-          cirqueP10Cm: 5,
-          cirqueP50Cm: 10,
-          cirqueP90Cm: 20,
+          cirqueP10Cm: isWanted ? 5 : 90,
+          cirqueP50Cm: isWanted ? 10 : 95,
+          cirqueP90Cm: isWanted ? 20 : 99,
           modelTotalsJson: "{}",
           edgeModelVersion: "test",
         });
@@ -307,7 +312,7 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
           id: `score:${id}`,
           ledgerId: id,
           resortSlug: "jackson-hole",
-          observedSnowCm: day === 0 ? 40 : 12,
+          observedSnowCm: !isWanted ? 0 : day === 0 ? 40 : 12,
           cirqueErrorCm: 0,
           crpsCm: 0,
           withinP10P90: 1,
@@ -316,7 +321,7 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       }
     }
 
-    const res = await SELF.fetch(url);
+    const res = await app.request(path, undefined, workerEnv);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toContain("max-age=300");
     const record = TrackRecordResponseSchema.parse(await res.json());
@@ -328,15 +333,22 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       "2026-12-28",
       "2026-12-27",
     ]);
+    expect(record.days.map(({ p50Cm, observedCm }) => [p50Cm, observedCm])).toEqual([
+      ...Array.from({ length: 4 }, () => [10, 12]),
+      [10, 40],
+    ]);
 
-    const app = createApp();
+    const muchLater = createApp({ now: () => Date.parse("2027-03-01T18:00:00.000Z") });
+    const old = await muchLater.request(path, undefined, workerEnv);
+    expect(TrackRecordResponseSchema.parse(await old.json()).days).toEqual([]);
+
     const broken = {
       prepare: () => {
         throw new Error("D1 is down");
       },
     } as unknown as D1Database;
     for (const env of [{ DB: broken }, {}]) {
-      const down = await app.request("/v1/resorts/jackson-hole/track-record", undefined, env);
+      const down = await app.request(path, undefined, env);
       expect(down.status).toBe(503);
       expect(down.headers.get("Cache-Control")).toBe("no-store");
       expect(await down.json()).toMatchObject({ error: "track_record_unavailable" });
