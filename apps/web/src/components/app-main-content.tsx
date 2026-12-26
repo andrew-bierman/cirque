@@ -23,7 +23,7 @@ import type {
   Resort,
   SearchLocationResult,
 } from "@cirque/contracts";
-import { type ReactNode, Suspense, lazy, useMemo } from "react";
+import { type ReactNode, Suspense, lazy, useMemo, useState } from "react";
 
 function lazyWithReload<P extends object>(
   loader: () => Promise<{ default: (props: P) => ReactNode }>,
@@ -63,15 +63,24 @@ type AppQueriesState = ReturnType<typeof useAppQueries>;
 /** Station readings from the last day. Bundled sample readings never count as one. */
 function useStationReadings({ now, observationsQuery }: AppQueriesState) {
   const { data } = observationsQuery;
-  return useMemo(
-    () => (data?.fromFallback ? undefined : keepRecentReadings(data?.data, now ?? Date.now())),
-    [data, now],
-  );
+  const observations = data?.fromFallback ? undefined : data?.data;
+  const readings = keepRecentReadings(observations, now ?? Date.now());
+  // The same object until a station goes silent: the map closes open popups when it changes
+  const [stable, setStable] = useState({ observations, readings });
+  const isSame =
+    stable.observations === observations &&
+    stable.readings?.stations.length === readings?.stations.length;
+  if (!isSame) setStable({ observations, readings });
+  return isSame ? stable.readings : readings;
 }
 
-function useUnavailableResorts({ resorts, compareQuery, dashboardQuery }: AppQueriesState) {
+/** `withDashboard` only where the dashboard's own rows are shown: its saved answer may be older. */
+function useUnavailableResorts(
+  { resorts, compareQuery, dashboardQuery }: AppQueriesState,
+  { withDashboard = false } = {},
+) {
   const compare = compareQuery.data;
-  const dashboard = dashboardQuery.data?.data;
+  const dashboard = withDashboard ? dashboardQuery.data?.data : undefined;
   return useMemo(
     () =>
       getUnavailableResorts(
@@ -113,7 +122,7 @@ function AppDashboardTab({
   onToggleSaveMountain,
 }: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
-  const unavailableResorts = useUnavailableResorts(queries);
+  const unavailableResorts = useUnavailableResorts(queries, { withDashboard: true });
   const allowPreHydrationData = isHydrated || ssrHasData;
   const anyPending = dashboardQuery.isPending || compareQuery.isPending;
   const anyError = dashboardQuery.isError || compareQuery.isError;
@@ -173,13 +182,16 @@ function AppForecastTab(props: AppMainContentProps) {
     alertsQuery,
     observationsQuery,
   } = queries;
-  const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
   const alerts = pointLocation
     ? NO_ALERTS_OFFERED
     : describeAlerts(
         alertsQuery.data,
-        { isError: alertsQuery.isError, receivedAt: alertsQuery.dataUpdatedAt },
+        {
+          isError: alertsQuery.isError,
+          isFetching: alertsQuery.isFetching,
+          receivedAt: alertsQuery.dataUpdatedAt,
+        },
         queries.now ?? Date.now(),
       );
   const stationReadings = useStationReadings(queries);
@@ -202,8 +214,12 @@ function AppForecastTab(props: AppMainContentProps) {
       onRetry={() =>
         void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
       }
-      isError={forecastIsError}
-      errorMessage={forecastError instanceof Error ? forecastError.message : undefined}
+      isError={queries.isForecastUnavailable}
+      errorMessage={
+        forecastError instanceof Error
+          ? forecastError.message
+          : "The last saved forecast is over 12 hours old."
+      }
       pointLocation={pointLocation}
       unit={effectiveUnit}
       isSaved={isCurrentSaved}

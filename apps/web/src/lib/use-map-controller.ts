@@ -496,7 +496,8 @@ export function useMapController({
       dot.className = "cirque-snotel-pin";
       btn.append(dot);
 
-      const popup = new Popup({ closeButton: true, closeOnClick: true, offset: 12, maxWidth: "240px" }).setHTML(
+      const popup = new Popup({ closeButton: true, closeOnClick: true, offset: 12, maxWidth: "240px" });
+      const describeStation = () =>
         `<div class="cirque-map-popup">
           <p class="cirque-map-popup-title">${escapeHtml(obs.stationName)}</p>
           <p class="cirque-map-popup-meta tabular-nums">${elevationFt.toLocaleString("en-US")} ft / ${elevationM.toLocaleString("en-US")} m</p>
@@ -505,11 +506,11 @@ export function useMapController({
             <span>SWE: <strong>${escapeHtml(sweDisplay)}</strong></span>
           </div>
           <p class="cirque-map-popup-meta tabular-nums">Read ${escapeHtml(formatTimeWithAge(obs.observedAt, stationTimezone, Date.now()))}</p>
-        </div>`,
-      );
+        </div>`;
       const handlePinClick = (event: MouseEvent) => {
         event.stopPropagation();
-        popup.setLngLat([coords.longitude, coords.latitude]).addTo(map);
+        // Written when opened, so the reading's age is right
+        popup.setLngLat([coords.longitude, coords.latitude]).setHTML(describeStation()).addTo(map);
       };
       btn.addEventListener("click", handlePinClick);
       pinCleanups.push(() => btn.removeEventListener("click", handlePinClick));

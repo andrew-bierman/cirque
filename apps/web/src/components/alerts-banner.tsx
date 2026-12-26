@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
-import { type AlertsSource, formatTimeWithAge } from "@/lib/data-source";
+import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
@@ -30,20 +30,21 @@ function formatAlertExpiry(expiresAt: string, timezone?: string): string | null 
 export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
-  const { alerts, lastCheckedAt } = source;
+  const { alerts } = source;
   if (alerts.length === 0) {
     return null;
   }
 
+  const lastChecked = formatLastChecked(source, timezone, now);
   const toggleAlert = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   return (
     <section aria-label="Active weather alerts" className="space-y-2.5">
-      {lastCheckedAt && (
+      {lastChecked && (
         <p className="text-xs text-ink-secondary tabular-nums">
-          Alerts could not be updated. Last checked {formatTimeWithAge(lastCheckedAt, timezone, now)}
+          Alerts could not be updated. {lastChecked}
         </p>
       )}
       {alerts.map((alert) => {

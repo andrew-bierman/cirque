@@ -41,6 +41,7 @@ describe("forecast age", () => {
   test("leaves the age out until the page knows the time, and never prints an invalid date", () => {
     expect(formatTimeWithAge(hoursAgo(5), "America/Denver", null)).toBe("2:00 AM MST");
     expect(formatTimeWithAge("soon", "America/Denver", NOW)).toBe("at an unknown time");
+    expect(formatTimeWithAge(hoursAgo(5), "auto", NOW)).toBe("9:00 AM UTC (5 h ago)");
   });
 
   test("a forecast the API marks old says the models could not be reached", () => {
@@ -129,6 +130,14 @@ describe("alerts", () => {
     expect(describeAlerts(answer({ status: "not_covered" }), request, NOW).state).toBe(
       "not_covered",
     );
+  });
+
+  test("asking again after an hour away is loading, not an outage", () => {
+    const old = answer({ updatedAt: hoursAgo(2) });
+    const refetching = { ...request, isFetching: true };
+    expect(describeAlerts(old, refetching, NOW).state).toBe("loading");
+    expect(describeAlerts({ ...old, alerts: [alert] }, refetching, NOW).alerts).toEqual([alert]);
+    expect(describeAlerts(old, { ...refetching, isError: true }, NOW).state).toBe("unavailable");
   });
 
   test("a saved alert stays up in an outage with the time it was last checked", () => {

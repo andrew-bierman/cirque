@@ -5,7 +5,7 @@ import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
-import { type AlertsSource, formatTimeWithAge } from "@/lib/data-source";
+import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
   STORM_SLAB_WIND_THRESHOLD_KPH,
@@ -154,10 +154,8 @@ export function WindTelemetryPanel({
   peakGust48hKph: number;
 }) {
   const slabAdvisory = getStormSlabAdvisory(band);
-  const { alerts, state, lastCheckedAt } = source;
-  const lastChecked = lastCheckedAt
-    ? `Last checked ${formatTimeWithAge(lastCheckedAt, forecast.timezone, now)}`
-    : null;
+  const { alerts, state } = source;
+  const lastChecked = formatLastChecked(source, forecast.timezone, now);
   const hasSevereAlert = alerts.some((alert) => isSevereAlertSeverity(alert.severity));
 
   return (

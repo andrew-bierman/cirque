@@ -45,12 +45,19 @@ function formatDuration(ageMs: number): string {
 export function formatTimeWithAge(iso: string, timezone: string, now: number | null): string {
   if (Number.isNaN(Date.parse(iso))) return "at an unknown time";
   const isOverADay = now !== null && getAgeMs(iso, now) >= DAY_MS;
-  const time = formatResortTime(iso, timezone, {
+  const options: Intl.DateTimeFormatOptions = {
     ...(isOverADay ? { month: "short", day: "numeric" } : {}),
     hour: "numeric",
     minute: "2-digit",
     timeZoneName: "short",
-  });
+  };
+  let time: string;
+  try {
+    time = formatResortTime(iso, timezone, options);
+  } catch {
+    // A map point can ask for "auto" instead of a real time zone
+    time = formatResortTime(iso, "UTC", options);
+  }
   return now === null ? time : `${time} (${formatDuration(getAgeMs(iso, now))} ago)`;
 }
 
@@ -150,7 +157,7 @@ export const NO_ALERTS_OFFERED: AlertsSource = {
 
 export function describeAlerts(
   answer: AlertsResponse | undefined,
-  request: { isError: boolean; receivedAt: number },
+  request: { isError: boolean; isFetching?: boolean; receivedAt: number },
   now: number,
 ): AlertsSource {
   if (!answer) {
@@ -167,6 +174,10 @@ export function describeAlerts(
   if (answer.status === "current" && isFresh && !request.isError) {
     return { state: "current", alerts, lastCheckedAt: null };
   }
+  // A page brought back after an hour is asking again, which is not an outage
+  if (answer.status === "current" && request.isFetching && !request.isError && alerts.length === 0) {
+    return { state: "loading", alerts, lastCheckedAt: null };
+  }
   // With no earlier check to report, the API stamps the answer with the time it was sent
   const wasCheckedBefore =
     answer.status === "current" ||
@@ -177,6 +188,15 @@ export function describeAlerts(
     alerts,
     lastCheckedAt: wasCheckedBefore ? answer.updatedAt : null,
   };
+}
+
+/** "Last checked 2:00 AM MST (5 h ago)", or null when there is no earlier check to report. */
+export function formatLastChecked(
+  { lastCheckedAt }: AlertsSource,
+  timezone: string,
+  now: number | null,
+): string | null {
+  return lastCheckedAt && `Last checked ${formatTimeWithAge(lastCheckedAt, timezone, now)}`;
 }
 
 /** Moves stations whose last reading is over a day old to `unavailableStations`. */
