@@ -95,6 +95,31 @@ def sample_gradient(stops: list[tuple[int, int, int]], t: float) -> tuple[int, i
     return interpolate_rgb(stops[idx], stops[idx + 1], local_t)
 
 
+def parse_canvas_size(value: str) -> tuple[int, int]:
+    """Parse a WxH canvas override such as 1440x900."""
+    try:
+        w_text, h_text = value.lower().split("x")
+        width, height = int(w_text), int(h_text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected WxH (e.g. 1440x900), got {value!r}") from exc
+    if width < 320 or height < 200:
+        raise argparse.ArgumentTypeError(f"canvas {value} is too small")
+    return width, height
+
+
+def with_canvas_size(target: dict[str, Any], canvas: tuple[int, int] | None) -> dict[str, Any]:
+    """Return the target resized to a smaller canvas; radius and bezel scale with the width."""
+    if canvas is None:
+        return target
+    width, height = canvas
+    ratio = width / int(target["width"])
+    resized = dict(target)
+    resized["width"], resized["height"] = width, height
+    resized["corner_radius"] = max(4, round(int(target.get("corner_radius", 72)) * ratio))
+    resized["bezel_width"] = max(2, round(int(target.get("bezel_width", 14)) * ratio))
+    return resized
+
+
 def load_spec(spec_path: Path) -> dict[str, Any]:
     """Load and lightly validate the declarative screenshots.json spec."""
     with spec_path.open("r", encoding="utf-8") as fh:
@@ -283,6 +308,7 @@ def render_framed_screenshot(
     slide: dict[str, Any],
     target: dict[str, Any],
     gradient_hexes: list[str],
+    allow_upscale: bool = True,
 ) -> None:
     """Composite a single raw screenshot into an App Store Connect promotional frame."""
     width = int(target["width"])
@@ -347,6 +373,8 @@ def render_framed_screenshot(
         raw_rgba = raw_img.convert("RGBA")
         raw_w, raw_h = raw_rgba.size
         scale = min(inner_max_w / raw_w, inner_max_h / raw_h)
+        if not allow_upscale:
+            scale = min(scale, 1.0)
         screen_w = max(32, int(round(raw_w * scale)))
         screen_h = max(32, int(round(raw_h * scale)))
         resized_screen = raw_rgba.resize(
@@ -620,6 +648,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Comma-separated slide ids from screenshots.json, or 'all'",
     )
     parser.add_argument(
+        "--canvas-size",
+        type=parse_canvas_size,
+        default=None,
+        metavar="WxH",
+        help="Override the output canvas of every selected target (e.g. 1440x900 for Mac). "
+        "The capture is only ever shrunk to fit, never enlarged. Default: target size from the spec.",
+    )
+    parser.add_argument(
         "--self-test",
         action="store_true",
         help="Generate synthetic frame(s) and verify exact target dimensions",
@@ -699,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
     missing: list[str] = []
     quality_failures: list[str] = []
     for target_key in selected_targets:
-        target = spec["targets"][target_key]
+        target = with_canvas_size(spec["targets"][target_key], args.canvas_size)
         expected_w = int(target["width"])
         expected_h = int(target["height"])
         for slide in slides:
@@ -715,7 +751,10 @@ def main(argv: list[str] | None = None) -> int:
                 if failure:
                     quality_failures.append(failure)
                     continue
-            render_framed_screenshot(raw_path, out_path, slide, target, gradient_hexes)
+            render_framed_screenshot(
+                raw_path, out_path, slide, target, gradient_hexes,
+                allow_upscale=args.canvas_size is None,
+            )
             # Framed regions are calibrated for macOS and iPhone only; iPad is
             # covered by the raw-capture check above.
             if check_map and (is_mac or target_key.startswith("iphone")):
