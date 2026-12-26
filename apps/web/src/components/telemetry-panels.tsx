@@ -378,25 +378,25 @@ export function PhysicsTelemetryPanel({
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(snowLineM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">{snowLineRelation}</p>
+          <dd className="mt-1 text-xs text-ink-muted">{snowLineRelation}</dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Freezing Level (48h)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(freezingLevelM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted tabular-nums">
+          <dd className="mt-1 text-xs text-ink-muted tabular-nums">
             Range: {formatElevation(minFreezeM, unit)}–{formatElevation(maxFreezeM, unit)}
-          </p>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">24h Crystal Ratio (SLR)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatSlr(band.avgSlr24h)}
           </dd>
-          <div className="mt-1.5">
+          <dd className="mt-1.5">
             <SnowQualityBadge quality={band.snowQuality} compact />
-          </div>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Orographic Gain (48h)</dt>
@@ -407,7 +407,7 @@ export function PhysicsTelemetryPanel({
               unit,
             )}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">Summit gain over base</p>
+          <dd className="mt-1 text-xs text-ink-muted">Summit gain over base</dd>
         </div>
       </dl>
     </div>

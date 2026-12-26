@@ -1,5 +1,7 @@
+import { ChartDataTable } from "@/components/chart-data-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { describeBands, describeDensity } from "@/lib/chart-text";
 import { formatResortTime } from "@/lib/hourly";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
@@ -192,10 +194,12 @@ function BandAccumulationChartCanvas({
   bandData,
   selectedBand,
   unit,
+  summary,
 }: {
   bandData: BandBarDatum[];
   selectedBand: ElevationBandKey;
   unit: UnitSystem;
+  summary: string;
 }) {
   const {
     Bar,
@@ -208,7 +212,7 @@ function BandAccumulationChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <div role="img" aria-label="Snowfall and snowpack by elevation band chart" className="h-full w-full">
+    <div role="img" aria-label={summary} className="h-full w-full">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
           <CartesianGrid
@@ -275,9 +279,11 @@ function BandAccumulationChartCanvas({
 function DensitySlrChartCanvas({
   densityData,
   unit,
+  summary,
 }: {
   densityData: DensityDatum[];
   unit: UnitSystem;
+  summary: string;
 }) {
   const {
     Bar,
@@ -291,7 +297,7 @@ function DensitySlrChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <div role="img" aria-label="Snow-to-liquid ratio and temperature profile by elevation chart" className="h-full w-full">
+    <div role="img" aria-label={summary} className="h-full w-full">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart
           data={densityData}
@@ -411,6 +417,9 @@ export function ElevationProfileChart({
     return { densityData: points, totalSweMm: sweSum };
   }, [activeBand.hourly, forecast.timezone, unit]);
 
+  const bandText = useMemo(() => describeBands(bandData, unit), [bandData, unit]);
+  const densityText = useMemo(() => describeDensity(densityData, unit), [densityData, unit]);
+
   const content = (
     <div className="grid gap-6 lg:grid-cols-2">
       <div>
@@ -429,6 +438,7 @@ export function ElevationProfileChart({
                 bandData={bandData}
                 selectedBand={selectedBand}
                 unit={unit}
+                summary={bandText.summary}
               />
             </Suspense>
           ) : (
@@ -450,6 +460,8 @@ export function ElevationProfileChart({
             7d p50
           </span>
         </div>
+
+        <ChartDataTable title="Snow by elevation" text={bandText} />
       </div>
 
       <div className="border-t border-border/60 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
@@ -463,7 +475,11 @@ export function ElevationProfileChart({
         <div ref={densityChartRef} className="h-[248px] w-full">
           {densityChartReady ? (
             <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-              <DensitySlrChartCanvas densityData={densityData} unit={unit} />
+              <DensitySlrChartCanvas
+                densityData={densityData}
+                unit={unit}
+                summary={densityText.summary}
+              />
             </Suspense>
           ) : (
             <Skeleton className="h-full w-full rounded-xl" />
@@ -480,6 +496,8 @@ export function ElevationProfileChart({
             Crystal ratio (SLR)
           </span>
         </div>
+
+        <ChartDataTable title="Snow-to-liquid ratio and water" text={densityText} />
       </div>
     </div>
   );
