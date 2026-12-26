@@ -36,6 +36,7 @@ public struct AlertsView: View {
         }
         .sheet(isPresented: $showingAddRule) {
             AddAlertRuleSheet(store: store)
+                .cirqueFormSheet()
         }
     }
 
