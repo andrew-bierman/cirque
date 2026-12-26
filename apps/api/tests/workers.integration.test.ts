@@ -169,13 +169,21 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       })
       .onConflictDoNothing();
 
+    // AWDB returns timestamps in station standard time (UTC-8 for Utah).
+    const stationOffsetMs = 8 * 3600_000;
     const startMs = Date.parse("2026-12-07T00:00:00.000Z");
     const snwdValues = Array.from({ length: 75 }, (_, i) => ({
-      date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+      date: new Date(startMs + i * 3600_000 - stationOffsetMs)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " "),
       value: i < 48 ? 44.0 : i < 72 ? 47.0 : 51.0,
     }));
     const wteqValues = Array.from({ length: 75 }, (_, i) => ({
-      date: new Date(startMs + i * 3600_000).toISOString().slice(0, 16).replace("T", " "),
+      date: new Date(startMs + i * 3600_000 - stationOffsetMs)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " "),
       value: i < 48 ? 11.0 : 12.2,
     }));
 

@@ -67,7 +67,7 @@ def alta() -> Resort:
 
 def _open_meteo_payload(model: str) -> dict[str, Any]:
     """72 hourly points from local midnight, with a 1 mm/h snow band over hours 6-29."""
-    scale = {"hrrr_conus": 1.1, "gfs_seamless": 0.8}.get(model, 1.0)
+    scale = {"ncep_hrrr_conus": 1.1, "gfs_seamless": 0.8}.get(model, 1.0)
     times = [(MIDNIGHT + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(N_HOURS)]
     wet = [6 <= h < 30 for h in range(N_HOURS)]
     series: dict[str, list[Any]] = {

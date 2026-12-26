@@ -171,6 +171,7 @@ function getHorizonModelWeight(modelId: string, fallbackWeight: number, horizonH
 interface OpenMeteoPayload {
   elevation?: number;
   utc_offset_seconds?: number;
+  timezone?: string;
   hourly?: Record<string, Array<number | null> | string[] | undefined>;
 }
 
@@ -1608,7 +1609,9 @@ export async function generateResortForecast(
     }
 
     return assembleForecastResponse({
-      resort,
+      // Point forecasts request "auto"; report the zone Open-Meteo resolved it to
+      resort:
+        resort.timezone === "auto" ? { ...resort, timezone: payload.timezone || "UTC" } : resort,
       env,
       times,
       models: normalizedModels,

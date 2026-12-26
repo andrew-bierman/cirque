@@ -37,20 +37,47 @@ def test_regional_model_specs_registered() -> None:
 @pytest.mark.parametrize(
     ("slug", "expected_ids"),
     [
-        ("alta", ["ecmwf_ifs025", "ecmwf_aifs025", "hrrr_conus", "nbm_conus", "gfs_seamless"]),
+        (
+            "alta",
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "ncep_hrrr_conus",
+                "ncep_nbm_conus",
+                "gfs_seamless",
+            ],
+        ),
         (
             "whistler-blackcomb",
-            ["ecmwf_ifs025", "ecmwf_aifs025", "gem_seamless", "gfs_seamless", "icon_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "gem_seamless",
+                "gfs_seamless",
+                "icon_seamless",
+            ],
         ),
         (
             "chamonix",
-            ["ecmwf_ifs025", "ecmwf_aifs025", "icon_eu", "meteofrance_seamless", "gfs_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "icon_eu",
+                "meteofrance_seamless",
+                "gfs_seamless",
+            ],
         ),
         (
             "niseko",
-            ["ecmwf_ifs025", "ecmwf_aifs025", "jma_seamless", "gfs_seamless", "icon_seamless"],
+            [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "jma_seamless",
+                "gfs_seamless",
+                "icon_seamless",
+            ],
         ),
-        ("portillo", ["ecmwf_ifs025", "ecmwf_aifs025", "icon_seamless", "gfs_seamless"]),
+        ("portillo", ["ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "gfs_seamless"]),
     ],
 )
 def test_select_models_for_key_resorts(slug: str, expected_ids: list[str]) -> None:
@@ -64,9 +91,9 @@ def test_select_models_edge_cases() -> None:
     conus_bbox = select_models_for_resort(40.5885, -111.638)
     assert [s.open_meteo_id for s in conus_bbox] == [
         "ecmwf_ifs025",
-        "ecmwf_aifs025",
-        "hrrr_conus",
-        "nbm_conus",
+        "ecmwf_aifs025_single",
+        "ncep_hrrr_conus",
+        "ncep_nbm_conus",
         "gfs_seamless",
     ]
 
@@ -74,7 +101,7 @@ def test_select_models_edge_cases() -> None:
     southern_ca = select_models_for_resort(49.46, -115.09, country="CA")
     assert [s.open_meteo_id for s in southern_ca] == [
         "ecmwf_ifs025",
-        "ecmwf_aifs025",
+        "ecmwf_aifs025_single",
         "gem_seamless",
         "gfs_seamless",
         "icon_seamless",
@@ -85,7 +112,7 @@ def test_select_models_edge_cases() -> None:
         eu = select_models_for_resort(46.0, 7.5, country=country)
         assert [s.open_meteo_id for s in eu] == [
             "ecmwf_ifs025",
-            "ecmwf_aifs025",
+            "ecmwf_aifs025_single",
             "icon_eu",
             "meteofrance_seamless",
             "gfs_seamless",
@@ -96,7 +123,7 @@ def test_select_models_edge_cases() -> None:
         row = select_models_for_resort(-36.4, 148.4, country=country)
         assert [s.open_meteo_id for s in row] == [
             "ecmwf_ifs025",
-            "ecmwf_aifs025",
+            "ecmwf_aifs025_single",
             "icon_seamless",
             "gfs_seamless",
         ]
@@ -154,7 +181,7 @@ async def test_fetch_multi_model_and_offline_forecast_use_regional_routing() -> 
 
     assert requested_models == [
         "ecmwf_ifs025",
-        "ecmwf_aifs025",
+        "ecmwf_aifs025_single",
         "icon_eu",
         "meteofrance_seamless",
         "gfs_seamless",

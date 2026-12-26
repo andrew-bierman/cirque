@@ -547,7 +547,8 @@ class HistoricalDataClient:
         # Start Oct 31 before first cool season so Nov 1 has a previous-day delta reference.
         snotel_begin = date(start_season - 1, 10, 31)
         archive_begin = date(start_season - 1, 11, 1)
-        end_dt = date(end_season, 4, 30)
+        # The ERA5 archive rejects future dates, so an in-progress season ends today.
+        end_dt = min(date(end_season, 4, 30), datetime.now(UTC).date())
 
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=self._timeout_s)

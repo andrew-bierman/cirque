@@ -49,13 +49,19 @@ function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function parseAwdbTimestampMs(rawDate: unknown): number {
+/** AWDB reports SNOTEL data in station standard time: Alaska UTC-9, elsewhere UTC-8. */
+function awdbUtcOffset(stationId: string): string {
+  return stationId.split(":")[1]?.toUpperCase() === "AK" ? "-09:00" : "-08:00";
+}
+
+function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
   if (typeof rawDate !== "string" || !rawDate) return Number.NaN;
-  const normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
+  let normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
+  if (!normalized.includes("T")) normalized = `${normalized}T00:00`;
   const withZone =
     normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)
       ? normalized
-      : `${normalized}Z`;
+      : `${normalized}${utcOffset}`;
   return Date.parse(withZone);
 }
 
@@ -84,14 +90,15 @@ function convertTempToC(value: number, unitCode?: string): number {
 function extractValidSeries(
   series: AwdbElementSeries | undefined,
   converter: (val: number, unit?: string) => number,
-  minValidValue = -80,
+  minValidValue: number,
+  utcOffset: string,
 ): SnotelTimestampedValue[] {
   if (!series?.values?.length) return [];
   const unit = series.stationElement?.storedUnitCode ?? series.stationElement?.originalUnitCode;
   const out: SnotelTimestampedValue[] = [];
   for (const pt of series.values) {
     if (!pt || pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
-    const timestampMs = parseAwdbTimestampMs(pt.date);
+    const timestampMs = parseAwdbTimestampMs(pt.date, utcOffset);
     if (!Number.isFinite(timestampMs)) continue;
     const converted = converter(pt.value, unit);
     if (converted < minValidValue) continue;
@@ -173,9 +180,10 @@ function parseStationPayload(
   const findSeries = (code: string): AwdbElementSeries | undefined =>
     payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ?? undefined;
 
-  const snwd = extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0);
-  const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0);
-  const tobs = extractValidSeries(findSeries("TOBS"), convertTempToC, -60);
+  const offset = awdbUtcOffset(station.stationId);
+  const snwd = extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset);
+  const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset);
+  const tobs = extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset);
 
   if (snwd.length === 0 && wteq.length === 0 && tobs.length === 0) {
     return null;
@@ -246,7 +254,8 @@ async function fetchAwdbPayload(
   url.searchParams.set("elements", "SNWD,WTEQ,TOBS");
   url.searchParams.set("duration", "HOURLY");
   url.searchParams.set("beginDate", formatDateYmd(beginDate));
-  url.searchParams.set("endDate", formatDateYmd(endDate));
+  // A date-only endDate means 00:00 of that day, so ask for the following day
+  url.searchParams.set("endDate", formatDateYmd(new Date(endDate.getTime() + 24 * 3600_000)));
 
   const response = await fetchFn(url.toString(), {
     headers: { Accept: "application/json" },
@@ -292,11 +301,12 @@ export async function fetchSnotelHourlySeries(
         payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ??
         undefined;
 
+      const offset = awdbUtcOffset(station.stationId);
       out.push({
         station,
-        snwdCm: extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0),
-        wteqMm: extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0),
-        tobsC: extractValidSeries(findSeries("TOBS"), convertTempToC, -60),
+        snwdCm: extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset),
+        wteqMm: extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset),
+        tobsC: extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset),
       });
     }
     return out;

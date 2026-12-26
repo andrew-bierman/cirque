@@ -87,6 +87,17 @@ interface MockAwdbStation {
   wteqMm?: Array<{ date: string; value: number }>;
 }
 
+/** Fixtures below are written in UTC; AWDB reports Utah stations in standard time (UTC-8). */
+function toAwdbLocal(values: Array<{ date: string; value: number }> = []) {
+  return values.map(({ date, value }) => ({
+    date: new Date(Date.parse(`${date.replace(" ", "T")}Z`) - 8 * 3600_000)
+      .toISOString()
+      .slice(0, 16)
+      .replace("T", " "),
+    value,
+  }));
+}
+
 function createAwdbFetcher(
   stations: MockAwdbStation[],
   options?: { fail?: boolean; onRequest?: (url: string) => void },
@@ -115,11 +126,11 @@ function createAwdbFetcher(
         data: [
           {
             stationElement: { elementCode: "SNWD", storedUnitCode: "cm" },
-            values: station.snwdCm ?? [],
+            values: toAwdbLocal(station.snwdCm),
           },
           {
             stationElement: { elementCode: "WTEQ", storedUnitCode: "mm" },
-            values: station.wteqMm ?? [],
+            values: toAwdbLocal(station.wteqMm),
           },
         ],
       }));

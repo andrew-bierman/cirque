@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,8 @@ from typing import Any
 import httpx
 
 from cirque_engine.ingest._http import get_json
+
+logger = logging.getLogger(__name__)
 
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
@@ -49,7 +52,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         resolution_km=9.0,
     ),
     "ecmwf_aifs025": ModelSpec(
-        open_meteo_id="ecmwf_aifs025",
+        open_meteo_id="ecmwf_aifs025_single",
         model_id="ecmwf_aifs",
         display_name="ECMWF AIFS",
         provider="ECMWF",
@@ -63,7 +66,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         resolution_km=13.0,
     ),
     "hrrr_conus": ModelSpec(
-        open_meteo_id="hrrr_conus",
+        open_meteo_id="ncep_hrrr_conus",
         model_id="noaa_hrrr",
         display_name="NOAA HRRR",
         provider="NOAA",
@@ -71,7 +74,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         conus_only=True,
     ),
     "nbm_conus": ModelSpec(
-        open_meteo_id="nbm_conus",
+        open_meteo_id="ncep_nbm_conus",
         model_id="noaa_nbm",
         display_name="NOAA NBM",
         provider="NOAA",
@@ -408,8 +411,15 @@ class OpenMeteoClient:
                         )
                         if run.hourly:
                             runs.append(run)
-                    except (httpx.HTTPError, ValueError, TypeError):
-                        continue
+                        else:
+                            logger.warning(
+                                "Open-Meteo model %s returned no usable hours; dropping it",
+                                spec.open_meteo_id,
+                            )
+                    except (httpx.HTTPError, ValueError, TypeError) as exc:
+                        logger.warning(
+                            "Open-Meteo model %s failed; dropping it: %s", spec.open_meteo_id, exc
+                        )
             finally:
                 self._external_client = orig_client
         finally:

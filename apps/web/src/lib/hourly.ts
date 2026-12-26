@@ -29,14 +29,39 @@ export function formatCompassDirection(deg: number): string {
   return COMPASS_POINTS[idx] ?? "N";
 }
 
+const ZONE_SUFFIX = /(Z|[+-]\d{2}:?\d{2})$/;
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * Formats a forecast timestamp in the resort's timezone. The API passes Open-Meteo's
+ * resort-local times through without an offset (`2026-12-26T09:00`); those already are
+ * resort wall-clock time, so they are formatted as-is and never read in the viewer's zone.
+ */
+export function formatResortTime(
+  isoTime: string,
+  timezone: string,
+  options: Intl.DateTimeFormatOptions,
+  locale = "en-US",
+): string {
+  const isWallClock = isoTime.includes("T") && !ZONE_SUFFIX.test(isoTime);
+  const timeZone = isWallClock ? "UTC" : timezone;
+  const key = `${locale}|${timeZone}|${JSON.stringify(options)}`;
+  let formatter = formatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+    formatterCache.set(key, formatter);
+  }
+  return formatter.format(new Date(isWallClock ? `${isoTime}Z` : isoTime));
+}
+
 export function getLocalDateKey(isoTime: string, timezone: string): string {
   try {
-    return new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      timeZone: timezone,
-    }).format(new Date(isoTime));
+    return formatResortTime(
+      isoTime,
+      timezone,
+      { year: "numeric", month: "2-digit", day: "2-digit" },
+      "en-CA",
+    );
   } catch {
     return isoTime.slice(0, 10);
   }
@@ -47,10 +72,7 @@ export function getDayShortLabel(isoTime: string, timezone: string, isFirstDay: 
     return "Today";
   }
   try {
-    return new Intl.DateTimeFormat("en-US", {
-      weekday: "short",
-      timeZone: timezone,
-    }).format(new Date(isoTime));
+    return formatResortTime(isoTime, timezone, { weekday: "short" });
   } catch {
     return isoTime.slice(5, 10);
   }
@@ -66,10 +88,7 @@ const UNKNOWN_TIME_LABEL = "—";
 
 export function formatHourShort(isoTime: string, timezone: string): string {
   try {
-    return new Intl.DateTimeFormat("en-US", {
-      hour: "numeric",
-      timeZone: timezone,
-    }).format(new Date(isoTime));
+    return formatResortTime(isoTime, timezone, { hour: "numeric" });
   } catch {
     return toUtcIsoOrNull(isoTime)?.slice(11, 16) ?? UNKNOWN_TIME_LABEL;
   }
@@ -77,12 +96,11 @@ export function formatHourShort(isoTime: string, timezone: string): string {
 
 export function formatHourWithDay(isoTime: string, timezone: string): string {
   try {
-    return new Intl.DateTimeFormat("en-US", {
+    return formatResortTime(isoTime, timezone, {
       weekday: "short",
       hour: "numeric",
       minute: "2-digit",
-      timeZone: timezone,
-    }).format(new Date(isoTime));
+    });
   } catch {
     return toUtcIsoOrNull(isoTime)?.slice(0, 16).replace("T", " ") ?? UNKNOWN_TIME_LABEL;
   }

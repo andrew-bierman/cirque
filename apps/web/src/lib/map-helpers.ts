@@ -62,6 +62,16 @@ export const DEFAULT_3D_PITCH = 56;
 export const DEFAULT_3D_BEARING = -18;
 export const WINTER_TERRAIN_EXAGGERATION = 1.35;
 export const TERRAIN_EXAGGERATION = 1.45;
+
+/** True ground elevation from a MapLibre terrain query, which includes the 3D exaggeration. */
+export function terrainElevationM(
+  sampledM: number | null | undefined,
+  exaggeration = 1,
+  fallbackM = 2600,
+): number {
+  const trueM = (sampledM ?? Number.NaN) / (exaggeration > 0 ? exaggeration : 1);
+  return Number.isFinite(trueM) && trueM > 50 ? Math.round(trueM) : fallbackM;
+}
 export const DEFAULT_SNOWLINE_M = 2400;
 
 export function escapeHtml(raw: string): string {

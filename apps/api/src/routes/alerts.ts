@@ -137,6 +137,12 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         }
       }
 
+      const unavailableResponse = async (): Promise<AlertsResponse> => {
+        set.headers["Cache-Control"] = "no-store";
+        // Never report "no alerts" over a still-valid cached warning
+        return (await getCachedAlerts(env, resort.slug)) ?? emptyResponse();
+      };
+
       const fetchFn = deps?.fetchFn ?? fetch;
       const url = `${NWS_ALERTS_URL}?point=${resort.latitude},${resort.longitude}`;
 
@@ -150,8 +156,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         });
 
         if (!response.ok) {
-          set.headers["Cache-Control"] = "no-store";
-          return emptyResponse();
+          return await unavailableResponse();
         }
 
         const payload = (await response.json()) as NwsAlertsPayload;
@@ -174,8 +179,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
         return alertsResponse;
       } catch {
-        set.headers["Cache-Control"] = "no-store";
-        return emptyResponse();
+        return await unavailableResponse();
       }
     },
     {

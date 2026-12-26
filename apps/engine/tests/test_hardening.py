@@ -176,9 +176,9 @@ async def test_open_meteo_malformed_payload_does_not_abort_healthy_models() -> N
 
     def handler(request: httpx.Request) -> httpx.Response:
         model = request.url.params.get("models")
-        if model == "ecmwf_aifs025":
+        if model == "ecmwf_aifs025_single":
             return httpx.Response(200, json=["malformed", "list"])
-        if model == "hrrr_conus":
+        if model == "ncep_hrrr_conus":
             return httpx.Response(200, text="not-valid-json")
         return httpx.Response(
             200,
@@ -199,7 +199,7 @@ async def test_open_meteo_malformed_payload_does_not_abort_healthy_models() -> N
             country="US",
         )
     returned_ids = {r.open_meteo_id for r in runs}
-    assert returned_ids == {"ecmwf_ifs025", "nbm_conus", "gfs_seamless"}
+    assert returned_ids == {"ecmwf_ifs025", "ncep_nbm_conus", "gfs_seamless"}
 
 
 def _make_hourly_series(
