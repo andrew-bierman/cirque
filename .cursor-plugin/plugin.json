@@ -1,7 +1,7 @@
 {
   "name": "cirque",
   "displayName": "Cirque Mountain Weather",
-  "version": "1.5.53",
+  "version": "1.5.54",
   "description": "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands, live SNOTEL observations, and canyon travel corridors.",
   "author": {
     "name": "Andrew Bierman",
