@@ -451,8 +451,8 @@ struct CirqueCoreTests {
         #expect(store.forecastCachedAt["alta"] == twoHoursAgo)
         #expect(store.dashboard == dashboard)
         #expect(store.dashboardCachedAt == twoHoursAgo)
-        #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2h ago")
-        #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Bundled preview")
+        #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2 h ago")
+        #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Sample data")
     }
 
     @Test("JsonRenderSpec decodes flat @cirque/ui-spec wire payload")
@@ -995,7 +995,7 @@ struct CirqueCoreTests {
         #expect(await rig.cache.loadForecast(for: "alta")?.forecast == live.forecast)
     }
 
-    @Test("refreshCurrentResort: forecast failure falls back to disk cache, clears alerts and flags offline")
+    @Test("refreshCurrentResort: forecast failure falls back to disk cache, keeps the alerts that did arrive and flags offline")
     @MainActor
     func refreshCurrentResortForecastFailureUsesCache() async throws {
         let live = try LivePayloads()
@@ -1008,7 +1008,7 @@ struct CirqueCoreTests {
         let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
         try await rig.cache.saveForecast(live.forecast, for: "alta", cachedAt: cachedAt)
         store.forecasts["alta"] = nil
-        store.alerts = [live.alert]
+        store.alerts = [Self.weatherAlert(id: "replaced")]
 
         await store.refreshCurrentResort()
 
@@ -1016,9 +1016,11 @@ struct CirqueCoreTests {
         #expect(store.lastError == "Cirque API returned HTTP 503: forecast-down")
         #expect(store.forecasts["alta"] == live.forecast)
         #expect(store.forecastCachedAt["alta"] == cachedAt)
-        #expect(store.alerts.isEmpty)
-        // Live observations are not applied when the forecast (the gating fetch) failed.
-        #expect(store.observations["alta"] != live.observations)
+        // A storm warning is not hidden because the forecast request failed.
+        #expect(store.alerts == [live.alert])
+        // Neither are station readings that did arrive.
+        #expect(store.observations["alta"] == live.observations)
+        #expect(!store.hasSampleObservations(for: "alta"))
     }
 
     @Test("refreshCurrentResort: observations failure keeps the live forecast and shows no sample stations")
@@ -1049,6 +1051,7 @@ struct CirqueCoreTests {
         let live = try LivePayloads()
         var routes = live.healthyRoutes()
         routes["/v1/resorts/alta/forecast"] = .fail(503, "forecast-down")
+        routes["/v1/resorts/alta/observations"] = .fail(504, "SNOTEL timeout")
         let rig = try Self.makeRig(routes: routes)
         defer { rig.cleanup() }
         let store = rig.store

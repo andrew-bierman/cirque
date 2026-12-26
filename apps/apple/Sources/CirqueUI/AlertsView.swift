@@ -66,6 +66,11 @@ public struct AlertsView: View {
             Text("\(match.band.title) band • Powder Score \(String(format: "%.1f", match.powderScore)) • \(match.bestWindow)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if let oldText = store.oldForecastText(for: match.resortSlug) {
+                Text(oldText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .accessibilityElement(children: .combine)
     }

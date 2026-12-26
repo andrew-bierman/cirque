@@ -100,7 +100,8 @@ public struct ResortMapView: View {
                         pinBadge(for: pin)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(pin.resort.name), \(screen.mapHorizon.rawValue) snow \(pinSnowText(pin))")
+                    .accessibilityLabel("\(pin.resort.name), \(screen.mapHorizon.rawValue) snow \(spokenPinSnow(pin))")
+                    .accessibilityIdentifier("map-pin-\(pin.resort.slug)")
                 }
             }
 
@@ -216,6 +217,15 @@ public struct ResortMapView: View {
         VStack(alignment: .leading, spacing: 4) {
             // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
             Text("\(screen.mapHorizon.rawValue) snowfall")
+            if store.isCompareSample {
+                Text("Sample data, not a forecast")
+            } else if let ageText = RankingStatus.ageText(store.compareItems, now: Date()) {
+                Text(ageText)
+            }
+            if !store.compareResortsWithoutForecast.isEmpty {
+                Text("No current forecast: \(store.compareResortsWithoutForecast.map(\.name).joined(separator: ", "))")
+                    .lineLimit(2)
+            }
             if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
                 Label("Snow totals unavailable", systemImage: "snowflake.slash")
                     .accessibilityElement(children: .combine)
@@ -284,13 +294,22 @@ public struct ResortMapView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(scoreColor, in: Capsule())
-
         }
+        // Small pins still get the standard touch target. The badge stays at the coordinate.
+        .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
+        .contentShape(Rectangle())
     }
 
     private func pinSnowText(_ pin: ResortMapPin) -> String {
-        guard let snow = pin.snowCm(for: screen.mapHorizon) else { return "--" }
+        guard let snow = pin.snowCm(for: screen.mapHorizon) else { return unknownValueText }
         return store.formatSnow(snow, decimals: 0)
+    }
+
+    private func spokenPinSnow(_ pin: ResortMapPin) -> String {
+        guard pin.snowCm(for: screen.mapHorizon) != nil else { return "unavailable, no current forecast" }
+        let oldText = pin.compareItem.map { RankingStatus.oldText($0, now: Date()) }
+            ?? store.oldForecastText(for: pin.resort.slug)
+        return [pinSnowText(pin), oldText].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func pinColor(for score: Double?) -> Color {

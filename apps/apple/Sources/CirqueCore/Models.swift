@@ -672,6 +672,10 @@ public struct CompareResortItem: Codable, Sendable, Equatable, Hashable, Identif
     public let confidencePct: Double
     public let currentTempC: Double
     public let windHoldRisk: WindHoldRisk
+    /// When this row's forecast was made. Nil from an API that does not say.
+    public let generatedAt: String?
+    /// True when the weather models could not be reached and this is the last real forecast.
+    public let stale: Bool?
 
     public var id: String { slug }
 
@@ -689,7 +693,9 @@ public struct CompareResortItem: Codable, Sendable, Equatable, Hashable, Identif
         powderScore: Double,
         confidencePct: Double,
         currentTempC: Double,
-        windHoldRisk: WindHoldRisk
+        windHoldRisk: WindHoldRisk,
+        generatedAt: String? = nil,
+        stale: Bool? = nil
     ) {
         self.slug = slug
         self.name = name
@@ -705,6 +711,8 @@ public struct CompareResortItem: Codable, Sendable, Equatable, Hashable, Identif
         self.confidencePct = confidencePct
         self.currentTempC = currentTempC
         self.windHoldRisk = windHoldRisk
+        self.generatedAt = generatedAt
+        self.stale = stale
     }
 }
 
@@ -718,6 +726,8 @@ public struct DashboardResponse: Codable, Sendable, Equatable, Hashable {
     public let maxSnow7dCm: Double
     public let topResortSlug: String?
     public let summaryHeadline: String
+    /// Resorts with no current forecast. They are left out of `leaders`, which does not mean no snow.
+    public let unavailableSlugs: [String]?
 
     public init(
         generatedAt: String,
@@ -728,7 +738,8 @@ public struct DashboardResponse: Codable, Sendable, Equatable, Hashable {
         activeStormCount: Int,
         maxSnow7dCm: Double,
         topResortSlug: String?,
-        summaryHeadline: String
+        summaryHeadline: String,
+        unavailableSlugs: [String]? = nil
     ) {
         self.generatedAt = generatedAt
         self.engineVersion = engineVersion
@@ -739,10 +750,31 @@ public struct DashboardResponse: Codable, Sendable, Equatable, Hashable {
         self.maxSnow7dCm = maxSnow7dCm
         self.topResortSlug = topResortSlug
         self.summaryHeadline = summaryHeadline
+        self.unavailableSlugs = unavailableSlugs
     }
 }
 
 // MARK: - Observations
+
+/// A station value that can be missing on its own.
+public enum StationReading: String, Sendable, CaseIterable {
+    case sweMm
+    case snow24hCm
+    case snow72hCm
+    case tempC
+}
+
+public struct UnavailableStation: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let stationId: String
+    public let stationName: String
+
+    public var id: String { stationId }
+
+    public init(stationId: String, stationName: String) {
+        self.stationId = stationId
+        self.stationName = stationName
+    }
+}
 
 public struct SnotelObservation: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let stationId: String
@@ -756,6 +788,8 @@ public struct SnotelObservation: Codable, Sendable, Equatable, Hashable, Identif
     public let snow72hCm: Double
     public let tempC: Double
     public let densityPct: Double?
+    /// Names of the values the station did not report. Each of them holds 0, which is not a reading.
+    public let missing: [String]?
 
     public var id: String { stationId }
 
@@ -770,7 +804,8 @@ public struct SnotelObservation: Codable, Sendable, Equatable, Hashable, Identif
         snow24hCm: Double,
         snow72hCm: Double,
         tempC: Double,
-        densityPct: Double? = nil
+        densityPct: Double? = nil,
+        missing: [String]? = nil
     ) {
         self.stationId = stationId
         self.stationName = stationName
@@ -783,6 +818,11 @@ public struct SnotelObservation: Codable, Sendable, Equatable, Hashable, Identif
         self.snow72hCm = snow72hCm
         self.tempC = tempC
         self.densityPct = densityPct
+        self.missing = missing
+    }
+
+    public func isMissing(_ reading: StationReading) -> Bool {
+        missing?.contains(reading.rawValue) ?? false
     }
 }
 
@@ -791,17 +831,21 @@ public struct ObservationsResponse: Codable, Sendable, Equatable, Hashable {
     public let resortName: String
     public let stations: [SnotelObservation]
     public let updatedAt: String
+    /// Linked stations with no recent reading, so they are not in `stations`.
+    public let unavailableStations: [UnavailableStation]?
 
     public init(
         resortSlug: String,
         resortName: String,
         stations: [SnotelObservation],
-        updatedAt: String
+        updatedAt: String,
+        unavailableStations: [UnavailableStation]? = nil
     ) {
         self.resortSlug = resortSlug
         self.resortName = resortName
         self.stations = stations
         self.updatedAt = updatedAt
+        self.unavailableStations = unavailableStations
     }
 }
 
@@ -1069,11 +1113,26 @@ public struct WeatherAlert: Codable, Sendable, Equatable, Hashable, Identifiable
     }
 }
 
+/// Whether an alerts answer can be read as complete. Only `current` with no alerts means "none".
+public enum AlertsStatus: String, Codable, Sendable, Equatable, Hashable {
+    case current
+    case unavailable
+    case notCovered = "not_covered"
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self = AlertsStatus(rawValue: try container.decode(String.self)) ?? .unknown
+    }
+}
+
 public struct AlertsResponse: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let resortSlug: String
     public let resortName: String
     public let alerts: [WeatherAlert]
     public let updatedAt: String
+    /// Nil from an API that does not say, which is not the same as current.
+    public let status: AlertsStatus?
 
     public var id: String { resortSlug }
 
@@ -1081,12 +1140,108 @@ public struct AlertsResponse: Codable, Sendable, Equatable, Hashable, Identifiab
         resortSlug: String,
         resortName: String,
         alerts: [WeatherAlert],
-        updatedAt: String
+        updatedAt: String,
+        status: AlertsStatus? = nil
     ) {
         self.resortSlug = resortSlug
         self.resortName = resortName
         self.alerts = alerts
         self.updatedAt = updatedAt
+        self.status = status
+    }
+}
+
+// MARK: - Track Record
+
+/// What past forecasts are compared with. Only `station` is a measurement.
+public enum TrackRecordTruth: String, Codable, Sendable, Equatable, Hashable {
+    case station
+    case modelAnalysis = "model_analysis"
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self = TrackRecordTruth(rawValue: try container.decode(String.self)) ?? .unknown
+    }
+}
+
+public struct TrackRecordScore: Codable, Sendable, Equatable, Hashable {
+    public let snowDays: Int
+    public let inRange: Int
+
+    public init(snowDays: Int, inRange: Int) {
+        self.snowDays = snowDays
+        self.inRange = inRange
+    }
+}
+
+/// One 24-hour forecast made near 6 AM resort time, beside the snow that then fell.
+public struct TrackRecordDay: Codable, Sendable, Equatable, Hashable, Identifiable {
+    /// Resort-local day the forecast was made, `YYYY-MM-DD`.
+    public let date: String
+    public let issuedAt: String
+    public let p10Cm: Double
+    public let p50Cm: Double
+    public let p90Cm: Double
+    public let observedCm: Double
+    public let isInRange: Bool
+    public let isSnowDay: Bool
+
+    public var id: String { date }
+
+    public init(
+        date: String,
+        issuedAt: String,
+        p10Cm: Double,
+        p50Cm: Double,
+        p90Cm: Double,
+        observedCm: Double,
+        isInRange: Bool,
+        isSnowDay: Bool
+    ) {
+        self.date = date
+        self.issuedAt = issuedAt
+        self.p10Cm = p10Cm
+        self.p50Cm = p50Cm
+        self.p90Cm = p90Cm
+        self.observedCm = observedCm
+        self.isInRange = isInRange
+        self.isSnowDay = isSnowDay
+    }
+}
+
+public struct TrackRecordResponse: Codable, Sendable, Equatable, Hashable {
+    public let resortSlug: String
+    public let resortName: String
+    public let timezone: String
+    public let truth: TrackRecordTruth
+    /// Says in plain words what the forecasts are compared with. Always show it with the numbers.
+    public let truthNote: String
+    /// The result in one sentence.
+    public let headline: String
+    /// Nil until enough days are checked, or when none of them was a snow day.
+    public let score: TrackRecordScore?
+    /// Up to 14 checked days, newest first.
+    public let days: [TrackRecordDay]
+
+    public init(
+        resortSlug: String,
+        resortName: String,
+        timezone: String,
+        truth: TrackRecordTruth,
+        truthNote: String,
+        headline: String,
+        score: TrackRecordScore?,
+        days: [TrackRecordDay]
+    ) {
+        self.resortSlug = resortSlug
+        self.resortName = resortName
+        self.timezone = timezone
+        self.truth = truth
+        self.truthNote = truthNote
+        self.headline = headline
+        self.score = score
+        self.days = days
     }
 }
 
@@ -1167,6 +1322,11 @@ public enum CirqueFixtures: Sendable {
     public static func loadDashboard() throws -> DashboardResponse {
         let data = try loadData(named: "dashboard")
         return try JSONDecoder().decode(DashboardResponse.self, from: data)
+    }
+
+    public static func loadTrackRecord() throws -> TrackRecordResponse {
+        let data = try loadData(named: "track-record-alta")
+        return try JSONDecoder().decode(TrackRecordResponse.self, from: data)
     }
 
     public static func loadLiveVerificationSummary() throws -> LiveVerificationSummary {
