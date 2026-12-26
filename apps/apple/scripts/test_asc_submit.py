@@ -60,6 +60,23 @@ class SelectBuildForVersionTest(unittest.TestCase):
     def test_returns_none_for_empty_response(self) -> None:
         self.assertIsNone(asc_submit.select_build_for_version({"data": [], "included": []}, "1.5.21"))
 
+    def test_build_number_pin_overrides_newer_build_of_same_version(self) -> None:
+        resp = builds_resp(
+            ("release", "215", "1.5.60", "2026-12-26T00:00:00Z"),
+            ("main-later", "230", "1.5.60", "2026-12-27T00:00:00Z"),
+        )
+        self.assertEqual(asc_submit.select_build_for_version(resp, "1.5.60")[0]["id"], "main-later")
+        build, _ = asc_submit.select_build_for_version(resp, "1.5.60", "215")
+        self.assertEqual(build["id"], "release")
+
+    def test_build_number_pin_missing_or_wrong_version_returns_none(self) -> None:
+        resp = builds_resp(
+            ("a", "215", "1.5.60", "2026-12-26T00:00:00Z"),
+            ("b", "300", "1.5.61", "2026-12-27T00:00:00Z"),
+        )
+        self.assertIsNone(asc_submit.select_build_for_version(resp, "1.5.60", "300"))
+        self.assertIsNone(asc_submit.select_build_for_version(resp, "1.5.60", "999"))
+
     def test_ignores_builds_without_pre_release_version(self) -> None:
         resp = builds_resp(("ok", "2", "1.5.21", "2026-12-02T00:00:00Z"))
         resp["data"].append({"type": "builds", "id": "orphan", "attributes": {"version": "99"}, "relationships": {}})

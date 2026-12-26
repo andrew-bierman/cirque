@@ -693,8 +693,13 @@ def select_latest_build(
 def select_build_for_version(
     builds_resp: dict[str, Any],
     target_version: str,
+    build_number: str | None = None,
 ) -> tuple[dict[str, Any], str] | None:
     """Return (build, target_version) for the newest build whose marketing version is the target.
+
+    With build_number set, only the build with exactly that CFBundleVersion at
+    the target version qualifies (None if absent), so a later build of the same
+    marketing version (e.g. a main push) can never be picked instead.
 
     Builds of any other marketing version are ignored, so a platform that has not
     been uploaded at the canonical version yields None instead of an older build.
@@ -711,6 +716,7 @@ def select_build_for_version(
             ((build.get("relationships", {}).get("preReleaseVersion", {}) or {}).get("data") or {}).get("id")
         )
         == target_version
+        and (build_number is None or str(build.get("attributes", {}).get("version")) == str(build_number))
     ]
     selected = select_latest_build({"data": matching, "included": builds_resp.get("included", [])})
     if not selected:
@@ -806,7 +812,14 @@ def process_platform(
         "GET",
         f"/builds?filter[app]={app_id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]={asc_platform}&include=preReleaseVersion&sort=-uploadedDate&limit=25",
     )
-    selected = select_build_for_version(builds_resp, target_version)
+    pinned = getattr(args, "build_number", None)
+    selected = select_build_for_version(builds_resp, target_version, pinned)
+    if not selected and pinned:
+        print(
+            f"Error: no VALID {label} build {pinned} of {target_version} found (pinned via --build-number).",
+            file=sys.stderr,
+        )
+        return 1
     if not selected:
         print(
             f"Error: no VALID {label} build of {target_version} found. Upload a {label} build "
@@ -1305,6 +1318,10 @@ def main() -> int:
         "--screenshots-only",
         action="store_true",
         help="Replace only the chosen single platform's screenshot sets on an existing editable version",
+    )
+    parser.add_argument(
+        "--build-number",
+        help="Pin the attached build to this exact CFBundleVersion (must exist VALID at the target version)",
     )
     parser.add_argument("--dry-run", action="store_true", help="With --screenshots-only: print plan, make no writes")
     args = parser.parse_args()
