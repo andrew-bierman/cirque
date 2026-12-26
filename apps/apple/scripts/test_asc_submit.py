@@ -5,8 +5,11 @@ Run: python3 -m unittest discover -s apps/apple/scripts -p 'test_*.py'
 
 from __future__ import annotations
 
+import struct
 import sys
+import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -101,6 +104,148 @@ class NextBuildNumberTest(unittest.TestCase):
 
     def test_handles_empty_builds(self) -> None:
         self.assertEqual(asc_submit.next_build_number({"data": []}, min_build=24), "24")
+
+
+def write_png(path: Path, width: int, height: int) -> None:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + b"\x00\x00\x00" * width for _ in range(height))
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+class ResolveTargetVersionTest(unittest.TestCase):
+    def test_cli_beats_env_and_project(self) -> None:
+        self.assertEqual(asc_submit.resolve_target_version("1.0.3", {"ASC_TARGET_VERSION": "9.9.9"}), ("1.0.3", "--version"))
+
+    def test_env_beats_project(self) -> None:
+        self.assertEqual(asc_submit.resolve_target_version(None, {"ASC_TARGET_VERSION": "1.1.0"}), ("1.1.0", "ASC_TARGET_VERSION"))
+
+    def test_falls_back_to_project_yml(self) -> None:
+        version, source = asc_submit.resolve_target_version(None, {})
+        self.assertEqual(source, "project.yml")
+        self.assertEqual(version, asc_submit.read_marketing_version())
+
+    def test_rejects_malformed(self) -> None:
+        for bad in ("v1.0.3", "1", "1.0.3-beta", "1.0.x"):
+            with self.assertRaises(ValueError):
+                asc_submit.resolve_target_version(bad, {})
+
+
+class ScreenshotValidationTest(unittest.TestCase):
+    def test_png_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache" / "cirque" / "tmp") as d:
+            p = Path(d) / "a.png"
+            write_png(p, 7, 3)
+            self.assertEqual(asc_submit.png_dimensions(p), (7, 3))
+            bad = Path(d) / "b.png"
+            bad.write_bytes(b"nope")
+            with self.assertRaises(ValueError):
+                asc_submit.png_dimensions(bad)
+
+    def test_flags_wrong_size_missing_dir_and_blank_map(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache" / "cirque" / "tmp") as d:
+            root = Path(d) / "macos"
+            root.mkdir()
+            write_png(root / "01-forecast.png", 10, 10)
+            write_png(root / "02-wrong.png", 11, 10)
+            write_png(root / "03-map.png", 10, 10)
+            problems = asc_submit.validate_screenshot_dir(
+                root, (10, 10), "framed-macos", quality_check=lambda png, preset: "blank map: flat"
+            )
+            self.assertEqual(len(problems), 2)
+            self.assertTrue(any("02-wrong.png" in p and "11x10" in p for p in problems))
+            self.assertTrue(any("03-map.png" in p and "blank map" in p for p in problems))
+            self.assertEqual(
+                asc_submit.validate_screenshot_dir(root / "missing", (10, 10), "framed-macos"),
+                [f"{root / 'missing'}: directory not found"],
+            )
+
+    def test_passes_clean_dir_and_enforces_set_limit(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache" / "cirque" / "tmp") as d:
+            root = Path(d)
+            for i in range(11):
+                write_png(root / f"{i:02d}-x.png", 4, 4)
+            problems = asc_submit.validate_screenshot_dir(root, (4, 4), "framed-macos")
+            self.assertEqual(len(problems), 1)
+            self.assertIn("exceeds", problems[0])
+
+    def test_screenshots_json_has_mac_size(self) -> None:
+        self.assertEqual(asc_submit.expected_screenshot_sizes()["macos"], (2880, 1800))
+
+
+class FakeClient:
+    def __init__(self, versions: list[dict]) -> None:
+        self.versions = versions
+        self.calls: list[tuple[str, str]] = []
+
+    def request(self, method: str, path: str, body=None) -> dict:
+        self.calls.append((method, path))
+        if path.startswith("/apps/app1/appStoreVersions"):
+            return {"data": self.versions}
+        if path.endswith("/appStoreVersionLocalizations") and "/appStoreVersions/" in path:
+            return {"data": [{"id": "loc1", "attributes": {"locale": "en-US"}}]}
+        if path.endswith("/appScreenshotSets"):
+            return {"data": [{"id": "set1", "attributes": {"screenshotDisplayType": "APP_DESKTOP"}}]}
+        if path.endswith("/appScreenshots"):
+            return {"data": [{"id": "s1"}, {"id": "s2"}]}
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+def mac_version(state: str, version: str = "1.0.3") -> dict:
+    return {"id": f"v-{version}", "attributes": {"appStoreState": state, "versionString": version}}
+
+
+class ScreenshotsOnlyTest(unittest.TestCase):
+    def run_mode(self, versions, expected=None, dry_run=True):
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache" / "cirque" / "tmp") as d:
+            root = Path(d) / "macos"
+            root.mkdir()
+            write_png(root / "01-forecast.png", 4, 4)
+            client = FakeClient(versions)
+            uploaded = []
+            original = asc_submit.upload_all_screenshots
+            asc_submit.upload_all_screenshots = lambda *a, **k: uploaded.append(a)
+            try:
+                rc = asc_submit.run_screenshots_only(client, "app1", "macos", Path(d), expected, dry_run)
+            finally:
+                asc_submit.upload_all_screenshots = original
+            return rc, client, uploaded
+
+    def test_dry_run_only_issues_gets_and_never_uploads(self) -> None:
+        rc, client, uploaded = self.run_mode([mac_version("PREPARE_FOR_SUBMISSION")])
+        self.assertEqual(rc, 0)
+        self.assertEqual({m for m, _ in client.calls}, {"GET"})
+        self.assertEqual(uploaded, [])
+
+    def test_real_run_delegates_upload_and_makes_no_version_or_submit_calls(self) -> None:
+        rc, client, uploaded = self.run_mode([mac_version("PREPARE_FOR_SUBMISSION")], "1.0.3", dry_run=False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual({m for m, _ in client.calls}, {"GET"})
+
+    def test_refuses_without_editable_version(self) -> None:
+        rc, client, uploaded = self.run_mode([mac_version("READY_FOR_SALE", "1.0.2")], dry_run=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(uploaded, [])
+        self.assertFalse(any(m != "GET" for m, _ in client.calls))
+
+    def test_refuses_version_mismatch(self) -> None:
+        rc, _, uploaded = self.run_mode([mac_version("PREPARE_FOR_SUBMISSION", "1.5.49")], "1.0.3", dry_run=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(uploaded, [])
+
+    def test_read_only_client_blocks_writes(self) -> None:
+        ro = asc_submit.ReadOnlyClient(FakeClient([]))
+        with self.assertRaises(RuntimeError):
+            ro.request("DELETE", "/appScreenshots/x")
+        self.assertEqual(ro.writes_blocked, 1)
 
 
 if __name__ == "__main__":
