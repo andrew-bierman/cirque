@@ -14,6 +14,7 @@ import {
   getFixturePointForecast,
   getFixtureSearchLocations,
 } from "../src/lib/fixtures";
+import trackRecordFixture from "../../../packages/contracts/fixtures/track-record-alta.json" with { type: "json" };
 
 export const TRANSPARENT_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
@@ -107,6 +108,11 @@ export async function installCirqueApiMocks(page: Page) {
         contentType: "application/json",
         body: JSON.stringify(getFixtureAlerts(slug)),
       });
+    }
+
+    const trackRecordMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/track-record$/);
+    if (trackRecordMatch) {
+      return route.fulfill({ json: { ...trackRecordFixture, resortSlug: trackRecordMatch[1] } });
     }
 
     if (pathname === "/v1/compare") {

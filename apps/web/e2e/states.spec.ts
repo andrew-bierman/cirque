@@ -361,6 +361,19 @@ test.describe("Cirque Web loading, error, and empty states", () => {
       await expect(popup).toBeVisible();
     });
 
+    test("a track record that cannot be loaded says so, and Retry recovers", async ({ page }) => {
+      await page.route("**/v1/resorts/alta/track-record", (route) =>
+        fulfillJson(route, { error: "track_record_unavailable" }, 503),
+      );
+      await page.goto("/forecast/alta");
+      const card = page.getByRole("region", { name: "Forecast track record", exact: true });
+      await expect(card).toContainText("The track record could not be loaded.");
+      await expect(card).not.toContainText(/snow days?|checked/);
+      await page.unroute("**/v1/resorts/alta/track-record");
+      await card.getByRole("button", { name: "Retry loading the track record" }).click();
+      await expect(card).toContainText("3 of 4 snow days landed in the forecast range.");
+    });
+
     test("a station value that was not reported is a dash, and a silent station is named", async ({
       page,
     }) => {

@@ -1,4 +1,5 @@
 import { type Page, test as base, expect } from "@playwright/test";
+import type { TrackRecordDay } from "@cirque/contracts";
 import type { FeedLog, FeedMode, FeedName } from "./feeds";
 import { API_URL, FEEDS_URL, WEB_URL } from "./ports";
 
@@ -17,6 +18,11 @@ export function setFeeds(modes: Partial<Record<FeedName, FeedMode>>): Promise<vo
 /** Moves everything the API has stored `hours` into the past, and empties its short-lived caches. */
 export function ageStoredCopies(hours: number): Promise<void> {
   return post(`${API_URL}/__e2e/age?hours=${hours}`);
+}
+
+/** Puts forecasts that were already checked against real snow into the API's local database. */
+export function saveCheckedForecasts(slug: string, forecasts: TrackRecordDay[]): Promise<void> {
+  return post(`${API_URL}/__e2e/track-record?slug=${slug}`, forecasts);
 }
 
 export async function readFeedLog(): Promise<FeedLog> {

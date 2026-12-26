@@ -1,4 +1,5 @@
-import { type ForecastResponse, getResortBySlug } from "@cirque/contracts";
+import { type ForecastResponse, type TrackRecordResponse, getResortBySlug } from "@cirque/contracts";
+import trackRecordFixture from "../../../../packages/contracts/fixtures/track-record-alta.json" with { type: "json" };
 import { formatSnow } from "../../src/lib/units";
 import {
   ageStoredCopies,
@@ -7,6 +8,7 @@ import {
   getFromApi,
   openForecast,
   readFeedLog,
+  saveCheckedForecasts,
   setFeeds,
   test,
 } from "./test";
@@ -213,4 +215,50 @@ test("the site and the API reach each kind of feed through the stub", async ({ p
   await expect
     .poll(async () => (await readFeedLog()).feedsUsed)
     .toEqual(expect.arrayContaining(["open-meteo", "snotel", "nws", "udot", "caltrans"]));
+});
+
+test("the track record shows checked forecasts, their score and what they were compared with", async ({
+  page,
+}) => {
+  const card = page.getByRole("region", { name: "Forecast track record", exact: true });
+  await openForecast(page, "alta", "Alta Ski Area");
+  await expect(card).toContainText("Not enough checked forecasts yet.");
+  await expect(card.getByRole("img")).toHaveCount(0);
+
+  await saveCheckedForecasts("alta", trackRecordFixture.days);
+  // The browser keeps an earlier answer for a while
+  await page.evaluate(() => window.localStorage.clear());
+  await page.goto("about:blank");
+  await openForecast(page, "alta", "Alta Ski Area");
+  const headline = "3 of 4 snow days landed in the forecast range.";
+  await expect(card).toContainText(headline);
+  await expect(card).toContainText("change in snow depth at a nearby SNOTEL station");
+  await expect(card).toContainText("Settling and wind can lower it.");
+  await expect(card.getByRole("img", { name: new RegExp(`^${headline} 14 checked days`) })).toBeVisible();
+
+  await card.getByRole("button", { name: "Show data table: Forecast track record" }).click();
+  const rows = card.getByRole("table").locator("tbody tr");
+  const record = await getFromApi<TrackRecordResponse>("/v1/resorts/alta/track-record");
+  expect(record).toEqual(trackRecordFixture);
+  await expect(rows).toHaveCount(14);
+  for (const [index, day] of record.days.entries()) {
+    await expect(rows.nth(index).getByRole("cell")).toHaveText([
+      ...[day.p10Cm, day.p50Cm, day.p90Cm, day.observedCm].map((cm) => formatSnow(cm, "imperial")),
+      day.isInRange ? "Yes" : "No",
+    ]);
+  }
+});
+
+test("a mountain with no snow station never calls its estimate measured", async ({ page }) => {
+  const [dry] = trackRecordFixture.days;
+  await saveCheckedForecasts(
+    "niseko",
+    [1, 2, 3].map((day) => ({ ...dry!, issuedAt: `2027-01-0${day}T21:00:00.000Z` })),
+  );
+  await openForecast(page, "niseko", "Niseko United");
+  const card = page.getByRole("region", { name: "Forecast track record", exact: true });
+  await expect(card).toContainText("Not enough checked forecasts yet.");
+  await expect(card).toContainText("It is not a measurement.");
+  await expect(card.getByText("Estimated", { exact: true })).toBeVisible();
+  await expect(card.getByText("Measured", { exact: true })).toHaveCount(0);
 });
