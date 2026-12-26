@@ -15,7 +15,8 @@ import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const MAX_COMPARE_SLUGS = 15;
-export const MAX_CONCURRENT_RESORT_FETCHES = 6;
+// Open-Meteo's free tier returns 429 ("Too many concurrent requests") at >=6 concurrent connections.
+export const MAX_CONCURRENT_RESORT_FETCHES = 3;
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],

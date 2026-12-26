@@ -2388,12 +2388,14 @@ describe("@cirque/api routes", () => {
       expect(await getCachedForecast({}, "alta")).toBeNull();
 
       // Within 2 minutes the failure is remembered; afterwards the models are asked again
+      const callsAfterFirstFailure = failMock.openMeteoCalls();
+      expect(callsAfterFirstFailure).toBeGreaterThanOrEqual(1);
       fakeNow += FORECAST_FAILURE_TTL_MS - 1;
       await appFail.request("/v1/resorts/alta/forecast", undefined, env);
-      expect(failMock.openMeteoCalls()).toBe(1);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure);
       fakeNow += 1;
       await appFail.request("/v1/resorts/alta/forecast", undefined, env);
-      expect(failMock.openMeteoCalls()).toBe(2);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure * 2);
 
       // A made-up copy counts as missing however new it is, with or without an explicit TTL
       const madeUp = buildFallbackForecast(getResortBySlug("solitude")!, {}, new Date(fakeNow));

@@ -409,6 +409,27 @@ describe("total upstream failure", () => {
     });
   }
 
+  it("retries transient HTTP 429 responses and succeeds when a retry returns 200", async () => {
+    let attempts = 0;
+    const fetchFn: FetcherLike = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: true, reason: "Too many concurrent requests" }), {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
+      }
+      return new Response(JSON.stringify({ hourly: healthyHourly(), utc_offset_seconds: -25200 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const forecast = await generateResortForecast(alta, {}, { fetchFn, now: NOW });
+    expect(attempts).toBe(2);
+    expect(forecast.resortSlug).toBe("alta");
+    expect(forecast.provenance.cacheStatus).toBe("live");
+  });
+
   it("keeps the live physics forecast when only the edge-model lookup rejects", async () => {
     const withoutMl = await forecastFor(healthyHourly());
     const rejected = await forecastFor(healthyHourly(), {
