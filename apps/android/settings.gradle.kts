@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Cirque"
 include(":app")
+include(":e2e")
