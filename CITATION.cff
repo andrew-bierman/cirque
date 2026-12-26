@@ -9,7 +9,7 @@ repository-code: "https://github.com/andrew-bierman/cirque"
 repository-artifact: "https://huggingface.co/andrewbierman/cirque-1-edge"
 url: "https://cirque.ski/research"
 license: GPL-3.0-or-later
-version: "1.5.50"
+version: "1.5.51"
 date-released: "2026-12-26"
 keywords:
   - mountain-weather
