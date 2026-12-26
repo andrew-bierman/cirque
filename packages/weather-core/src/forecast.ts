@@ -89,6 +89,40 @@ import { hasSnotelStation } from "./snotel";
 
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_TIMEOUT_MS = 6000;
+const OPEN_METEO_RETRY_DELAYS_MS = [250, 750] as const;
+const MAX_RETRY_AFTER_MS = 2000;
+const RETRYABLE_UPSTREAM_STATUSES = new Set([429]);
+
+function parseRetryAfterMs(headerValue: string | null, maxMs: number): number | null {
+  if (!headerValue) return null;
+  const seconds = Number(headerValue.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(Math.round(seconds * 1000), maxMs);
+}
+
+/**
+ * Fetches an Open-Meteo URL and retries transient rate-limit/gateway responses with bounded backoff.
+ */
+async function fetchOpenMeteoWithRetry(
+  fetchFn: FetcherLike,
+  url: string,
+  retryDelaysMs: readonly number[] = OPEN_METEO_RETRY_DELAYS_MS,
+): Promise<Response> {
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    const response = await fetchFn(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
+    });
+    if (response.ok || !RETRYABLE_UPSTREAM_STATUSES.has(response.status) || attempt === retryDelaysMs.length) {
+      return response;
+    }
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), MAX_RETRY_AFTER_MS);
+    await response.body?.cancel().catch(() => {});
+    const delayMs = retryAfterMs ?? retryDelaysMs[attempt] ?? 250;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  throw new Error("Unreachable retry loop termination");
+}
 
 export const EUROPEAN_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "DE", "AD", "ES"]);
 
@@ -1397,10 +1431,7 @@ export async function generateResortForecast(
   let loadedEdgeModels: RegionalEdgeModels | undefined;
   try {
     [response, loadedEdgeModels] = await Promise.all([
-      fetchFn(url.toString(), {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
-      }),
+      fetchOpenMeteoWithRetry(fetchFn, url.toString()),
       options?.edgeModels !== undefined
         ? // ML is an enhancement: a failed lookup must not discard live weather
           Promise.resolve(options.edgeModels).catch(() => undefined)
@@ -1413,7 +1444,9 @@ export async function generateResortForecast(
   }
 
   if (!response.ok) {
-    throw new ForecastUnavailableError(resort.slug, "upstream_status");
+    throw new ForecastUnavailableError(resort.slug, "upstream_status", {
+      cause: new Error(`HTTP ${response.status}`),
+    });
   }
 
   try {
