@@ -1,4 +1,4 @@
-import type { ForecastResponse } from "@cirque/contracts";
+import { type ForecastResponse, getResortBySlug } from "@cirque/contracts";
 import { formatSnow } from "../../src/lib/units";
 import {
   ageStoredCopies,
@@ -90,12 +90,98 @@ for (const mode of ["down", "slow", "malformed"] as const) {
   });
 }
 
+test("an old forecast says so, then gives way to none, then recovers", async ({ page }) => {
+  await openForecast(page, "alta", "Alta Ski Area");
+  await expect(page.getByTestId("forecast-made")).toHaveText(/^Made .* \(1 min ago\)$/);
+
+  await setFeeds({ "open-meteo": "down" });
+  await ageStoredCopies(5);
+  await page.reload();
+  const banner = page.getByTestId("stale-cache-retry-banner");
+  await expect(banner).toContainText(
+    /Weather models could not be reached\. Made \d{1,2}:\d{2} [AP]M M[SD]T \(5 h ago\)/,
+  );
+  await expect(page.getByText("7-Day Snowfall Outlook")).toBeVisible();
+
+  await ageStoredCopies(8);
+  // A new visitor, with nothing saved in the browser
+  await page.evaluate(() => window.localStorage.clear());
+  await page.goto("about:blank");
+  await page.goto("/forecast/alta");
+  await expect(page.getByText("Unable to load forecast for Alta Ski Area")).toBeVisible();
+  await expect(page.getByText(/Snowfall Outlook/)).toHaveCount(0);
+
+  await setFeeds({ "open-meteo": "ok" });
+  await ageStoredCopies(0);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByTestId("forecast-made")).toHaveText(/^Made .* \(1 min ago\)$/);
+  await expect(banner).toHaveCount(0);
+});
+
+test("alerts say whether they are current, could not be checked, or are not covered", async ({
+  page,
+}) => {
+  const allClear = "No active NWS winter weather advisories for this forecast zone.";
+  const panel = page.getByRole("tabpanel");
+  const openAlerts = async (slug: string, name: string) => {
+    await openForecast(page, slug, name);
+    const tab = page.getByRole("tab", { name: "Wind & Advisories" });
+    await clickUntil(
+      () => tab.click(),
+      () => expect(tab).toHaveAttribute("aria-selected", "true", { timeout: 1_000 }),
+    );
+  };
+
+  await openAlerts("alta", "Alta Ski Area");
+  await expect(panel.getByText(allClear)).toBeVisible();
+
+  await setFeeds({ nws: "down" });
+  await openAlerts("jackson-hole", "Jackson Hole");
+  await expect(panel.getByText("Alerts unavailable")).toBeVisible();
+  await expect(page.getByText(allClear)).toHaveCount(0);
+
+  await openAlerts("niseko", "Niseko United");
+  await expect(panel).toContainText("The US National Weather Service does not cover this mountain.");
+  await expect(page.getByText(allClear)).toHaveCount(0);
+});
+
+test("a known alert stays up while the alert service is down", async ({ page }) => {
+  await setFeeds({ nws: "storm" });
+  await getFromApi("/v1/resorts/alta/alerts");
+  await setFeeds({ nws: "down" });
+  await ageStoredCopies(2);
+  await openForecast(page, "alta", "Alta Ski Area");
+  const alerts = page.getByRole("region", { name: "Active weather alerts" });
+  await expect(alerts.getByText("Winter Storm Warning", { exact: true })).toBeVisible();
+  await expect(alerts).toContainText(/Last checked .* \(2 h ago\)/);
+});
+
+test("a silent station is named, and a working one keeps its reading", async ({ page }) => {
+  const { stations } = getResortBySlug("alta")!;
+  expect(stations.length).toBeGreaterThan(1);
+  await setFeeds({ snotel: `silent:${stations[0]!.stationId}` });
+  await openForecast(page, "alta", "Alta Ski Area");
+  const tab = page.getByRole("tab", { name: "Snowpack & SNOTEL" });
+  await clickUntil(
+    () => tab.click(),
+    () => expect(tab).toHaveAttribute("aria-selected", "true", { timeout: 1_000 }),
+  );
+  const panel = page.getByRole("tabpanel");
+  await expect(panel).toContainText(
+    `No snow depth reading in the last 24 hours from ${stations[0]!.name}.`,
+  );
+  await expect(panel.getByText(stations[1]!.name, { exact: true })).toBeVisible();
+  await expect(panel.getByText(/^Read .* ago\)$/)).toHaveCount(stations.length - 1);
+});
+
 test("the Markdown page holds the same numbers as the API", async ({ request }) => {
   const { bands } = await getForecast("alta");
   const response = await request.get("/forecast/alta.md");
   expect(response.status()).toBe(200);
   expect(response.headers()["content-type"]).toContain("text/markdown");
-  expect(await response.text()).toContain(bands.mid.snow24h.p50Cm.toFixed(1));
+  const text = await response.text();
+  expect(text).toContain(bands.mid.snow24h.p50Cm.toFixed(1));
+  expect(text).toContain("Forecast Made");
 });
 
 test("a page file removed by a new release reloads the page once, not forever", async ({ page }) => {
@@ -119,10 +205,12 @@ test("a page file removed by a new release reloads the page once, not forever", 
 
 test("the site and the API reach each kind of feed through the stub", async ({ page }) => {
   await openForecast(page, "alta", "Alta Ski Area");
-  await getFromApi("/v1/travel/corridors/little-cottonwood-canyon");
-  for (const feed of ["open-meteo", "snotel", "nws", "udot"]) {
-    await expect
-      .poll(async () => (await readFeedLog()).requests.some((line) => line.startsWith(`${feed} `)))
-      .toBe(true);
-  }
+  const { road } = await getFromApi<{ road: { status: string } }>(
+    "/v1/travel/corridors/little-cottonwood-canyon",
+  );
+  expect(road.status).toBe("reported");
+  await getFromApi("/v1/travel/corridors/donner-pass-i80");
+  await expect
+    .poll(async () => (await readFeedLog()).feedsUsed)
+    .toEqual(expect.arrayContaining(["open-meteo", "snotel", "nws", "udot", "caltrans"]));
 });

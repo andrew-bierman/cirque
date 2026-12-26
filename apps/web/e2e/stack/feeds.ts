@@ -13,6 +13,8 @@ export type FeedName = "open-meteo" | "geocoding" | "snotel" | "nws" | "udot" | 
 export type FeedMode = "ok" | "down" | "slow" | "malformed" | "storm" | `silent:${string}`;
 export interface FeedLog {
   requests: string[];
+  /** Every feed asked for since the run began. The API keeps some answers between tests. */
+  feedsUsed: string[];
   unknown: string[];
 }
 
@@ -31,7 +33,7 @@ const FEED_BY_HOST: Record<string, FeedName> = {
 };
 
 const modes = new Map<FeedName, FeedMode>();
-const log: FeedLog = { requests: [], unknown: [] };
+const log: FeedLog = { requests: [], feedsUsed: [], unknown: [] };
 
 function readTravelFixture(name: string) {
   const file = new URL(`../../../api/tests/fixtures/travel/${name}`, import.meta.url);
@@ -201,6 +203,7 @@ const server = createServer(async (req, res) => {
     log.unknown.push(`${host}/${rest.join("/")}`);
     return send(502, '{"error":"unknown host"}');
   }
+  if (!log.feedsUsed.includes(feed)) log.feedsUsed.push(feed);
   log.requests.push(`${feed} /${rest.join("/")}${url.search}`);
   const mode = modes.get(feed) ?? "ok";
   if (mode === "down") return send(500, "upstream down", "text/plain");
