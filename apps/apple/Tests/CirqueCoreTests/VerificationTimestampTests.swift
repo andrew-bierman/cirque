@@ -27,9 +27,13 @@ struct VerificationTimestampTests {
         #expect(VerificationTimestamp.display("2026-12-25T20:01:11.500-07:00") != "2026-12-25T20:01:11.500-07:00")
     }
 
-    @Test("Never shows the raw ISO string when it parses")
+    @Test("Parsed output drops the ISO shape and keeps the year")
     func notRaw() {
-        #expect(!VerificationTimestamp.display("2026-12-26T03:01:11.019Z").contains("T03:"))
+        let text = VerificationTimestamp.display("2026-12-26T03:01:11.019Z")
+        #expect(!text.contains("T03:"), "raw ISO time leaked: \(text)")
+        #expect(!text.contains("Z"), "raw ISO zone leaked: \(text)")
+        #expect(text.contains("2026") || text.contains("26"), "year missing: \(text)")
+        #expect(text == expected(Date(timeIntervalSince1970: 1_798_254_071)))
     }
 
     @Test("Falls back to the raw string when unparseable")
@@ -43,6 +47,10 @@ struct VerificationTimestampTests {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/CirqueUI/AccuracyView.swift")
+        try #require(
+            FileManager.default.fileExists(atPath: url.path),
+            "AccuracyView.swift moved from \(url.path); update this copy test's path"
+        )
         let source = try String(contentsOf: url, encoding: .utf8)
         #expect(!source.contains("snow stakes"))
         #expect(source.contains("SNOTEL and station observations"))
