@@ -470,17 +470,9 @@ public final class ResortStore {
         dashboard != nil && dashboardIsSample
     }
 
+    /// "2 h ago", in the same words as the time a forecast was made.
     public static func formatCachedAge(since date: Date, now: Date = Date()) -> String {
-        let elapsed = max(0, Int(exactly: now.timeIntervalSince(date).rounded(.down)) ?? 0)
-        if elapsed < 60 {
-            return "<1m ago"
-        } else if elapsed < 3600 {
-            return "\(elapsed / 60)m ago"
-        } else if elapsed < 86_400 {
-            return "\(elapsed / 3600)h ago"
-        } else {
-            return "\(elapsed / 86_400)d ago"
-        }
+        "\(CirqueTime.duration(since: date, now: now)) ago"
     }
 
     public func offlineStatusLabel(for cachedAt: Date?, now: Date = Date()) -> String {

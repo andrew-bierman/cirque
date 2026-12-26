@@ -152,14 +152,14 @@ struct TVDashboardModelTests {
     func statusText() {
         let generated = now.addingTimeInterval(-300).formatted(.iso8601)
         let live = model(dashboard: dashboard([], generatedAt: generated))
-        #expect(live.status(isLoading: false, isOffline: false, now: now).text == "Updated 5m ago")
-        #expect(live.status(isLoading: false, isOffline: true, now: now).text == "Offline · Updated 5m ago")
+        #expect(live.status(isLoading: false, isOffline: false, now: now).text == "Updated 5 min ago")
+        #expect(live.status(isLoading: false, isOffline: true, now: now).text == "Offline · Updated 5 min ago")
         #expect(live.status(isLoading: true, isOffline: false, now: now).text == "Refreshing…")
         #expect(model(dashboard: dashboard([])).status(isLoading: false, isOffline: false, now: now).text == "Live forecasts")
 
         let cached = model(dashboard: dashboard([]), cachedAt: now.addingTimeInterval(-7200))
-        #expect(cached.status(isLoading: false, isOffline: true, now: now).text == "Offline · Cached 2h ago")
-        #expect(cached.status(isLoading: false, isOffline: false, now: now).text == "Couldn't refresh · Cached 2h ago")
+        #expect(cached.status(isLoading: false, isOffline: true, now: now).text == "Offline · Cached 2 h ago")
+        #expect(cached.status(isLoading: false, isOffline: false, now: now).text == "Couldn't refresh · Cached 2 h ago")
 
         let bundled = model(dashboard: CirqueFixtures.sampleDashboard(from: []))
         #expect(bundled.status(isLoading: false, isOffline: true, now: now).text == "Offline · Sample data")

@@ -451,7 +451,7 @@ struct CirqueCoreTests {
         #expect(store.forecastCachedAt["alta"] == twoHoursAgo)
         #expect(store.dashboard == dashboard)
         #expect(store.dashboardCachedAt == twoHoursAgo)
-        #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2h ago")
+        #expect(store.offlineStatusLabel(for: twoHoursAgo, now: now) == "Offline · Cached 2 h ago")
         #expect(store.offlineStatusLabel(for: nil, now: now) == "Offline · Sample data")
     }
 
