@@ -3,12 +3,15 @@ package com.biermancollective.cirque
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.ui.ForecastUiState
+import com.biermancollective.cirque.ui.alertsMessage
+import com.biermancollective.cirque.ui.forecastStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +21,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -221,6 +226,7 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
                 "/v1/resorts/alta/forecast" -> 200 to loadFixture("forecast-alta-enriched.json")
                 "/v1/resorts/alta/observations" -> 200 to observationsJson
                 "/v1/resorts/alta/alerts" -> 200 to alertsJson
+                "/v1/resorts/alta/track-record" -> 200 to loadFixture("track-record-alta.json")
                 "/v1/travel/corridors/little-cottonwood-canyon" -> 200 to loadFixture("travel-corridor-lcc.json")
                 else -> 404 to "{}"
             }
@@ -235,11 +241,12 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
                 "/v1/resorts/alta/forecast",
                 "/v1/resorts/alta/observations",
                 "/v1/resorts/alta/alerts",
+                "/v1/resorts/alta/track-record",
                 "/v1/travel/corridors/little-cottonwood-canyon",
             ),
             requestedPaths.toSet(),
         )
-        assertEquals(4, requestedPaths.size)
+        assertEquals(5, requestedPaths.size)
 
         val travel = state.travelCorridor
         assertNotNull(travel)
@@ -248,6 +255,7 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
 
         assertEquals("766", state.observations?.stations?.single()?.stationId)
         assertEquals("Winter Storm Warning", state.alerts?.alerts?.single()?.event)
+        assertEquals("3 of 4 snow days landed in the forecast range.", state.trackRecord?.headline)
         assertNull(state.errorMessage)
         assertFalse(state.isShowingCachedData)
     }
@@ -278,6 +286,7 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
                 "/v1/resorts/jackson-hole/forecast",
                 "/v1/resorts/jackson-hole/observations",
                 "/v1/resorts/jackson-hole/alerts",
+                "/v1/resorts/jackson-hole/track-record",
             ),
             requestedPaths.toSet(),
         )
@@ -389,5 +398,155 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
         assertTrue(awaitHttpIdle(okHttp))
         assertTrue("Expected no requests, saw $requestedPaths", requestedPaths.isEmpty())
         assertEquals(ForecastUiState(), viewModel.forecastState.value)
+    }
+
+    /** Alta's forecast answers with [forecast]; every other path waits for the gate, then fails. */
+    private fun stalledExtrasClient(gate: RequestGate, forecast: () -> Pair<Int, String>): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/v1/resorts/alta/forecast") {
+                    val (code, body) = forecast()
+                    jsonResponse(req, code, body)
+                } else {
+                    gate.hold(chain) { jsonResponse(req, 500, "{}") }
+                }
+            }
+            .build()
+
+    @Test
+    fun slowExtrasDoNotDelayTheForecastAndSayNothingAboutAlertsUntilTheyAnswer() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = RequestGate()
+        val okHttp = stalledExtrasClient(gate) { 200 to loadFixture("forecast-alta.json") }
+        val viewModel = makeViewModel(okHttp = okHttp)
+        val now = System.currentTimeMillis()
+
+        try {
+            viewModel.openResortForecast("alta")
+            val shown = viewModel.forecastState.first { it.forecast != null }
+            assertFalse(shown.isShowingCachedData)
+            assertNull(shown.alertsMessage(now))
+            assertFalse(shown.haveAlertsFailed)
+
+            gate.release.countDown()
+            val settled = viewModel.forecastState.first { !it.isLoading }
+            assertNotNull(settled.forecast)
+            assertEquals("Weather alerts could not be checked.", settled.alertsMessage(now))
+            assertTrue(settled.haveObservationsFailed)
+            assertTrue(settled.hasTrackRecordFailed)
+        } finally {
+            gate.release.countDown()
+        }
+    }
+
+    @Test
+    fun savedForecastShowsWithItsAgeWhileLoadingThenGivesWayToTheFreshOne() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = RequestGate()
+        val diskCache = makeDiskCache()
+        val saved = CirqueApiClient.json.decodeFromString<ForecastResponse>(loadFixture("forecast-alta.json"))
+        diskCache.saveForecast("alta", saved)
+        val viewModel = makeViewModel(okHttp = gatedAltaClient(gate, altaCode = 200), diskCache = diskCache)
+
+        try {
+            viewModel.openResortForecast("alta")
+            val early = viewModel.forecastState.first { it.forecast != null }
+            assertEquals(saved, early.forecast)
+            // Made 2026-12-10T05:00Z, five hours before.
+            val now = Instant.parse("2026-12-10T10:00:00Z").toEpochMilli()
+            val status = early.forecastStatus(now)
+            assertEquals("Saved forecast, updating now.", status?.warning)
+            assertEquals("Made 10:00 PM MST (5 h ago)", status?.madeLabel)
+
+            gate.release.countDown()
+            val fresh = viewModel.forecastState.first { !it.isLoading }
+            assertFalse(fresh.isShowingCachedData)
+            assertTrue("Expected the live forecast", fresh.forecast != saved)
+            assertEquals(fresh.forecast, diskCache.loadForecast("alta")?.data)
+        } finally {
+            gate.release.countDown()
+        }
+    }
+
+    @Test
+    fun anInventedForecastIsNeverShownSavedOrReadBack() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val diskCache = makeDiskCache()
+        val real = CirqueApiClient.json.decodeFromString<ForecastResponse>(loadFixture("forecast-alta.json"))
+        val invented = real.copy(provenance = real.provenance.copy(cacheStatus = "fallback"))
+        // Saved by an earlier version of the app.
+        diskCache.saveForecast("alta", invented)
+        assertNull(diskCache.loadForecast("alta"))
+        val viewModel = makeViewModel(
+            okHttp = okHttpFromHandler { req ->
+                if (req.url.encodedPath == "/v1/resorts/alta/forecast") {
+                    200 to CirqueApiClient.json.encodeToString(invented)
+                } else {
+                    404 to "{}"
+                }
+            },
+            diskCache = diskCache,
+        )
+
+        viewModel.openResortForecast("alta")
+        val state = viewModel.forecastState.first { !it.isLoading }
+
+        assertNull(state.forecast)
+        assertTrue(state.areModelsDown)
+        assertEquals("Weather models could not be reached.", state.errorMessage)
+    }
+
+    @Test
+    fun anAnswerWithoutAForecastIsNotCalledOffline() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val diskCache = makeDiskCache()
+        diskCache.saveForecast(
+            "alta",
+            CirqueApiClient.json.decodeFromString<ForecastResponse>(loadFixture("forecast-alta.json")),
+        )
+        val viewModel = makeViewModel(
+            okHttp = okHttpFromHandler { req ->
+                if (req.url.encodedPath == "/v1/resorts/alta/forecast") {
+                    503 to """{"error":"forecast_unavailable","message":"No current forecast."}"""
+                } else {
+                    404 to "{}"
+                }
+            },
+            diskCache = diskCache,
+        )
+
+        viewModel.openResortForecast("alta")
+        val state = viewModel.forecastState.first { !it.isLoading }
+
+        assertFalse(state.isOffline)
+        assertEquals("Weather models could not be reached.", state.forecastStatus(0)?.warning)
+    }
+
+    @Test
+    fun retryLoadsOnlyTheTrackRecord() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val shouldFail = AtomicBoolean(true)
+        val okHttp = okHttpFromHandler { req ->
+            requestedPaths.add(req.url.encodedPath)
+            when (req.url.encodedPath) {
+                "/v1/resorts/alta/forecast" -> 200 to loadFixture("forecast-alta.json")
+                "/v1/resorts/alta/track-record" ->
+                    if (shouldFail.get()) 500 to "{}" else 200 to loadFixture("track-record-alta.json")
+                else -> 404 to "{}"
+            }
+        }
+        val viewModel = makeViewModel(okHttp = okHttp)
+        viewModel.openResortForecast("alta")
+        assertTrue(viewModel.forecastState.first { !it.isLoading }.hasTrackRecordFailed)
+
+        requestedPaths.clear()
+        shouldFail.set(false)
+        viewModel.retryTrackRecord()
+        val state = viewModel.forecastState.first { it.trackRecord != null }
+
+        assertFalse(state.hasTrackRecordFailed)
+        assertEquals(listOf("/v1/resorts/alta/track-record"), requestedPaths.toList())
     }
 }
