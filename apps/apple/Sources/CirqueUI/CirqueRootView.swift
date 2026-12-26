@@ -105,8 +105,10 @@ private enum CirqueScreenshotTarget {
 
 public struct CirqueRootView: View {
     @State private var store: ResortStore
-    @State private var selectedSection: CirqueSection? = .dashboard
-    @State private var activeTab: CirqueSection = .dashboard
+    /// Shared by the compact tabs and the regular sidebar, so resizing keeps the current screen.
+    @State private var selectedSection: CirqueSection = .dashboard
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var screen = CirqueScreenState()
     @State private var activeMoreSheet: CirqueMoreDestination?
     @State private var hasLoaded = false
     /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
@@ -123,11 +125,9 @@ public struct CirqueRootView: View {
             switch target {
             case .section(let section, let focusCharts):
                 _selectedSection = State(initialValue: section)
-                _activeTab = State(initialValue: section)
                 self.initialFocusCharts = focusCharts
             case .sheet(let destination):
                 _selectedSection = State(initialValue: .dashboard)
-                _activeTab = State(initialValue: .dashboard)
                 _activeMoreSheet = State(initialValue: destination)
                 self.initialFocusCharts = false
             }
@@ -147,18 +147,6 @@ public struct CirqueRootView: View {
                 splitNavigationView
             }
             #endif
-        }
-        // Compact tabs and the regular sidebar keep separate selection state; mirror them
-        // so rotating or resizing does not drop the user back on the dashboard.
-        .onChange(of: activeTab) { _, newValue in
-            if selectedSection != newValue {
-                selectedSection = newValue
-            }
-        }
-        .onChange(of: selectedSection) { _, newValue in
-            if let newValue, activeTab != newValue {
-                activeTab = newValue
-            }
         }
         .task {
             guard !hasLoaded else { return }
@@ -217,19 +205,18 @@ public struct CirqueRootView: View {
         }
         pendingLinkSlug = nil
         activeMoreSheet = nil
-        activeTab = .forecast
         selectedSection = .forecast
         Task { await store.selectResort(slug) }
     }
 
     #if !os(macOS)
     private var compactTabView: some View {
-        TabView(selection: $activeTab) {
+        TabView(selection: $selectedSection) {
             Tab(CirqueSection.dashboard.title, systemImage: CirqueSection.dashboard.systemImage, value: CirqueSection.dashboard) {
                 NavigationStack {
                     DashboardView(store: store) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -239,7 +226,7 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.forecast.title, systemImage: CirqueSection.forecast.systemImage, value: CirqueSection.forecast) {
                 NavigationStack {
-                    ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
+                    ResortDetailView(store: store, screen: screen, initialFocusCharts: initialFocusCharts)
                         .toolbar { sharedToolbarContent }
                         .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
                         .searchSuggestions {
@@ -268,9 +255,9 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.map.title, systemImage: CirqueSection.map.systemImage, value: CirqueSection.map) {
                 NavigationStack {
-                    ResortMapView(store: store) { slug in
+                    ResortMapView(store: store, screen: screen) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -280,9 +267,9 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.compare.title, systemImage: CirqueSection.compare.systemImage, value: CirqueSection.compare) {
                 NavigationStack {
-                    CompareView(store: store) { slug in
+                    CompareView(store: store, screen: screen) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -295,9 +282,21 @@ public struct CirqueRootView: View {
     }
     #endif
 
+    /// The sidebar can clear its selection as it appears, which must not lose the current screen.
+    private var sidebarSelection: Binding<CirqueSection?> {
+        Binding(
+            get: { selectedSection },
+            set: { newValue in
+                if let newValue {
+                    selectedSection = newValue
+                }
+            }
+        )
+    }
+
     private var splitNavigationView: some View {
-        NavigationSplitView {
-            List(selection: $selectedSection) {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            List(selection: sidebarSelection) {
                 Section("Views") {
                     ForEach(CirqueSection.allCases) { section in
                         NavigationLink(value: section) {
@@ -385,10 +384,13 @@ public struct CirqueRootView: View {
             .navigationTitle("Cirque")
             #if os(macOS)
             .navigationSplitViewColumnWidth(min: 220, ideal: 250)
+            #else
+            // No maximum: a folded display can widen the sidebar to meet the fold.
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320)
             #endif
         } detail: {
             NavigationStack {
-                detailContent(for: selectedSection ?? .forecast)
+                detailContent(for: selectedSection)
                     .toolbar { sharedToolbarContent }
             }
         }
@@ -405,16 +407,16 @@ public struct CirqueRootView: View {
                 }
             }
         case .forecast:
-            ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
+            ResortDetailView(store: store, screen: screen, initialFocusCharts: initialFocusCharts)
         case .map:
-            ResortMapView(store: store) { slug in
+            ResortMapView(store: store, screen: screen) { slug in
                 Task {
                     selectedSection = .forecast
                     await store.selectResort(slug)
                 }
             }
         case .compare:
-            CompareView(store: store) { slug in
+            CompareView(store: store, screen: screen) { slug in
                 Task {
                     selectedSection = .forecast
                     await store.selectResort(slug)
