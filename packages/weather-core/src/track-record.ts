@@ -5,6 +5,7 @@ import {
   TrackRecordResponseSchema,
   type TrackRecordTruth,
 } from "@cirque/contracts";
+import { hasSnotelStation } from "./snotel";
 
 /** Forecasts archived before this include invented ones and station times that were hours off. */
 export const TRACK_RECORD_START = "2026-12-26T06:00:00.000Z";
@@ -96,9 +97,7 @@ export function buildTrackRecord(
 
   const snowDays = days.filter(({ isSnowDay }) => isSnowDay);
   const inRange = snowDays.filter(({ isInRange }) => isInRange).length;
-  const truth: TrackRecordTruth = resort.stations.some(({ network }) => network === "SNOTEL")
-    ? "station"
-    : "model_analysis";
+  const truth: TrackRecordTruth = hasSnotelStation(resort) ? "station" : "model_analysis";
   return TrackRecordResponseSchema.parse({
     resortSlug: resort.slug,
     resortName: resort.name,

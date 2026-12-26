@@ -52,6 +52,13 @@ const MAX_READING_AGE_MS = 24 * 3600_000;
 /** Stands in for a value named in `missing`; installed apps cannot decode null. */
 const MISSING_PLACEHOLDER = 0;
 
+const isSnotelStation = ({ network }: Resort["stations"][number]) => network === "SNOTEL";
+
+/** True when a real station measures snow here. Without one, snowfall is only ever an estimate. */
+export function hasSnotelStation(resort: Resort): boolean {
+  return resort.stations.some(isSnotelStation);
+}
+
 function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
@@ -282,7 +289,7 @@ export async function fetchSnotelHourlySeries(
   resort: Resort,
   options: { beginDate: Date; endDate: Date; fetchFn?: FetcherLike },
 ): Promise<SnotelStationHourlySeries[] | null> {
-  const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
+  const snotelStations = resort.stations.filter(isSnotelStation);
   if (snotelStations.length === 0) {
     return [];
   }
@@ -325,7 +332,7 @@ export async function fetchResortObservations(
   options?: { fetchFn?: FetcherLike; now?: Date },
 ): Promise<{ observations: ObservationsResponse; live: boolean }> {
   const now = options?.now ?? new Date();
-  const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
+  const snotelStations = resort.stations.filter(isSnotelStation);
   const fetchFn: FetcherLike = options?.fetchFn ?? fetch;
   const beginDate = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
 

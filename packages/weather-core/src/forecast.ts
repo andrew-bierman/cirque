@@ -85,6 +85,7 @@ import {
   computeWindHoldRisk,
   roundTo,
 } from "./physics";
+import { hasSnotelStation } from "./snotel";
 
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_TIMEOUT_MS = 6000;
@@ -1534,7 +1535,7 @@ export async function generateResortForecast(
         : resort.bands.mid.elevationM;
 
     const dataSources = ["Open-Meteo"];
-    if (resort.stations.some((s) => s.network === "SNOTEL")) {
+    if (hasSnotelStation(resort)) {
       dataSources.push("USDA NRCS SNOTEL");
     }
     if (resort.nwsGridId) {

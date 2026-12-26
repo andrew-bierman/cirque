@@ -1,4 +1,5 @@
 import { RESORTS_CATALOG, type Resort } from "@cirque/contracts";
+import { hasSnotelStation } from "@cirque/weather-core";
 import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
 import { loadEdgeModelsForCountry } from "./services/edge-ml";
@@ -9,8 +10,6 @@ import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
 const DEFAULT_REFRESH_BATCH_SIZE = 4;
-
-const hasSnotelStation = (resort: Resort) => resort.stations.some((s) => s.network === "SNOTEL");
 
 async function refreshResortBatch(
   resorts: Resort[],
@@ -145,7 +144,11 @@ async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<
     await refreshForecasts(env, deps);
   } finally {
     // Neither job may cost the other its work
-    await deps.scoreClosedLedgerEntries(env).catch(() => undefined);
+    await deps.scoreClosedLedgerEntries(env).catch((error: unknown) => {
+      console.warn("[ledger-scorer] run failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 }
 

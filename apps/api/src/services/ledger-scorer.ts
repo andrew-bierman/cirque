@@ -1,4 +1,5 @@
 import { getResortBySlug, type Resort } from "@cirque/contracts";
+import { hasSnotelStation } from "@cirque/weather-core";
 import { and, desc, eq, gte, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
@@ -20,6 +21,8 @@ const DEFAULT_MAX_BATCH = 200;
 const MAX_ROW_AGE_MS = 10 * 24 * 3600_000;
 /** D1 allows 100 bound values in a statement, and a score has 10 columns. */
 const SCORES_PER_INSERT = 10;
+/** Stations report late, and a saved score is never revised, so a closed window waits this long. */
+const READINGS_DUE_MS = 3 * 3600_000;
 
 export interface ScoreClosedLedgerOptions {
   now?: Date;
@@ -204,7 +207,7 @@ async function scoreResortRows(
     ...rows.map((row) => Date.parse(row.targetWindowStart)).filter(Number.isFinite),
   );
 
-  if (!resort.stations.some((s) => s.network === "SNOTEL")) {
+  if (!hasSnotelStation(resort)) {
     // No station to compare with: use Open-Meteo's own past hourly snowfall
     const pastDays = Math.ceil((now.getTime() - earliestStartMs) / (24 * hours)) + 1;
     const series = await fetchOpenMeteoPastSnowfall(resort, pastDays, fetchFn);
@@ -252,9 +255,9 @@ async function scoreResortRows(
 }
 
 /**
- * Scores closed, unverified `forecast_ledger` windows against live SNOTEL observations
- * (for US SNOTEL-backed resorts) or Open-Meteo recent hourly snowfall (for international
- * resorts) and persists results into `verification_scores`.
+ * Scores closed, unverified `forecast_ledger` windows against live SNOTEL observations, or
+ * Open-Meteo recent hourly snowfall for a resort without a SNOTEL station, and persists the
+ * results into `verification_scores`.
  */
 export async function scoreClosedLedgerEntries(
   env: Env,
@@ -278,7 +281,10 @@ export async function scoreClosedLedgerEntries(
     .from(forecastLedger)
     .where(
       and(
-        lte(forecastLedger.targetWindowEnd, now.toISOString()),
+        lte(
+          forecastLedger.targetWindowEnd,
+          new Date(now.getTime() - READINGS_DUE_MS).toISOString(),
+        ),
         gte(
           forecastLedger.targetWindowEnd,
           new Date(now.getTime() - MAX_ROW_AGE_MS).toISOString(),
@@ -319,11 +325,17 @@ export async function scoreClosedLedgerEntries(
       await saveScores(db, scores);
       scored += scores.length;
       skipped += rows.length - scores.length;
-    } catch {
+    } catch (error) {
       // One resort's feed or write must not cost the others their scores; the next run retries it
+      console.warn("[ledger-scorer] resort not scored", {
+        resortSlug,
+        rows: rows.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
       skipped += rows.length;
     }
   }
 
+  if (skipped > 0) console.warn("[ledger-scorer] rows left unscored", { scored, skipped });
   return { scored, skipped };
 }

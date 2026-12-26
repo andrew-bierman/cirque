@@ -71,8 +71,8 @@ function createEnv() {
   return { env, sqlite, counts };
 }
 
-/** Steady snow everywhere. `silentStation` never reports. */
-function createFeeds(silentStation?: string) {
+/** Steady snow everywhere. `silentStation` never reports; others post `hoursLate` hours late. */
+function createFeeds(silentStation?: string, hoursLate = 0) {
   const urls: string[] = [];
   const fetchFn: FetcherLike = async (input) => {
     const url = new URL(String(input));
@@ -84,7 +84,7 @@ function createFeeds(silentStation?: string) {
         values: Array.from({ length: 24 * 14 }, (_, h) => ({
           date: new Date(now - h * HOUR_MS).toISOString(),
           value: value(h),
-        })),
+        })).slice(hoursLate),
       });
       const triplets = url.searchParams.get("stationTriplets")!.split(",");
       return Response.json(
@@ -202,6 +202,24 @@ describe("the three-hourly forecast run", () => {
     120_000,
   );
 
+  test("a window waits for its last station readings before it is scored", async () => {
+    const { env, sqlite } = createEnv();
+    await runScheduled({ cron: FORECAST_REFRESH_CRON }, env, createDeps(createFeeds().fetchFn).deps);
+    const { fetchFn } = createFeeds(undefined, 2);
+    const countScoredWindows = async (hours: number) => {
+      setSystemTime(START + hours * HOUR_MS);
+      await scoreClosedLedgerEntries(env, { fetchImpl: fetchFn });
+      return countRows(sqlite, "verification_scores");
+    };
+    expect(await countScoredWindows(24)).toBe(0);
+    expect(await countScoredWindows(27)).toBe(RESORTS_CATALOG.length);
+    // The closing reading counts in full: one inch over the whole day
+    const observed = sqlite
+      .query("SELECT observed_snow_cm FROM verification_scores WHERE resort_slug = 'alta'")
+      .values();
+    expect(observed).toEqual([[2.54]]);
+  });
+
   test("a missed day is worked off, and rows over ten days old are left alone", async () => {
     const { fetchFn, urls } = createFeeds();
     const { env, sqlite } = createEnv();
@@ -232,7 +250,7 @@ describe("the three-hourly forecast run", () => {
     await runScheduled({ cron: FORECAST_REFRESH_CRON }, env, failing.deps);
     expect(countRows(sqlite, "forecast_ledger")).toBe(RESORTS_CATALOG.length * 2);
 
-    setSystemTime(START + 2 * 24 * HOUR_MS);
+    setSystemTime(START + 51 * HOUR_MS);
     const { deps } = createDeps(fetchFn, {
       refreshFeaturedResorts: async () => {
         throw new Error("refresh failed");
@@ -248,7 +266,7 @@ describe("the three-hourly forecast run", () => {
     const { env, sqlite } = createEnv();
     const { fetchFn } = createFeeds();
     await runScheduled({ cron: FORECAST_REFRESH_CRON }, env, createDeps(fetchFn).deps);
-    setSystemTime(START + 2 * 24 * HOUR_MS);
+    setSystemTime(START + 51 * HOUR_MS);
     const { latitude } = RESORTS_CATALOG.find(({ slug }) => slug === "niseko")!;
     const result = await scoreClosedLedgerEntries(env, {
       fetchImpl: async (input, init) => {
