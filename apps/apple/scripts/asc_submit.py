@@ -970,12 +970,200 @@ def process_platform(
     return 0
 
 
+VERSION_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
+SCREENSHOT_SETTINGS_PATH = Path(__file__).resolve().parent / "screenshots.json"
+MAX_SCREENSHOTS_PER_SET = 10
+EDITABLE_VERSION_STATES = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
+
+
+def validate_version_string(value: str) -> str:
+    """Return a stripped X.Y or X.Y.Z marketing version or raise ValueError."""
+    cleaned = (value or "").strip()
+    if not VERSION_RE.match(cleaned):
+        raise ValueError(f"Invalid marketing version {value!r}; expected X.Y.Z")
+    return cleaned
+
+
+def resolve_target_version(cli_version: str | None, env: dict[str, str] | None = None) -> tuple[str, str]:
+    """Return (version, source). Explicit --version / ASC_TARGET_VERSION beats project.yml."""
+    env = os.environ if env is None else env
+    explicit = (cli_version or "").strip() or env.get("ASC_TARGET_VERSION", "").strip()
+    if explicit:
+        source = "--version" if (cli_version or "").strip() else "ASC_TARGET_VERSION"
+        return validate_version_string(explicit), source
+    return read_marketing_version(), "project.yml"
+
+
+def png_dimensions(path: Path) -> tuple[int, int]:
+    """Read (width, height) from a PNG IHDR chunk without Pillow."""
+    with path.open("rb") as handle:
+        header = handle.read(24)
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise ValueError(f"{path} is not a valid PNG")
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def expected_screenshot_sizes(settings_path: Path = SCREENSHOT_SETTINGS_PATH) -> dict[str, tuple[int, int]]:
+    targets = json.loads(settings_path.read_text(encoding="utf-8")).get("targets", {})
+    return {name: (int(t["width"]), int(t["height"])) for name, t in targets.items()}
+
+
+def _screenshot_dir(root: Path, subdir: str) -> Path:
+    return root if root.name == subdir else root / subdir
+
+
+def validate_screenshot_dir(
+    directory: Path,
+    expected_size: tuple[int, int],
+    quality_preset: str,
+    quality_check: Any = None,
+) -> list[str]:
+    """Return a list of problems (empty = ok) for one display-type directory.
+
+    Checks file count, exact pixel size, and (for map slides) the blank-map quality gate.
+    """
+    if not directory.is_dir():
+        return [f"{directory}: directory not found"]
+    pngs = sorted(directory.glob("*.png"))
+    if not pngs:
+        return [f"{directory}: no PNG files"]
+    problems: list[str] = []
+    if len(pngs) > MAX_SCREENSHOTS_PER_SET:
+        problems.append(f"{directory}: {len(pngs)} PNGs exceeds the {MAX_SCREENSHOTS_PER_SET}-per-set limit")
+    for png in pngs:
+        try:
+            size = png_dimensions(png)
+        except (OSError, ValueError) as exc:
+            problems.append(str(exc))
+            continue
+        if size != expected_size:
+            problems.append(f"{png}: {size[0]}x{size[1]}, expected {expected_size[0]}x{expected_size[1]}")
+            continue
+        if "map" in png.stem.lower():
+            failure = (quality_check or map_quality_failure)(png, quality_preset)
+            if failure:
+                problems.append(f"{png}: {failure}")
+    return problems
+
+
+def map_quality_failure(png: Path, preset: str) -> str | None:
+    """Run the blank-map gate from check_screenshot_quality.py; fail closed if Pillow is missing."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import check_screenshot_quality as quality
+        from PIL import Image
+    except ImportError as exc:
+        return f"cannot run quality check ({exc}); run with `uv run --with pillow`"
+    with Image.open(png) as img:
+        blank, reason, _ = quality.is_blank_map(
+            img, quality.PRESETS[preset], quality.MAX_DOMINANT_FRACTION, quality.MIN_LUMA_STDDEV
+        )
+    return f"blank map: {reason}" if blank else None
+
+
+class ReadOnlyClient:
+    """Wraps an ASC client and refuses every non-GET request (used by --dry-run)."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.writes_blocked = 0
+
+    def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        if method.upper() != "GET":
+            self.writes_blocked += 1
+            raise RuntimeError(f"dry-run: refusing {method} {path}")
+        return self.inner.request(method, path, body)
+
+
+def validate_platform_screenshots(platform_key: str, root: Path) -> list[str]:
+    sizes = expected_screenshot_sizes()
+    problems: list[str] = []
+    for subdir, _display_type in PLATFORM_CONFIG[platform_key]["screenshot_targets"]:
+        if subdir not in sizes:
+            problems.append(f"{subdir}: no expected size in screenshots.json")
+            continue
+        framed = "framed-macos" if platform_key == "macos" else "framed-ios"
+        problems += validate_screenshot_dir(_screenshot_dir(root, subdir), sizes[subdir], framed)
+    return problems
+
+
+def plan_screenshot_replacement(
+    client: Any,
+    localization_id: str,
+    root: Path,
+    targets: tuple[tuple[str, str], ...],
+) -> list[str]:
+    """Read-only: print and return the ASC operations an upload would perform."""
+    lines: list[str] = []
+    sets = client.request("GET", f"/appStoreVersionLocalizations/{localization_id}/appScreenshotSets").get("data", [])
+    for subdir, display_type in targets:
+        pngs = sorted(_screenshot_dir(root, subdir).glob("*.png"))
+        existing = next(
+            (s for s in sets if s.get("attributes", {}).get("screenshotDisplayType") == display_type), None
+        )
+        if existing:
+            shots = client.request("GET", f"/appScreenshotSets/{existing['id']}/appScreenshots").get("data", [])
+            lines.append(f"{display_type}: DELETE {len(shots)} existing screenshot(s) in set {existing['id']}")
+        else:
+            lines.append(f"{display_type}: POST new appScreenshotSet")
+        for png in pngs:
+            lines.append(f"{display_type}: UPLOAD {png.name} ({png.stat().st_size} bytes)")
+    for line in lines:
+        print(f"  plan: {line}")
+    return lines
+
+
+def run_screenshots_only(
+    client: Any,
+    app_id: str,
+    platform_key: str,
+    screenshots_dir: Path,
+    expected_version: str | None,
+    dry_run: bool,
+) -> int:
+    """Replace only this platform's screenshot sets on an existing editable appStoreVersion.
+
+    Never creates versions, patches metadata, attaches builds, or submits.
+    """
+    cfg = PLATFORM_CONFIG[platform_key]
+    label = cfg["label"]
+    safe_client = ReadOnlyClient(client) if dry_run else client
+    versions = safe_client.request(
+        "GET", f"/apps/{app_id}/appStoreVersions?filter[platform]={cfg['asc_platform']}"
+    ).get("data", [])
+    editable = [v for v in versions if v.get("attributes", {}).get("appStoreState") in EDITABLE_VERSION_STATES]
+    if expected_version:
+        editable = [v for v in editable if v.get("attributes", {}).get("versionString") == expected_version]
+    if len(editable) != 1:
+        want = f" at {expected_version}" if expected_version else ""
+        print(
+            f"Error: expected exactly one editable {label} appStoreVersion{want}, found {len(editable)}. "
+            "--screenshots-only never creates a version; create it first in App Store Connect.",
+            file=sys.stderr,
+        )
+        return 1
+    version = editable[0]
+    attrs = version.get("attributes", {})
+    print(f"{label} version {attrs.get('versionString')} ({version['id']}, state={attrs.get('appStoreState')})")
+    locs = safe_client.request("GET", f"/appStoreVersions/{version['id']}/appStoreVersionLocalizations").get("data", [])
+    en_loc = next((l for l in locs if l.get("attributes", {}).get("locale") == "en-US"), None)
+    if not en_loc:
+        print(f"Error: no en-US {label} localization found.", file=sys.stderr)
+        return 1
+    plan_screenshot_replacement(safe_client, en_loc["id"], screenshots_dir, cfg["screenshot_targets"])
+    if dry_run:
+        print("Dry run: no App Store Connect writes were made.")
+        return 0
+    upload_all_screenshots(client, en_loc["id"], screenshots_dir, cfg["screenshot_targets"])
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--platforms",
         choices=["ios", "macos", "both"],
-        default="ios",
+        default=None,
         help="Target App Store Connect platform(s): ios, macos, or both (default: ios)",
     )
     parser.add_argument("--status-only", action="store_true", help="Inspect ASC state without mutating")
@@ -1001,7 +1189,42 @@ def main() -> int:
         type=Path,
         default=Path("docs/app-store/screenshots"),
     )
+    parser.add_argument(
+        "--version",
+        help="Explicit marketing version (X.Y.Z) overriding apps/apple/project.yml; also ASC_TARGET_VERSION",
+    )
+    parser.add_argument(
+        "--screenshots-only",
+        action="store_true",
+        help="Replace only the chosen single platform's screenshot sets on an existing editable version",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="With --screenshots-only: print plan, make no writes")
     args = parser.parse_args()
+    explicit_platform = args.platforms is not None
+    args.platforms = args.platforms or "ios"
+
+    if args.dry_run and not args.screenshots_only:
+        parser.error("--dry-run is only supported with --screenshots-only")
+    if args.screenshots_only:
+        if not explicit_platform or args.platforms == "both":
+            parser.error("--screenshots-only needs --platforms ios or --platforms macos")
+        if args.submit or args.status_only or args.next_build_number:
+            parser.error("--screenshots-only cannot be combined with --submit/--status-only/--next-build-number")
+    try:
+        explicit_version = None
+        if args.version or os.environ.get("ASC_TARGET_VERSION", "").strip():
+            explicit_version, _ = resolve_target_version(args.version)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    if args.screenshots_only:
+        problems = validate_platform_screenshots(args.platforms, args.screenshots_dir)
+        if problems:
+            print("Screenshot validation failed; nothing was sent to App Store Connect:", file=sys.stderr)
+            for problem in problems:
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
+        print(f"Screenshot validation passed for {args.platforms} (sizes + map quality).")
 
     key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"]
     issuer_id = os.environ["APP_STORE_CONNECT_ISSUER_ID"]
@@ -1016,6 +1239,11 @@ def main() -> int:
         return 1
     app_resource = apps["data"][0]
     app_id = app_resource["id"]
+
+    if args.screenshots_only:
+        return run_screenshots_only(
+            client, app_id, args.platforms, args.screenshots_dir, explicit_version, args.dry_run
+        )
 
     if args.next_build_number:
         print(next_build_number(fetch_all_builds(client, app_id), min_build=args.min_build_number))
@@ -1110,8 +1338,8 @@ def main() -> int:
 
     # 3. Process selected platform(s)
     # One canonical marketing version for every platform (MARKETING_VERSION in project.yml).
-    target_version = read_marketing_version()
-    print(f"Target marketing version for all platforms: {target_version}")
+    target_version, version_source = resolve_target_version(args.version)
+    print(f"Target marketing version for all platforms: {target_version} (from {version_source})")
     selected_platforms = ("ios", "macos") if args.platforms == "both" else (args.platforms,)
     for platform_key in selected_platforms:
         rc = process_platform(client, app_id, platform_key, args, target_version)
