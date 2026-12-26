@@ -39,7 +39,7 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 ### Description
 
 ```text
-Cirque is a free, open-source mountain weather and snowfall forecasting app for skiers, snowboarders, and backcountry travelers. Instead of a single valley forecast and a generic 10:1 snow ratio, Cirque calibrates multi-model ensembles to Base, Mid, and Summit elevations and verifies accuracy against SNOTEL snow station observations.
+Cirque is a free, open-source mountain weather and snowfall forecasting app for skiers, snowboarders, and backcountry travelers. Instead of a single valley forecast and a generic 10:1 snow ratio, Cirque calibrates multi-model ensembles to Base, Mid, and Summit elevations and verifies accuracy against SNOTEL and global station observations.
 
 STORM DASHBOARD & GLOBAL RANKINGS
 • Track active storms and 7-day snowfall leaders across resorts and backcountry peaks in North America, Europe, Japan, and the Southern Hemisphere.
@@ -51,7 +51,7 @@ ELEVATION-BAND FORECASTS & LIVE SNOTEL
 
 7-DAY HOURLY EXPLORER & MULTI-MODEL CONSENSUS
 • Inspect hour-by-hour snowfall, temperature, wind gusts, and snow line across 24h, 48h, 72h, and 7-day horizons.
-• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storms.
+• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storm rows.
 
 INTERACTIVE MAP, COMPARE, WIDGETS & CACHED FORECASTS
 • Browse snow totals and powder scores for resorts worldwide on an interactive MapKit map, and rank resorts side by side.
@@ -81,5 +81,5 @@ Thank you for reviewing Cirque.
 - Content rights & safety scope: Cirque contains no third-party copyrighted media, licensed broadcast streams, or regulated material. All forecast data comes from public meteorological feeds and open weather APIs, and all app code, graphics, and bundled data belong to Bierman Collective LLC. Cirque provides weather information only and is not an official avalanche bulletin.
 - Monetization (zero IAP): Cirque is completely free with zero in-app purchases, zero subscriptions, zero ads, and no paid or locked features.
 - Location: the app declares NSLocationWhenInUseUsageDescription but does not currently read device location, and no location data is sent to any server.
-- Widgets: Includes the "Cirque Snow Widgets" WidgetKit extension supporting Small, Medium, and Lock Screen Rectangular (iOS) widgets.
+- Widgets: Includes the "Cirque Snow Widgets" WidgetKit extension supporting Small and Medium widgets on iOS and macOS, plus Lock Screen families on iOS (iOS and macOS families differ).
 ```
