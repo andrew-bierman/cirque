@@ -16,6 +16,7 @@ import {
   type Resort,
   ResortSchema,
   SearchLocationResultSchema,
+  TrackRecordResponseSchema,
   TravelCorridorResultSchema,
   getResortBySlug,
 } from "../src";
@@ -34,6 +35,7 @@ const FIXTURE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "forecast-alta.json": ForecastResponseSchema,
   "live-verification-summary.json": LiveVerificationSummarySchema,
   "resorts.json": z.array(ResortSchema),
+  "track-record-alta.json": TrackRecordResponseSchema,
   "travel-corridor-donner.json": TravelCorridorResultSchema,
   "travel-corridor-lcc.json": TravelCorridorResultSchema,
 };
