@@ -1,7 +1,7 @@
 import { RESORTS_CATALOG } from "@cirque/contracts";
 import { createApp } from "../../src/app";
 import type { FetcherLike } from "../../src/pipeline/fetch-types";
-import { clearInMemoryCaches } from "../../src/storage/cache";
+import { CACHE_KINDS, buildCacheUrl, clearInMemoryCaches } from "../../src/storage/cache";
 import type { Env } from "../../src/types";
 
 /**
@@ -14,7 +14,6 @@ interface E2eEnv extends Env {
 }
 
 const HOUR_MS = 3_600_000;
-const CACHE_KINDS = ["forecast", "forecast-failure", "forecast-last", "observations", "alerts"];
 
 function createStubbedFetch(stubUrl: string): FetcherLike {
   return (input, init) => {
@@ -44,7 +43,7 @@ async function clearCaches(): Promise<void> {
   await Promise.all(
     CACHE_KINDS.flatMap((kind) =>
       RESORTS_CATALOG.map(({ slug }) =>
-        edgeCache.delete(`https://cache.cirque.internal/v1/${kind}/${slug}`),
+        edgeCache.delete(buildCacheUrl(kind, slug)),
       ),
     ),
   );
