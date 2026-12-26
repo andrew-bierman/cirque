@@ -39,7 +39,8 @@ builds 212..214 and is safe for a lower version train.
 
 ## 3. Wait for processing
 ```sh
-APP_STORE_CONNECT_... # (CI/Andrew's env) python apps/apple/scripts/asc_submit.py --status-only --platforms macos
+# needs ASC credentials (Andrew's environment)
+python apps/apple/scripts/asc_submit.py --status-only --platforms macos
 ```
 Proceed only when the macOS build at `<VER>` shows `VALID`.
 
