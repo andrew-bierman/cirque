@@ -674,14 +674,16 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         lon: z.number().min(-180).max(180),
         elevationM: z.number().min(-500).max(9000).optional(),
         name: z.string().trim().min(1).max(100).optional(),
+        region: z.string().trim().min(1).max(128).optional(),
         timezone: z.string().trim().min(1).max(100).optional(),
       }),
       annotations: readOnly,
     },
-    async ({ lat, lon, elevationM, name, timezone }, ctx) => {
+    async ({ lat, lon, elevationM, name, region, timezone }, ctx) => {
       const query: Record<string, string> = { lat: String(lat), lon: String(lon) };
       if (elevationM !== undefined) query.elevationM = String(elevationM);
       if (name !== undefined) query.name = name;
+      if (region !== undefined) query.region = region;
       if (timezone !== undefined) query.timezone = timezone;
       const res = await get("/v1/forecast/point", query, false, ctx.mcpReq.signal);
       if (!res.data) return result(res);

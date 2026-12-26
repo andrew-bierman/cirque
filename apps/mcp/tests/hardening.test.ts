@@ -699,6 +699,30 @@ test("completeResortSlug bounds query length, filters non-string/invalid slugs, 
   );
 });
 
+test("get_point_forecast forwards region like the API and web, and validates it", async () => {
+  const seen: URL[] = [];
+  await withMockServer(
+    (url) => {
+      seen.push(url);
+      return Response.json({}, { status: 404 });
+    },
+    async (client) => {
+      await client.callTool({
+        name: "get_point_forecast",
+        arguments: { lat: 40.5885, lon: -111.637, name: "Twin Peaks", region: " Wasatch " },
+      });
+      expect(seen.at(-1)?.searchParams.get("region")).toBe("Wasatch");
+
+      const before = seen.length;
+      const tooLong = await client
+        .callTool({ name: "get_point_forecast", arguments: { lat: 1, lon: 1, region: "x".repeat(129) } })
+        .catch(() => ({ isError: true }));
+      expect(tooLong.isError).toBe(true);
+      expect(seen).toHaveLength(before);
+    },
+  );
+});
+
 test("get_point_forecast returns compact bands in structured data and preserves _meta.bands for compatibility", async () => {
   await withMockServer(
     (url) => {
