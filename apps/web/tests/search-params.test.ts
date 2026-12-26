@@ -135,7 +135,7 @@ describe("pointLocationFromForecastSearch", () => {
       latitude: 46.0207,
       longitude: -7.7491,
       elevationM: 2500,
-      timezone: "UTC",
+      timezone: "auto",
       isCurated: false,
     });
   });
@@ -162,7 +162,7 @@ describe("pointLocationFromForecastSearch", () => {
       latitude: 46.0207,
       longitude: 7.7491,
       elevationM: 2500,
-      timezone: "UTC",
+      timezone: "auto",
     });
   });
 });

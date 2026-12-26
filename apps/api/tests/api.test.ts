@@ -2141,7 +2141,8 @@ describe("@cirque/api routes", () => {
     const cirqueModel = liveSummary.models.find((m) => m.modelId === "cirque");
     expect(cirqueModel).toBeDefined();
     expect(cirqueModel?.maeCm).toBe(1.0);
-    expect(cirqueModel?.crpsCm).toBe(0.72);
+    // Twice the stored pinball loss, the same scale as the raw models' CRPS
+    expect(cirqueModel?.crpsCm).toBe(1.44);
     expect(cirqueModel?.coverage80pct).toBe(1);
     expect(cirqueModel?.brier12in).toBeGreaterThanOrEqual(0);
     expect(cirqueModel?.brier12in).toBeLessThanOrEqual(1);
