@@ -10,7 +10,7 @@ import {
   type CirqueEdgeModelWeights,
   DEFAULT_CIRQUE_EDGE_MODEL,
   type FetcherLike,
-  buildFallbackForecast,
+  ForecastUnavailableError,
   fetchResortObservations,
   fetchSnotelHourlySeries,
   forecastToCompareItem,
@@ -241,17 +241,17 @@ describe("partial model outages", () => {
 });
 
 describe("hours missing from every model", () => {
-  const gapUntil = (end: number) => (h: number) =>
-    h >= 6 && h < end ? null : -8;
+  const gapBetween = (start: number, end: number) => (h: number) =>
+    h >= start && h < end ? null : -8;
 
   it("keeps 24h/48h windows on the clock instead of pulling in later snow", async () => {
-    // 6 dry hours, an 18-hour gap in every model, then the storm starts at hour 24.
-    const hourly = setField(healthyHourly(), "temperature_2m", gapUntil(24));
+    // 18 dry hours, a 6-hour gap in every model, then the storm starts at hour 24.
+    const hourly = setField(healthyHourly(), "temperature_2m", gapBetween(18, 24));
     setField(hourly, "precipitation", (h) => (h >= 24 ? 2 : 0));
     setField(hourly, "wind_gusts_10m", (h) => (h >= 24 ? 110 : 20));
     const { bands, briefing } = await forecastFor(hourly);
 
-    expect(bands.mid.hourly[6]?.time).toBe("2026-12-15T00:00");
+    expect(bands.mid.hourly[18]?.time).toBe("2026-12-15T00:00");
     expect(bands.mid.snow24h).toEqual({ p10Cm: 0, p50Cm: 0, p90Cm: 0 });
     expect(bands.mid.snowOvernightCm).toBe(0);
     expect(bands.mid.summerMetrics?.precip24hMm).toBe(0);
@@ -266,7 +266,7 @@ describe("hours missing from every model", () => {
 
   it("reads ensemble spread from the same hours as the ML window after a gap", async () => {
     // Models agree everywhere except hours 6..11, which no model has a temperature for.
-    const hourly = setField(healthyHourly(), "temperature_2m", gapUntil(12));
+    const hourly = setField(healthyHourly(), "temperature_2m", gapBetween(6, 12));
     const disagreeing = setField(
       { ...hourly },
       "precipitation",
@@ -285,12 +285,37 @@ describe("hours missing from every model", () => {
     expect(actual.bands.mid.snow24h).toEqual(agreed.bands.mid.snow24h);
   });
 
-  it("falls back rather than calling an empty first 24h a dry one", async () => {
-    const hourly = setField(healthyHourly(), "temperature_2m", (h) =>
-      h < 24 ? null : -8,
-    );
-    const forecast = await forecastFor(hourly);
-    expect(forecast.provenance.cacheStatus).toBe("fallback");
+  it.each(["temperature_2m", "precipitation"] as const)(
+    "is unavailable rather than dry when the first 24h has no %s",
+    async (field) => {
+      const hourly = setField(healthyHourly(), field, (h) =>
+        h < 24 ? null : FIELD_DEFAULTS[field],
+      );
+      await expect(forecastFor(hourly)).rejects.toMatchObject({
+        name: "ForecastUnavailableError",
+        reason: "no_model_data",
+      });
+    },
+  );
+
+  it.each(["temperature_2m", "precipitation"] as const)(
+    "needs %s for 18 of the first 24 hours before it states a 24h total",
+    async (field) => {
+      const withGapFrom = (start: number) =>
+        setField(healthyHourly(), field, (h) =>
+          h >= start && h < 24 ? null : FIELD_DEFAULTS[field],
+        );
+      expect((await forecastFor(withGapFrom(18))).provenance.cacheStatus).toBe("live");
+      await expect(forecastFor(withGapFrom(17))).rejects.toMatchObject({
+        reason: "no_model_data",
+      });
+    },
+  );
+
+  it("counts hours that different models cover between them", async () => {
+    const hourly = setField(healthyHourly(), "precipitation", (h) => (h < 12 ? 1 : null));
+    setField(hourly, "precipitation", (h) => (h < 12 ? null : 1), ["gfs_seamless"]);
+    expect((await forecastFor(hourly)).provenance.cacheStatus).toBe("live");
   });
 });
 
@@ -370,15 +395,17 @@ describe("total upstream failure", () => {
     ],
   ];
   for (const [name, fetchFn] of cases) {
-    it(`serves the labelled fallback on ${name}`, async () => {
-      const forecast = await generateResortForecast(
+    it(`is unavailable instead of invented on ${name}`, async () => {
+      const failure = await generateResortForecast(
         alta,
         {},
         { fetchFn, now: NOW },
+      ).then(
+        () => "served a forecast",
+        (error: unknown) => error,
       );
-      expect(forecast).toEqual(buildFallbackForecast(alta, {}, NOW));
-      expect(forecast.provenance.cacheStatus).toBe("fallback");
-      expectSoundForecast(forecast);
+      expect(failure).toBeInstanceOf(ForecastUnavailableError);
+      expect((failure as ForecastUnavailableError).resortSlug).toBe("alta");
     });
   }
 
@@ -543,7 +570,7 @@ describe("SNOTEL ingestion", () => {
     expect(await observe(payload)).toEqual(await observe(healthyPayload()));
   });
 
-  it("marks a sentinel-only station as not live and never reports negative new snow", async () => {
+  it("names a sentinel-only station as unavailable and never reports negative new snow", async () => {
     const payload = healthyPayload();
     payload[0]!.data = [
       element("SNWD", "in", [{ date: "2026-12-14 00:00", value: -99.9 }]),
@@ -556,11 +583,88 @@ describe("SNOTEL ingestion", () => {
       ]),
     ];
     const { live, observations } = await observe(payload);
-    expect(live).toBe(false);
-    expect(observations.stations[1]).toMatchObject({
+    expect(live).toBe(true);
+    expect(observations.unavailableStations).toEqual([
+      { stationId: stations[0]!.stationId, stationName: stations[0]!.name },
+    ]);
+    expect(observations.stations).toHaveLength(1);
+    expect(observations.stations[0]).toMatchObject({
       snow24hCm: 0,
       snow72hCm: 0,
     });
     expectAllNumbersFinite(observations);
+  });
+
+  const station = stations[0]!;
+  const observeOnly = async (data: unknown[]) => {
+    const { observations } = await observe([
+      { stationTriplet: station.stationId, data },
+    ]);
+    return observations;
+  };
+
+  it("marks each value the station did not report instead of guessing it", async () => {
+    // Depth now, but nothing 24 h or 72 h ago, no temperature, and a water reading from yesterday
+    const observations = await observeOnly([
+      element("SNWD", "in", [{ date: "2026-12-14 00:00", value: 44 }]),
+      element("WTEQ", "in", [{ date: "2026-12-13 00:00", value: 12 }]),
+    ]);
+    expect(observations.stations[0]).toMatchObject({
+      snowDepthCm: 111.8,
+      missing: ["sweMm", "snow24hCm", "snow72hCm", "tempC"],
+    });
+    expect(observations.stations[0]).not.toHaveProperty("densityPct");
+  });
+
+  it("uses readings from the time of the last depth when that sensor falls behind", async () => {
+    const hourly = (value: (hoursAgo: number) => number, latestHoursAgo: number) =>
+      Array.from({ length: 24 }, (_, i) => {
+        const hoursAgo = latestHoursAgo + i;
+        return {
+          date: new Date(NOW.getTime() - hoursAgo * 3600_000).toISOString(),
+          value: value(hoursAgo),
+        };
+      });
+    const observations = await observeOnly([
+      element("SNWD", "in", hourly(() => 40, 8)),
+      element("WTEQ", "in", hourly((h) => (h === 8 ? 12 : 20), 0)),
+      element("TOBS", "degF", hourly((h) => (h === 8 ? 14 : 32), 0)),
+    ]);
+    expect(observations.stations[0]).toMatchObject({ sweMm: 304.8, tempC: -10 });
+    expect(observations.stations[0]?.missing).not.toContain("tempC");
+    expect(observations.stations[0]?.missing).not.toContain("sweMm");
+  });
+
+  it("omits `missing` when every value was reported", async () => {
+    const observations = await observeOnly([
+      element("SNWD", "in", [
+        { date: "2026-12-11 00:00", value: 30 },
+        { date: "2026-12-13 00:00", value: 40 },
+        { date: "2026-12-14 00:00", value: 44 },
+      ]),
+      element("WTEQ", "in", [{ date: "2026-12-14 00:00", value: 12 }]),
+      element("TOBS", "degF", [{ date: "2026-12-14 00:00", value: 14 }]),
+    ]);
+    expect(observations.stations[0]).not.toHaveProperty("missing");
+  });
+
+  it.each([
+    ["last reported depth 30 h ago", { SNWD: 30 }],
+    ["reports only temperature", { TOBS: 0 }],
+  ])("lists a station as unavailable when it %s", async (_, hoursAgo) => {
+    const data = Object.entries(hoursAgo).map(([code, hours]) =>
+      element(code, "in", [
+        {
+          date: new Date(NOW.getTime() - hours * 3600_000).toISOString(),
+          value: 40,
+        },
+      ]),
+    );
+    const observations = await observeOnly(data);
+    expect(observations.stations).toEqual([]);
+    expect(observations.unavailableStations).toContainEqual({
+      stationId: station.stationId,
+      stationName: station.name,
+    });
   });
 });

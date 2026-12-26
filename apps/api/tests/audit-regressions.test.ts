@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AlertsResponseSchema, ForecastResponseSchema, getResortBySlug } from "@cirque/contracts";
-import { buildFallbackForecast } from "@cirque/weather-core";
+import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import { createApp } from "../src/app";
 import { corridors } from "../src/services/travel-status";
 import { parseUdotTrafficEvents } from "../src/services/travel-udot";

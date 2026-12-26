@@ -4,6 +4,7 @@ import {
   AlertsResponseSchema,
   DashboardResponseSchema,
   ForecastResponseSchema,
+  ForecastUnavailableResponseSchema,
   LiveVerificationSummarySchema,
   ObservationsResponseSchema,
   RESORTS_CATALOG,
@@ -13,6 +14,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import apiPackageJson from "../package.json";
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
+import { createApp } from "../src/app";
 import { createDb } from "../src/db/client";
 import { forecastLedger } from "../src/db/schema";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
@@ -28,6 +30,7 @@ import { CALTRANS_CHAIN_SNAPSHOT } from "../src/services/travel-caltrans";
 import {
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
+  clearInMemoryCaches,
   getCachedForecast,
   putCachedAlerts,
   putCachedForecast,
@@ -554,5 +557,53 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(schemaOversizedSearch.status).toBe(400);
     const schemaErrBody = (await schemaOversizedSearch.json()) as { error: string };
     expect(schemaErrBody.error).toBeTruthy();
+  });
+
+  it("keeps the stored forecast byte-identical when the models fail after it expires", async () => {
+    const generatedAt = new Date(Date.now() - 91 * 60_000).toISOString();
+    const base = ForecastResponseSchema.parse(forecastAltaFixture);
+    const slug = "jay-peak";
+    const store = (cacheStatus: "live" | "fallback") =>
+      workerEnv.FORECAST_BUCKET.put(
+        `forecasts/${slug}.json`,
+        JSON.stringify({
+          storedAt: Date.parse(generatedAt),
+          data: {
+            ...base,
+            resortSlug: slug,
+            provenance: { ...base.provenance, generatedAt, cacheStatus },
+          },
+        }),
+      );
+    const readStored = async () => {
+      const object = await workerEnv.FORECAST_BUCKET.get(`forecasts/${slug}.json`);
+      return { etag: object?.etag, uploaded: object?.uploaded, body: await object?.text() };
+    };
+    let modelCalls = 0;
+    const app = createApp({
+      fetchFn: async () => {
+        modelCalls += 1;
+        return new Response("down", { status: 503 });
+      },
+    });
+    const request = () => app.request(`/v1/resorts/${slug}/forecast`, undefined, workerEnv);
+
+    await store("live");
+    const before = await readStored();
+    const res = await request();
+    expect(res.status).toBe(200);
+    const { provenance } = ForecastResponseSchema.parse(await res.json());
+    expect(provenance).toMatchObject({ cacheStatus: "stale", generatedAt });
+    expect(await readStored()).toEqual(before);
+
+    // The remembered failure lives in the real Cache API, and a made-up stored copy is not served
+    await store("fallback");
+    clearInMemoryCaches();
+    const madeUp = await request();
+    expect(madeUp.status).toBe(503);
+    expect(ForecastUnavailableResponseSchema.parse(await madeUp.json()).error).toBe(
+      "forecast_unavailable",
+    );
+    expect(modelCalls).toBe(1);
   });
 });

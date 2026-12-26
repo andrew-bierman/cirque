@@ -1,15 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
+  CompareResortItemSchema,
+  DashboardResponseSchema,
   ForecastResponseSchema,
+  ForecastUnavailableResponseSchema,
   type ObservationsResponse,
   ObservationsResponseSchema,
+  RESORTS_CATALOG,
+  UNAVAILABLE_SLUGS_HEADER,
+  getResortBySlug,
 } from "@cirque/contracts";
+import { z } from "zod";
 import { createApp } from "../src/app";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
+import { MAX_STALE_FORECAST_AGE_MS } from "../src/pipeline/service";
 import { FORECAST_CACHE_CONTROL } from "../src/routes/forecast";
 import { OBSERVATIONS_CACHE_CONTROL } from "../src/routes/observations";
 import {
-  FALLBACK_TTL_MS,
+  FORECAST_FAILURE_TTL_MS,
   FORECAST_TTL_MS,
   clearInMemoryCaches,
   getCachedForecast,
@@ -17,6 +25,7 @@ import {
   putCachedForecast,
   putCachedObservations,
 } from "../src/storage/cache";
+import { refreshFeaturedResorts } from "../src/scheduled";
 import type { Env } from "../src/types";
 
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
@@ -190,23 +199,67 @@ describe("forecast serving and caching path", () => {
     expect(JSON.parse(store.get("forecasts/alta.json")!).data.provenance.cacheStatus).toBe("live");
   });
 
-  it("serves an uncacheable fallback once the cached forecast expires, then recovers", async () => {
+  it.each([
+    ["curated resort", ALTA_FORECAST, FORECAST_CACHE_CONTROL],
+    [
+      "point forecast",
+      "/v1/forecast/point?lat=40.59&lon=-111.64&elevationM=2800",
+      "public, max-age=300, s-maxage=1800",
+    ],
+  ])("serves the last real forecast as stale once it expires, then recovers: %s", async (_, path, liveCacheControl) => {
     const { state, fetchFn } = createUpstream();
     const { env } = createBucket();
     const app = createApp({ fetchFn });
-    await getForecast(app, ALTA_FORECAST, env);
+    const live = await getForecast(app, path, env);
 
     state.up = false;
     setSystemTime(NOW + FORECAST_TTL_MS);
-    const outage = await getForecast(app, ALTA_FORECAST, env);
-    expect(outage.forecast.provenance.cacheStatus).toBe("fallback");
+    const outage = await getForecast(app, path, env);
+    expect(outage.forecast).toEqual({
+      ...live.forecast,
+      provenance: { ...live.forecast.provenance, cacheStatus: "stale" },
+    });
     expect(outage.cacheControl).toBe("no-store");
 
     state.up = true;
-    setSystemTime(NOW + FORECAST_TTL_MS + FALLBACK_TTL_MS);
-    const recovered = await getForecast(app, ALTA_FORECAST, env);
+    setSystemTime(NOW + FORECAST_TTL_MS + FORECAST_FAILURE_TTL_MS);
+    const recovered = await getForecast(app, path, env);
     expect(recovered.forecast.provenance.cacheStatus).toBe("live");
-    expect(recovered.cacheControl).toBe(FORECAST_CACHE_CONTROL);
+    expect(recovered.cacheControl).toBe(liveCacheControl);
+  });
+
+  it("finds a point's last real forecast in the edge cache for 12 hours, never the bucket", async () => {
+    const { state, fetchFn } = createUpstream();
+    const { env, store } = createBucket();
+    const app = createApp({ fetchFn });
+    const path = "/v1/forecast/point?lat=40.59&lon=-111.64";
+    const edge = new Map<string, { body: string; expiresAt: number }>();
+    const cache = {
+      match: async (url: string) => {
+        const hit = edge.get(url);
+        return hit && hit.expiresAt > Date.now() ? new Response(hit.body) : undefined;
+      },
+      put: async (url: string, res: Response) => {
+        const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get("cache-control") ?? "")?.[1]);
+        edge.set(url, { body: await res.text(), expiresAt: Date.now() + maxAge * 1000 });
+      },
+    };
+    await withCacheApi(cache, async () => {
+      await getForecast(app, path, env);
+      expect([...store.keys()]).toEqual([]);
+
+      state.up = false;
+      setSystemTime(NOW + 12 * 3_600_000 - 1000);
+      clearInMemoryCaches();
+      const { forecast } = await getForecast(app, path, env);
+      expect(forecast.provenance).toMatchObject({
+        cacheStatus: "stale",
+        generatedAt: new Date(NOW).toISOString(),
+      });
+
+      setSystemTime(NOW + 12 * 3_600_000 + 1);
+      expect((await app.request(path, undefined, env)).status).toBe(503);
+    });
   });
 
   it("expires forecasts and observations exactly at their TTL in both R2 and memory", async () => {
@@ -304,7 +357,7 @@ describe("forecast serving and caching path", () => {
     expect(res.headers.get("Cache-Control")).toBe(OBSERVATIONS_CACHE_CONTROL);
   });
 
-  it("never caches synthetic observations served after the measured copy expires", async () => {
+  it("serves saved readings during a station outage without storing them again", async () => {
     const { fetchFn, state } = createUpstream();
     state.up = false;
     const { env, store } = createBucket();
@@ -317,6 +370,9 @@ describe("forecast serving and caching path", () => {
       const res = await app.request(ALTA_OBSERVATIONS, undefined, env);
       expect(res.status).toBe(200);
       expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(ObservationsResponseSchema.parse(await res.json())).toEqual(
+        JSON.parse(stored!).data,
+      );
       expect(state.calls).toBe(expectedCalls);
     }
     expect(store.get("observations/alta.json")).toBe(stored);
@@ -347,5 +403,184 @@ describe("forecast serving and caching path", () => {
       const { forecast } = await getForecast(app, `/v1/forecast/point?${query}`);
       expect(forecast.bands.mid.elevationM).toBe(2400);
     }
+  });
+
+  const OUTAGES: Array<[string, FetcherLike]> = [
+    ["HTTP 500", async () => new Response("down", { status: 500 })],
+    ["HTTP 429", async () => new Response("{}", { status: 429 })],
+    [
+      "a timeout",
+      async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+    ],
+    ["empty hours", async () => Response.json({ hourly: { time: [] } })],
+    ["bad JSON", async () => new Response('{"hourly":{"time":["2026-')],
+  ];
+
+  it.each(OUTAGES)(
+    "serves a real forecast up to 12 h old as stale, then 503, on %s",
+    async (_, fetchFn) => {
+      const { env, store } = createBucket();
+      const live = await getForecast(createApp(createUpstream()), ALTA_FORECAST, env);
+      const stored = store.get("forecasts/alta.json");
+      const down = createApp({ fetchFn });
+
+      setSystemTime(NOW + MAX_STALE_FORECAST_AGE_MS);
+      const old = await getForecast(down, ALTA_FORECAST, env);
+      expect(old.forecast.provenance).toEqual({
+        ...live.forecast.provenance,
+        cacheStatus: "stale",
+      });
+      expect(old.cacheControl).toBe("no-store");
+
+      setSystemTime(NOW + MAX_STALE_FORECAST_AGE_MS + 1);
+      const tooOld = await down.request(ALTA_FORECAST, undefined, env);
+      expect(tooOld.status).toBe(503);
+      expect(ForecastUnavailableResponseSchema.parse(await tooOld.json()).error).toBe(
+        "forecast_unavailable",
+      );
+      expect(tooOld.headers.get("Retry-After")).toBe("120");
+      expect(tooOld.headers.get("Cache-Control")).toBe("no-store");
+      expect(tooOld.headers.get("Access-Control-Expose-Headers")).toContain("Retry-After");
+      expect(store.get("forecasts/alta.json")).toBe(stored);
+    },
+  );
+
+  it("asks the models once for two requests within 2 minutes of a failure", async () => {
+    const { state, fetchFn } = createUpstream();
+    state.up = false;
+    const app = createApp({ fetchFn });
+    for (const path of [ALTA_FORECAST, "/v1/forecast/point?lat=40.59&lon=-111.64"]) {
+      state.calls = 0;
+      expect((await app.request(path)).status).toBe(503);
+      expect((await app.request(path)).status).toBe(503);
+      expect(state.calls).toBe(1);
+    }
+  });
+
+  /** Upstream that fails only for the given resorts. */
+  function failingFor(slugs: string[]): FetcherLike {
+    const latitudes = new Set(slugs.map((slug) => String(getResortBySlug(slug)!.latitude)));
+    return async (input) =>
+      latitudes.has(new URL(String(input)).searchParams.get("latitude") ?? "")
+        ? new Response("down", { status: 503 })
+        : Response.json(openMeteoPayload());
+  }
+
+  it("ranks the resorts it has and lists the ones it does not", async () => {
+    const down = ["alta", "zermatt", "niseko"];
+    const app = createApp({ fetchFn: failingFor(down) });
+
+    const dashboardRes = await app.request("/v1/dashboard?limit=100");
+    expect(dashboardRes.status).toBe(200);
+    expect(dashboardRes.headers.get("Cache-Control")).toBe("no-store");
+    const dashboard = DashboardResponseSchema.parse(await dashboardRes.json());
+    expect(dashboard.unavailableSlugs?.toSorted()).toEqual(down.toSorted());
+    expect(dashboard.leaders).toHaveLength(RESORTS_CATALOG.length - down.length);
+    expect(dashboard.leaders.some((item) => down.includes(item.slug))).toBe(false);
+
+    const compareRes = await app.request("/v1/compare?slugs=alta,snowbird");
+    expect(compareRes.status).toBe(200);
+    expect(compareRes.headers.get(UNAVAILABLE_SLUGS_HEADER)).toBe("alta");
+    expect(compareRes.headers.get("Access-Control-Expose-Headers")).toContain(
+      UNAVAILABLE_SLUGS_HEADER,
+    );
+    const items = z.array(CompareResortItemSchema).parse(await compareRes.json());
+    expect(items.map((item) => item.slug)).toEqual(["snowbird"]);
+  });
+
+  it("marks a resort ranked on an old forecast and says when it was made", async () => {
+    const { env } = createBucket();
+    await getForecast(createApp(createUpstream()), ALTA_FORECAST, env);
+    setSystemTime(NOW + 5 * 3_600_000);
+    const app = createApp({ fetchFn: failingFor(["alta"]) });
+    const res = await app.request("/v1/compare?slugs=alta,snowbird", undefined, env);
+    const items = z.array(CompareResortItemSchema).parse(await res.json());
+    expect(items.map(({ slug, stale, generatedAt }) => ({ slug, stale, generatedAt }))).toEqual([
+      { slug: "alta", stale: true, generatedAt: new Date(NOW).toISOString() },
+      {
+        slug: "snowbird",
+        stale: undefined,
+        generatedAt: new Date(NOW + 5 * 3_600_000).toISOString(),
+      },
+    ]);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("refreshes stations even when every forecast fails, and reports the failures", async () => {
+    const { env, store } = createBucket();
+    const reading = (hoursAgo: number, value: number) => ({
+      date: new Date(NOW - hoursAgo * 3_600_000).toISOString(),
+      value,
+    });
+    const { refreshed, failed } = await refreshFeaturedResorts(env, {
+      fetchFn: async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname !== "wcc.sc.egov.usda.gov") return new Response("down", { status: 503 });
+        const triplets = url.searchParams.get("stationTriplets")!.split(",");
+        return Response.json(
+          triplets.map((stationTriplet) => ({
+            stationTriplet,
+            data: [
+              { stationElement: { elementCode: "SNWD" }, values: [reading(24, 40), reading(1, 44)] },
+            ],
+          })),
+        );
+      },
+    });
+    expect(refreshed).toEqual([]);
+    expect(failed).toContain("alta");
+    expect([...store.keys()].some((key) => key.startsWith("forecasts/"))).toBe(false);
+    expect(store.has("observations/alta.json")).toBe(true);
+  });
+
+  it("keeps saved readings when the station feed answers without any", async () => {
+    const { env, store } = createBucket();
+    const measured = measuredObservations();
+    await putCachedObservations(env, "alta", measured);
+    const stored = store.get("observations/alta.json");
+
+    setSystemTime(NOW + OBSERVATIONS_TTL_MS);
+    const app = createApp({ fetchFn: async () => Response.json([]) });
+    const res = await app.request(ALTA_OBSERVATIONS, undefined, env);
+    expect(ObservationsResponseSchema.parse(await res.json())).toEqual(measured);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(store.get("observations/alta.json")).toBe(stored);
+  });
+
+  it("ignores station copies from versions that stored typical values as readings", async () => {
+    const { fetchFn, state } = createUpstream();
+    state.up = false;
+    const { env, store } = createBucket();
+    store.set(
+      "observations/alta.json",
+      JSON.stringify({ storedAt: NOW, data: measuredObservations() }),
+    );
+    const res = await createApp({ fetchFn }).request(ALTA_OBSERVATIONS, undefined, env);
+    const observations = ObservationsResponseSchema.parse(await res.json());
+    expect(observations.stations).toEqual([]);
+    expect(observations.unavailableStations?.map((s) => s.stationName)).toContain("Snowbird");
+  });
+
+  it("drops saved readings once they are over 24 hours old and names the station", async () => {
+    const { fetchFn, state } = createUpstream();
+    state.up = false;
+    const { env } = createBucket();
+    const measured = measuredObservations();
+    await putCachedObservations(env, "alta", measured);
+    const app = createApp({ fetchFn });
+    const read = async () => {
+      const res = await app.request(ALTA_OBSERVATIONS, undefined, env);
+      return ObservationsResponseSchema.parse(await res.json());
+    };
+
+    setSystemTime(NOW + 24 * 3_600_000);
+    expect(await read()).toEqual(measured);
+
+    setSystemTime(NOW + 24 * 3_600_000 + 1);
+    const expired = await read();
+    expect(expired.stations).toEqual([]);
+    expect(expired.unavailableStations?.map((s) => s.stationName)).toContain("Snowbird");
   });
 });

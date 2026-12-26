@@ -3,18 +3,21 @@ import {
   AlertSeveritySchema,
   type AlertsResponse,
   AlertsResponseSchema,
+  type AlertsStatus,
   type WeatherAlert,
   WeatherAlertSchema,
   getResortBySlug,
 } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
-import { getCachedAlerts, putCachedAlerts } from "../storage/cache";
+import { getCachedAlerts, getSavedAlerts, putCachedAlerts } from "../storage/cache";
 import type { RuntimeDeps } from "../types";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active";
 const NWS_USER_AGENT = "CirqueWeather/0.1 (open-source)";
 const NWS_TIMEOUT_MS = 5000;
+/** How long the last answer keeps being shown, as "could not be checked", while NWS is down. */
+const MAX_SAVED_ALERTS_AGE_MS = 12 * 3600_000;
 
 interface NwsFeature {
   id?: unknown;
@@ -99,6 +102,10 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
   return alerts;
 }
 
+function withoutExpired(alerts: WeatherAlert[], nowMs: number): WeatherAlert[] {
+  return alerts.filter((alert) => !(Date.parse(alert.expiresAt) <= nowMs));
+}
+
 export const ALERTS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
 
 /**
@@ -113,18 +120,23 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         return status(404, { error: "Resort not found", slug: params.slug });
       }
 
-      const nowIso = new Date().toISOString();
-      const emptyResponse = (): AlertsResponse =>
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const answer = (
+        alertsStatus: AlertsStatus,
+        known?: Pick<AlertsResponse, "alerts" | "updatedAt">,
+      ): AlertsResponse =>
         AlertsResponseSchema.parse({
           resortSlug: resort.slug,
           resortName: resort.name,
-          alerts: [],
-          updatedAt: nowIso,
+          alerts: withoutExpired(known?.alerts ?? [], nowMs),
+          updatedAt: known?.updatedAt ?? nowIso,
+          status: alertsStatus,
         });
 
       if (resort.country !== "US") {
         set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
-        return emptyResponse();
+        return answer("not_covered");
       }
 
       const { env } = getRequestRuntime();
@@ -133,14 +145,20 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         const cached = await getCachedAlerts(env, resort.slug);
         if (cached) {
           set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
-          return cached;
+          return answer("current", cached);
         }
       }
 
       const unavailableResponse = async (): Promise<AlertsResponse> => {
         set.headers["Cache-Control"] = "no-store";
-        // Never report "no alerts" over a still-valid cached warning
-        return (await getCachedAlerts(env, resort.slug)) ?? emptyResponse();
+        // Never drop a warning we know about just because NWS cannot be reached
+        const cached = await getCachedAlerts(env, resort.slug);
+        if (cached) return answer("current", cached);
+        const saved = await getSavedAlerts(env, resort.slug);
+        if (!saved) return answer("unavailable");
+        const { updatedAt } = saved;
+        const isRecent = nowMs - Date.parse(updatedAt) <= MAX_SAVED_ALERTS_AGE_MS;
+        return answer("unavailable", { updatedAt, alerts: isRecent ? saved.alerts : [] });
       };
 
       const fetchFn = deps?.fetchFn ?? fetch;
@@ -160,11 +178,11 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         }
 
         const payload = (await response.json()) as NwsAlertsPayload;
-        const features = Array.isArray(payload?.features) ? payload.features : [];
-        const alertsResponse = AlertsResponseSchema.parse({
-          resortSlug: resort.slug,
-          resortName: resort.name,
-          alerts: mapNwsFeatures(features, nowIso),
+        if (!Array.isArray(payload?.features)) {
+          return await unavailableResponse();
+        }
+        const alertsResponse = answer("current", {
+          alerts: mapNwsFeatures(payload.features, nowIso),
           updatedAt: nowIso,
         });
 
@@ -189,6 +207,11 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       query: t.Object({
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
+      detail: {
+        summary: "Weather alerts",
+        description:
+          "Only `status: \"current\"` with an empty list means no alerts. `unavailable`: the National Weather Service could not be checked; unexpired alerts from the last 12 hours stay listed and `updatedAt` is when it was last reached. `not_covered`: no service covers the resort.",
+      },
     },
   );
 }

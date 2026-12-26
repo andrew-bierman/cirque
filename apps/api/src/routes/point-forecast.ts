@@ -181,7 +181,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
       });
       const forecast = applyRequestedPointMetadata(rawForecast, name, region);
       set.headers["Cache-Control"] =
-        forecast.provenance.cacheStatus === "fallback" ? "no-store" : EDGE_CACHE_CONTROL;
+        forecast.provenance.cacheStatus === "stale" ? "no-store" : EDGE_CACHE_CONTROL;
 
       return forecast;
     },
@@ -196,6 +196,11 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         timezone: t.Optional(t.String({ maxLength: 128 })),
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
+      detail: {
+        summary: "Forecast for any point",
+        description:
+          "Model output only. When the weather models cannot be reached and no unexpired copy exists, the answer is 503 `forecast_unavailable` with `Retry-After`.",
+      },
     },
   );
 }

@@ -941,6 +941,44 @@ test("widgets surface unknown messages, empty leader state, safe root URL fallba
         ["Alta", "30 cm / 7d"],
         ["Snowbird", ""],
       ]);
+
+      // Both widgets say when a forecast is old, and the leaderboard names resorts without one
+      const generatedAt = "2026-12-19T07:00:00.000Z";
+      const madeAt = new Date(generatedAt).toLocaleString();
+      const oldForecastEls = runWidgetScript(
+        forecastHtml,
+        {
+          toolOutput: {
+            data: {
+              resortSlug: "alta",
+              briefing: { headline: "10 cm by Friday" },
+              provenance: { cacheStatus: "stale", generatedAt },
+            },
+          },
+        },
+        ["name", "summary", "bands", "btn-obs", "btn-open"],
+      );
+      expect(oldForecastEls.get("summary")?.textContent).toBe(
+        `Weather models could not be reached. This is an older forecast, made ${madeAt}. 10 cm by Friday`,
+      );
+      const partialDashEls = runWidgetScript(
+        dashHtml,
+        {
+          toolOutput: {
+            data: {
+              leaders: [{ slug: "alta", name: "Alta", snow48h: { p50Cm: 12 }, stale: true, generatedAt }],
+              unavailableSlugs: ["snowbird"],
+            },
+          },
+        },
+        ["rows"],
+      );
+      const [oldRow, gaps] = partialDashEls.get("rows")?.children ?? [];
+      expect(oldRow?.children.map((n) => n.textContent)).toEqual([
+        "Alta",
+        `12 cm / 48h (older forecast, made ${madeAt})`,
+      ]);
+      expect(gaps?.textContent).toBe("No current forecast: snowbird");
     },
   );
 });

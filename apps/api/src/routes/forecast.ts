@@ -24,7 +24,7 @@ export function createForecastRouter(deps?: RuntimeDeps) {
         waitUntil: getWaitUntil(),
       });
       set.headers["Cache-Control"] =
-        forecast.provenance.cacheStatus === "fallback" ? "no-store" : FORECAST_CACHE_CONTROL;
+        forecast.provenance.cacheStatus === "stale" ? "no-store" : FORECAST_CACHE_CONTROL;
       return forecast;
     },
     {
@@ -34,6 +34,11 @@ export function createForecastRouter(deps?: RuntimeDeps) {
       query: t.Object({
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
+      detail: {
+        summary: "Resort forecast",
+        description:
+          "Model output only. When the weather models cannot be reached, the last real forecast is returned for up to 12 hours after it was made, with `provenance.cacheStatus: \"stale\"`. After that the answer is 503 `forecast_unavailable` with `Retry-After`.",
+      },
     },
   );
 }

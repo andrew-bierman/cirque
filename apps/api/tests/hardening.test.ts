@@ -13,9 +13,9 @@ import {
   CIRQUE_GLOBAL_MODEL_R2_KEY,
   DEFAULT_CIRQUE_EDGE_MODEL,
 } from "@cirque/weather-core";
+import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import { createApp } from "../src/app";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
-import { buildFallbackForecast } from "../src/pipeline/forecast";
 import { DASHBOARD_CACHE_CONTROL } from "../src/routes/dashboard";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import { buildPointForecastCacheKey } from "../src/routes/point-forecast";

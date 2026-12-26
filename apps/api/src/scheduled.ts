@@ -32,19 +32,26 @@ async function refreshResortBatch(
       batch.map(async (resort) => {
         const resortEdgeModels =
           resort.country.trim().toUpperCase() === "US" ? usEdgeModels : globalEdgeModels;
-        const forecast = await getOrFetchForecast(resort, env, {
-          refresh: true,
-          fetchFn: options?.fetchFn,
-          edgeModels: resortEdgeModels ?? undefined,
-        });
-        if (env.DB && resortEdgeModels) {
-          await archiveForecastLedger(env, forecast, resortEdgeModels.shortHorizon.version);
-        }
+        const [forecast] = await Promise.allSettled([
+          getOrFetchForecast(resort, env, {
+            refresh: true,
+            fetchFn: options?.fetchFn,
+            edgeModels: resortEdgeModels ?? undefined,
+          }),
+        ]);
+        // Stations are a separate feed: refresh them even when the models failed
         if (resort.stations.some((s) => s.network === "SNOTEL")) {
           await getOrFetchObservations(resort, env, {
             refresh: true,
             fetchFn: options?.fetchFn,
           });
+        }
+        if (forecast.status === "rejected") throw forecast.reason;
+        if (forecast.value.provenance.cacheStatus !== "live") {
+          throw new Error(`Models unavailable for ${resort.slug}; kept the earlier forecast`);
+        }
+        if (env.DB && resortEdgeModels) {
+          await archiveForecastLedger(env, forecast.value, resortEdgeModels.shortHorizon.version);
         }
         return resort.slug;
       }),
@@ -122,10 +129,11 @@ const defaultScheduledDeps: ScheduledDeps = {
 };
 
 async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<void> {
-  const { refreshed } = await deps.refreshFeaturedResorts(env);
-  const seen = new Set(refreshed);
+  // A resort that failed is not retried in a later group: the next run asks again
+  const featured = await deps.refreshFeaturedResorts(env);
+  const seen = new Set([...featured.refreshed, ...featured.failed]);
   const snotel = await deps.refreshSnotelResorts(env, { excludeSlugs: seen });
-  for (const slug of snotel.refreshed) seen.add(slug);
+  for (const slug of [...snotel.refreshed, ...snotel.failed]) seen.add(slug);
   await deps.refreshInternationalResorts(env, { excludeSlugs: seen });
   try {
     await deps.scoreClosedLedgerEntries(env, { maxBatch: 50 });

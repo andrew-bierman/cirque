@@ -1,7 +1,7 @@
 export {
   EUROPEAN_COUNTRIES,
   MODEL_SPECS,
-  buildFallbackForecast,
+  ForecastUnavailableError,
   computeHourlyHighlights,
   forecastToCompareItem,
   generateResortForecast,

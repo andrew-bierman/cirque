@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { getResortBySlug } from "@cirque/contracts";
-import { buildFallbackForecast } from "@cirque/weather-core";
+import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import {
   type CirqueUiSpec,
   CirqueUiSpecSchema,
