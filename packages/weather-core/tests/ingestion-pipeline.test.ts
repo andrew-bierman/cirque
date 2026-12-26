@@ -616,6 +616,25 @@ describe("SNOTEL ingestion", () => {
     expect(observations.stations[0]).not.toHaveProperty("densityPct");
   });
 
+  it("uses readings from the time of the last depth when that sensor falls behind", async () => {
+    const hourly = (value: (hoursAgo: number) => number, latestHoursAgo: number) =>
+      Array.from({ length: 24 }, (_, i) => {
+        const hoursAgo = latestHoursAgo + i;
+        return {
+          date: new Date(NOW.getTime() - hoursAgo * 3600_000).toISOString(),
+          value: value(hoursAgo),
+        };
+      });
+    const observations = await observeOnly([
+      element("SNWD", "in", hourly(() => 40, 8)),
+      element("WTEQ", "in", hourly((h) => (h === 8 ? 12 : 20), 0)),
+      element("TOBS", "degF", hourly((h) => (h === 8 ? 14 : 32), 0)),
+    ]);
+    expect(observations.stations[0]).toMatchObject({ sweMm: 304.8, tempC: -10 });
+    expect(observations.stations[0]?.missing).not.toContain("tempC");
+    expect(observations.stations[0]?.missing).not.toContain("sweMm");
+  });
+
   it("omits `missing` when every value was reported", async () => {
     const observations = await observeOnly([
       element("SNWD", "in", [

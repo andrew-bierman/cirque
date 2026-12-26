@@ -205,11 +205,12 @@ function parseStationPayload(
   };
   // Other sensors must have reported around the same time to describe the same conditions
   const valueNearDepth = (series: SnotelTimestampedValue[]): number | null => {
-    const latest = series[series.length - 1];
-    return latest &&
-      Math.abs(latest.timestampMs - latestDepth.timestampMs) <= OBSERVATION_LOOKBACK_TOLERANCE_MS
-      ? roundTo(latest.value, 1)
-      : null;
+    const nearest = findNearestSeriesValue(
+      series,
+      latestDepth.timestampMs,
+      OBSERVATION_LOOKBACK_TOLERANCE_MS,
+    );
+    return nearest ? roundTo(nearest.value, 1) : null;
   };
 
   const snow24hCm = depthGainSince(24);
