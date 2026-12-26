@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Official Cirque plugin marketplace for Claude Code and Claude Desktop.",
-    "version": "1.5.54"
+    "version": "1.5.55"
   },
   "plugins": [
     {
       "name": "cirque",
       "source": "./",
       "description": "Elevation-calibrated mountain snow forecasts, SNOTEL telemetry, canyon road status, and cirque-3.0-conus / cirque-3.0-global benchmarks.",
-      "version": "1.5.54",
+      "version": "1.5.55",
       "category": "weather"
     }
   ]
