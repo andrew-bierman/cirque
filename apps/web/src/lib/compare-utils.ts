@@ -23,6 +23,17 @@ export function getPowderThresholdLabel(
   return unit === "imperial" ? option.imperialLabel : option.metricLabel;
 }
 
+export function matchesRegionFilter(
+  { slug, country }: { slug: string; country: string },
+  regionFilter: RegionFilter,
+  savedCuratedSlugs: ReadonlySet<string>,
+): boolean {
+  if (regionFilter === "all") return true;
+  if (regionFilter === "saved") return savedCuratedSlugs.has(slug);
+  const latitude = getResortBySlug(slug)?.latitude ?? 0;
+  return getContinentForResort({ country, latitude }) === regionFilter;
+}
+
 export function filterCompareItems(
   items: CompareResortItem[],
   regionFilter: RegionFilter,
@@ -32,17 +43,9 @@ export function filterCompareItems(
   const minSnow48hCm =
     POWDER_THRESHOLD_OPTIONS.find((opt) => opt.key === powderThreshold)?.minSnow48hCm ?? 0;
 
-  return items.filter((item) => {
-    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) {
-      return false;
-    }
-    if (regionFilter === "all") {
-      return true;
-    }
-    if (regionFilter === "saved") {
-      return savedCuratedSlugs.has(item.slug);
-    }
-    const latitude = getResortBySlug(item.slug)?.latitude ?? 0;
-    return getContinentForResort({ country: item.country, latitude }) === regionFilter;
-  });
+  return items.filter(
+    (item) =>
+      (minSnow48hCm === 0 || item.snow48h.p50Cm >= minSnow48hCm) &&
+      matchesRegionFilter(item, regionFilter, savedCuratedSlugs),
+  );
 }

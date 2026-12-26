@@ -8,8 +8,10 @@ import {
   fetchPointForecast,
   fetchResorts,
 } from "@/lib/api";
+import { describeForecast, isTooOldToShow } from "@/lib/data-source";
 import { formatCachedAgeLabel, useOnlineStatus } from "@/lib/query-persistence";
 import type { AppTab } from "@/lib/search-params";
+import { useNow } from "@/lib/use-now";
 import { RESORTS_CATALOG, type SearchLocationResult, getResortBySlug } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -80,6 +82,8 @@ export function useAppQueries({
     queryFn: ({ signal }) => fetchAlerts(activeResort.slug, { signal }),
     enabled: activeTab === "forecast" && !pointLocation,
     staleTime: 1000 * 60 * 10,
+    // An open page must not keep showing "no alerts" from hours ago
+    refetchInterval: 1000 * 60 * 15,
   });
 
   const observationsQuery = useQuery({
@@ -111,7 +115,13 @@ export function useAppQueries({
   });
 
   const isOnline = useOnlineStatus();
-  const rawForecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
+  const now = useNow();
+  const loadedForecast = pointLocation ? pointForecastQuery.data : curatedForecastQuery.data?.data;
+  const forecastFailed = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
+  const rawForecast =
+    loadedForecast && forecastFailed && isTooOldToShow(loadedForecast, now)
+      ? undefined
+      : loadedForecast;
 
   const isOfflinePreview = hasOfflineFallback([
     !isOnline,
@@ -120,7 +130,7 @@ export function useAppQueries({
     dashboardQuery.data?.fromFallback,
     accuracyQuery.data?.fromFallback,
     resortsQuery.data?.fromFallback,
-    rawForecast?.provenance.cacheStatus === "fallback",
+    rawForecast && describeForecast(rawForecast, now).state === "sample",
   ]);
 
   const latestDataUpdatedAt = Math.max(
@@ -136,6 +146,7 @@ export function useAppQueries({
     : null;
 
   return {
+    now,
     resorts,
     activeResort,
     curatedForecastQuery,

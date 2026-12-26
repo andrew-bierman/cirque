@@ -1,3 +1,4 @@
+import { formatReading, formatTimeWithAge } from "@/lib/data-source";
 import {
   type BasemapMode,
   type ClickedPointState,
@@ -55,6 +56,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 export interface UseMapControllerOptions {
   resorts: Resort[];
   compareItems: CompareResortItem[];
+  unavailableResorts: Resort[];
   observations: SnotelObservation[];
   unit: UnitSystem;
   theme: ThemeMode;
@@ -69,6 +71,7 @@ export interface UseMapControllerOptions {
 export function useMapController({
   resorts,
   compareItems,
+  unavailableResorts,
   observations,
   unit,
   theme,
@@ -101,7 +104,7 @@ export function useMapController({
     };
   }, [activePointLocation, resorts, selectedSlug]);
 
-  const liveSnowLineM = useMemo(() => {
+  const forecastSnowLineM = useMemo(() => {
     const mid = activeForecast?.bands.mid;
     const candidate =
       mid?.hourly[0]?.snowLineM ??
@@ -109,8 +112,11 @@ export function useMapController({
       mid?.daily[0]?.snowLineMinM;
     return typeof candidate === "number" && Number.isFinite(candidate)
       ? Math.round(candidate)
-      : DEFAULT_SNOWLINE_M;
+      : null;
   }, [activeForecast]);
+
+  // The map style needs a height even while the layer is off for want of a forecast
+  const liveSnowLineM = forecastSnowLineM ?? DEFAULT_SNOWLINE_M;
 
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [is3d, setIs3d] = useState(true);
@@ -118,7 +124,8 @@ export function useMapController({
     () => Math.abs(DEFAULT_3D_BEARING) > 0.25,
   );
   const [basemap, setBasemap] = useState<BasemapMode>("winter");
-  const [showSnowLine, setShowSnowLine] = useState(false);
+  const [wantsSnowLine, setShowSnowLine] = useState(false);
+  const showSnowLine = wantsSnowLine && forecastSnowLineM !== null;
   const [showAspect, setShowAspect] = useState(false);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [showSkiRuns, setShowSkiRuns] = useState(false);
@@ -207,6 +214,10 @@ export function useMapController({
       })
       .filter((pin): pin is ResortPinDatum => pin !== null);
   }, [compareItems, resorts]);
+
+  // Stations always belong to the selected resort
+  const stationTimezone =
+    resorts.find(({ slug }) => slug === selectedSlug)?.timezone ?? "UTC";
 
   const stationCoordsById = useMemo(() => {
     const coords = new Map<string, { latitude: number; longitude: number }>();
@@ -470,7 +481,11 @@ export function useMapController({
       const elevationFt = Math.round(mToFt(obs.elevationM));
       const elevationM = Math.round(obs.elevationM);
       const snowDepth = formatSnow(obs.snowDepthCm, unit);
-      const sweDisplay = `${formatSwe(obs.sweMm, unit)}${unit === "imperial" ? ` (${Math.round(obs.sweMm)} mm)` : ""}`;
+      const sweDisplay = formatReading(
+        obs,
+        "sweMm",
+        (sweMm) => `${formatSwe(sweMm, unit)}${unit === "imperial" ? ` (${Math.round(sweMm)} mm)` : ""}`,
+      );
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -489,6 +504,7 @@ export function useMapController({
             <span>Snow Depth: <strong>${escapeHtml(snowDepth)}</strong></span>
             <span>SWE: <strong>${escapeHtml(sweDisplay)}</strong></span>
           </div>
+          <p class="cirque-map-popup-meta tabular-nums">Read ${escapeHtml(formatTimeWithAge(obs.observedAt, stationTimezone, Date.now()))}</p>
         </div>`,
       );
       const handlePinClick = (event: MouseEvent) => {
@@ -514,7 +530,7 @@ export function useMapController({
       for (const m of created) m.remove();
       if (snotelMarkersRef.current === created) snotelMarkersRef.current = [];
     };
-  }, [observations, showSnotel, stationCoordsById, unit]);
+  }, [observations, showSnotel, stationCoordsById, stationTimezone, unit]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -562,6 +578,26 @@ export function useMapController({
       );
     }
 
+    for (const resort of unavailableResorts) {
+      const isSelected = !activePointLocation && resort.slug === selectedSlug;
+      if (isSelected) hasSelectedMarkerInPins = true;
+      createdMarkers.push(
+        createSnowPinMarker({
+          map,
+          name: resort.name,
+          latitude: resort.latitude,
+          longitude: resort.longitude,
+          snowCm: null,
+          powderScore: null,
+          hasNoForecast: true,
+          snowWindow,
+          unit,
+          isSelected,
+          onClick: () => onSelectResortRef.current(resort.slug),
+        }),
+      );
+    }
+
     if (selectedTarget && (selectedTarget.isCustomPoint || !hasSelectedMarkerInPins)) {
       const midBand = activeForecast?.bands.mid ?? null;
       const snowCm = midBand ? getSnowCmForWindow(midBand, snowWindow) : null;
@@ -597,7 +633,7 @@ export function useMapController({
       for (const m of createdMarkers) m.remove();
       if (resortMarkersRef.current === createdMarkers) resortMarkersRef.current = [];
     };
-  }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unit]);
+  }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unavailableResorts, unit]);
 
   const handleSelectPreset = (preset: RegionPreset) => {
     setRegionPreset(preset);
@@ -627,13 +663,18 @@ export function useMapController({
     Number(showSnotel && observations.length > 0) +
     Number(showRadar && radarAvailable) +
     Number(showSnowHalos);
-  const formattedSnowLine = formatElevation(liveSnowLineM, unit);
+  const formattedSnowLine =
+    forecastSnowLineM === null ? null : formatElevation(forecastSnowLineM, unit);
+  const filteredUnavailableResorts = unavailableResorts.filter(
+    (resort) => regionPreset === "all" || getContinentForResort(resort) === regionPreset,
+  );
 
   return {
     containerRef,
     layersOverlayRef,
     pins,
     filteredFallbackPins,
+    filteredUnavailableResorts,
     snowWindow,
     setSnowWindow,
     is3d,

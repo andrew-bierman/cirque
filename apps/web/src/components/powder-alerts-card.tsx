@@ -108,10 +108,13 @@ function AddPowderAlertForm({
 export function PowderAlertsCard({
   resorts,
   items,
+  unavailableResorts,
   unit,
 }: {
   resorts: Resort[];
   items: CompareResortItem[];
+  /** Resorts with no current forecast, which no rule can be checked against. */
+  unavailableResorts: Resort[];
   unit: UnitSystem;
 }) {
   const [storedRules, setRules] = useAtom(powderAlertRulesAtom);
@@ -119,6 +122,13 @@ export function PowderAlertsCard({
   const rules = useIsHydrated() ? storedRules : NO_RULES;
   const isAtLimit = rules.length >= MAX_POWDER_ALERT_RULES;
   const matches = useMemo(() => evaluatePowderAlerts(items, rules), [items, rules]);
+
+  const enabledRules = rules.filter(({ isEnabled }) => isEnabled);
+  const uncheckedNames = unavailableResorts
+    .filter(({ slug }) =>
+      enabledRules.some(({ resortSlug }) => resortSlug === null || resortSlug === slug),
+    )
+    .map(({ name }) => name);
 
   return (
     <Card data-testid="powder-alerts-card">
@@ -196,6 +206,12 @@ export function PowderAlertsCard({
                   </li>
                 ))}
               </ul>
+            )}
+
+            {items.length > 0 && uncheckedNames.length > 0 && (
+              <p className="text-xs text-ink-secondary">
+                Not checked, no current forecast: {uncheckedNames.join(", ")}
+              </p>
             )}
 
             <ul aria-label="Powder alert rules" className="space-y-2">

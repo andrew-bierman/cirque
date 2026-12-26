@@ -4,12 +4,12 @@ import { ForecastTelemetryTabs } from "@/components/forecast-telemetry-tabs";
 import { HourlyStrip } from "@/components/hourly-strip";
 import { StaleDataRetryBanner } from "@/components/query-error-card";
 import { ResortHeader } from "@/components/resort-header";
-import type { AlertsStatus } from "@/components/telemetry-panels";
 import { TravelCorridorCard } from "@/components/travel-corridor-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { type AlertsSource, describeForecast } from "@/lib/data-source";
 import { type ForecastHorizon, deriveHourlyDays } from "@/lib/hourly";
 import type { UnitSystem } from "@/lib/units";
 import type {
@@ -19,7 +19,6 @@ import type {
   ObservationsResponse,
   Resort,
   SearchLocationResult,
-  WeatherAlert,
 } from "@cirque/contracts";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -40,9 +39,8 @@ export interface ForecastViewProps {
   unit: UnitSystem;
   isSaved: boolean;
   onToggleSave: () => void;
-  alerts: WeatherAlert[];
-  /** Fetch state of the alerts feed; defaults to "ok" (alerts list is authoritative). */
-  alertsStatus?: AlertsStatus;
+  alerts: AlertsSource;
+  now: number | null;
   onRetryAlerts?: () => void;
   observations?: ObservationsResponse;
   observationsLoading: boolean;
@@ -143,7 +141,7 @@ export function ForecastView({
   isSaved,
   onToggleSave,
   alerts,
-  alertsStatus = "ok",
+  now,
   onRetryAlerts,
   observations,
   observationsLoading,
@@ -190,8 +188,13 @@ export function ForecastView({
     return <ForecastSkeleton />;
   }
 
+  const source = describeForecast(forecast, now);
+
   return (
     <div className="space-y-8">
+      {!isError && source.warning && (
+        <StaleDataRetryBanner message={source.warning} onRetry={onRetry} />
+      )}
       {isError && (
         <StaleDataRetryBanner
           message={
@@ -225,12 +228,13 @@ export function ForecastView({
             </Button>
           </div>
         ) : (
-          <AlertsBanner alerts={alerts} timezone={forecast.timezone} />
+          <AlertsBanner source={alerts} timezone={forecast.timezone} now={now} />
         )}
 
         <ResortHeader
           resort={resort}
           forecast={forecast}
+          madeLabel={source.madeLabel}
           observations={observations}
           selectedBand={selectedBand}
           onSelectBand={onSelectBand}
@@ -274,8 +278,8 @@ export function ForecastView({
           observationsLoading={!pointLocation && observationsLoading}
           observationsError={!pointLocation && observationsError}
           onRetryObservations={onRetryObservations}
-          alerts={pointLocation ? [] : alerts}
-          alertsStatus={pointLocation ? "unavailable" : alertsStatus}
+          alerts={alerts}
+          now={now}
           onRetryAlerts={onRetryAlerts}
           horizon={horizon}
           onHorizonChange={handleHorizonChange}

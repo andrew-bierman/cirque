@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { UnavailableResorts } from "@/components/unavailable-resorts";
 import {
   BASEMAP_OPTIONS,
   type BasemapMode,
@@ -13,6 +14,7 @@ import { ASPECT_LEGEND, SLOPE_ANGLE_LEGEND } from "@/lib/map-terrain";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
+import type { Resort } from "@cirque/contracts";
 import {
   AlertTriangle,
   Box,
@@ -172,8 +174,9 @@ export interface MapFloatingControlsProps {
   onToggleLayersOpen: () => void;
   onCloseLayers: () => void;
   activeOverlayCount: number;
-  formattedSnowLine: string;
+  formattedSnowLine: string | null;
   observationsCount: number;
+  stationsUnavailable: boolean;
   radarAvailable: boolean;
   showSnowLine: boolean;
   onToggleSnowLine: () => void;
@@ -205,6 +208,7 @@ export function MapFloatingControls({
   activeOverlayCount,
   formattedSnowLine,
   observationsCount,
+  stationsUnavailable,
   radarAvailable,
   showSnowLine,
   onToggleSnowLine,
@@ -229,9 +233,11 @@ export function MapFloatingControls({
           key: "snow-line",
           icon: <Snowflake className="h-4 w-4 text-glacier" aria-hidden="true" />,
           label: "Live Snow Line",
-          description: `Freezing contour at ${formattedSnowLine}`,
-          active: showSnowLine,
-          disabled: false,
+          description: formattedSnowLine
+            ? `Freezing contour at ${formattedSnowLine}`
+            : "No current forecast",
+          active: showSnowLine && formattedSnowLine !== null,
+          disabled: formattedSnowLine === null,
           onToggle: onToggleSnowLine,
         },
         {
@@ -271,7 +277,11 @@ export function MapFloatingControls({
           icon: <Radio className="h-4 w-4 text-alpine" aria-hidden="true" />,
           label: "SNOTEL",
           description:
-            observationsCount > 0 ? "Live USDA snowpack stations" : "No SNOTEL stations for this mountain",
+            observationsCount > 0
+              ? "Live USDA snowpack stations"
+              : stationsUnavailable
+                ? "No recent station readings"
+                : "No SNOTEL stations for this mountain",
           active: showSnotel && observationsCount > 0,
           disabled: observationsCount === 0,
           onToggle: onToggleSnotel,
@@ -467,6 +477,7 @@ export function MapWebglFallback({
   basemap,
   is3d,
   filteredFallbackPins,
+  unavailableResorts,
   snowWindow,
   unit,
   hasActivePointLocation,
@@ -476,6 +487,7 @@ export function MapWebglFallback({
   basemap: BasemapMode;
   is3d: boolean;
   filteredFallbackPins: ResortPinDatum[];
+  unavailableResorts: Resort[];
   snowWindow: SnowWindow;
   unit: UnitSystem;
   hasActivePointLocation: boolean;
@@ -534,6 +546,7 @@ export function MapWebglFallback({
           );
         })}
       </div>
+      <UnavailableResorts resorts={unavailableResorts} />
     </div>
   );
 }
@@ -547,15 +560,19 @@ export function MapLegendFooter({
   showSlopeAngle,
   pinsCount,
   snowWindow,
+  forecastAge,
+  unavailableResorts,
 }: {
   showSnotel: boolean;
   observationsCount: number;
   showSnowLine: boolean;
-  formattedSnowLine: string;
+  formattedSnowLine: string | null;
   showAspect: boolean;
   showSlopeAngle: boolean;
   pinsCount: number;
   snowWindow: SnowWindow;
+  forecastAge: string | null;
+  unavailableResorts: Resort[];
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 text-xs text-ink-muted">
@@ -576,7 +593,7 @@ export function MapLegendFooter({
             SNOTEL station
           </span>
         )}
-        {showSnowLine && (
+        {showSnowLine && formattedSnowLine && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-ink-secondary">Live Snow Line:</span>
             <span className="inline-flex items-center gap-1.5 tabular-nums">
@@ -608,9 +625,17 @@ export function MapLegendFooter({
           </div>
         )}
       </div>
-      <span className="tabular-nums">
-        {pinsCount} curated mountains • {snowWindow} consensus p50 • Click terrain for custom peak
-      </span>
+      <div className="space-y-1 tabular-nums">
+        <p>
+          {pinsCount} curated mountains • {snowWindow} consensus p50 • Click terrain for custom peak
+        </p>
+        {forecastAge && <p data-testid="forecast-made">{forecastAge}</p>}
+        {unavailableResorts.length > 0 && (
+          <p className="text-ink-secondary">
+            No current forecast: {unavailableResorts.map(({ name }) => name).join(", ")}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,13 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
+import { type AlertsSource, formatTimeWithAge } from "@/lib/data-source";
 import { cn } from "@/lib/utils";
-import type { WeatherAlert } from "@cirque/contracts";
 import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 
 export interface AlertsBannerProps {
-  alerts: WeatherAlert[];
-  timezone?: string;
+  source: AlertsSource;
+  timezone: string;
+  now: number | null;
 }
 
 function formatAlertExpiry(expiresAt: string, timezone?: string): string | null {
@@ -26,9 +27,10 @@ function formatAlertExpiry(expiresAt: string, timezone?: string): string | null 
   }
 }
 
-export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
+export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
+  const { alerts, lastCheckedAt } = source;
   if (alerts.length === 0) {
     return null;
   }
@@ -39,6 +41,11 @@ export function AlertsBanner({ alerts, timezone }: AlertsBannerProps) {
 
   return (
     <section aria-label="Active weather alerts" className="space-y-2.5">
+      {lastCheckedAt && (
+        <p className="text-xs text-ink-secondary tabular-nums">
+          Alerts could not be updated. Last checked {formatTimeWithAge(lastCheckedAt, timezone, now)}
+        </p>
+      )}
       {alerts.map((alert) => {
         const severe = isSevereAlertSeverity(alert.severity);
         const isExpanded = Boolean(expandedIds[alert.id]);

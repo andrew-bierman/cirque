@@ -10,6 +10,7 @@ import {
   RESORTS_CATALOG,
   type Resort,
   type SearchLocationResult,
+  UNAVAILABLE_SLUGS_HEADER,
 } from "@cirque/contracts";
 import { treaty } from "@elysiajs/eden";
 import {
@@ -48,6 +49,13 @@ export interface FetchClientOptions {
 export interface ApiResult<T> {
   data: T;
   fromFallback: boolean;
+  /** Requested resorts the API has no current forecast for. */
+  unavailableSlugs?: string[];
+}
+
+/** Marks a bundled forecast so no screen can take it for a real one. */
+function asSample(forecast: ForecastResponse): ForecastResponse {
+  return { ...forecast, provenance: { ...forecast.provenance, cacheStatus: "fallback" } };
 }
 
 export const DEFAULT_PRODUCTION_API_URL = "https://api.cirque.ski";
@@ -195,7 +203,8 @@ export async function requestJson<T>(
   }
 
   const data = (await response.json()) as T;
-  return { data, fromFallback: false };
+  const unavailableSlugs = response.headers.get(UNAVAILABLE_SLUGS_HEADER)?.split(",").filter(Boolean);
+  return { data, fromFallback: false, ...(unavailableSlugs?.length ? { unavailableSlugs } : {}) };
 }
 
 export async function fetchResorts(options?: FetchClientOptions): Promise<ApiResult<Resort[]>> {
@@ -213,7 +222,7 @@ export async function fetchForecast(
 ): Promise<ApiResult<ForecastResponse>> {
   return requestJson<ForecastResponse>(`/v1/resorts/${encodeURIComponent(slug)}/forecast`, {
     ...options,
-    fallback: () => getFixtureForecast(slug),
+    fallback: () => asSample(getFixtureForecast(slug)),
   });
 }
 
@@ -239,7 +248,7 @@ export async function fetchCompare(
   const list = Array.isArray(result.data)
     ? result.data
     : (result.data.resorts ?? result.data.items ?? []);
-  return { data: list, fromFallback: result.fromFallback };
+  return { ...result, data: list };
 }
 
 export async function fetchDashboard(
@@ -299,7 +308,7 @@ export async function fetchPointForecast(
   });
   const result = await requestJson<ForecastResponse>(`/v1/forecast/point?${params.toString()}`, {
     ...options,
-    fallback: () => getFixturePointForecast(loc),
+    fallback: () => asSample(getFixturePointForecast(loc)),
   });
   return result.data;
 }

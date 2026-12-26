@@ -5,10 +5,12 @@ import {
   DashboardTelemetrySidebar,
 } from "@/components/dashboard-rankings-list";
 import { StaleDataRetryBanner } from "@/components/query-error-card";
+import { UnavailableResorts } from "@/components/unavailable-resorts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getCirqueCollections } from "@/lib/collections";
+import { formatRankingAge } from "@/lib/data-source";
 import {
   type DashboardSortKey,
   mergeDashboardResorts,
@@ -23,7 +25,7 @@ import { useLiveQuery } from "@tanstack/react-db";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 export type DashboardScope = "featured" | "all" | "saved";
 
@@ -31,6 +33,9 @@ export interface DashboardViewProps {
   resorts: Resort[];
   dashboard?: DashboardResponse;
   compareItems: CompareResortItem[];
+  /** Resorts with no current forecast, listed after the ranked ones. */
+  unavailableResorts: Resort[];
+  now: number | null;
   isLoading: boolean;
   isError?: boolean;
   isRefreshError?: boolean;
@@ -95,6 +100,8 @@ function DashboardRankingsPanel({
   allCount,
   savedCount,
   rankedItems,
+  unavailableResorts,
+  now,
   savedCuratedSlugs,
   selectedSlug,
   unit,
@@ -113,11 +120,14 @@ function DashboardRankingsPanel({
   allCount: number;
   savedCount: number;
   rankedItems: CompareResortItem[];
+  unavailableResorts: Resort[];
+  now: number | null;
   savedCuratedSlugs: Set<string>;
   selectedSlug: string;
   unit: UnitSystem;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 }) {
+  const forecastAge = formatRankingAge(rankedItems, now);
   if (isError && allCount === 0) {
     return <DashboardRankingsErrorCard errorMessage={errorMessage} onRetry={onRetry} />;
   }
@@ -141,6 +151,11 @@ function DashboardRankingsPanel({
             <CardDescription>
               Mid-mountain consensus snowfall and snow density. Select any resort for hourly bands.
             </CardDescription>
+            {forecastAge && (
+              <p data-testid="forecast-made" className="text-xs text-ink-muted tabular-nums">
+                {forecastAge}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end">
@@ -214,20 +229,26 @@ function DashboardRankingsPanel({
                 <Skeleton key={idx} className="h-12 w-full" />
               ))}
             </div>
-          ) : rankedItems.length === 0 ? (
+          ) : rankedItems.length + unavailableResorts.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-ink-muted">
               {scope === "saved"
                 ? "No curated resorts saved on this device yet. Click the bookmark icon on any row to save it."
                 : "No resorts match this filter."}
             </div>
           ) : (
-            <DashboardRankingsList
-              rankedItems={rankedItems}
-              savedCuratedSlugs={savedCuratedSlugs}
-              selectedSlug={selectedSlug}
-              unit={unit}
-              onToggleSaveMountain={onToggleSaveMountain}
-            />
+            <>
+              {rankedItems.length > 0 && (
+                <DashboardRankingsList
+                  rankedItems={rankedItems}
+                  now={now}
+                  savedCuratedSlugs={savedCuratedSlugs}
+                  selectedSlug={selectedSlug}
+                  unit={unit}
+                  onToggleSaveMountain={onToggleSaveMountain}
+                />
+              )}
+              <UnavailableResorts resorts={unavailableResorts} />
+            </>
           )}
         </CardContent>
       </Card>
@@ -239,6 +260,8 @@ export function DashboardView({
   resorts,
   dashboard,
   compareItems,
+  unavailableResorts,
+  now,
   isLoading,
   isError = false,
   isRefreshError,
@@ -308,6 +331,15 @@ export function DashboardView({
     return featured.length > 0 ? featured : resorts.slice(0, 10);
   }, [resorts]);
 
+  const isInScope = useCallback(
+    ({ slug }: { slug: string }) => {
+      if (scope === "featured") return featuredSlugs.has(slug);
+      if (scope === "saved") return savedCuratedSlugs.has(slug);
+      return true;
+    },
+    [featuredSlugs, savedCuratedSlugs, scope],
+  );
+
   const rankedItems = useMemo(() => {
     const sourceItems =
       scope === "featured" &&
@@ -317,22 +349,12 @@ export function DashboardView({
       effectiveCompareItems.length === 0
         ? liveLeadersQuery.data
         : effectiveCompareItems;
-    const scoped = sourceItems.filter((item) => {
-      if (scope === "featured") {
-        return featuredSlugs.has(item.slug);
-      }
-      if (scope === "saved") {
-        return savedCuratedSlugs.has(item.slug);
-      }
-      return true;
-    });
-    return sortDashboardResorts(scoped, sortBy);
+    return sortDashboardResorts(sourceItems.filter(isInScope), sortBy);
   }, [
     effectiveCompareItems,
-    featuredSlugs,
     isHydrated,
+    isInScope,
     liveLeadersQuery.data,
-    savedCuratedSlugs,
     scope,
     sortBy,
   ]);
@@ -369,9 +391,11 @@ export function DashboardView({
             sortBy={sortBy}
             onSortByChange={setSortBy}
             featuredCount={featuredSlugs.size}
-            allCount={effectiveCompareItems.length}
+            allCount={effectiveCompareItems.length + unavailableResorts.length}
             savedCount={savedCuratedSlugs.size}
             rankedItems={rankedItems}
+            unavailableResorts={unavailableResorts.filter(isInScope)}
+            now={now}
             savedCuratedSlugs={savedCuratedSlugs}
             selectedSlug={selectedSlug}
             unit={unit}
@@ -382,6 +406,7 @@ export function DashboardView({
         <DashboardTelemetrySidebar
           resorts={resorts}
           items={effectiveCompareItems}
+          unavailableResorts={unavailableResorts}
           unit={unit}
         />
       </div>
