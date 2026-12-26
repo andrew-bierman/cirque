@@ -54,9 +54,10 @@ export function SnowpackCard({
   }
 
   const stations = observations?.stations ?? [];
+  const isUnavailable = isError || Boolean(observations?.unavailableStations?.length);
 
   const body =
-    stations.length === 0 && isError ? (
+    stations.length === 0 && isUnavailable ? (
       <div
         role="group"
         aria-label="SNOTEL observations unavailable"

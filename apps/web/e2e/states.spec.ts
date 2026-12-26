@@ -169,6 +169,27 @@ test.describe("Cirque Web loading, error, and empty states", () => {
       await expect(snowpackPanel.getByText("SNOTEL observations unavailable")).toHaveCount(0);
       await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
     });
+
+    test("stations that did not report are called unavailable, not unlinked", async ({ page }) => {
+      const { stations, ...observations } = getFixtureObservations("alta");
+      await page.route("**/v1/resorts/alta/observations", (route) =>
+        fulfillJson(route, {
+          ...observations,
+          stations: [],
+          unavailableStations: stations.map(({ stationId, stationName }) => ({
+            stationId,
+            stationName,
+          })),
+        }),
+      );
+
+      await page.goto("/forecast/alta");
+      await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
+      await expect(
+        page.getByRole("tabpanel").getByText("SNOTEL observations unavailable"),
+      ).toBeVisible();
+      await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
+    });
   });
 
   test.describe("dashboard", () => {
