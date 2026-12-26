@@ -89,7 +89,7 @@ Every number the API serves is modeled or measured. A failed feed never turns in
 
 | Feed | What the API answers |
 |---|---|
-| Open-Meteo | An unexpired copy, else a live forecast, else the last real one from R2 if it was made in the last 12 hours (`cacheStatus: "stale"`, `no-store`), else 503 `forecast_unavailable` with `Retry-After`. A failure is remembered for 2 minutes per resort in memory and the Cache API, never in R2. Only live forecasts are written to R2, `forecast_runs` or `forecast_ledger`. |
+| Open-Meteo | An unexpired copy, else a live forecast, else the last real one from R2 if it was made in the last 12 hours (`cacheStatus: "stale"`, `no-store`), else 503 `forecast_unavailable` with `Retry-After`. A failure is remembered for 2 minutes per resort in memory and the Cache API, never in R2. A forecast for a point on the map is never written to R2; its last real copy stays in the Cache API and memory for the same 12 hours. Only live forecasts are written to R2, `forecast_runs` or `forecast_ledger`. |
 | SNOTEL | Saved readings under 24 hours old, else the station is named in `unavailableStations`. Fields a station did not report are named in `missing`. |
 | NWS alerts | `status: "unavailable"` with any unexpired alerts saved in the last 12 hours. Resorts outside the US are `not_covered`. |
 

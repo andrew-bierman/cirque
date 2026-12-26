@@ -199,15 +199,22 @@ describe("forecast serving and caching path", () => {
     expect(JSON.parse(store.get("forecasts/alta.json")!).data.provenance.cacheStatus).toBe("live");
   });
 
-  it("serves the last real forecast as stale once it expires, then recovers", async () => {
+  it.each([
+    ["curated resort", ALTA_FORECAST, FORECAST_CACHE_CONTROL],
+    [
+      "point forecast",
+      "/v1/forecast/point?lat=40.59&lon=-111.64&elevationM=2800",
+      "public, max-age=300, s-maxage=1800",
+    ],
+  ])("serves the last real forecast as stale once it expires, then recovers: %s", async (_, path, liveCacheControl) => {
     const { state, fetchFn } = createUpstream();
     const { env } = createBucket();
     const app = createApp({ fetchFn });
-    const live = await getForecast(app, ALTA_FORECAST, env);
+    const live = await getForecast(app, path, env);
 
     state.up = false;
     setSystemTime(NOW + FORECAST_TTL_MS);
-    const outage = await getForecast(app, ALTA_FORECAST, env);
+    const outage = await getForecast(app, path, env);
     expect(outage.forecast).toEqual({
       ...live.forecast,
       provenance: { ...live.forecast.provenance, cacheStatus: "stale" },
@@ -216,9 +223,43 @@ describe("forecast serving and caching path", () => {
 
     state.up = true;
     setSystemTime(NOW + FORECAST_TTL_MS + FORECAST_FAILURE_TTL_MS);
-    const recovered = await getForecast(app, ALTA_FORECAST, env);
+    const recovered = await getForecast(app, path, env);
     expect(recovered.forecast.provenance.cacheStatus).toBe("live");
-    expect(recovered.cacheControl).toBe(FORECAST_CACHE_CONTROL);
+    expect(recovered.cacheControl).toBe(liveCacheControl);
+  });
+
+  it("finds a point's last real forecast in the edge cache for 12 hours, never the bucket", async () => {
+    const { state, fetchFn } = createUpstream();
+    const { env, store } = createBucket();
+    const app = createApp({ fetchFn });
+    const path = "/v1/forecast/point?lat=40.59&lon=-111.64";
+    const edge = new Map<string, { body: string; expiresAt: number }>();
+    const cache = {
+      match: async (url: string) => {
+        const hit = edge.get(url);
+        return hit && hit.expiresAt > Date.now() ? new Response(hit.body) : undefined;
+      },
+      put: async (url: string, res: Response) => {
+        const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get("cache-control") ?? "")?.[1]);
+        edge.set(url, { body: await res.text(), expiresAt: Date.now() + maxAge * 1000 });
+      },
+    };
+    await withCacheApi(cache, async () => {
+      await getForecast(app, path, env);
+      expect([...store.keys()]).toEqual([]);
+
+      state.up = false;
+      setSystemTime(NOW + 12 * 3_600_000 - 1000);
+      clearInMemoryCaches();
+      const { forecast } = await getForecast(app, path, env);
+      expect(forecast.provenance).toMatchObject({
+        cacheStatus: "stale",
+        generatedAt: new Date(NOW).toISOString(),
+      });
+
+      setSystemTime(NOW + 12 * 3_600_000 + 1);
+      expect((await app.request(path, undefined, env)).status).toBe(503);
+    });
   });
 
   it("expires forecasts and observations exactly at their TTL in both R2 and memory", async () => {

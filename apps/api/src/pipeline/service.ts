@@ -8,9 +8,11 @@ import {
 import {
   getCachedForecast,
   getCachedObservations,
+  getKeptForecast,
   getLastRealForecast,
   getSavedObservations,
   hasRecentForecastFailure,
+  keepLastForecast,
   putCachedForecast,
   putCachedObservations,
   recordForecastFailure,
@@ -59,7 +61,7 @@ export async function getOrFetchForecast(
   const lastRealOrThrow = async (error: ForecastUnavailableError): Promise<ForecastResponse> => {
     const lastReal = shouldPersistToR2
       ? await getLastRealForecast(env, cacheKey, MAX_STALE_FORECAST_AGE_MS)
-      : null;
+      : await getKeptForecast(cacheKey, MAX_STALE_FORECAST_AGE_MS);
     if (!lastReal) throw error;
     return lastReal;
   };
@@ -105,6 +107,9 @@ export async function getOrFetchForecast(
   const persistTasks: Promise<unknown>[] = [
     putCachedForecast(env, cacheKey, forecast, { writeToR2: shouldPersistToR2 }),
   ];
+  if (!shouldPersistToR2) {
+    persistTasks.push(keepLastForecast(cacheKey, forecast, MAX_STALE_FORECAST_AGE_MS));
+  }
   if (shouldRecordRun) {
     persistTasks.push(recordForecastRun(env, forecast));
   }

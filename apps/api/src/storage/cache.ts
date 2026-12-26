@@ -116,6 +116,7 @@ async function readForecastEnvelope(
 }
 
 const memoryForecastCache = new Map<string, MemoryEntry<ForecastResponse>>();
+const memoryLastForecasts = new Map<string, MemoryEntry<ForecastResponse>>();
 const memoryForecastFailures = new Map<string, MemoryEntry<true>>();
 const memoryObservationsCache = new Map<string, MemoryEntry<ObservationsResponse>>();
 const memoryAlertsCache = new Map<string, MemoryEntry<AlertsResponse>>();
@@ -142,12 +143,13 @@ function getDefaultCacheApi(): Cache | null {
   }
 }
 
-function buildCacheUrl(kind: "forecast" | "forecast-failure" | "observations" | "alerts", slug: string): string {
+function buildCacheUrl(kind: "forecast" | "forecast-failure" | "forecast-last" | "observations" | "alerts", slug: string): string {
   return `https://cache.cirque.internal/v1/${kind}/${encodeURIComponent(slug)}`;
 }
 
 export function clearInMemoryCaches(): void {
   memoryForecastCache.clear();
+  memoryLastForecasts.clear();
   memoryForecastFailures.clear();
   memoryObservationsCache.clear();
   memoryAlertsCache.clear();
@@ -201,6 +203,53 @@ export async function getLastRealForecast(
   if (!stored) return null;
   const ageMs = Date.now() - Date.parse(stored.forecast.provenance.generatedAt);
   return ageMs <= maxAgeMs ? withCacheStatus(stored.forecast, "stale") : null;
+}
+
+/**
+ * Keeps a real forecast that never goes to the bucket (any point on the map) for `maxAgeMs`, in the
+ * edge cache and memory only, so an outage can still fall back to it.
+ */
+export async function keepLastForecast(
+  key: string,
+  forecast: ForecastResponse,
+  maxAgeMs: number,
+): Promise<void> {
+  const now = Date.now();
+  setBoundedMemoryEntry(
+    memoryLastForecasts,
+    key,
+    { value: forecast, expiresAt: now + maxAgeMs },
+    now,
+    MAX_MEMORY_FORECAST_ENTRIES,
+  );
+  try {
+    await getDefaultCacheApi()?.put(
+      buildCacheUrl("forecast-last", key),
+      Response.json(forecast, {
+        headers: { "cache-control": `public, max-age=${Math.floor(maxAgeMs / 1000)}` },
+      }),
+    );
+  } catch (error) {
+    warnStorageFailure("cache_api.put", error, { kind: "forecast-last", slug: key });
+  }
+}
+
+/** The copy kept by `keepLastForecast`, marked `stale`, if it was made within `maxAgeMs`. */
+export async function getKeptForecast(
+  key: string,
+  maxAgeMs: number,
+): Promise<ForecastResponse | null> {
+  let kept = memoryLastForecasts.get(key)?.value ?? null;
+  try {
+    const match = await getDefaultCacheApi()?.match(buildCacheUrl("forecast-last", key));
+    // Another isolate may have stored a newer copy than this one remembers
+    if (match) kept = parseRealForecast(await match.json()) ?? kept;
+  } catch (error) {
+    warnStorageFailure("cache_api.match", error, { kind: "forecast-last", slug: key });
+  }
+  return kept && Date.now() - Date.parse(kept.provenance.generatedAt) <= maxAgeMs
+    ? withCacheStatus(kept, "stale")
+    : null;
 }
 
 /** Remembers that the models just failed for `key`. Never touches the bucket. */
@@ -416,7 +465,10 @@ async function putCachedResource<T>(params: {
     try {
       await env.FORECAST_BUCKET.put(
         `${kind}/${slug}.json`,
-        JSON.stringify({ storedAt: now, data: value }),
+        JSON.stringify({
+          storedAt: now,
+          data: value,
+        }),
         {
           httpMetadata: { contentType: "application/json" },
         },
@@ -456,7 +508,7 @@ async function getSavedResource<T>(
   try {
     const obj = await env.FORECAST_BUCKET.get(key);
     const envelope = obj ? ((await obj.json()) as StoredEnvelope<unknown> | null) : null;
-    const parsed = schema.safeParse(envelope?.data);
+    const parsed = schema.safeParse(envelope.data);
     return parsed.success ? parsed.data : null;
   } catch (error) {
     warnStorageFailure("r2.get", error, { kind, slug, key });
