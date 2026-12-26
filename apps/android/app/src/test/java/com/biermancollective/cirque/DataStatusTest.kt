@@ -7,8 +7,10 @@ import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TrackRecordTruth
+import com.biermancollective.cirque.model.WeatherAlert
 import com.biermancollective.cirque.ui.ForecastUiState
 import com.biermancollective.cirque.ui.RankingStatus
+import com.biermancollective.cirque.ui.activeAlerts
 import com.biermancollective.cirque.ui.alertsMessage
 import com.biermancollective.cirque.ui.forecastStatus
 import org.junit.Assert.assertEquals
@@ -70,6 +72,25 @@ class DataStatusTest {
         val old = "Weather alerts could not be checked. Last checked"
         assertEquals("$old 5:00 AM MST (2 h ago)", message(2.0))
         assertEquals("$old 6:30 AM MST (30 min ago)", message(0.5, failed = true))
+    }
+
+    @Test
+    fun anExpiredAlertIsNotShown() {
+        fun alert(id: String, expiresHoursAgo: Double) = WeatherAlert(
+            id = id, event = "Winter Storm Warning", headline = "Heavy snow", description = "",
+            startsAt = hoursAgo(12.0), expiresAt = hoursAgo(expiresHoursAgo), source = "NWS",
+        )
+        fun withAlerts(vararg alerts: WeatherAlert) = state(madeHoursAgo = 0.5).copy(
+            alerts = AlertsResponse(
+                "alta", "Alta", alerts = alerts.toList(), updatedAt = hoursAgo(0.2), status = AlertsStatus.CURRENT,
+            ),
+        )
+        val nowMs = now.toEpochMilli()
+
+        val mixed = withAlerts(alert("over", 1.0), alert("active", -1.0))
+        assertEquals(listOf("active"), mixed.activeAlerts(nowMs).map { it.id })
+        assertNull(mixed.alertsMessage(nowMs))
+        assertEquals("No active weather alerts.", withAlerts(alert("over", 1.0)).alertsMessage(nowMs))
     }
 
     @Test

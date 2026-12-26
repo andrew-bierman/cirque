@@ -4,6 +4,7 @@ import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.ui.CompareSort
+import com.biermancollective.cirque.model.mergeAlertResorts
 import com.biermancollective.cirque.ui.mergeMapLeaders
 import com.biermancollective.cirque.ui.sortCompareItems
 import org.junit.Assert.assertEquals
@@ -57,6 +58,17 @@ class UiLogicTest {
         assertEquals(listOf("alta", "niseko"), slugs(merged))
         assertEquals(18.0, merged.first { it.slug == "alta" }.snow24h.p50Cm, 0.0)
         assertEquals(compareOnly, merged.last())
+    }
+
+    @Test
+    fun theNewerForecastWinsOnTheMapAndInPowderAlerts() {
+        val older = item("alta", snow24h = 18.0).copy(generatedAt = "2026-12-10T05:00:00Z")
+        val newer = item("alta", snow24h = 3.0).copy(generatedAt = "2026-12-10T08:00:00Z")
+
+        assertEquals(listOf(newer), mergeMapLeaders(listOf(older), listOf(newer)))
+        assertEquals(listOf(newer), mergeMapLeaders(listOf(newer), listOf(older)))
+        assertEquals(listOf(newer), mergeAlertResorts(listOf(older), listOf(newer)))
+        assertEquals(listOf(newer), mergeAlertResorts(listOf(newer), listOf(older)))
     }
 
     @Test

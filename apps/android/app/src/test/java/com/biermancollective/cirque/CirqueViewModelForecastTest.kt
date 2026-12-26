@@ -3,11 +3,14 @@ package com.biermancollective.cirque
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.ui.ForecastUiState
+import com.biermancollective.cirque.ui.activeAlerts
 import com.biermancollective.cirque.ui.alertsMessage
 import com.biermancollective.cirque.ui.forecastStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -21,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -313,6 +317,7 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
         assertTrue("/v1/travel/corridors/little-cottonwood-canyon" in requestedPaths)
         assertEquals("alta", state.forecast?.resortSlug)
         assertNull(state.travelCorridor)
+        assertTrue(state.hasTravelFailed)
         assertEquals(1, state.observations?.stations?.size)
         assertNull(state.errorMessage)
         assertFalse(state.isShowingCachedData)
@@ -548,5 +553,73 @@ class CirqueViewModelForecastTest : CirqueViewModelTestBase() {
 
         assertFalse(state.hasTrackRecordFailed)
         assertEquals(listOf("/v1/resorts/alta/track-record"), requestedPaths.toList())
+    }
+
+    @Test
+    fun aFailedRefreshKeepsKnownAlertsAndSaysWhatCouldNotBeChecked() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val isDown = AtomicBoolean(false)
+        val okHttp = okHttpFromHandler { req ->
+            when {
+                isDown.get() -> 500 to "{}"
+                req.url.encodedPath == "/v1/resorts/alta/forecast" -> 200 to loadFixture("forecast-alta.json")
+                req.url.encodedPath == "/v1/resorts/alta/alerts" -> 200 to alertsJson
+                req.url.encodedPath == "/v1/resorts/alta/observations" -> 200 to observationsJson
+                req.url.encodedPath == "/v1/resorts/alta/track-record" -> 200 to loadFixture("track-record-alta.json")
+                req.url.encodedPath == "/v1/travel/corridors/little-cottonwood-canyon" ->
+                    200 to loadFixture("travel-corridor-lcc.json")
+                else -> 404 to "{}"
+            }
+        }
+        val viewModel = makeViewModel(okHttp = okHttp)
+        viewModel.openResortForecast("alta")
+        val loaded = viewModel.forecastState.first { !it.isLoading }
+        assertNotNull(loaded.travelCorridor)
+        assertFalse(loaded.hasTravelFailed)
+
+        isDown.set(true)
+        viewModel.refreshForecast()
+        val state = viewModel.forecastState.first { !it.isRefreshing && it.hasTravelFailed && it.haveAlertsFailed }
+
+        val beforeItExpires = Instant.parse("2026-12-20T11:00:00Z").toEpochMilli()
+        assertEquals(listOf("alert-1"), state.activeAlerts(beforeItExpires).map { it.id })
+        assertTrue(state.alertsMessage(beforeItExpires).orEmpty().startsWith("Weather alerts could not be checked."))
+        assertEquals(loaded.forecast, state.forecast)
+        assertTrue(state.isShowingCachedData)
+        // An old road status has no age on screen, so it goes.
+        assertNull(state.travelCorridor)
+    }
+
+    @Test
+    fun aSlowDiskReadNeverReplacesTheFreshForecast() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val cacheDir = File(tempDir, "slow_cache")
+        val fresh = CirqueApiClient.json.decodeFromString<ForecastResponse>(loadFixture("forecast-alta.json"))
+        makeDiskCache(cacheDir).saveForecast("alta", fresh.copy(resortName = "Saved copy"))
+        // Nothing is read until this scheduler is told to run.
+        val disk = TestCoroutineScheduler()
+        val viewModel = makeViewModel(
+            okHttp = okHttpFromHandler { req ->
+                if (req.url.encodedPath == "/v1/resorts/alta/forecast") {
+                    200 to loadFixture("forecast-alta.json")
+                } else {
+                    404 to "{}"
+                }
+            },
+            diskCache = makeDiskCache(cacheDir, ioDispatcher = StandardTestDispatcher(disk)),
+        )
+
+        viewModel.openResortForecast("alta")
+        assertEquals(fresh, viewModel.forecastState.first { it.forecast != null }.forecast)
+        // Each pass reads and writes what is waiting for the disk.
+        val hasSettled = awaitCondition {
+            disk.advanceUntilIdle()
+            !viewModel.forecastState.value.isLoading
+        }
+        assertTrue("The load should finish", hasSettled)
+
+        val settled = viewModel.forecastState.value
+        assertEquals(fresh, settled.forecast)
+        assertFalse(settled.isShowingCachedData)
     }
 }

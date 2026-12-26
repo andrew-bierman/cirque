@@ -1,5 +1,6 @@
 package com.biermancollective.cirque.model
 
+import com.biermancollective.cirque.ui.CirqueTime
 import kotlinx.serialization.Serializable
 
 /** Mirrors `PowderAlertRuleSchema` in `packages/contracts`; evaluated against mid-mountain forecasts. */
@@ -61,7 +62,7 @@ fun sanitizePowderAlertRules(rules: List<PowderAlertRule>): List<PowderAlertRule
 
 /**
  * Resorts to check: dashboard leaders plus any Compare results loaded this session
- * (Compare wins on a shared slug), mirroring `mergeDashboardResorts` on Web.
+ * (the newer forecast wins on a shared slug, else Compare), mirroring `mergeDashboardResorts` on Web.
  * Web's compare feed covers the whole catalog on the dashboard; Android only fetches
  * Compare when that tab is opened, so before then it checks the dashboard leaders alone.
  */
@@ -69,4 +70,8 @@ fun mergeAlertResorts(
     leaders: List<CompareResortItem>,
     compareItems: List<CompareResortItem>,
 ): List<CompareResortItem> =
-    (leaders + compareItems).associateBy { it.slug }.values.toList()
+    (leaders + compareItems).groupBy { it.slug }.values.map { newestForecast(it.asReversed()) }
+
+/** The first of the rows with the latest forecast. A row that does not say when it was made is oldest. */
+internal fun newestForecast(rows: List<CompareResortItem>): CompareResortItem =
+    rows.maxBy { CirqueTime.parse(it.generatedAt) ?: Long.MIN_VALUE }

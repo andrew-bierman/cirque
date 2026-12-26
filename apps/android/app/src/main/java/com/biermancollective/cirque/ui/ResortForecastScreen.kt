@@ -204,7 +204,10 @@ fun ResortForecastScreen(
                             item {
                                 ForecastStatusBanner(
                                     text = "$warning ${status.madeLabel}",
-                                    onRetry = onRefresh.takeUnless { state.isLoading || state.isRefreshing },
+                                    // Slow extras can still be loading after the forecast itself has arrived.
+                                    onRetry = onRefresh.takeUnless {
+                                        state.isRefreshing || (state.isLoading && state.isShowingCachedData)
+                                    },
                                 )
                             }
                         }
@@ -289,6 +292,15 @@ fun ResortForecastScreen(
                                     TravelCorridorCard(data = travel)
                                 }
                             }
+                        if (state.hasTravelFailed) {
+                            item {
+                                Text(
+                                    text = "Road status could not be checked.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
 
                         if (bandForecast.daily.isNotEmpty()) {
                             item {
