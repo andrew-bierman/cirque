@@ -1,6 +1,6 @@
 {
   "name": "@cirque/contracts",
-  "version": "1.5.52",
+  "version": "1.5.53",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
