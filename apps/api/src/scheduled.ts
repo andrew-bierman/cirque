@@ -9,6 +9,11 @@ import { archiveForecastLedger } from "./storage/cache";
 import type { Env } from "./types";
 
 const DEFAULT_REFRESH_BATCH_SIZE = 4;
+/**
+ * Each run archives a 24h and a 48h window per resort, and scoring takes the newest first. The
+ * batch must exceed that, or the same resorts are never scored; double leaves room to catch up.
+ */
+const LEDGER_SCORE_BATCH_SIZE = RESORTS_CATALOG.length * 2 * 2;
 
 async function refreshResortBatch(
   resorts: Resort[],
@@ -136,7 +141,7 @@ async function refreshForecastsAndScore(env: Env, deps: ScheduledDeps): Promise<
   for (const slug of [...snotel.refreshed, ...snotel.failed]) seen.add(slug);
   await deps.refreshInternationalResorts(env, { excludeSlugs: seen });
   try {
-    await deps.scoreClosedLedgerEntries(env, { maxBatch: 50 });
+    await deps.scoreClosedLedgerEntries(env, { maxBatch: LEDGER_SCORE_BATCH_SIZE });
   } catch {
     // Best-effort scoring: never fail scheduled forecast refreshes
   }

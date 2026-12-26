@@ -561,6 +561,22 @@ function evaluateMlWindow(params: {
   };
 }
 
+/**
+ * Overnight share of a snow total. The ML total replaces the hourly sum, so the overnight hours are
+ * scaled to it; otherwise "overnight" could exceed the total it is part of.
+ */
+function computeOvernightSnowCm(
+  points: HourlyPoint[],
+  mlTotalCm: number | undefined,
+): number {
+  const sumSnow = (pts: HourlyPoint[]) => roundTo(pts.reduce((sum, p) => sum + p.snowfallCm, 0), 1);
+  const overnightCm = sumSnow(points.filter((p) => isOvernightHour(parseIsoHour(p.time))));
+  if (mlTotalCm === undefined) return overnightCm;
+  const totalCm = sumSnow(points);
+  if (totalCm <= 0) return 0;
+  return roundTo(Math.min(mlTotalCm, overnightCm * (mlTotalCm / totalCm)), 1);
+}
+
 function buildDailySummary(
   date: string,
   points: HourlyPoint[],
@@ -589,18 +605,7 @@ function buildDailySummary(
     );
   const snowTotal = calibrated.p50Cm;
 
-  const rawOvernightSnowCm = roundTo(
-    points
-      .filter((p) => isOvernightHour(parseIsoHour(p.time)))
-      .reduce((sum, p) => sum + p.snowfallCm, 0),
-    1,
-  );
-  const overnightSnowCm =
-    mlRange && rawSnowTotal > 0
-      ? roundTo(Math.min(snowTotal, rawOvernightSnowCm * (snowTotal / rawSnowTotal)), 1)
-      : mlRange
-        ? 0
-        : rawOvernightSnowCm;
+  const overnightSnowCm = computeOvernightSnowCm(points, mlRange?.p50Cm);
   const daytimeSnowCm = roundTo(Math.max(0, snowTotal - overnightSnowCm), 1);
   const precipMm = roundTo(
     points.reduce((sum, p) => sum + p.precipMm, 0),
@@ -1012,12 +1017,7 @@ function buildBandForecast(params: {
       })()
     : computeHorizonRange(slice48, 48);
 
-  const snowOvernightCm = roundTo(
-    slice24
-      .filter((p) => isOvernightHour(parseIsoHour(p.time)))
-      .reduce((sum, p) => sum + p.snowfallCm, 0),
-    1,
-  );
+  const snowOvernightCm = computeOvernightSnowCm(slice24, ml24?.p50Cm);
 
   const snow24Hours = slice24.filter((p) => p.snowfallCm > 0.05);
   const avgSlr24h =
@@ -1063,35 +1063,41 @@ function buildBandForecast(params: {
     else byDate.set(dateKey, { startIdx: idx, pts: [pt] });
   }
   const daily: DailySummary[] = [];
+  let mlSnow7dCm = 0;
   let dayIdx = 0;
   for (const [date, entry] of byDate.entries()) {
     if (daily.length >= 15) break;
     const dayWeights = dayIdx === 0 ? activeMlShort : activeMlMh;
-    const mlDay = dayWeights
-      ? evaluateMlWindow({
-          hourly,
-          hourlyRhPct,
-          sourceHours,
-          models,
-          gridElevM,
-          band,
-          startIdx: entry.startIdx,
-          endIdx: entry.startIdx + entry.pts.length,
-          horizonHours: (dayIdx + 1) * 24,
-          weights: dayWeights,
-        })
-      : undefined;
+    const evaluateDayUntil = (endIdx: number) =>
+      dayWeights
+        ? evaluateMlWindow({
+            hourly,
+            hourlyRhPct,
+            sourceHours,
+            models,
+            gridElevM,
+            band,
+            startIdx: entry.startIdx,
+            endIdx,
+            horizonHours: (dayIdx + 1) * 24,
+            weights: dayWeights,
+          })
+        : undefined;
+    const dayEndIdx = entry.startIdx + entry.pts.length;
+    const mlDay = evaluateDayUntil(dayEndIdx);
+    // Day one starts now, not at midnight, so 168 hours end partway through an eighth date
+    if (dayEndIdx <= hours168) {
+      mlSnow7dCm += mlDay?.p50Cm ?? 0;
+    } else if (entry.startIdx < hours168) {
+      mlSnow7dCm += evaluateDayUntil(hours168)?.p50Cm ?? 0;
+    }
     daily.push(buildDailySummary(date, entry.pts, modelAgreementPct, dayIdx, mlDay));
     dayIdx++;
   }
 
   const snow7d = activeMlShort
     ? (() => {
-        const sum7dP50 = roundTo(
-          daily.slice(0, 7).reduce((s, d) => s + d.snow.p50Cm, 0),
-          1,
-        );
-        const p50Cm = roundTo(Math.max(snow48h.p50Cm, sum7dP50), 1);
+        const p50Cm = roundTo(Math.max(snow48h.p50Cm, mlSnow7dCm), 1);
         const spread7d = weightedMeanAndStd(getModelSpreadItems(168, slice7d.length)).std;
         const cal7d = calibrateSnowRange(p50Cm, spread7d, 168);
         return {

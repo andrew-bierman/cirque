@@ -1,5 +1,5 @@
 import { getResortBySlug, type Resort } from "@cirque/contracts";
-import { and, desc, eq, lte, notExists } from "drizzle-orm";
+import { and, desc, eq, gte, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import type { FetcherLike } from "../pipeline/fetch-types";
@@ -14,6 +14,11 @@ import type { Env } from "../types";
 
 const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_OBS_TIMEOUT_MS = 10_000;
+/**
+ * Windows still unscored after this long are given up on. One old row would otherwise stretch its
+ * resort's observation request over months and time out the recent rows with it.
+ */
+const MAX_UNSCORED_AGE_MS = 14 * 24 * 3600_000;
 
 export interface ScoreClosedLedgerOptions {
   now?: Date;
@@ -34,7 +39,8 @@ function resolveBandElevationM(resort: Resort, bandKey: string): number {
 }
 
 /**
- * Computes the mean quantile pinball loss across p10, p50, and p90 in cm.
+ * Computes the mean quantile pinball loss across p10, p50, and p90 in cm. This is what the
+ * `crps_cm` column stores; CRPS is twice this value (see `crpsFromMeanPinballCm`).
  */
 export function computePinballCrpsCm(
   p10: number,
@@ -210,6 +216,10 @@ export async function scoreClosedLedgerEntries(
     .where(
       and(
         lte(forecastLedger.targetWindowEnd, nowIso),
+        gte(
+          forecastLedger.targetWindowEnd,
+          new Date(now.getTime() - MAX_UNSCORED_AGE_MS).toISOString(),
+        ),
         notExists(
           db
             .select({ id: verificationScores.id })

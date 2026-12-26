@@ -2,6 +2,8 @@ import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
+import { RESORTS_CATALOG } from "@cirque/contracts";
+import { FORECAST_REFRESH_CRON, type ScheduledDeps, runScheduled } from "../src/scheduled";
 import { DEFAULT_CIRQUE_EDGE_MODEL } from "../src/services/edge-ml";
 import { scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import type { Env } from "../src/types";
@@ -493,5 +495,51 @@ describe("scoreClosedLedgerEntries Open-Meteo path", () => {
       cirque_error_cm: -8,
       within_p10_p90: 0,
     });
+  });
+});
+
+describe("scoreClosedLedgerEntries backlog", () => {
+  it("is asked to score more windows per cron run than one run can archive", async () => {
+    let maxBatch = 0;
+    const refreshed = async () => ({ refreshed: [], failed: [] });
+    const deps: ScheduledDeps = {
+      refreshFeaturedResorts: refreshed,
+      refreshSnotelResorts: refreshed,
+      refreshInternationalResorts: refreshed,
+      scoreClosedLedgerEntries: async (_env, options) => {
+        maxBatch = options?.maxBatch ?? 0;
+        return { scored: 0, skipped: 0 };
+      },
+      refreshCaltransChainSnapshot: async () => null,
+      refreshUdotTravelSnapshots: async () => ({ rtr: null, events: null, nws: null }),
+    };
+    await runScheduled({ cron: FORECAST_REFRESH_CRON }, {}, deps);
+    // A 24h and a 48h window for every resort
+    expect(maxBatch).toBeGreaterThan(RESORTS_CATALOG.length * 2);
+  });
+
+  it("does not let a months-old window stretch the observation request", async () => {
+    const { db, sqlite } = createMockD1Database();
+    insertLedgerRow(sqlite, {
+      id: "old",
+      resortSlug: "alta",
+      bandKey: "mid",
+      windowStart: "2026-09-01T00:00:00.000Z",
+      windowEnd: "2026-09-02T00:00:00.000Z",
+    });
+    insertLedgerRow(sqlite, {
+      id: "recent",
+      resortSlug: "alta",
+      bandKey: "mid",
+      windowStart: WINDOW_START,
+      windowEnd: WINDOW_END,
+    });
+    const beginDates: Array<string | null> = [];
+    const fetchImpl = createAwdbFetcher([], {
+      onRequest: (url) => beginDates.push(new URL(url).searchParams.get("beginDate")),
+    });
+    const result = await scoreClosedLedgerEntries({ DB: db } as Env, { now: NOW, fetchImpl });
+    expect(result).toEqual({ scored: 0, skipped: 1 });
+    expect(beginDates).toEqual(["2026-12-08"]);
   });
 });
