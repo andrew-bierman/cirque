@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -404,6 +405,74 @@ class CirqueViewModelLoadTest : CirqueViewModelTestBase() {
 
         assertEquals(dashboard.leaders.map { it.slug }, state.items.map { it.slug })
         assertEquals(dashboard.unavailableSlugs, state.unavailableSlugs)
+    }
+
+    @Test
+    fun aFailedCompareRefreshKeepsTheRowsAndTheirMissingResortNames() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val failing = AtomicBoolean(false)
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                when {
+                    req.url.encodedPath == "/v1/resorts" -> jsonResponse(req, 200, loadFixture("resorts.json"))
+                    req.url.encodedPath == "/v1/dashboard" -> jsonResponse(req, 200, loadFixture("dashboard.json"))
+                    failing.get() -> jsonResponse(req, 500, "{}")
+                    else -> jsonResponse(
+                        req,
+                        200,
+                        "[${compareItemJson("alta", "Alta")},${compareItemJson("snowbird", "Snowbird")}]",
+                    ).newBuilder()
+                        .header("X-Cirque-Unavailable-Slugs", "brighton, solitude")
+                        .build()
+                }
+            }
+            .build()
+        val viewModel = makeViewModel(okHttp = okHttp)
+        // A loaded dashboard names other missing resorts, which must not replace the ones beside these rows.
+        viewModel.loadMountains(isRefresh = false)
+        viewModel.mountainsState.first { !it.isLoading && it.dashboard != null }
+        viewModel.loadCompare(isRefresh = false)
+        viewModel.compareState.first { !it.isLoading && it.items.isNotEmpty() }
+
+        failing.set(true)
+        viewModel.loadCompare(isRefresh = true)
+        assertTrue(awaitHttpIdle(okHttp))
+        val state = viewModel.compareState.first { !it.isRefreshing }
+
+        assertEquals(listOf("alta", "snowbird"), state.items.map { it.slug })
+        assertEquals(listOf("brighton", "solitude"), state.unavailableSlugs)
+        assertNull(state.errorMessage)
+    }
+
+    @Test
+    fun savedOnlyCompareDoesNotNameUnsavedResortsAsMissing() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val dashboard = json.encodeToString(
+            fixtureDashboard().copy(unavailableSlugs = listOf("mt-baker", "brighton")),
+        )
+        val preferences = makePreferences()
+        preferences.toggleSavedResort("alta")
+        preferences.toggleSavedResort("mt-baker")
+        val viewModel = makeViewModel(
+            okHttp = okHttpFromHandler { req ->
+                when (req.url.encodedPath) {
+                    "/v1/resorts" -> 200 to loadFixture("resorts.json")
+                    "/v1/dashboard" -> 200 to dashboard
+                    else -> 500 to "{}"
+                }
+            },
+            preferences = preferences,
+        )
+        viewModel.savedResortSlugs.first { it.size == 2 }
+        viewModel.loadMountains(isRefresh = false)
+        viewModel.mountainsState.first { !it.isLoading && it.dashboard != null }
+
+        viewModel.setCompareSavedOnly(true)
+        val state = viewModel.compareState.first { !it.isLoading && it.items.isNotEmpty() }
+
+        assertEquals(listOf("alta"), state.items.map { it.slug })
+        assertEquals(listOf("mt-baker"), state.unavailableSlugs)
     }
 
     @Test

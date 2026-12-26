@@ -94,6 +94,31 @@ class DataStatusTest {
     }
 
     @Test
+    fun unavailableAlertsSayWhenTheyWereLastChecked() {
+        fun message(checkedHoursAgo: Double, receivedHoursAgo: Double, alerts: List<WeatherAlert> = emptyList()) =
+            state(madeHoursAgo = 0.5).copy(
+                alerts = AlertsResponse(
+                    "alta", "Alta",
+                    alerts = alerts, updatedAt = hoursAgo(checkedHoursAgo), status = AlertsStatus.UNAVAILABLE,
+                ),
+                alertsReceivedAtEpochMs = Instant.parse(hoursAgo(receivedHoursAgo)).toEpochMilli(),
+            ).alertsMessage(now.toEpochMilli())
+        val warning = WeatherAlert(
+            id = "active", event = "Winter Storm Warning", headline = "Heavy snow", description = "",
+            startsAt = hoursAgo(12.0), expiresAt = hoursAgo(-1.0), source = "NWS",
+        )
+        val old = "Weather alerts could not be checked. Last checked"
+
+        // An earlier time than receipt is a real check, even one that found nothing.
+        assertEquals("$old 5:00 AM MST (2 h ago)", message(checkedHoursAgo = 2.0, receivedHoursAgo = 0.0))
+        // Alerts prove a check, even when its time matches receipt.
+        assertEquals(
+            "$old 6:30 AM MST (30 min ago)",
+            message(checkedHoursAgo = 0.5, receivedHoursAgo = 0.5, alerts = listOf(warning)),
+        )
+    }
+
+    @Test
     fun rankingsGiveTheAgeOfTheirForecasts() {
         val dashboard = CirqueApiClient.json.decodeFromString<DashboardResponse>(loadFixture("dashboard.json"))
         assertTrue(dashboard.unavailableSlugs.isNotEmpty())
