@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -42,6 +42,23 @@ def _parse_snotel_timestamp(raw: str) -> datetime | None:
     except ValueError:
         return None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _observed_at_utc(raw: str, station_id: str) -> str:
+    """Convert an AWDB timestamp to UTC ISO-8601; unparseable text is returned unchanged.
+
+    AWDB reports SNOTEL data in station standard time without an offset: Alaska UTC-9,
+    elsewhere UTC-8. Mirrors ``awdbUtcOffset`` in packages/weather-core.
+    """
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if dt.tzinfo is None:
+        parts = station_id.upper().split(":")
+        is_alaska = len(parts) > 1 and parts[1] == "AK"
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=-9 if is_alaska else -8)))
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _extract_element_series(
@@ -217,7 +234,7 @@ class SnotelClient:
                     station_name=ref.name,
                     network=ref.network,
                     elevation_m=ref.elevation_m,
-                    observed_at=latest_ts,
+                    observed_at=_observed_at_utc(latest_ts, ref.station_id),
                     snow_depth_cm=round(depth_cm, 1),
                     swe_mm=round(swe_mm, 1),
                     snow_24h_cm=round(snow_24h_cm, 1),

@@ -227,7 +227,9 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
     expect(score?.observedSnowCm).toBe(10.16);
     expect(score?.observedSweMm).toBe(309.88);
     expect(score?.cirqueErrorCm).toBe(1.84);
-    expect(score?.crpsCm).toBe(computePinballCrpsCm(8, 12, 16, 10.16));
+    // The ledger stores mean pinball loss (0.573); the API serves CRPS, which is twice that
+    expect(computePinballCrpsCm(8, 12, 16, 10.16)).toBe(0.573);
+    expect(score?.crpsCm).toBe(1.146);
     expect(score?.withinP10P90).toBe(true);
     expect(score?.rawModelErrors).toEqual({ ecmwf_ifs: 3.84, noaa_hrrr: -1.16 });
   });
