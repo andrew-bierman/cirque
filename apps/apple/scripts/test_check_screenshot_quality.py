@@ -116,5 +116,26 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(c.main([*args, str(a), str(b)]), 1)
 
 
+class CanvasSizeTests(unittest.TestCase):
+    """--canvas-size option of frame_asc_screenshots.py (Mac 1440x900 store pictures)."""
+
+    def test_parse_canvas_size(self):
+        import frame_asc_screenshots as f
+
+        self.assertEqual(f.parse_canvas_size("1440x900"), (1440, 900))
+        with self.assertRaises(Exception):
+            f.parse_canvas_size("1440")
+
+    def test_target_scales_with_canvas_and_default_is_unchanged(self):
+        import frame_asc_screenshots as f
+
+        target = {"width": 2880, "height": 1800, "corner_radius": 32, "bezel_width": 12}
+        self.assertIs(f.with_canvas_size(target, None), target)
+        small = f.with_canvas_size(target, (1440, 900))
+        self.assertEqual((small["width"], small["height"]), (1440, 900))
+        self.assertEqual((small["corner_radius"], small["bezel_width"]), (16, 6))
+        self.assertEqual(target["width"], 2880)
+
+
 if __name__ == "__main__":
     unittest.main()
