@@ -105,7 +105,8 @@ into `docs/app-store/screenshots-raw/macos/` per `apps/apple/scripts/app_store_s
 uv run --with pillow python apps/apple/scripts/frame_asc_screenshots.py   # see --help for raw dir flags
 uv run --with pillow python apps/apple/scripts/check_screenshot_quality.py docs/app-store/screenshots/macos/*map*.png
 ```
-Review the framed PNGs by eye (2880x1800, no blank map).
+Review the framed PNGs by eye (no blank map).
+Mac screenshots may be 1440x900 or 2880x1800, one size per set (mixed sizes are refused by `--screenshots-only`); the 1440x900 pictures live in the `macos-1440` folder from draft #514.
 
 ## 6. Screenshots-only dry run (read-only ASC calls, zero writes)
 ```sh

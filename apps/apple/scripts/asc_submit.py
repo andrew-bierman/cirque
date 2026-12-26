@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
@@ -1109,20 +1109,35 @@ def expected_screenshot_sizes(settings_path: Path = SCREENSHOT_SETTINGS_PATH) ->
     return {name: (int(t["width"]), int(t["height"])) for name, t in targets.items()}
 
 
+def allowed_screenshot_sizes(settings_path: Path = SCREENSHOT_SETTINGS_PATH) -> dict[str, tuple[tuple[int, int], ...]]:
+    """Per-target accepted upload sizes: ``allowed_sizes`` if present, else the single width x height."""
+    targets = json.loads(settings_path.read_text(encoding="utf-8")).get("targets", {})
+    return {
+        name: tuple((int(w), int(h)) for w, h in t["allowed_sizes"])
+        if t.get("allowed_sizes")
+        else ((int(t["width"]), int(t["height"])),)
+        for name, t in targets.items()
+    }
+
+
 def _screenshot_dir(root: Path, subdir: str) -> Path:
     return root if root.name == subdir else root / subdir
 
 
 def validate_screenshot_dir(
     directory: Path,
-    expected_size: tuple[int, int],
+    expected_size: tuple[int, int] | Sequence[tuple[int, int]],
     quality_preset: str,
     quality_check: Any = None,
 ) -> list[str]:
     """Return a list of problems (empty = ok) for one display-type directory.
 
     Checks file count, exact pixel size, and (for map slides) the blank-map quality gate.
+    ``expected_size`` is one (w, h) or several allowed sizes; every file in the set must share
+    one size and it must be an allowed one (ASC rejects mixed sizes in a set).
     """
+    allowed = (expected_size,) if len(expected_size) == 2 and isinstance(expected_size[0], int) else tuple(expected_size)
+    allowed_text = " or ".join(f"{w}x{h}" for w, h in allowed)
     if not directory.is_dir():
         return [f"{directory}: directory not found"]
     problems: list[str] = []
@@ -1135,14 +1150,27 @@ def validate_screenshot_dir(
         return problems + [f"{directory}: no PNG/JPG files"]
     if len(files) > MAX_SCREENSHOTS_PER_SET:
         problems.append(f"{directory}: {len(files)} images exceeds the {MAX_SCREENSHOTS_PER_SET}-per-set limit")
+    sizes: dict[Path, tuple[int, int]] = {}
     for image in files:
         try:
-            size = image_dimensions(image)
+            sizes[image] = image_dimensions(image)
         except (OSError, ValueError) as exc:
             problems.append(str(exc))
+    # Wrong sizes are reported per file below; "mixed" is only for several *allowed* sizes in one set.
+    if len({s for s in sizes.values() if s in allowed}) > 1:
+        by_size: dict[tuple[int, int], list[str]] = {}
+        for image, size in sizes.items():
+            if size not in allowed:
+                continue
+            by_size.setdefault(size, []).append(image.name)
+        detail = "; ".join(f"{w}x{h}: {', '.join(names)}" for (w, h), names in sorted(by_size.items()))
+        problems.append(f"{directory}: mixed sizes in one set ({detail}); use one size per set ({allowed_text})")
+    for image in files:
+        size = sizes.get(image)
+        if size is None:
             continue
-        if size != expected_size:
-            problems.append(f"{image}: {size[0]}x{size[1]}, expected {expected_size[0]}x{expected_size[1]}")
+        if size not in allowed:
+            problems.append(f"{image}: {size[0]}x{size[1]}, expected {allowed_text}")
             continue
         # Blank-image gate on EVERY image: map slides use the map region, others the whole image.
         preset = quality_preset if "map" in image.stem.lower() else None
@@ -1189,7 +1217,7 @@ class ReadOnlyClient:
 
 
 def validate_platform_screenshots(platform_key: str, root: Path) -> list[str]:
-    sizes = expected_screenshot_sizes()
+    sizes = allowed_screenshot_sizes()
     problems: list[str] = []
     for subdir, _display_type in PLATFORM_CONFIG[platform_key]["screenshot_targets"]:
         if subdir not in sizes:
@@ -1267,7 +1295,7 @@ def run_screenshots_only(
     if dry_run:
         print("Dry run: no App Store Connect writes were made.")
         return 0
-    sizes = expected_screenshot_sizes()
+    sizes = allowed_screenshot_sizes()
     framed = "framed-macos" if platform_key == "macos" else "framed-ios"
     upload_all_screenshots(
         client,
