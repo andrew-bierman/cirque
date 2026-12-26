@@ -51,9 +51,9 @@ SAMPLE_SIZE = 256  # longest side after downscale
 
 
 def auto_preset(size: tuple[int, int]) -> str:
-    # The only framed macOS output is 2880x1800; anything else is treated as
-    # a raw iOS capture unless a preset is passed explicitly.
-    return "framed-macos" if size == (2880, 1800) else "raw-ios"
+    # Framed macOS outputs are 2880x1800 (store) and 1440x900 (--canvas-size redraw);
+    # anything else is treated as a raw iOS capture unless a preset is passed explicitly.
+    return "framed-macos" if size in ((2880, 1800), (1440, 900)) else "raw-ios"
 
 
 def _crop(img, region):
