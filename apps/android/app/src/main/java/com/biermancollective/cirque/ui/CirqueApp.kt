@@ -82,8 +82,11 @@ internal fun CirqueApp(
     val powderAlertMatches = remember(trackedForecasts, powderAlertRules) {
         evaluatePowderAlerts(trackedForecasts, powderAlertRules)
     }
-    val mapLeaders = remember(trackedForecasts, compareState.items) {
-        mergeMapLeaders(trackedForecasts, compareState.items)
+    val mapLeaders = remember(dashboardLeaders, compareState.items) {
+        mergeMapLeaders(dashboardLeaders, compareState.items)
+    }
+    val resortNames = remember(mountainsState.resorts) {
+        mountainsState.resorts.associate { it.slug to it.name }
     }
     // Keeps each tab's scroll position and screen-local state while another tab,
     // a forecast or the alerts screen is on top.
@@ -174,6 +177,7 @@ internal fun CirqueApp(
                 onRefresh = { viewModel.refreshForecast() },
                 onSelectBand = { viewModel.selectElevationBand(it) },
                 onToggleSave = activeSlug?.let { slug -> { viewModel.toggleSavedResort(slug) } },
+                onRetryTrackRecord = viewModel::retryTrackRecord,
             )
         } else if (showingAlerts) {
             PowderAlertsScreen(
@@ -189,6 +193,7 @@ internal fun CirqueApp(
                 onToggleRule = viewModel::togglePowderAlertRule,
                 onDeleteRule = viewModel::deletePowderAlertRule,
                 onSelectResort = ::openResort,
+                isUpdating = mountainsState.isLoading || mountainsState.isRefreshing,
             )
         } else {
             Scaffold(
@@ -253,6 +258,7 @@ internal fun CirqueApp(
                                 onSelectSort = viewModel::setCompareSort,
                                 onToggleSavedOnly = viewModel::setCompareSavedOnly,
                                 onSelectResort = ::openResort,
+                                resortNames = resortNames,
                             )
 
                             CirqueTab.MAP -> MapScreen(
@@ -263,6 +269,7 @@ internal fun CirqueApp(
                                 isLoading = mountainsState.isLoading || mountainsState.isRefreshing,
                                 errorMessage = mountainsState.errorMessage,
                                 onRetry = { viewModel.loadMountains(isRefresh = true) },
+                                hasRanking = mountainsState.dashboard != null,
                             )
 
                             CirqueTab.ACCURACY -> AccuracyScreen(

@@ -3,6 +3,8 @@ package com.biermancollective.cirque.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.biermancollective.cirque.BuildConfig
+import com.biermancollective.cirque.data.CachedEntry
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.data.CirqueApiException
 import com.biermancollective.cirque.data.CirquePreferences
@@ -19,6 +21,7 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
+import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.TravelVisibility
@@ -62,8 +65,19 @@ data class ForecastUiState(
     val forecast: ForecastResponse? = null,
     val observations: ObservationsResponse? = null,
     val travelCorridor: TravelCorridorResponse? = null,
+    val hasTravelFailed: Boolean = false,
     val alerts: AlertsResponse? = null,
+    val alertsReceivedAtEpochMs: Long? = null,
+    /** The last alerts request failed. [alerts] keeps what an earlier one found. */
+    val haveAlertsFailed: Boolean = false,
+    val haveObservationsFailed: Boolean = false,
+    val trackRecord: TrackRecordResponse? = null,
+    val hasTrackRecordFailed: Boolean = false,
     val isShowingCachedData: Boolean = false,
+    /** The last refresh got no answer at all. */
+    val isOffline: Boolean = false,
+    /** The API answered the last refresh, but it has no current forecast. */
+    val areModelsDown: Boolean = false,
     val cachedAtEpochMs: Long? = null,
     val errorMessage: String? = null,
 )
@@ -80,6 +94,8 @@ data class CompareUiState(
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val items: List<CompareResortItem> = emptyList(),
+    /** Resorts left out of [items] because they have no current forecast. */
+    val unavailableSlugs: List<String> = emptyList(),
     val sortBy: CompareSort = CompareSort.SNOW_24H,
     val savedOnly: Boolean = false,
     val errorMessage: String? = null,
@@ -104,7 +120,7 @@ class CirqueViewModel internal constructor(
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
         application = application,
-        apiClient = CirqueApiClient(),
+        apiClient = CirqueApiClient(baseUrl = BuildConfig.API_BASE_URL),
         preferences = CirquePreferences(application.applicationContext),
         diskCache = ForecastDiskCache(application.applicationContext),
         autoLoad = true,
@@ -137,6 +153,7 @@ class CirqueViewModel internal constructor(
     private val _compareState = MutableStateFlow(CompareUiState())
     val compareState: StateFlow<CompareUiState> = _compareState.asStateFlow()
 
+    private var trackRecordJob: Job? = null
     private var mountainsJob: Job? = null
     private var searchJob: Job? = null
     private var forecastJob: Job? = null
@@ -179,6 +196,7 @@ class CirqueViewModel internal constructor(
                     errorMessage = null,
                 )
             }
+            showSavedMountains(generation)
             try {
                 var resortsError: Throwable? = null
                 var dashboardError: Throwable? = null
@@ -279,6 +297,23 @@ class CirqueViewModel internal constructor(
                     )
                 }
             }
+        }
+    }
+
+    /** Shows the mountains saved on this device, with their age, while newer ones load. */
+    private suspend fun showSavedMountains(generation: Long) {
+        val shown = _mountainsState.value
+        if (shown.resorts.isNotEmpty() || shown.dashboard != null) return
+        val savedResorts = diskCache.loadResorts() ?: return
+        val savedDashboard = diskCache.loadDashboard()
+        if (generation != mountainsGeneration) return
+        _mountainsState.update {
+            it.copy(
+                resorts = savedResorts.data,
+                dashboard = savedDashboard?.data,
+                isShowingCachedData = true,
+                cachedAtEpochMs = savedDashboard?.cachedAtEpochMs ?: savedResorts.cachedAtEpochMs,
+            )
         }
     }
 
@@ -409,6 +444,7 @@ class CirqueViewModel internal constructor(
 
     fun cancelForecastLoad() {
         forecastJob?.cancel()
+        trackRecordJob?.cancel()
         forecastJob = null
         ++forecastGeneration
     }
@@ -444,109 +480,159 @@ class CirqueViewModel internal constructor(
                     errorMessage = null,
                 )
             }
-            try {
-                if (slug != null) {
-                    var forecast: ForecastResponse? = null
-                    var obs: ObservationsResponse? = null
-                    var travel: TravelCorridorResponse? = null
-                    var alerts: AlertsResponse? = null
-                    coroutineScope {
-                        val forecastDeferred = async { apiClient.fetchForecast(slug) }
-                        val obsDeferred = async {
-                            try {
-                                apiClient.fetchObservations(slug)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                null
-                            }
-                        }
-                        val travelDeferred = async {
-                            val corridorId = TravelVisibility.corridorIdForResort(slug)
-                            if (corridorId == null) {
-                                null
-                            } else {
-                                try {
-                                    apiClient.fetchTravelCorridor(corridorId)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                            }
-                        }
-                        val alertsDeferred = async {
-                            try {
-                                apiClient.fetchAlerts(slug)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                null
-                            }
-                        }
-                        forecast = forecastDeferred.await()
-                        obs = obsDeferred.await()
-                        travel = travelDeferred.await()
-                        alerts = alertsDeferred.await()
-                    }
-                    if (generation != forecastGeneration) return@launch
-                    val loadedForecast = requireNotNull(forecast)
-                    diskCache.saveForecast(slug, loadedForecast)
-                    if (generation != forecastGeneration) return@launch
-                    _forecastState.update {
-                        it.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            forecast = loadedForecast,
-                            observations = obs,
-                            travelCorridor = travel,
-                            alerts = alerts,
-                            isShowingCachedData = false,
-                            cachedAtEpochMs = null,
-                            errorMessage = null,
-                        )
-                    }
-                } else if (pointLocation != null) {
-                    val forecast = apiClient.fetchPointForecast(pointLocation)
-                    if (generation != forecastGeneration) return@launch
-                    _forecastState.update {
-                        it.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            forecast = forecast,
-                            observations = null,
-                            travelCorridor = null,
-                            alerts = null,
-                            isShowingCachedData = false,
-                            cachedAtEpochMs = null,
-                            errorMessage = null,
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                if (generation != forecastGeneration) return@launch
-                val cachedForecast = slug?.let { diskCache.loadForecast(it) }
-                if (generation != forecastGeneration) return@launch
-                _forecastState.update { current ->
-                    val fallbackForecast = cachedForecast?.data ?: current.forecast
-                    val hasCached = fallbackForecast != null
-                    current.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        forecast = fallbackForecast,
-                        isShowingCachedData = hasCached,
-                        cachedAtEpochMs = if (hasCached) {
-                            cachedForecast?.cachedAtEpochMs ?: current.cachedAtEpochMs
-                        } else {
-                            null
-                        },
-                        errorMessage = if (hasCached) null else (t.message ?: "Unable to load forecast"),
+            if (slug != null) {
+                loadResortForecast(slug, generation)
+            } else if (pointLocation != null) {
+                loadPointForecast(pointLocation, generation)
+            }
+        }
+    }
+
+    /** Applies [change] unless another mountain was opened, or a newer load started, since [generation]. */
+    private fun updateForecast(generation: Long, change: (ForecastUiState) -> ForecastUiState) {
+        if (generation == forecastGeneration) {
+            _forecastState.update(change)
+        }
+    }
+
+    /** Each answer is shown when it arrives, so a slow or failed one never holds up the forecast. */
+    private suspend fun loadResortForecast(slug: String, generation: Long) {
+        coroutineScope {
+            launch { showSavedForecast(slug, generation) }
+            launch {
+                val observations = fetchOrNull { apiClient.fetchObservations(slug) }
+                updateForecast(generation) {
+                    it.copy(
+                        observations = observations ?: it.observations,
+                        haveObservationsFailed = observations == null,
                     )
                 }
             }
+            launch {
+                val alerts = fetchOrNull { apiClient.fetchAlerts(slug) }
+                val receivedAt = System.currentTimeMillis()
+                updateForecast(generation) {
+                    // Alerts already known stay up while the service cannot be checked.
+                    it.copy(
+                        alerts = alerts ?: it.alerts,
+                        alertsReceivedAtEpochMs = if (alerts != null) receivedAt else it.alertsReceivedAtEpochMs,
+                        haveAlertsFailed = alerts == null,
+                    )
+                }
+            }
+            TravelVisibility.corridorIdForResort(slug)?.let { corridorId ->
+                launch {
+                    val travel = fetchOrNull { apiClient.fetchTravelCorridor(corridorId) }
+                    // Road status has no age on screen, so an old one is never kept.
+                    updateForecast(generation) {
+                        it.copy(travelCorridor = travel, hasTravelFailed = travel == null)
+                    }
+                }
+            }
+            launch { loadTrackRecord(slug, generation) }
+            launch {
+                try {
+                    val fresh = apiClient.fetchForecast(slug)
+                    if (generation == forecastGeneration) {
+                        showFreshForecast(fresh, generation)
+                        diskCache.saveForecast(slug, fresh)
+                        updateForecast(generation) { it.copy(isRefreshing = false) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    showForecastFailure(t, diskCache.loadForecast(slug), generation)
+                }
+            }
         }
+        updateForecast(generation) { it.copy(isLoading = false) }
+    }
+
+    private suspend fun loadPointForecast(location: SearchLocationResult, generation: Long) {
+        try {
+            showFreshForecast(apiClient.fetchPointForecast(location), generation)
+            updateForecast(generation) { it.copy(isLoading = false, isRefreshing = false) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            showForecastFailure(t, saved = null, generation = generation)
+        }
+    }
+
+    private suspend fun <T> fetchOrNull(fetch: suspend () -> T): T? =
+        try {
+            fetch()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
+    /** Shows the forecast saved on this device, with its age, while a newer one loads. */
+    private suspend fun showSavedForecast(slug: String, generation: Long) {
+        if (_forecastState.value.forecast != null) return
+        val saved = diskCache.loadForecast(slug) ?: return
+        updateForecast(generation) { current ->
+            // The fresh forecast can arrive while the disk is read.
+            if (current.forecast != null) {
+                current
+            } else {
+                current.copy(
+                    forecast = saved.data,
+                    isShowingCachedData = true,
+                    cachedAtEpochMs = saved.cachedAtEpochMs,
+                )
+            }
+        }
+    }
+
+    private fun showFreshForecast(fresh: ForecastResponse, generation: Long) {
+        updateForecast(generation) {
+            it.copy(
+                forecast = fresh,
+                isShowingCachedData = false,
+                cachedAtEpochMs = null,
+                isOffline = false,
+                areModelsDown = false,
+                errorMessage = null,
+            )
+        }
+    }
+
+    private fun showForecastFailure(
+        error: Throwable,
+        saved: CachedEntry<ForecastResponse>?,
+        generation: Long,
+    ) {
+        updateForecast(generation) { current ->
+            val shown = saved?.data ?: current.forecast
+            current.copy(
+                isLoading = false,
+                isRefreshing = false,
+                forecast = shown,
+                isShowingCachedData = shown != null,
+                cachedAtEpochMs = if (shown != null) saved?.cachedAtEpochMs ?: current.cachedAtEpochMs else null,
+                isOffline = isConnectivityFailure(error),
+                areModelsDown = error is CirqueApiException && error.isDataUnavailable,
+                errorMessage = if (shown != null) null else (error.message ?: "Unable to load forecast"),
+            )
+        }
+    }
+
+    private suspend fun loadTrackRecord(slug: String, generation: Long) {
+        val record = fetchOrNull { apiClient.fetchTrackRecord(slug) }
+        updateForecast(generation) {
+            it.copy(trackRecord = record ?: it.trackRecord, hasTrackRecordFailed = record == null)
+        }
+    }
+
+    /** Refetches only the track record, for its own Retry button. */
+    fun retryTrackRecord() {
+        val slug = _forecastState.value.selectedResortSlug ?: return
+        val generation = forecastGeneration
+        trackRecordJob?.cancel()
+        _forecastState.update { it.copy(hasTrackRecordFailed = false) }
+        trackRecordJob = viewModelScope.launch { loadTrackRecord(slug, generation) }
     }
 
     fun loadAccuracy(isRefresh: Boolean = true) {
@@ -670,6 +756,7 @@ class CirqueViewModel internal constructor(
                     isLoading = false,
                     isRefreshing = false,
                     items = emptyList(),
+                    unavailableSlugs = emptyList(),
                     errorMessage = null,
                 )
             }
@@ -684,7 +771,7 @@ class CirqueViewModel internal constructor(
                 )
             }
             try {
-                val items = apiClient.fetchCompare(requestedSlugs)
+                val answer = apiClient.fetchCompare(requestedSlugs)
                 if (generation != compareGeneration || _compareState.value.savedOnly != requestedSavedOnly) {
                     return@launch
                 }
@@ -695,7 +782,8 @@ class CirqueViewModel internal constructor(
                     current.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        items = items,
+                        items = answer.items,
+                        unavailableSlugs = answer.unavailableSlugs,
                         errorMessage = null,
                     )
                 }
@@ -706,7 +794,8 @@ class CirqueViewModel internal constructor(
                     return@launch
                 }
                 val savedSet = requestedSlugs?.toSet().orEmpty()
-                val dashboardLeaders = _mountainsState.value.dashboard?.leaders.orEmpty()
+                val dashboard = _mountainsState.value.dashboard
+                val dashboardLeaders = dashboard?.leaders.orEmpty()
                 val fallback = if (requestedSavedOnly) {
                     dashboardLeaders.filter { it.slug in savedSet }
                 } else {
@@ -722,10 +811,17 @@ class CirqueViewModel internal constructor(
                         current.items
                     }
                     val kept = validCurrent.ifEmpty { fallback }
+                    // The list has to come from the same answer as the rows.
+                    val unavailable = if (validCurrent.isEmpty()) {
+                        dashboard?.unavailableSlugs.orEmpty()
+                    } else {
+                        current.unavailableSlugs
+                    }
                     current.copy(
                         isLoading = false,
                         isRefreshing = false,
                         items = kept,
+                        unavailableSlugs = unavailable.filter { !requestedSavedOnly || it in savedSet },
                         errorMessage = if (kept.isEmpty()) {
                             t.message ?: "Unable to load comparison"
                         } else {
@@ -747,6 +843,7 @@ class CirqueViewModel internal constructor(
             current.copy(
                 savedOnly = savedOnly,
                 items = if (changed) emptyList() else current.items,
+                unavailableSlugs = if (changed) emptyList() else current.unavailableSlugs,
                 errorMessage = if (changed) null else current.errorMessage,
             )
         }

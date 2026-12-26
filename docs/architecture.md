@@ -95,6 +95,17 @@ Every number the API serves is modeled or measured. A failed feed never turns in
 
 `/v1/dashboard` lists failed resorts in `unavailableSlugs`, and `/v1/compare` names them in `X-Cirque-Unavailable-Slugs`. Both answer 503 only when every resort fails.
 
+The Apple and Android apps also keep their own saved copies. They show one older than 12 hours when nothing newer can be reached, always with its age.
+
+### Forecast Track Record
+
+`/v1/resorts/:slug/track-record` compares archived 24-hour mid-mountain forecasts with the snow that fell.
+
+- It uses one forecast per local day: the one made nearest 6 AM, if that is within 3 hours. It returns the latest 14 checked days.
+- A snow day is one where 2.5 cm or more was expected or observed. The headline counts how many snow days landed in the p10-p90 range, and needs at least 5 checked days.
+- `truth` is `station` when the change in depth at a SNOTEL station was used, and `model_analysis` when no station reports there. Clients call only the first one measured.
+- Forecasts archived before 2026-12-26 06:00 UTC are left out, because some were invented.
+
 ### ML Training, Downscaling & Verification Pipeline
 
 ```mermaid

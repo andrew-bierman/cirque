@@ -239,6 +239,8 @@ data class CompareResortItem(
     val confidencePct: Double,
     val currentTempC: Double,
     val windHoldRisk: String,
+    val generatedAt: String? = null,
+    val stale: Boolean = false,
 )
 
 @Serializable
@@ -252,6 +254,8 @@ data class DashboardResponse(
     val maxSnow7dCm: Double,
     val topResortSlug: String? = null,
     val summaryHeadline: String,
+    /** Resorts left out of [leaders] because they have no current forecast. */
+    val unavailableSlugs: List<String> = emptyList(),
 )
 
 @Serializable
@@ -267,6 +271,14 @@ data class SnotelObservation(
     val snow72hCm: Double,
     val tempC: Double,
     val densityPct: Double? = null,
+    /** Names of the readings the station did not report. Their number is a placeholder. */
+    val missing: List<String> = emptyList(),
+)
+
+@Serializable
+data class UnavailableStation(
+    val stationId: String,
+    val stationName: String,
 )
 
 @Serializable
@@ -275,6 +287,7 @@ data class ObservationsResponse(
     val resortName: String,
     val stations: List<SnotelObservation> = emptyList(),
     val updatedAt: String,
+    val unavailableStations: List<UnavailableStation> = emptyList(),
 )
 
 @Serializable
@@ -561,9 +574,69 @@ data class WeatherAlert(
 )
 
 @Serializable
+enum class AlertsStatus {
+    @SerialName("current")
+    CURRENT,
+
+    @SerialName("unavailable")
+    UNAVAILABLE,
+
+    @SerialName("not_covered")
+    NOT_COVERED,
+
+    /** Also stands for an API that does not send a status, which is not the same as current. */
+    @SerialName("unknown")
+    UNKNOWN,
+}
+
+@Serializable
 data class AlertsResponse(
     val resortSlug: String,
     val resortName: String,
     val alerts: List<WeatherAlert> = emptyList(),
     val updatedAt: String,
+    val status: AlertsStatus = AlertsStatus.UNKNOWN,
+)
+
+/** What past forecasts are compared with. Only [STATION] is a measurement. */
+@Serializable
+enum class TrackRecordTruth(val observedLabel: String) {
+    @SerialName("station")
+    STATION("Measured"),
+
+    @SerialName("model_analysis")
+    MODEL_ANALYSIS("Estimated"),
+
+    @SerialName("unknown")
+    UNKNOWN("Estimated"),
+}
+
+@Serializable
+data class TrackRecordScore(
+    val snowDays: Int,
+    val inRange: Int,
+)
+
+@Serializable
+data class TrackRecordDay(
+    val date: String,
+    val issuedAt: String,
+    val p10Cm: Double,
+    val p50Cm: Double,
+    val p90Cm: Double,
+    val observedCm: Double,
+    val isInRange: Boolean,
+    val isSnowDay: Boolean,
+)
+
+@Serializable
+data class TrackRecordResponse(
+    val resortSlug: String,
+    val resortName: String,
+    val timezone: String,
+    val truth: TrackRecordTruth = TrackRecordTruth.UNKNOWN,
+    val truthNote: String,
+    val headline: String,
+    val score: TrackRecordScore? = null,
+    val days: List<TrackRecordDay> = emptyList(),
 )

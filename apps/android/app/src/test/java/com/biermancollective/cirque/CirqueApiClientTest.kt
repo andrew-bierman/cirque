@@ -210,7 +210,7 @@ class CirqueApiClientTest {
         assertEquals(1, alerts.alerts.size)
         assertEquals("Winter Storm Warning", alerts.alerts[0].event)
 
-        val compare = client.fetchCompare(listOf("alta", "snowbird"))
+        val compare = client.fetchCompare(listOf("alta", "snowbird")).items
         assertEquals(1, compare.size)
         assertEquals("alta", compare[0].slug)
 
@@ -277,7 +277,7 @@ class CirqueApiClientTest {
         )
         assertTrue(clientResults.fetchResorts().isNotEmpty())
         assertEquals("Mount Baker", clientResults.searchLocations("baker").first().name)
-        assertEquals("alta", clientResults.fetchCompare().first().slug)
+        assertEquals("alta", clientResults.fetchCompare().items.first().slug)
 
         val clientItems = clientWithRoutes(
             mapOf("/v1/resorts/search" to (200 to """{"items": [$searchItem]}""")),
