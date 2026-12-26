@@ -285,6 +285,9 @@ function getNumericSeries(
   return new Array<number | null>(length).fill(null);
 }
 
+/** Hours of the first 24 that need a temperature and precipitation from at least one model. */
+const MIN_FIRST_DAY_HOURS_WITH_DATA = 18;
+
 function hasAnyFiniteValue(arr: Array<number | null>): boolean {
   return arr.some((v) => typeof v === "number" && Number.isFinite(v));
 }
@@ -1504,14 +1507,14 @@ export async function generateResortForecast(
       });
     }
 
-    // Without a temperature and precipitation in the first 24 hours, "0 cm in 24h" would be a
-    // claim we have no data for
-    if (
-      !parsedModels.some(
-        (m) =>
-          hasAnyFiniteValue(m.tempC.slice(0, 24)) && hasAnyFiniteValue(m.precipMm.slice(0, 24)),
-      )
-    ) {
+    // Missing hours add up as dry, so a mostly empty first day would claim "0 cm in 24h" with
+    // no data behind it
+    const hoursWithData = times
+      .slice(0, 24)
+      .filter((_, i) =>
+        parsedModels.some((m) => Number.isFinite(m.tempC[i]) && Number.isFinite(m.precipMm[i])),
+      );
+    if (hoursWithData.length < MIN_FIRST_DAY_HOURS_WITH_DATA) {
       throw new ForecastUnavailableError(resort.slug, "no_model_data");
     }
 

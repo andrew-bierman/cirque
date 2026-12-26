@@ -241,17 +241,17 @@ describe("partial model outages", () => {
 });
 
 describe("hours missing from every model", () => {
-  const gapUntil = (end: number) => (h: number) =>
-    h >= 6 && h < end ? null : -8;
+  const gapBetween = (start: number, end: number) => (h: number) =>
+    h >= start && h < end ? null : -8;
 
   it("keeps 24h/48h windows on the clock instead of pulling in later snow", async () => {
-    // 6 dry hours, an 18-hour gap in every model, then the storm starts at hour 24.
-    const hourly = setField(healthyHourly(), "temperature_2m", gapUntil(24));
+    // 18 dry hours, a 6-hour gap in every model, then the storm starts at hour 24.
+    const hourly = setField(healthyHourly(), "temperature_2m", gapBetween(18, 24));
     setField(hourly, "precipitation", (h) => (h >= 24 ? 2 : 0));
     setField(hourly, "wind_gusts_10m", (h) => (h >= 24 ? 110 : 20));
     const { bands, briefing } = await forecastFor(hourly);
 
-    expect(bands.mid.hourly[6]?.time).toBe("2026-12-15T00:00");
+    expect(bands.mid.hourly[18]?.time).toBe("2026-12-15T00:00");
     expect(bands.mid.snow24h).toEqual({ p10Cm: 0, p50Cm: 0, p90Cm: 0 });
     expect(bands.mid.snowOvernightCm).toBe(0);
     expect(bands.mid.summerMetrics?.precip24hMm).toBe(0);
@@ -266,7 +266,7 @@ describe("hours missing from every model", () => {
 
   it("reads ensemble spread from the same hours as the ML window after a gap", async () => {
     // Models agree everywhere except hours 6..11, which no model has a temperature for.
-    const hourly = setField(healthyHourly(), "temperature_2m", gapUntil(12));
+    const hourly = setField(healthyHourly(), "temperature_2m", gapBetween(6, 12));
     const disagreeing = setField(
       { ...hourly },
       "precipitation",
@@ -297,6 +297,26 @@ describe("hours missing from every model", () => {
       });
     },
   );
+
+  it.each(["temperature_2m", "precipitation"] as const)(
+    "needs %s for 18 of the first 24 hours before it states a 24h total",
+    async (field) => {
+      const withGapFrom = (start: number) =>
+        setField(healthyHourly(), field, (h) =>
+          h >= start && h < 24 ? null : FIELD_DEFAULTS[field],
+        );
+      expect((await forecastFor(withGapFrom(18))).provenance.cacheStatus).toBe("live");
+      await expect(forecastFor(withGapFrom(17))).rejects.toMatchObject({
+        reason: "no_model_data",
+      });
+    },
+  );
+
+  it("counts hours that different models cover between them", async () => {
+    const hourly = setField(healthyHourly(), "precipitation", (h) => (h < 12 ? 1 : null));
+    setField(hourly, "precipitation", (h) => (h < 12 ? null : 1), ["gfs_seamless"]);
+    expect((await forecastFor(hourly)).provenance.cacheStatus).toBe("live");
+  });
 });
 
 describe("malformed upstream values", () => {
