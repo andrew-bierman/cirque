@@ -60,6 +60,8 @@ WindHoldRisk = Literal["low", "moderate", "high"]
 CacheStatus = Literal["live", "hit", "stale", "fallback"]
 ModelCategory = Literal["cirque_ml", "nwp_global", "nwp_regional", "nws_blend", "baseline"]
 LiveVerificationSource = Literal["d1", "empty"]
+StationReadingField = Literal["sweMm", "snow24hCm", "snow72hCm", "tempC"]
+AlertsStatus = Literal["current", "unavailable", "not_covered"]
 AlertSeverity = Literal["extreme", "severe", "moderate", "minor", "unknown"]
 
 
@@ -257,6 +259,8 @@ class ForecastResponse(CamelModel):
 
 
 class CompareResortItem(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"generated_at", "stale"})
+
     slug: str
     name: str
     region: str
@@ -271,9 +275,13 @@ class CompareResortItem(CamelModel):
     confidence_pct: float
     current_temp_c: float
     wind_hold_risk: WindHoldRisk
+    generated_at: str | None = None
+    stale: bool | None = None
 
 
 class DashboardResponse(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"unavailable_slugs"})
+
     generated_at: str
     engine_version: str
     ml_model_version: str
@@ -283,10 +291,11 @@ class DashboardResponse(CamelModel):
     max_snow_7d_cm: float = Field(ge=0)
     top_resort_slug: str | None
     summary_headline: str
+    unavailable_slugs: list[str] | None = None
 
 
 class SnotelObservation(CamelModel):
-    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"density_pct"})
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"density_pct", "missing"})
 
     station_id: str
     station_name: str
@@ -299,13 +308,22 @@ class SnotelObservation(CamelModel):
     snow_72h_cm: float = Field(ge=0)
     temp_c: float
     density_pct: float | None = Field(default=None, ge=0, le=100)
+    missing: list[StationReadingField] | None = None
+
+
+class UnavailableStation(CamelModel):
+    station_id: str
+    station_name: str
 
 
 class ObservationsResponse(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"unavailable_stations"})
+
     resort_slug: str
     resort_name: str
     stations: list[SnotelObservation]
     updated_at: str
+    unavailable_stations: list[UnavailableStation] | None = None
 
 
 class ModelMetric(CamelModel):
@@ -384,10 +402,13 @@ class WeatherAlert(CamelModel):
 
 
 class AlertsResponse(CamelModel):
+    _omit_none_fields: ClassVar[frozenset[str]] = frozenset({"status"})
+
     resort_slug: str
     resort_name: str
     alerts: list[WeatherAlert]
     updated_at: str
+    status: AlertsStatus | None = None
 
 
 class SearchLocationResult(CamelModel):
