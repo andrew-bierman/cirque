@@ -18,7 +18,10 @@ import frame_asc_screenshots as frame
 REPO = Path(__file__).resolve().parents[3]
 PLAIN = REPO / "docs/app-store/screenshots/macos-1440/plain"
 FRAMED = REPO / "docs/app-store/screenshots/macos-1440/framed"
-SPEC = Path(__file__).resolve().parent / "screenshots.json"
+SPEC = Path(__file__).resolve().parent / "screenshots.json"  # live headlines
+# Headlines the committed framed files were drawn with. Update it (and the framed files) in the
+# same commit when you deliberately redraw; see docs/app-store/macos-1440-redraw.md.
+SNAPSHOT = REPO / "docs/app-store/screenshots/macos-1440/headlines-snapshot.json"
 SLIDES = "forecast,charts,map,compare"
 HAS_MAC_FONT = Path("/System/Library/Fonts/SFNS.ttf").exists()
 TEXT_BAND = 150  # rows above this hold the headline and subtitle; the window starts below
@@ -34,29 +37,43 @@ def redraw(out: Path, headlines: Path | None = None, slides: str = SLIDES) -> in
 
 @unittest.skipIf(Image is None, "Pillow not installed")
 class RedrawTests(unittest.TestCase):
-    @unittest.skipUnless(HAS_MAC_FONT, "framed set was drawn with the macOS system font")
+    @unittest.skipUnless(HAS_MAC_FONT, "SKIPPED (not a pass): byte-identical redraw check needs the macOS "
+                         "system font /System/Library/Fonts/SFNS.ttf; run it on a Mac before merging")
     def test_redraw_is_byte_identical_to_committed_framed_files(self):
-        # Only holds while the committed pictures carry the headlines in screenshots.json of the
-        # day; after #508 changes them, redraw and commit the framed set (see the redraw doc).
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(redraw(Path(tmp), SPEC), 0)
+            self.assertEqual(redraw(Path(tmp), SNAPSHOT), 0)
             for committed in sorted(FRAMED.glob("*.png")):
                 drawn = Path(tmp) / committed.name
                 self.assertTrue(drawn.is_file(), committed.name)
                 self.assertEqual(drawn.read_bytes(), committed.read_bytes(), committed.name)
 
+    def test_live_headlines_redraw_keeps_window_pixels_and_passes_quality(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap_out, live_out = Path(tmp) / "snap", Path(tmp) / "live"
+            self.assertEqual(redraw(snap_out, SNAPSHOT), 0)
+            self.assertEqual(redraw(live_out, SPEC), 0)
+            for png in sorted(snap_out.glob("*.png")):
+                with Image.open(png) as a, Image.open(live_out / png.name) as b:
+                    a, b = a.convert("RGB"), b.convert("RGB")
+                    self.assertEqual(b.size, (1440, 900))
+                    below = (0, TEXT_BAND, 1440, 900)
+                    self.assertIsNone(ImageChops.difference(a.crop(below), b.crop(below)).getbbox(), png.name)
+            with Image.open(live_out / "03-map.png") as img:
+                blank, reason, _ = quality.is_blank_map(img, quality.PRESETS[quality.auto_preset(img.size)])
+            self.assertFalse(blank, reason)
+
     def test_other_headlines_change_headline_pixels_only(self):
-        spec = json.loads(SPEC.read_text())
+        spec = json.loads(SNAPSHOT.read_text())
         spec["target_overrides"] = {"macos": {"map": {
             "headline": "Wasatch Powder Map", "subtitle": "Alta, Snowbird and Brighton at a glance."}}}
         with tempfile.TemporaryDirectory() as tmp:
             alt = Path(tmp) / "alt.json"
             alt.write_text(json.dumps(spec))
             base_out, alt_out = Path(tmp) / "base", Path(tmp) / "alt"
-            self.assertEqual(redraw(base_out, SPEC, "map"), 0)
+            self.assertEqual(redraw(base_out, SNAPSHOT, "map"), 0)
             self.assertEqual(redraw(alt_out, alt, "map"), 0)
-            a = Image.open(base_out / "03-map.png").convert("RGB")
-            b = Image.open(alt_out / "03-map.png").convert("RGB")
+            with Image.open(base_out / "03-map.png") as ia, Image.open(alt_out / "03-map.png") as ib:
+                a, b = ia.convert("RGB"), ib.convert("RGB")
             self.assertEqual(a.size, (1440, 900))
             top = (0, 0, 1440, TEXT_BAND)
             below = (0, TEXT_BAND, 1440, 900)
@@ -75,18 +92,20 @@ class RedrawTests(unittest.TestCase):
 
     def test_redrawn_outputs_pass_the_map_quality_check(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(redraw(Path(tmp), SPEC), 0)
+            self.assertEqual(redraw(Path(tmp), SNAPSHOT), 0)
             for png in sorted(Path(tmp).glob("*.png")):
-                img = Image.open(png)
-                self.assertEqual(img.size, (1440, 900))
-                self.assertEqual(quality.auto_preset(img.size), "framed-macos")
-            blank, reason, _ = quality.is_blank_map(
-                Image.open(Path(tmp) / "03-map.png"), quality.PRESETS["framed-macos"])
+                with Image.open(png) as img:
+                    self.assertEqual(img.size, (1440, 900))
+                    self.assertEqual(quality.auto_preset(img.size), "framed-macos")
+            with Image.open(Path(tmp) / "03-map.png") as img:
+                blank, reason, _ = quality.is_blank_map(img, quality.PRESETS["framed-macos"])
             self.assertFalse(blank, reason)
 
     def test_numbered_names_resolve_by_slide_id(self):
-        found = frame.resolve_raw_screenshot(PLAIN, "macos", {"id": "map", "filename": "04-map.png"})
-        self.assertEqual(found.name, "03-map.png")
+        slide = {"id": "map", "filename": "04-map.png"}
+        self.assertEqual(frame.resolve_raw_screenshot(PLAIN, "macos", slide, numbered=True).name, "03-map.png")
+        # Without --flat the numbered fallback is off, so existing callers still report 'missing'.
+        self.assertIsNone(frame.resolve_raw_screenshot(PLAIN, "macos", slide))
 
 
 if __name__ == "__main__":

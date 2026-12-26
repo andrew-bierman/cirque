@@ -457,9 +457,12 @@ def render_framed_screenshot(
 
 
 def resolve_raw_screenshot(
-    input_dir: Path, target_key: str, slide: dict[str, Any]
+    input_dir: Path, target_key: str, slide: dict[str, Any], numbered: bool = False
 ) -> Path | None:
-    """Find the best matching raw screenshot PNG for a target and slide."""
+    """Find the best matching raw screenshot PNG for a target and slide.
+
+    ``numbered`` (``--flat`` mode only) also accepts ``NN-<slide id>.png`` capture names.
+    """
     slide_id = str(slide["id"])
     filename = str(slide.get("filename", f"{slide_id}.png"))
     candidates = [
@@ -474,7 +477,7 @@ def resolve_raw_screenshot(
         if candidate.is_file():
             return candidate
     # Numbered capture sets such as 01-forecast.png (numbers need not match the spec's).
-    for folder in (input_dir / target_key, input_dir):
+    for folder in ((input_dir / target_key, input_dir) if numbered else ()):
         matches = sorted(folder.glob(f"[0-9][0-9]-{slide_id}.png")) if folder.is_dir() else []
         if matches:
             return matches[0]
@@ -773,7 +776,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_h = int(target["height"])
         for base_slide in slides:
             slide = slide_for_target(base_slide, spec, target_key)
-            raw_path = resolve_raw_screenshot(args.input_dir, target_key, slide)
+            raw_path = resolve_raw_screenshot(args.input_dir, target_key, slide, numbered=args.flat)
             if raw_path is None:
                 missing.append(f"{target_key}/{slide['filename']}")
                 continue
