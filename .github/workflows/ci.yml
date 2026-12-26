@@ -355,5 +355,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-e2e-reports
-          path: apps/android/e2e/build/reports
+          path: |
+            apps/android/e2e/build/reports
+            apps/android/e2e/build/outputs/androidTest-results
           retention-days: 7
