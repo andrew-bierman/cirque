@@ -234,13 +234,14 @@ struct ResortStoreStormActivityTests {
         #expect(rig.store.hasLiveForecast(for: "alta"))
     }
 
-    @Test("Synthetic climatology from the API is not live and does not replace a real forecast")
+    @Test("Synthetic climatology from the API is never shown and does not replace a real forecast")
     func syntheticFallbackIsNotLive() async throws {
         let synthetic = try makeForecast(generatedAt: "2026-12-11T00:00:00Z", cacheStatus: .fallback)
         let rig = try Rig(serving: synthetic)
         defer { rig.cleanup() }
         await rig.store.refreshCurrentResort()
-        #expect(rig.store.forecasts["alta"] == synthetic)
+        #expect(rig.store.forecasts["alta"] != synthetic)
+        #expect(rig.store.forecastSource(for: "alta") == .bundledPreview)
         #expect(!rig.store.hasLiveForecast(for: "alta"))
 
         let real = try makeForecast()
