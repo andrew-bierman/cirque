@@ -7,7 +7,12 @@ import {
   type ScheduledDeps,
 } from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
-import { CALTRANS_CHAIN_FEED, createCaltransProvider } from "../src/services/travel-caltrans";
+import {
+  CALTRANS_CHAIN_FEED,
+  CALTRANS_CHAIN_SNAPSHOT,
+  createCaltransProvider,
+  refreshCaltransChainSnapshot,
+} from "../src/services/travel-caltrans";
 import { corridors, createUdotProvider, type TravelResult } from "../src/services/travel-status";
 
 const now = Date.parse("2026-12-11T21:00:00Z");
@@ -316,6 +321,7 @@ import {
   parseNwsUtz111Alerts,
   parseUdotTrafficEvents,
   parseUdotTravelTimes,
+  refreshUdotTravelSnapshots,
 } from "../src/services/travel-udot";
 
 function loadTravelFixture(name: string): unknown {
@@ -660,6 +666,67 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
 
     await provider3.read(little!, { ENVIRONMENT: "production", FORECAST_BUCKET: bucket3 });
     expect(upstream3).toHaveLength(3);
+  });
+});
+
+describe("error bodies sent with HTTP 200", () => {
+  function makeBucket(entries: Record<string, unknown>) {
+    const stored = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)]));
+    const bucket = {
+      async get(key: string) {
+        const value = stored.get(key);
+        if (value === undefined) return null;
+        return { size: value.length, json: async () => JSON.parse(value) };
+      },
+      async put(key: string, value: string) {
+        stored.set(key, value);
+      },
+    } as unknown as R2Bucket;
+    return { bucket, stored };
+  }
+
+  test("an ArcGIS error does not erase a known canyon closure", async () => {
+    const evalNow = Date.UTC(2026, 11, 19, 15, 30, 0);
+    const { bucket } = makeBucket({
+      [UDOT_EVENTS_SNAPSHOT]: {
+        features: [
+          {
+            attributes: {
+              OBJECTID: 102,
+              RoadwayName: "SR-210",
+              Location: "SR-210 Little Cottonwood Canyon",
+              Description: "Full canyon closure",
+              Direction: "Both Directions",
+              EventCategory: "Closure",
+              IsFullClosure: 1,
+              LastUpdated: "12/19/2026 03:25 PM",
+              EndTime: null,
+            },
+          },
+        ],
+      },
+    });
+    const env = { ENVIRONMENT: "production", FORECAST_BUCKET: bucket };
+    const failing = async () =>
+      Response.json({ error: { code: 504, message: "Your request has timed out." } });
+
+    expect(await refreshUdotTravelSnapshots(env, failing)).toEqual({
+      rtr: null,
+      events: null,
+      nws: null,
+    });
+    const result = await createUdotProvider(failing, () => evalNow).read(little!, env);
+    expect(result.closure.status).toBe("closed");
+  });
+
+  test("a Caltrans body without rows does not replace the snapshot", async () => {
+    const { bucket, stored } = makeBucket({ [CALTRANS_CHAIN_SNAPSHOT]: { data: [] } });
+    const before = stored.get(CALTRANS_CHAIN_SNAPSHOT);
+    const env = { FORECAST_BUCKET: bucket };
+    expect(
+      await refreshCaltransChainSnapshot(env, async () => Response.json({ error: "maintenance" })),
+    ).toBeNull();
+    expect(stored.get(CALTRANS_CHAIN_SNAPSHOT)).toBe(before);
   });
 });
 

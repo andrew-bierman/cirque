@@ -64,7 +64,7 @@ jobs:
           if [ -n "$INPUT_BUILD_NUMBER" ]; then
             BUILD_NUM="$INPUT_BUILD_NUMBER"
           else
-            BUILD_NUM="$(uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --next-build-number --min-build-number "$GITHUB_RUN_NUMBER")"
+            BUILD_NUM="$(uv run --with pyjwt --with cryptography python apps/apple/scripts/asc_submit.py --next-build-number)"
           fi
           if ! [[ "$BUILD_NUM" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
             echo "::error::Expected a numeric CFBundleVersion (got: $BUILD_NUM)"
@@ -94,6 +94,8 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          set -euo pipefail
+          : "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
           xcodebuild archive \
             -project apps/apple/Cirque.xcodeproj \
             -scheme Cirque_iOS \
@@ -125,6 +127,8 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          set -euo pipefail
+          : "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
           xcodebuild archive \
             -project apps/apple/Cirque.xcodeproj \
             -scheme Cirque_macOS \

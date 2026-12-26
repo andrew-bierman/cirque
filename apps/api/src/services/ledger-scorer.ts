@@ -43,7 +43,8 @@ function resolveBandElevationM(resort: Resort, bandKey: string): number {
 }
 
 /**
- * Computes the mean quantile pinball loss across p10, p50, and p90 in cm.
+ * Computes the mean quantile pinball loss across p10, p50, and p90 in cm. This is what the
+ * `crps_cm` column stores; CRPS is twice this value (see `crpsFromMeanPinballCm`).
  */
 export function computePinballCrpsCm(
   p10: number,
