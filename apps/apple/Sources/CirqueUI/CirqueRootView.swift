@@ -1,6 +1,9 @@
 import CirqueCore
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
     case dashboard
@@ -106,6 +109,18 @@ private enum CirqueScreenshotTarget {
 @MainActor
 private enum ScreenshotTourGate {
     static var started = false
+
+    /// Tour only: makes the app's own window key and the app active, so captures show a lit
+    /// window (not dimmed with grey traffic lights). Plain AppKit calls on our own window; no
+    /// Accessibility, AppleScript or other permission is involved.
+    static func activateOwnWindow() {
+        #if os(macOS) && DEBUG
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let windows = NSApplication.shared.windows
+        let window = windows.first { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) } ?? windows.first { $0.canBecomeMain }
+        window?.makeKeyAndOrderFront(nil)
+        #endif
+    }
 }
 
 public struct CirqueRootView: View {
@@ -235,7 +250,9 @@ public struct CirqueRootView: View {
         if let dir = options.markerDirectory, let problem = ScreenshotLaunchOptions.markerDirectoryProblem(dir) {
             FileHandle.standardError.write(Data("[cirque-tour] ERROR: \(problem)\n".utf8))
         }
+        ScreenshotTourGate.activateOwnWindow()
         for (index, screen) in options.tour.enumerated() {
+            ScreenshotTourGate.activateOwnWindow()
             activeMoreSheet = nil
             switch screen {
             case .forecast:
@@ -260,6 +277,11 @@ public struct CirqueRootView: View {
                     FileHandle.standardError.write(Data("[cirque-tour] marker write failed: \(error)\n".utf8))
                 }
             }
+            // The marker marks the START of the hold: the screen stays up for `hold` seconds so a
+            // capture taken right after the marker never sees the next screen.
+            ScreenshotTourGate.activateOwnWindow()
+            try? await Task.sleep(for: .seconds(options.hold))
+            guard !Task.isCancelled else { return }
         }
     }
 

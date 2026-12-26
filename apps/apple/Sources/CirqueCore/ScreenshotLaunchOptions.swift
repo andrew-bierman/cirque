@@ -51,9 +51,14 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
     public static let markerDirFlag = "-CirqueScreenshotMarkerDir"
     public static let mapSpanFlag = "-CirqueScreenshotMapSpan"
     public static let mapCenterFlag = "-CirqueScreenshotMapCenter"
+    public static let holdFlag = "-CirqueScreenshotHold"
 
     public static let defaultInterval: TimeInterval = 30
     public static let intervalRange: ClosedRange<TimeInterval> = 3...120
+    /// Seconds the app keeps a screen up after writing its marker, so a capture taken right after
+    /// the marker can never see the next screen.
+    public static let defaultHold: TimeInterval = 3
+    public static let holdRange: ClosedRange<TimeInterval> = 0...30
     public static let windowWidthRange: ClosedRange<Int> = 800...3840
     public static let windowHeightRange: ClosedRange<Int> = 600...2400
     public static let mapSpanRange: ClosedRange<Double> = 0.02...60
@@ -72,10 +77,26 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
     public let windowSize: WindowSize?
     public let interval: TimeInterval
     public let markerDirectory: String?
+    public let hold: TimeInterval
     public let mapSpan: Double?
     public let mapCenter: (latitude: Double, longitude: Double)?
     /// Human-readable reasons something was rejected or clamped, for stderr.
     public let diagnostics: [String]
+
+    public init(
+        tour: [ScreenshotScreen], windowSize: WindowSize?, interval: TimeInterval, markerDirectory: String?,
+        hold: TimeInterval = ScreenshotLaunchOptions.defaultHold,
+        mapSpan: Double?, mapCenter: (latitude: Double, longitude: Double)?, diagnostics: [String]
+    ) {
+        self.tour = tour
+        self.windowSize = windowSize
+        self.interval = interval
+        self.markerDirectory = markerDirectory
+        self.hold = hold
+        self.mapSpan = mapSpan
+        self.mapCenter = mapCenter
+        self.diagnostics = diagnostics
+    }
 
     public var isActive: Bool { !tour.isEmpty }
 
@@ -195,6 +216,16 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
             }
         }
 
+        var hold = defaultHold
+        if let raw = value(holdFlag) {
+            if let seconds = Double(raw), seconds.isFinite {
+                hold = min(max(seconds, holdRange.lowerBound), holdRange.upperBound)
+                if hold != seconds { notes.append("hold \(raw) clamped to \(hold)") }
+            } else {
+                notes.append("ignored malformed \(holdFlag) '\(raw)'")
+            }
+        }
+
         var mapSpan: Double?
         if let raw = value(mapSpanFlag) {
             if let degrees = Double(raw), degrees.isFinite {
@@ -218,12 +249,12 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
         let dir = value(markerDirFlag).flatMap { $0.isEmpty ? nil : $0 }
         return ScreenshotLaunchOptions(
             tour: tour, windowSize: windowSize, interval: interval, markerDirectory: dir,
-            mapSpan: mapSpan, mapCenter: mapCenter, diagnostics: notes
+            hold: hold, mapSpan: mapSpan, mapCenter: mapCenter, diagnostics: notes
         )
     }
 
     public static func == (lhs: ScreenshotLaunchOptions, rhs: ScreenshotLaunchOptions) -> Bool {
-        lhs.tour == rhs.tour && lhs.windowSize == rhs.windowSize && lhs.interval == rhs.interval
+        lhs.tour == rhs.tour && lhs.windowSize == rhs.windowSize && lhs.interval == rhs.interval && lhs.hold == rhs.hold
             && lhs.markerDirectory == rhs.markerDirectory && lhs.mapSpan == rhs.mapSpan
             && lhs.mapCenter?.latitude == rhs.mapCenter?.latitude
             && lhs.mapCenter?.longitude == rhs.mapCenter?.longitude
