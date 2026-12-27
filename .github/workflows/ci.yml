@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -258,6 +259,7 @@ jobs:
             -only-testing:CirqueUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/ios.xcresult" \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build macOS Xcode target
@@ -308,7 +310,16 @@ jobs:
             -only-testing:CirqueTVUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataTVUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/tvos.xcresult" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: apple-xcresults
+          path: ${{ runner.temp }}/xcresult
+          retention-days: 7
 
   android-compose:
     name: Android Jetpack Compose
