@@ -116,7 +116,7 @@ public struct CompareView: View {
             await store.loadInitialData()
         }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
+            ToolbarItem(placement: .cirquePinnedTrailing) {
                 filterMenu
             }
         }

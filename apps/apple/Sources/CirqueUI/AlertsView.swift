@@ -26,11 +26,9 @@ public struct AlertsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
+            ToolbarItem(placement: .cirquePinnedTrailing) {
+                Button("Add Rule", systemImage: "plus") {
                     showingAddRule = true
-                } label: {
-                    Label("Add Rule", systemImage: "plus")
                 }
             }
         }
@@ -236,23 +234,51 @@ private struct AddAlertRuleSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    cancelButton
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let rule = PowderAlertRule(
-                            resortSlug: selectedSlug.isEmpty ? nil : selectedSlug,
-                            preferredBand: band,
-                            minSnow24hCm: minSnowCm,
-                            minPowderScore: minScore,
-                            isEnabled: true
-                        )
-                        store.addAlertRule(rule)
-                        dismiss()
-                    }
+                    saveButton
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var cancelButton: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            Button("Cancel", systemImage: "xmark") { dismiss() }
+        } else {
+            Button("Cancel") { dismiss() }
+        }
+        #else
+        Button("Cancel") { dismiss() }
+        #endif
+    }
+
+    @ViewBuilder
+    private var saveButton: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            Button("Save", systemImage: "checkmark", action: saveRule)
+        } else {
+            Button("Save", action: saveRule)
+        }
+        #else
+        Button("Save", action: saveRule)
+        #endif
+    }
+
+    private func saveRule() {
+        let rule = PowderAlertRule(
+            resortSlug: selectedSlug.isEmpty ? nil : selectedSlug,
+            preferredBand: band,
+            minSnow24hCm: minSnowCm,
+            minPowderScore: minScore,
+            isEnabled: true
+        )
+        store.addAlertRule(rule)
+        dismiss()
     }
 
     private var spokenSnowfall: String {

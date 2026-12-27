@@ -182,12 +182,11 @@ public struct CirqueRootView: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") {
-                            activeMoreSheet = nil
-                        }
+                        sheetDoneButton
                     }
                 }
             }
+            .cirqueToolbarVerticalBehaviorDisabled(destination == .accuracy)
             #if os(macOS)
             .frame(minWidth: 640, minHeight: 520)
             #endif
@@ -279,6 +278,7 @@ public struct CirqueRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .cirqueLiquidTabBar()
+        .cirquePrefersTabBarInVerticalBar()
     }
     #endif
 
@@ -494,51 +494,93 @@ public struct CirqueRootView: View {
         )
     }
 
+    @ViewBuilder
+    private var sheetDoneButton: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            Button("Done", systemImage: "xmark") {
+                activeMoreSheet = nil
+            }
+        } else {
+            Button("Done") {
+                activeMoreSheet = nil
+            }
+        }
+        #else
+        Button("Done") {
+            activeMoreSheet = nil
+        }
+        #endif
+    }
+
     @ToolbarContentBuilder
     private var sharedToolbarContent: some ToolbarContent {
+        #if os(iOS)
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            ToolbarItem(placement: .topBarTrailing) {
+                sharedOptionsMenu
+            }
+            .visibilityPriority(.high)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                sharedOptionsMenu
+            }
+        }
+        #else
+        ToolbarItem(placement: .topBarTrailing) {
+            sharedOptionsMenu
+        }
+        #endif
+        #else
         ToolbarItem(placement: .automatic) {
-            Menu {
-                Picker("Units", selection: $store.unitSystem) {
-                    ForEach(UnitSystem.allCases) { unit in
-                        Text(unit.title).tag(unit)
-                    }
+            sharedOptionsMenu
+        }
+        #endif
+    }
+
+    private var sharedOptionsMenu: some View {
+        Menu {
+            Picker("Units", selection: $store.unitSystem) {
+                ForEach(UnitSystem.allCases) { unit in
+                    Text(unit.title).tag(unit)
                 }
+            }
+            Divider()
+            Button {
+                activeMoreSheet = .accuracy
+            } label: {
+                Label("Model Accuracy", systemImage: "chart.xyaxis.line")
+            }
+            Button {
+                activeMoreSheet = .alerts
+            } label: {
+                if store.alertMatches.isEmpty {
+                    Label("Powder Alerts", systemImage: "bell.badge")
+                } else {
+                    Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
+                }
+            }
+            if !store.resorts.isEmpty {
                 Divider()
-                Button {
-                    activeMoreSheet = .accuracy
-                } label: {
-                    Label("Model Accuracy", systemImage: "chart.xyaxis.line")
-                }
-                Button {
-                    activeMoreSheet = .alerts
-                } label: {
-                    if store.alertMatches.isEmpty {
-                        Label("Powder Alerts", systemImage: "bell.badge")
-                    } else {
-                        Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
-                    }
-                }
-                if !store.resorts.isEmpty {
-                    Divider()
-                    Menu("Switch Resort") {
-                        ForEach(ResortMacroRegion.allCases) { macroRegion in
-                            let regionResorts = store.resorts.filter {
-                                ResortMacroRegion.classify($0) == macroRegion
-                            }
-                            if !regionResorts.isEmpty {
-                                Menu(macroRegion.rawValue) {
-                                    ForEach(regionResorts) { resort in
-                                        Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
-                                    }
+                Menu("Switch Resort") {
+                    ForEach(ResortMacroRegion.allCases) { macroRegion in
+                        let regionResorts = store.resorts.filter {
+                            ResortMacroRegion.classify($0) == macroRegion
+                        }
+                        if !regionResorts.isEmpty {
+                            Menu(macroRegion.rawValue) {
+                                ForEach(regionResorts) { resort in
+                                    Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
                                 }
                             }
                         }
                     }
                 }
-            } label: {
-                Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
             }
-            .accessibilityHint("Units, model accuracy, powder alerts and resort options")
+        } label: {
+            Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
         }
+        .accessibilityHint("Units, model accuracy, powder alerts and resort options")
     }
 }

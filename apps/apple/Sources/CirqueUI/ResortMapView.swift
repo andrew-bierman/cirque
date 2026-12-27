@@ -166,7 +166,7 @@ public struct ResortMapView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .automatic) {
+            ToolbarItem(placement: .cirquePinnedTrailing) {
                 MapOptionsMenu(preset: preset, screen: screen) { regionSelection.wrappedValue = $0 }
                     .equatable()
             }
@@ -421,11 +421,13 @@ private struct MapOptionsMenu: View, Equatable {
                 .labelsHidden()
             }
         } label: {
-            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
             // Mac only: the iOS toolbar draws just the icon either way, and built with the iOS 26 SDK
             // this style makes the title replace the menu's accessibility label.
             #if os(macOS)
+            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
                 .labelStyle(.titleAndIcon)
+            #else
+            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
             #endif
         }
         .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
