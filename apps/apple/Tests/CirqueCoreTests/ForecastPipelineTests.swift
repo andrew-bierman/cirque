@@ -41,7 +41,8 @@ struct ForecastPipelineTests {
 
         rig.goOffline()
         let restarted = rig.makeStore()
-        #expect(restarted.forecastSource(for: "alta") == .bundledPreview)
+        let initialCachedAt = try #require(restarted.forecastCachedAt["alta"])
+        #expect(restarted.forecastSource(for: "alta") == .cached(initialCachedAt))
         await restarted.loadInitialData()
 
         #expect(restarted.usingOfflineFallback)
@@ -53,8 +54,8 @@ struct ForecastPipelineTests {
         #expect(cachedAt >= before.addingTimeInterval(-1) && cachedAt <= Date())
         #expect(restarted.dashboard == rig.live.dashboard)
         #expect(!restarted.isDashboardSample)
-        // Sample stations are never paired with a real forecast.
-        #expect(restarted.observations["alta"] == nil)
+        // Real observations from the previous live fetch are hydrated from cache; sample ones are not.
+        #expect(restarted.observations["alta"] == rig.live.observations)
         #expect(!restarted.hasSampleObservations(for: "alta"))
 
         rig.goOnline()

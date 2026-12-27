@@ -268,6 +268,7 @@ interface BandHourModelOutput {
   scourFactor: number;
   /** False when the model reported no precipitation value for this hour (missing, not dry). */
   hasPrecip: boolean;
+  temp700mbC: number | null;
 }
 
 function isWithinConus(lat: number, lon: number): boolean {
@@ -425,11 +426,13 @@ function computeModelHourForBand(
     windKph: gridWind,
     temp850mbC,
     temp700mbC,
+    gridElevM,
   });
   const tempC = computeLapseAdjustedTempC(rawTemp, gridElevM, band.elevationM, rhPct, gridPrecip, {
     windKph: gridWind,
     temp850mbC,
     temp700mbC,
+    gridElevM,
   });
   const windKph = computeBandWindKph(
     gridWind,
@@ -498,12 +501,14 @@ function computeModelHourForBand(
     isInversion,
     scourFactor,
     hasPrecip: typeof rawPrecip === "number" && Number.isFinite(rawPrecip),
+    temp700mbC: typeof temp700mbC === "number" && Number.isFinite(temp700mbC) ? temp700mbC : null,
   };
 }
 
 function evaluateMlWindow(params: {
   hourly: HourlyPoint[];
   hourlyRhPct: number[];
+  hourlyTemp700mbC: Array<number | null>;
   /** Index into the raw model series for each `hourly` entry. */
   sourceHours: number[];
   models: RawModelSeries[];
@@ -518,6 +523,7 @@ function evaluateMlWindow(params: {
   const {
     hourly,
     hourlyRhPct,
+    hourlyTemp700mbC,
     sourceHours,
     models,
     weightsByBucket,
@@ -596,6 +602,8 @@ function evaluateMlWindow(params: {
   let tempSum = 0;
   let rhSum = 0;
   let windSum = 0;
+  let temp700Sum = 0;
+  let temp700WeightSum = 0;
   const windDirItems: Array<{ value: number; weight: number }> = [];
 
   for (let idx = 0; idx < slice.length; idx++) {
@@ -609,11 +617,17 @@ function evaluateMlWindow(params: {
     tempSum += pt.tempC * w;
     rhSum += (hourlyRhPct[startIdx + idx] ?? 78) * w;
     windSum += pt.windKph * w;
+    const t700 = hourlyTemp700mbC[startIdx + idx];
+    if (t700 !== null && t700 !== undefined && Number.isFinite(t700)) {
+      temp700Sum += t700 * w;
+      temp700WeightSum += w;
+    }
     windDirItems.push({ value: pt.windDirDeg, weight: w });
   }
 
   const denom = weightSum > 0 ? weightSum : slice.length;
   const tempC = tempSum / denom;
+  const temp700mbC = temp700WeightSum > 0 ? temp700Sum / temp700WeightSum : undefined;
   const rhPct = clamp(rhSum / denom, 10, 100);
   const windKph = Math.max(0, windSum / denom);
   const windDirDeg = weightedCircularMeanDeg(windDirItems);
@@ -627,6 +641,7 @@ function evaluateMlWindow(params: {
       precipMm,
       precipSpreadMm,
       tempC,
+      temp700mbC,
       rhPct,
       windKph,
       windDirDeg,
@@ -887,6 +902,7 @@ function buildBandForecast(params: {
   const snowLineBySourceHour = new Map<number, number>();
   const hourly: HourlyPoint[] = [];
   const hourlyRhPct: number[] = [];
+  const hourlyTemp700mbC: Array<number | null> = [];
   const sourceHours: number[] = [];
   const perModelTotals = new Map<
     string,
@@ -996,6 +1012,11 @@ function buildBandForecast(params: {
     const rhStats = weightedMeanAndStd(
       outputs.map((o) => ({ value: o.out.rhPct, weight: o.weight })),
     );
+    const temp700Items = outputs.flatMap((o) =>
+      o.out.temp700mbC !== null ? [{ value: o.out.temp700mbC, weight: o.weight }] : [],
+    );
+    const temp700Mean =
+      temp700Items.length > 0 ? weightedMeanAndStd(temp700Items).mean : null;
 
     const snowSlrItems = outputs
       .filter((o) => o.out.slr > 0)
@@ -1042,6 +1063,7 @@ function buildBandForecast(params: {
       snowQuality,
     });
     hourlyRhPct.push(clamp(rhStats.mean, 10, 100));
+    hourlyTemp700mbC.push(temp700Mean);
     sourceHours.push(i);
   }
 
@@ -1103,6 +1125,7 @@ function buildBandForecast(params: {
     ? evaluateMlWindow({
         hourly,
         hourlyRhPct,
+        hourlyTemp700mbC,
         sourceHours,
         models,
         weightsByBucket,
@@ -1124,6 +1147,7 @@ function buildBandForecast(params: {
     ? evaluateMlWindow({
         hourly,
         hourlyRhPct,
+        hourlyTemp700mbC,
         sourceHours,
         models,
         weightsByBucket,
@@ -1208,6 +1232,7 @@ function buildBandForecast(params: {
         ? evaluateMlWindow({
             hourly,
             hourlyRhPct,
+            hourlyTemp700mbC,
             sourceHours,
             models,
             weightsByBucket,

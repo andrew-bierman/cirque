@@ -6,38 +6,31 @@ public struct DashboardView: View {
     private let onSelectResort: ((String) -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var useCardLayout: Bool {
+        #if os(macOS)
+        true
+        #else
+        horizontalSizeClass != .compact
+        #endif
+    }
+
     public init(store: ResortStore, onSelectResort: ((String) -> Void)? = nil) {
         self.store = store
         self.onSelectResort = onSelectResort
     }
 
     public var body: some View {
-        List {
-            if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
-                Section {
-                    offlineStatusRow
-                }
-            }
-            if let ageText = store.dashboard.flatMap({ RankingStatus.ageText($0.leaders, now: Date()) }) {
-                Section {
-                    Text(ageText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let dashboard = store.dashboard {
-                stormSummarySection(dashboard)
-                savedMountainsSection(dashboard)
-                stormLeadersSection(dashboard)
-                ResortsWithoutForecastSection(resorts: store.dashboardResortsWithoutForecast)
+        Group {
+            if useCardLayout {
+                dashboardCardStack
+            } else {
+                dashboardList
             }
         }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #else
-        .listStyle(.inset)
-        #endif
         .overlay {
             if store.dashboard == nil {
                 ContentUnavailableView(
@@ -75,6 +68,71 @@ public struct DashboardView: View {
         #endif
     }
 
+    private var dashboardList: some View {
+        List {
+            if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
+                Section {
+                    offlineStatusRow
+                }
+            }
+
+            if let dashboard = store.dashboard {
+                stormSummarySection(dashboard)
+                savedMountainsSection(dashboard)
+                stormLeadersSection(dashboard)
+                ResortsWithoutForecastSection(resorts: store.dashboardResortsWithoutForecast)
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .listStyle(.inset)
+        #endif
+    }
+
+    private var dashboardCardStack: some View {
+        ScrollView {
+            AdaptiveCardStack(spacing: 16) {
+                if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
+                    offlineStatusRow
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .cirqueGlassCard(cornerRadius: 14)
+                        .column(.leading)
+                }
+
+                if let dashboard = store.dashboard {
+                    stormSummaryCard(dashboard)
+                        .column(.leading)
+                    savedMountainsCard(dashboard)
+                        .column(.leading)
+                    stormLeadersCard(dashboard)
+                        .column(.trailing)
+                    if !store.dashboardResortsWithoutForecast.isEmpty {
+                        unavailableResortsCard(store.dashboardResortsWithoutForecast)
+                            .column(.trailing)
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(cirqueSystemGroupedBackground)
+    }
+
+    private var cirqueSystemGroupedBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .systemGroupedBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
+    private func dashboardAgeText(_ dashboard: DashboardResponse) -> String? {
+        guard !store.isDashboardSample else { return nil }
+        return RankingStatus.ageText(dashboard.leaders, now: Date())
+    }
+
     /// Offline wording when nothing is reachable; otherwise only the dashboard failed to refresh.
     private var staleStatusLabel: String {
         if store.isDashboardSample, !store.usingOfflineFallback {
@@ -99,38 +157,52 @@ public struct DashboardView: View {
     }
 
     private func stormSummarySection(_ dashboard: DashboardResponse) -> some View {
+        Section {
+            stormSummaryBody(dashboard)
+        }
+    }
+
+    private func stormSummaryCard(_ dashboard: DashboardResponse) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            stormSummaryBody(dashboard)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    @ViewBuilder
+    private func stormSummaryBody(_ dashboard: DashboardResponse) -> some View {
         // Stats sit side by side, and stack once text reaches the accessibility sizes.
         let statLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
-        return Section {
-            VStack(alignment: .leading, spacing: 4) {
-                // Row content rather than a section header, whose text case the list style may change.
-                Text("ACTIVE STORM TRACKER")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(dashboard.summaryHeadline)
-                    .font(.headline)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            // Row content rather than a section header, whose text case the list style may change.
+            Text("ACTIVE STORM TRACKER")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(dashboard.summaryHeadline)
+                .font(.headline)
+        }
 
-            statLayout {
-                summaryStat(
-                    title: "Active Storms",
-                    value: "\(dashboard.activeStormCount)",
-                    subtitle: "≥ 15 cm 7d"
-                )
-                summaryStat(
-                    title: "Peak 7d Snow",
-                    value: store.formatSnow(dashboard.maxSnow7dCm),
-                    subtitle: topResortName(for: dashboard)
-                )
-                summaryStat(
-                    title: "Resorts",
-                    value: "\(dashboard.totalResortsTracked)",
-                    subtitle: "Tracked"
-                )
-            }
+        statLayout {
+            summaryStat(
+                title: "Active Storms",
+                value: "\(dashboard.activeStormCount)",
+                subtitle: "≥ 15 cm 7d"
+            )
+            summaryStat(
+                title: "Peak 7d Snow",
+                value: store.formatSnow(dashboard.maxSnow7dCm),
+                subtitle: topResortName(for: dashboard)
+            )
+            summaryStat(
+                title: "Resorts",
+                value: "\(dashboard.totalResortsTracked)",
+                subtitle: "Tracked"
+            )
         }
     }
 
@@ -161,22 +233,43 @@ public struct DashboardView: View {
         let savedItems = savedCompareItems(dashboard: dashboard)
 
         return Section {
-            if savedItems.isEmpty {
-                Text("Tap the star on any mountain below to pin it for quick mountain-service checks.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(savedItems) { item in
-                    mountainRow(
-                        item,
-                        rank: nil,
-                        detail: "\(item.region) • Powder \(String(format: "%.1f", item.powderScore))",
-                        identifier: "dashboard-saved-\(item.slug)"
-                    )
-                }
-            }
+            savedMountainsRows(savedItems)
         } header: {
             sectionHeader("Saved Mountains", trailing: "\(savedItems.count) pinned")
+        }
+    }
+
+    private func savedMountainsCard(_ dashboard: DashboardResponse) -> some View {
+        let savedItems = savedCompareItems(dashboard: dashboard)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Saved Mountains", trailing: "\(savedItems.count) pinned")
+                .font(.headline)
+            savedMountainsRows(savedItems, showDividers: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    @ViewBuilder
+    private func savedMountainsRows(_ savedItems: [CompareResortItem], showDividers: Bool = false) -> some View {
+        if savedItems.isEmpty {
+            Text("Tap the star on any mountain below to pin it for quick mountain-service checks.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(Array(savedItems.enumerated()), id: \.element.id) { index, item in
+                if showDividers && index > 0 {
+                    Divider()
+                }
+                mountainRow(
+                    item,
+                    rank: nil,
+                    detail: "\(item.region) • Powder \(String(format: "%.1f", item.powderScore))",
+                    identifier: "dashboard-saved-\(item.slug)"
+                )
+            }
         }
     }
 
@@ -206,7 +299,52 @@ public struct DashboardView: View {
             }
         } header: {
             sectionHeader("Storm Leaders (7-Day)", trailing: "Top \(dashboard.leaders.count)")
+        } footer: {
+            if let ageText = dashboardAgeText(dashboard) {
+                Text(ageText)
+            }
         }
+    }
+
+    private func stormLeadersCard(_ dashboard: DashboardResponse) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Storm Leaders (7-Day)", trailing: "Top \(dashboard.leaders.count)")
+                .font(.headline)
+            ForEach(Array(dashboard.leaders.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Divider()
+                }
+                mountainRow(
+                    item,
+                    rank: index + 1,
+                    detail: "\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))",
+                    identifier: "dashboard-leader-\(item.slug)"
+                )
+            }
+            if let ageText = dashboardAgeText(dashboard) {
+                Text(ageText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func unavailableResortsCard(_ resorts: [Resort]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("No Current Forecast")
+                .font(.headline)
+            ForEach(resorts) { resort in
+                Text("\(resort.name) — \(resort.region)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
     }
 
     private func sectionHeader(_ title: String, trailing: String) -> some View {

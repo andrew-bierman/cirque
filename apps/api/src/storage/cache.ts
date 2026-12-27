@@ -707,6 +707,7 @@ export async function archiveForecastLedger(
   env: Env,
   forecast: ForecastResponse,
   edgeModelVersion: string,
+  multiHorizonEdgeModelVersion: string = edgeModelVersion,
 ): Promise<void> {
   // Only a forecast made now is a new prediction; a replayed or made-up one is not
   if (!env.DB || forecast.provenance.cacheStatus !== "live") return;
@@ -722,11 +723,13 @@ export async function archiveForecastLedger(
         horizonHours: 24,
         range: mid.snow24h,
         modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow24hCm])),
+        modelVersion: edgeModelVersion,
       },
       {
         horizonHours: 48,
         range: mid.snow48h,
         modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow48hCm])),
+        modelVersion: multiHorizonEdgeModelVersion,
       },
     ];
 
@@ -745,7 +748,7 @@ export async function archiveForecastLedger(
         cirqueP50Cm: item.range.p50Cm,
         cirqueP90Cm: item.range.p90Cm,
         modelTotalsJson: JSON.stringify(item.modelTotals),
-        edgeModelVersion,
+        edgeModelVersion: item.modelVersion,
       };
       await db
         .insert(forecastLedger)

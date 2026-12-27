@@ -22,7 +22,7 @@ public enum CirqueAPIError: Error, Sendable, LocalizedError {
 }
 
 /// Ranked rows, and the resorts missing from them because they have no current forecast.
-public struct CompareAnswer: Sendable, Equatable {
+public struct CompareAnswer: Codable, Sendable, Equatable {
     public let items: [CompareResortItem]
     public let unavailableSlugs: [String]
 }

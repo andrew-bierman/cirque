@@ -59,7 +59,12 @@ async function refreshResortBatch(
           throw new Error(`Models unavailable for ${resort.slug}; kept the earlier forecast`);
         }
         if (env.DB && resortEdgeModels) {
-          await archiveForecastLedger(env, forecast.value, resortEdgeModels.shortHorizon.version);
+          await archiveForecastLedger(
+            env,
+            forecast.value,
+            resortEdgeModels.shortHorizon.version,
+            resortEdgeModels.multiHorizon.version,
+          );
         }
         return resort.slug;
       }),

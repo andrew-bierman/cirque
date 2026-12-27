@@ -86,7 +86,12 @@ export interface LapseRateOptions {
   windKph?: number;
   temp850mbC?: number | null;
   temp700mbC?: number | null;
+  gridElevM?: number;
 }
+
+const PRESSURE_850MB_STANDARD_M = 1460;
+const PRESSURE_700MB_STANDARD_M = 3010;
+const UPPER_AIR_CLEARANCE_M = 100;
 
 /**
  * Computes effective elevation lapse rate, damping or inverting the standard
@@ -99,14 +104,24 @@ export function computeEffectiveLapseRateCPerKm(params: {
   windKph?: number;
   temp850mbC?: number | null;
   temp700mbC?: number | null;
+  gridElevM?: number;
 }): { lapseRateCPerKm: number; isInversion: boolean } {
   // Saturated / precipitating columns cool closer to moist adiabatic (~5.9 C/km)
   const isMoist = params.precipMm > 0.1 || params.rhPct >= 85;
   const baseLapse = isMoist ? -5.9 : -6.8;
 
-  const upperCandidates = [params.temp850mbC, params.temp700mbC].filter(
-    (t): t is number => typeof t === "number" && Number.isFinite(t),
-  );
+  // Pressure levels below the model terrain (e.g., 850 hPa at ~1460 m for a 2600 m resort)
+  // are warmer than the surface in a standard atmosphere and must not trigger false inversions.
+  const hasGridElev = typeof params.gridElevM === "number" && Number.isFinite(params.gridElevM);
+  const gridElevM = hasGridElev ? (params.gridElevM as number) : null;
+  const upperCandidates = [
+    gridElevM === null || PRESSURE_850MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M
+      ? params.temp850mbC
+      : null,
+    gridElevM === null || PRESSURE_700MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M
+      ? params.temp700mbC
+      : null,
+  ].filter((t): t is number => typeof t === "number" && Number.isFinite(t));
   const warmestUpperC = upperCandidates.length > 0 ? Math.max(...upperCandidates) : null;
   const inversionStrengthC =
     warmestUpperC !== null ? Math.max(0, warmestUpperC - params.gridTempC) : 0;
@@ -150,6 +165,7 @@ export function computeLapseAdjustedTempC(
     windKph: options?.windKph,
     temp850mbC: options?.temp850mbC,
     temp700mbC: options?.temp700mbC,
+    gridElevM: options?.gridElevM ?? gridElevM,
   });
   return roundTo(gridTempC + deltaKm * lapseRateCPerKm, 1);
 }
