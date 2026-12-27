@@ -207,7 +207,11 @@ public struct ResortMapView: View {
             }
         } label: {
             Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
+            // Mac only: the iOS toolbar draws just the icon either way, and built with the iOS 26 SDK
+            // this style makes the title replace the menu's accessibility label.
+            #if os(macOS)
                 .labelStyle(.titleAndIcon)
+            #endif
         }
         .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
         .accessibilityIdentifier("map-options-menu")
