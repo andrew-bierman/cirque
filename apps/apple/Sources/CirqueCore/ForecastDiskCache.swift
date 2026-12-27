@@ -21,7 +21,7 @@ public struct CachedDashboardEntry: Codable, Sendable, Equatable {
 }
 
 public actor ForecastDiskCache {
-    private let directoryURL: URL
+    let directoryURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 

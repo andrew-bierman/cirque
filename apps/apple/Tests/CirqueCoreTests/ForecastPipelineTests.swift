@@ -41,7 +41,10 @@ struct ForecastPipelineTests {
 
         rig.goOffline()
         let restarted = rig.makeStore()
-        #expect(restarted.forecastSource(for: "alta") == .bundledPreview)
+        // Synchronous SWR hydration restores the cached forecast immediately on launch (no sample flash).
+        let initialCachedAt = try #require(restarted.forecastCachedAt["alta"])
+        #expect(restarted.forecastSource(for: "alta") == .cached(initialCachedAt))
+        #expect(restarted.forecasts["alta"] == rig.live.forecast)
         await restarted.loadInitialData()
 
         #expect(restarted.usingOfflineFallback)

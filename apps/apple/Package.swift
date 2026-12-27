@@ -19,9 +19,16 @@ let package = Package(
             targets: ["CirqueUI"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/pointfreeco/swift-sharing", from: "2.3.0"),
+        .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.10.0")
+    ],
     targets: [
         .target(
             name: "CirqueCore",
+            dependencies: [
+                .product(name: "Sharing", package: "swift-sharing")
+            ],
             resources: [
                 .process("Resources")
             ]
@@ -37,7 +44,11 @@ let package = Package(
         ),
         .testTarget(
             name: "CirqueCoreTests",
-            dependencies: ["CirqueCore"]
+            dependencies: [
+                "CirqueCore",
+                .product(name: "Dependencies", package: "swift-dependencies"),
+                .product(name: "Sharing", package: "swift-sharing")
+            ]
         ),
         .testTarget(
             name: "CirqueLayoutTests",

@@ -216,20 +216,33 @@ public final class ResortStore {
     public var selectedResortSlug: String {
         didSet {
             defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort)
+            persistPreferencesSnapshot()
             if selectedResortSlug != oldValue { clearAlerts() }
         }
     }
     public var selectedBand: ElevationBandKey {
-        didSet { defaults.set(selectedBand.rawValue, forKey: DefaultsKey.selectedBand) }
+        didSet {
+            defaults.set(selectedBand.rawValue, forKey: DefaultsKey.selectedBand)
+            persistPreferencesSnapshot()
+        }
     }
     public var favoriteSlugs: Set<String> {
-        didSet { defaults.set(Array(favoriteSlugs).sorted(), forKey: DefaultsKey.favorites) }
+        didSet {
+            defaults.set(Array(favoriteSlugs).sorted(), forKey: DefaultsKey.favorites)
+            persistPreferencesSnapshot()
+        }
     }
     public var unitSystem: UnitSystem {
-        didSet { defaults.set(unitSystem.rawValue, forKey: DefaultsKey.unitSystem) }
+        didSet {
+            defaults.set(unitSystem.rawValue, forKey: DefaultsKey.unitSystem)
+            persistPreferencesSnapshot()
+        }
     }
     public var alertRules: [PowderAlertRule] {
-        didSet { persistAlertRules() }
+        didSet {
+            persistAlertRules()
+            persistPreferencesSnapshot()
+        }
     }
 
     public var forecasts: [String: ForecastResponse] = [:]
@@ -289,6 +302,7 @@ public final class ResortStore {
     let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
     let diskCache: ForecastDiskCache
+    public let localCache: CirqueLocalCache
 
     public init(
         apiClient: CirqueAPIClient = CirqueAPIClient(),
@@ -298,21 +312,38 @@ public final class ResortStore {
         self.apiClient = apiClient
         self.defaults = defaults
         self.diskCache = diskCache
+        self.localCache = CirqueLocalCache(
+            fileURL: diskCache.directoryURL.appendingPathComponent("cirque-shared-cache.json", isDirectory: false)
+        )
 
-        self.selectedResortSlug = defaults.string(forKey: DefaultsKey.selectedResort) ?? "alta"
+        let cachedPrefs = localCache.snapshot.preferences
+        self.selectedResortSlug = defaults.string(forKey: DefaultsKey.selectedResort)
+            ?? cachedPrefs?.selectedResortSlug
+            ?? "alta"
         if let rawBand = defaults.string(forKey: DefaultsKey.selectedBand),
            let band = ElevationBandKey(rawValue: rawBand) {
             self.selectedBand = band
+        } else if let cachedBand = cachedPrefs?.selectedBand,
+                  defaults.object(forKey: DefaultsKey.selectedBand) == nil {
+            self.selectedBand = cachedBand
         } else {
             self.selectedBand = .mid
         }
 
-        let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites) ?? []
-        self.favoriteSlugs = Set(savedFavs)
+        if let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites) {
+            self.favoriteSlugs = Set(savedFavs)
+        } else if let cachedFavs = cachedPrefs?.favoriteSlugs {
+            self.favoriteSlugs = Set(cachedFavs)
+        } else {
+            self.favoriteSlugs = []
+        }
 
         if let rawUnit = defaults.string(forKey: DefaultsKey.unitSystem),
            let unit = UnitSystem(rawValue: rawUnit) {
             self.unitSystem = unit
+        } else if let cachedUnit = cachedPrefs?.unitSystem,
+                  defaults.object(forKey: DefaultsKey.unitSystem) == nil {
+            self.unitSystem = cachedUnit
         } else {
             self.unitSystem = .imperial
         }
@@ -321,6 +352,9 @@ public final class ResortStore {
            let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data) {
             // A stored empty list is the user's choice (every rule deleted), not a missing value.
             self.alertRules = decoded
+        } else if let cachedRules = cachedPrefs?.alertRules,
+                  defaults.object(forKey: DefaultsKey.alertRules) == nil {
+            self.alertRules = cachedRules
         } else {
             self.alertRules = [
                 PowderAlertRule(resortSlug: "alta", preferredBand: .mid, minSnow24hCm: 15.0, minPowderScore: 8.0, isEnabled: true),
@@ -328,6 +362,7 @@ public final class ResortStore {
             ]
         }
 
+        hydrateFromLocalCache()
         seedBundledFixtures()
     }
 
@@ -710,6 +745,42 @@ public final class ResortStore {
     private func persistAlertRules() {
         if let data = try? JSONEncoder().encode(alertRules) {
             defaults.set(data, forKey: DefaultsKey.alertRules)
+        }
+    }
+
+    private func persistPreferencesSnapshot() {
+        localCache.savePreferences(
+            CachedPreferences(
+                selectedResortSlug: selectedResortSlug,
+                selectedBand: selectedBand,
+                favoriteSlugs: Array(favoriteSlugs).sorted(),
+                unitSystem: unitSystem,
+                alertRules: alertRules
+            )
+        )
+    }
+
+    private func hydrateFromLocalCache() {
+        let snapshot = localCache.snapshot
+        if !snapshot.resorts.isEmpty {
+            resorts = snapshot.resorts
+        }
+        if let cachedCompare = snapshot.compare {
+            compareItems = cachedCompare.items
+            compareUnavailableSlugs = cachedCompare.unavailableSlugs
+            compareItemsAreSample = false
+        }
+        if let cachedDashboard = snapshot.dashboard {
+            dashboard = cachedDashboard.dashboard
+            dashboardFetchedAt = cachedDashboard.cachedAt
+            dashboardCachedAt = cachedDashboard.cachedAt
+            dashboardIsSample = false
+        }
+        for (slug, entry) in snapshot.forecasts where entry.forecast.provenance.cacheStatus != .fallback {
+            forecasts[slug] = entry.forecast
+            forecastFetchedAt[slug] = entry.cachedAt
+            forecastCachedAt[slug] = entry.cachedAt
+            bundledForecastSlugs.remove(slug)
         }
     }
 }

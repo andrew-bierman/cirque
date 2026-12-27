@@ -46,6 +46,7 @@ extension ResortStore {
                 switch outcome {
                 case .resorts(.success(let live)):
                     resorts = live
+                    localCache.saveResorts(live)
                     anyCoreSucceeded = true
                 case .resorts(.failure(let error)):
                     resortsError = error
@@ -54,6 +55,7 @@ extension ResortStore {
                     compareItems = live.items
                     compareUnavailableSlugs = live.unavailableSlugs
                     compareItemsAreSample = false
+                    localCache.saveCompare(live.items, unavailableSlugs: live.unavailableSlugs, cachedAt: Date())
                     anyCoreSucceeded = true
                 case .compare(.failure(let error)):
                     compareError = error
@@ -177,7 +179,10 @@ extension ResortStore {
         forecasts[slug] = forecast
         forecastCachedAt[slug] = nil
         bundledForecastSlugs.remove(slug)
-        try? await diskCache.saveForecast(forecast, for: slug)
+        let fetchedAt = Date()
+        forecastFetchedAt[slug] = fetchedAt
+        localCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
+        try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
     }
 
     public func refreshDashboard() async {
@@ -288,7 +293,13 @@ extension ResortStore {
 
     /// Shows the forecast saved on this device, with its age, while a newer one loads.
     private func showSavedForecast(for slug: String) async {
-        guard !hasLiveForecast(for: slug), let saved = await diskCache.loadForecast(for: slug),
+        guard !hasLiveForecast(for: slug) else { return }
+        if let sharedEntry = localCache.snapshot.forecasts[slug],
+           sharedEntry.forecast.provenance.cacheStatus != .fallback {
+            applySavedForecast(sharedEntry, for: slug)
+            return
+        }
+        guard let saved = await diskCache.loadForecast(for: slug),
               // A live result can land while the disk is read.
               !hasLiveForecast(for: slug) else { return }
         applySavedForecast(saved, for: slug)
@@ -322,6 +333,7 @@ extension ResortStore {
         modelsDownSlugs.remove(slug)
         liveForecastRevisions[slug, default: 0] += 1
         markForecastReal(slug)
+        localCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
         try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
     }
 
@@ -363,6 +375,7 @@ extension ResortStore {
         dashboardCachedAt = nil
         dashboardIsSample = false
         liveDashboardRevision += 1
+        localCache.saveDashboard(live, cachedAt: fetchedAt)
         try? await diskCache.saveDashboard(live, cachedAt: fetchedAt)
     }
 
