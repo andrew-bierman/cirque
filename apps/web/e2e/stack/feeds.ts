@@ -10,7 +10,14 @@ import { FEEDS_PORT } from "./ports";
  * them, and `GET /log` lists the requests received, including any to a host it does not know.
  */
 export type FeedName = "open-meteo" | "geocoding" | "snotel" | "nws" | "udot" | "caltrans";
-export type FeedMode = "ok" | "down" | "slow" | "malformed" | "storm" | `silent:${string}`;
+export type FeedMode =
+  | "ok"
+  | "down"
+  | "slow"
+  | "malformed"
+  | "storm"
+  | "light-snow"
+  | `silent:${string}`;
 export interface FeedLog {
   requests: string[];
   /** Every feed asked for since the run began. The API keeps some answers between tests. */
@@ -50,8 +57,11 @@ function getUtcOffsetSeconds(timeZone: string): number {
   return (Date.parse(`${local}Z`) - now.getTime()) / 1000;
 }
 
-/** Fifteen days of steady cold snow: 1 mm of water an hour, the same from every model. */
-function openMeteo(url: URL) {
+/**
+ * Fifteen days of steady cold snow: 1 mm of water an hour, the same from every model.
+ * `light-snow` drops far less, and raises the freezing level 50 m an hour from now for a day.
+ */
+function openMeteo(url: URL, mode: FeedMode) {
   const zone = url.searchParams.get("timezone") ?? "auto";
   const timezone = zone === "auto" ? "America/Denver" : zone;
   const offsetSeconds = getUtcOffsetSeconds(timezone);
@@ -82,6 +92,14 @@ function openMeteo(url: URL) {
   for (const model of (url.searchParams.get("models") ?? "").split(",")) {
     for (const [field, value] of Object.entries(values)) {
       hourly[`${field}_${model}`] = Array.from({ length: hours }, () => value);
+    }
+    if (mode === "light-snow") {
+      const hourNow = Math.floor((localNow - midnight) / HOUR_MS);
+      hourly[`precipitation_${model}`] = Array.from({ length: hours }, () => 0.16);
+      hourly[`freezing_level_height_${model}`] = Array.from(
+        { length: hours },
+        (_, h) => 1500 + 50 * Math.min(Math.max(h - hourNow, 0), 23),
+      );
     }
   }
   return {
@@ -162,7 +180,7 @@ function udot(url: URL) {
 function buildPayload(feed: FeedName, url: URL, mode: FeedMode): unknown {
   switch (feed) {
     case "open-meteo":
-      return openMeteo(url);
+      return openMeteo(url, mode);
     case "geocoding":
       return { results: [], generationtime_ms: 0.5 };
     case "snotel":

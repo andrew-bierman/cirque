@@ -725,7 +725,7 @@ function buildDailySummaryText(
       : windMaxKph >= 30
         ? "with moderate alpine winds."
         : "with light mountain winds.";
-  return `${roundTo(snowCm, 0)} cm of ${qualityLabel}${slrNote} ${windNote}`;
+  return `${roundTo(snowCm, 1)} cm of ${qualityLabel}${slrNote} ${windNote}`;
 }
 
 /**
@@ -811,13 +811,18 @@ function buildBandForecast(params: {
   gridElevM: number;
   modelAgreementPct: number;
   edgeModels?: RegionalEdgeModels;
+  /** Snow line by source hour, taken from the mid band. */
+  mountainSnowLineM?: ReadonlyMap<number, number>;
 }): {
   forecast: BandForecast;
+  snowLineBySourceHour: Map<number, number>;
   hours24: number;
   hours48: number;
   perModelTotals: Map<string, { snow24hCm: number; snow48hCm: number; snow7dCm: number }>;
 } {
-  const { band, times, models, gridElevM, modelAgreementPct, edgeModels } = params;
+  const { band, times, models, gridElevM, modelAgreementPct, edgeModels, mountainSnowLineM } =
+    params;
+  const snowLineBySourceHour = new Map<number, number>();
   const hourly: HourlyPoint[] = [];
   const hourlyRhPct: number[] = [];
   const sourceHours: number[] = [];
@@ -945,6 +950,11 @@ function buildBandForecast(params: {
       snowFraction: fracStats.mean,
     });
 
+    // A snow line is one height for the whole mountain, so every band reports the mid band's
+    const snowLineM =
+      mountainSnowLineM?.get(i) ?? Math.round(Math.max(0, snowLineStats.mean));
+    snowLineBySourceHour.set(i, snowLineM);
+
     hourly.push({
       time,
       tempC,
@@ -958,7 +968,7 @@ function buildBandForecast(params: {
       windGustKph: roundTo(Math.max(windKph, gustStats.mean), 1),
       windDirDeg: Math.round(windDirMeanDeg) % 360,
       freezingLevelM: Math.round(freezingStats.mean),
-      snowLineM: Math.round(Math.max(0, snowLineStats.mean)),
+      snowLineM,
       precipProbPct: Math.round(clamp(probStats.mean, 0, 100)),
       cloudCoverPct: Math.round(clamp(cloudStats.mean, 0, 100)),
       visibilityM: Math.round(Math.max(100, visStats.mean)),
@@ -1178,6 +1188,7 @@ function buildBandForecast(params: {
     hours24,
     hours48,
     perModelTotals,
+    snowLineBySourceHour,
   };
 }
 
@@ -1260,20 +1271,22 @@ function buildBriefing(params: {
   const qualityLabel = mid.snowQuality.replaceAll("_", " ");
   const headline =
     snow24 >= 2
-      ? `${snow24} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
-      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 0)} cm in the 7-day outlook.`;
+      ? `${roundTo(mid.snow24h.p50Cm, 1)} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
+      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 1)} cm in the 7-day outlook.`;
 
   const slrNote =
     mid.avgSlr24h >= 8
       ? `${mid.avgSlr24h}:1 SLR ${qualityLabel}`
       : "Settled pack with dry surface snow";
-  const avgSnowLine =
-    mid.daily[0] !== undefined
+  // The same hour the snow line cards show
+  const snowLineM =
+    mid.hourly[0]?.snowLineM ??
+    (mid.daily[0] !== undefined
       ? Math.round((mid.daily[0].snowLineMinM + mid.daily[0].snowLineMaxM) / 2)
-      : resort.bands.base.elevationM;
+      : resort.bands.base.elevationM);
   const windScourNote =
     maxSummitGust > 55 ? " Ridge wind-scour/leeward loading expected above treeline." : "";
-  const snowQualityNote = `${slrNote}; snow line near ${avgSnowLine.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
+  const snowQualityNote = `${slrNote}; snow line near ${snowLineM.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
 
   return {
     headline,
@@ -1301,14 +1314,7 @@ export function assembleForecastResponse(params: {
     params;
   const modelAgreementPct = computeModelAgreementPct(models, resort.bands.mid, gridElevM, 48);
 
-  const base = buildBandForecast({
-    band: resort.bands.base,
-    times,
-    models,
-    gridElevM,
-    modelAgreementPct,
-    edgeModels,
-  });
+  // Mid first: the other bands take its snow line
   const mid = buildBandForecast({
     band: resort.bands.mid,
     times,
@@ -1317,6 +1323,15 @@ export function assembleForecastResponse(params: {
     modelAgreementPct,
     edgeModels,
   });
+  const base = buildBandForecast({
+    band: resort.bands.base,
+    times,
+    models,
+    gridElevM,
+    modelAgreementPct,
+    edgeModels,
+    mountainSnowLineM: mid.snowLineBySourceHour,
+  });
   const summit = buildBandForecast({
     band: resort.bands.summit,
     times,
@@ -1324,6 +1339,7 @@ export function assembleForecastResponse(params: {
     gridElevM,
     modelAgreementPct,
     edgeModels,
+    mountainSnowLineM: mid.snowLineBySourceHour,
   });
 
   const initializedAt = `${now.toISOString().slice(0, 13)}:00:00Z`;
