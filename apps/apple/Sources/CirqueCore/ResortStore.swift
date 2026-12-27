@@ -216,19 +216,30 @@ public final class ResortStore {
     public var selectedResortSlug: String {
         didSet {
             defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort)
+            pushToCloud(selectedResortSlug, forKey: DefaultsKey.selectedResort)
             if selectedResortSlug != oldValue {
                 hydrateResortFromCache(selectedResortSlug)
             }
         }
     }
     public var selectedBand: ElevationBandKey {
-        didSet { defaults.set(selectedBand.rawValue, forKey: DefaultsKey.selectedBand) }
+        didSet {
+            defaults.set(selectedBand.rawValue, forKey: DefaultsKey.selectedBand)
+            pushToCloud(selectedBand.rawValue, forKey: DefaultsKey.selectedBand)
+        }
     }
     public var favoriteSlugs: Set<String> {
-        didSet { defaults.set(Array(favoriteSlugs).sorted(), forKey: DefaultsKey.favorites) }
+        didSet {
+            let sorted = Array(favoriteSlugs).sorted()
+            defaults.set(sorted, forKey: DefaultsKey.favorites)
+            pushToCloud(sorted, forKey: DefaultsKey.favorites)
+        }
     }
     public var unitSystem: UnitSystem {
-        didSet { defaults.set(unitSystem.rawValue, forKey: DefaultsKey.unitSystem) }
+        didSet {
+            defaults.set(unitSystem.rawValue, forKey: DefaultsKey.unitSystem)
+            pushToCloud(unitSystem.rawValue, forKey: DefaultsKey.unitSystem)
+        }
     }
     public var alertRules: [PowderAlertRule] {
         didSet { persistAlertRules() }
@@ -292,12 +303,15 @@ public final class ResortStore {
     private let defaults: UserDefaults
     let diskCache: ForecastDiskCache
     let localCache: any LocalCache
+    private let cloudStore: (any CloudKeyValueStoring)?
+    private var isApplyingCloudSync = false
 
     public init(
         apiClient: CirqueAPIClient = CirqueAPIClient(),
         defaults: UserDefaults = .standard,
         diskCache: ForecastDiskCache = ForecastDiskCache(),
-        localCache: (any LocalCache)? = nil
+        localCache: (any LocalCache)? = nil,
+        cloudStore: (any CloudKeyValueStoring)? = nil
     ) {
         self.apiClient = apiClient
         self.defaults = defaults
@@ -305,26 +319,36 @@ public final class ResortStore {
         self.localCache = localCache ?? SharingLocalCache(
             directory: SharingLocalCache.defaultDirectory(root: diskCache.directoryURL, baseURL: apiClient.baseURL)
         )
+        let resolvedCloudStore = cloudStore ?? (defaults === UserDefaults.standard ? UbiquitousKeyValueStoreBridge.shared : nil)
+        self.cloudStore = resolvedCloudStore
+        _ = resolvedCloudStore?.synchronize()
 
-        self.selectedResortSlug = defaults.string(forKey: DefaultsKey.selectedResort) ?? "alta"
-        if let rawBand = defaults.string(forKey: DefaultsKey.selectedBand),
+        self.selectedResortSlug = defaults.string(forKey: DefaultsKey.selectedResort)
+            ?? resolvedCloudStore?.string(forKey: DefaultsKey.selectedResort)
+            ?? "alta"
+        if let rawBand = defaults.string(forKey: DefaultsKey.selectedBand)
+            ?? resolvedCloudStore?.string(forKey: DefaultsKey.selectedBand),
            let band = ElevationBandKey(rawValue: rawBand) {
             self.selectedBand = band
         } else {
             self.selectedBand = .mid
         }
 
-        let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites) ?? []
+        let savedFavs = defaults.stringArray(forKey: DefaultsKey.favorites)
+            ?? (resolvedCloudStore?.array(forKey: DefaultsKey.favorites) as? [String])
+            ?? []
         self.favoriteSlugs = Set(savedFavs)
 
-        if let rawUnit = defaults.string(forKey: DefaultsKey.unitSystem),
+        if let rawUnit = defaults.string(forKey: DefaultsKey.unitSystem)
+            ?? resolvedCloudStore?.string(forKey: DefaultsKey.unitSystem),
            let unit = UnitSystem(rawValue: rawUnit) {
             self.unitSystem = unit
         } else {
             self.unitSystem = .imperial
         }
 
-        if let data = defaults.data(forKey: DefaultsKey.alertRules),
+        if let data = defaults.data(forKey: DefaultsKey.alertRules)
+            ?? resolvedCloudStore?.data(forKey: DefaultsKey.alertRules),
            let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data) {
             // A stored empty list is the user's choice (every rule deleted), not a missing value.
             self.alertRules = decoded
@@ -335,6 +359,9 @@ public final class ResortStore {
             ]
         }
 
+        resolvedCloudStore?.startObservingExternalChanges { [weak self] keys in
+            self?.applyCloudChanges(keys: keys)
+        }
         hydrateLaunchFromCache()
         seedBundledFixtures()
     }
@@ -718,6 +745,65 @@ public final class ResortStore {
     private func persistAlertRules() {
         if let data = try? JSONEncoder().encode(alertRules) {
             defaults.set(data, forKey: DefaultsKey.alertRules)
+            pushToCloud(data, forKey: DefaultsKey.alertRules)
+        }
+    }
+
+    private func pushToCloud(_ value: Any?, forKey key: String) {
+        guard !isApplyingCloudSync, let cloudStore else { return }
+        cloudStore.set(value, forKey: key)
+        _ = cloudStore.synchronize()
+    }
+
+    func applyCloudChanges(keys: [String]) {
+        guard let cloudStore else { return }
+        let targetKeys = keys.isEmpty
+            ? [
+                DefaultsKey.selectedResort,
+                DefaultsKey.selectedBand,
+                DefaultsKey.favorites,
+                DefaultsKey.unitSystem,
+                DefaultsKey.alertRules
+            ]
+            : keys
+
+        isApplyingCloudSync = true
+        defer { isApplyingCloudSync = false }
+
+        for key in targetKeys {
+            switch key {
+            case DefaultsKey.selectedResort:
+                if let slug = cloudStore.string(forKey: key), !slug.isEmpty, slug != selectedResortSlug {
+                    selectedResortSlug = slug
+                }
+            case DefaultsKey.selectedBand:
+                if let rawBand = cloudStore.string(forKey: key),
+                   let band = ElevationBandKey(rawValue: rawBand),
+                   band != selectedBand {
+                    selectedBand = band
+                }
+            case DefaultsKey.favorites:
+                if let favs = cloudStore.array(forKey: key) as? [String] {
+                    let next = Set(favs)
+                    if next != favoriteSlugs {
+                        favoriteSlugs = next
+                    }
+                }
+            case DefaultsKey.unitSystem:
+                if let rawUnit = cloudStore.string(forKey: key),
+                   let unit = UnitSystem(rawValue: rawUnit),
+                   unit != unitSystem {
+                    unitSystem = unit
+                }
+            case DefaultsKey.alertRules:
+                if let data = cloudStore.data(forKey: key),
+                   let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data),
+                   decoded != alertRules {
+                    alertRules = decoded
+                }
+            default:
+                break
+            }
         }
     }
 
