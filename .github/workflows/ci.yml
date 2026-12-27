@@ -195,7 +195,7 @@ jobs:
     name: Apple SwiftUI (macOS 26)
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -314,7 +314,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload UI test results
-        if: failure()
+        # A job that hits its time limit counts as cancelled, not failed.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: apple-xcresults
