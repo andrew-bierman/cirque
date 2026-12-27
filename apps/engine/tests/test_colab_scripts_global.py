@@ -32,6 +32,7 @@ GLOBAL_SCRIPTS: tuple[str, ...] = (
     "colab_train_global_cirque32",
     "colab_train_global_mh_c32",
     "colab_train_global_residual_c32",
+    "colab_train_global_v33",
     "colab_train_global_phase4",
     "colab_train_global_phase5",
     "colab_train_global_phase7",
