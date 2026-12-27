@@ -166,7 +166,7 @@ public struct ResortMapView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .automatic) {
+            ToolbarItem(placement: .cirquePinnedTrailing) {
                 mapOptionsMenu
             }
         }
@@ -206,8 +206,12 @@ public struct ResortMapView: View {
                 .labelsHidden()
             }
         } label: {
+            #if os(macOS)
             Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
                 .labelStyle(.titleAndIcon)
+            #else
+            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
+            #endif
         }
         .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
         .accessibilityIdentifier("map-options-menu")
