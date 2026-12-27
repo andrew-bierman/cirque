@@ -167,7 +167,8 @@ public struct ResortMapView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                mapOptionsMenu
+                MapOptionsMenu(preset: preset, screen: screen) { regionSelection.wrappedValue = $0 }
+                    .equatable()
             }
         }
     }
@@ -183,38 +184,6 @@ public struct ResortMapView: View {
                 }
             }
         )
-    }
-
-    private var mapOptionsMenu: some View {
-        Menu {
-            Section("Region") {
-                Picker("Region", selection: regionSelection) {
-                    ForEach(MapCameraPreset.allCases) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            Section("Snow Horizon") {
-                Picker("Snow Horizon", selection: $screen.mapHorizon) {
-                    ForEach(MapSnowHorizon.allCases) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-        } label: {
-            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
-            // Mac only: the iOS toolbar draws just the icon either way, and built with the iOS 26 SDK
-            // this style makes the title replace the menu's accessibility label.
-            #if os(macOS)
-                .labelStyle(.titleAndIcon)
-            #endif
-        }
-        .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
-        .accessibilityIdentifier("map-options-menu")
     }
 
     private var mapLegend: some View {
@@ -415,5 +384,51 @@ public struct ResortMapView: View {
                 )
             )
         )
+    }
+}
+
+/// A view of its own, so that the map and its forecasts changing do not rebuild an open menu:
+/// UIKit drops the tap on a row if the menu is rebuilt while the finger is down.
+private struct MapOptionsMenu: View, Equatable {
+    let preset: MapCameraPreset
+    let screen: CirqueScreenState
+    let selectRegion: @MainActor (MapCameraPreset) -> Void
+
+    /// The region is the only input that changes; the horizon is observed from `screen`.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.preset == rhs.preset
+    }
+
+    var body: some View {
+        @Bindable var screen = screen
+        Menu {
+            Section("Region") {
+                Picker("Region", selection: Binding(get: { preset }, set: { selectRegion($0) })) {
+                    ForEach(MapCameraPreset.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Section("Snow Horizon") {
+                Picker("Snow Horizon", selection: $screen.mapHorizon) {
+                    ForEach(MapSnowHorizon.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            Label(screen.mapHorizon.rawValue, systemImage: "snowflake")
+            // Mac only: the iOS toolbar draws just the icon either way, and built with the iOS 26 SDK
+            // this style makes the title replace the menu's accessibility label.
+            #if os(macOS)
+                .labelStyle(.titleAndIcon)
+            #endif
+        }
+        .accessibilityLabel("Map options, region \(preset.rawValue), snow horizon \(screen.mapHorizon.rawValue)")
+        .accessibilityIdentifier("map-options-menu")
     }
 }
