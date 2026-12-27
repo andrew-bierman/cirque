@@ -17,6 +17,7 @@ jobs:
     if: github.event.inputs.target == 'all' || github.event.inputs.target == 'web' || github.event.inputs.target == ''
     name: Web Visual QA (Playwright)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -46,6 +47,7 @@ jobs:
     if: github.event.inputs.target == 'all' || github.event.inputs.target == 'apple' || github.event.inputs.target == ''
     name: Apple Visual QA (iPhone / iPad / macOS)
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
