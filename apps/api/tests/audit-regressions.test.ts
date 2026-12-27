@@ -191,3 +191,44 @@ describe("numeric query parameters are decimal only", () => {
     expect(parseDecimalNumber(Number.POSITIVE_INFINITY)).toBeNaN();
   });
 });
+
+test("archiveForecastLedger attributes 24h and 48h rows to their respective edge model versions", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const sqlite = new Database(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+  sqlite.exec(
+    readFileSync(new URL("../migrations/0002_verification_ledger.sql", import.meta.url), "utf8"),
+  );
+  const mockDb = {
+    prepare: (sql: string) => {
+      const bindArgs = (args: unknown[]) => ({
+        raw: async () => sqlite.query(sql).values(...(args as never[])),
+        all: async () => ({ results: sqlite.query(sql).all(...(args as never[])) }),
+        first: async () => sqlite.query(sql).get(...(args as never[])) ?? null,
+        run: async () => {
+          const result = sqlite.query(sql).run(...(args as never[]));
+          return { success: true, meta: { changes: result.changes } };
+        },
+      });
+      return { bind: (...args: unknown[]) => bindArgs(args), ...bindArgs([]) };
+    },
+  } as unknown as D1Database;
+
+  const forecast = buildFallbackForecast(getResortBySlug("alta")!, {});
+  forecast.provenance.cacheStatus = "live";
+  await archiveForecastLedger(
+    { DB: mockDb } as Env,
+    forecast,
+    "cirque-3.0-conus",
+    "cirque-3.1-conus-mh",
+  );
+
+  const rows = sqlite
+    .query("SELECT horizon_hours, edge_model_version FROM forecast_ledger ORDER BY horizon_hours")
+    .all() as Array<{ horizon_hours: number; edge_model_version: string }>;
+  expect(rows).toEqual([
+    { horizon_hours: 24, edge_model_version: "cirque-3.0-conus" },
+    { horizon_hours: 48, edge_model_version: "cirque-3.1-conus-mh" },
+  ]);
+});
