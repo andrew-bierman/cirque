@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { AlertsResponseSchema, ForecastResponseSchema, getResortBySlug } from "@cirque/contracts";
 import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import { createApp } from "../src/app";
+import { parseDashboardLimit } from "../src/routes/dashboard";
+import { parseDecimalNumber } from "../src/routes/query-number";
 import { corridors } from "../src/services/travel-status";
 import { parseUdotTrafficEvents } from "../src/services/travel-udot";
 import { archiveForecastLedger, clearInMemoryCaches, putCachedAlerts } from "../src/storage/cache";
@@ -125,5 +127,67 @@ describe("search errors are never edge-cached", () => {
     const res = await createApp().request(`/v1/resorts/search?q=${"a".repeat(101)}`);
     expect(res.status).toBe(400);
     expect(res.headers.get("Cache-Control") ?? "").not.toContain("public");
+  });
+});
+
+describe("GET /v1/resorts continent filter", () => {
+  test.each(["__proto__", "constructor", "Constructor"])(
+    "an inherited Object property name (%s) is an unknown continent, not a filter",
+    async (continent) => {
+      const app = createApp();
+      const res = await app.request(`/v1/resorts?continent=${continent}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual([]);
+    },
+  );
+
+  test("known continents still filter", async () => {
+    const app = createApp();
+    const res = await app.request("/v1/resorts?continent=japan");
+    const resorts = (await res.json()) as Array<{ country: string }>;
+    expect(resorts.length).toBeGreaterThan(0);
+    expect(resorts.every((resort) => resort.country === "JP")).toBe(true);
+  });
+});
+
+describe("numeric query parameters are decimal only", () => {
+  // Number("0x10") is 16 and Number("0b11") is 3: a client typo became a plausible value
+  test.each(["0x10", "0b11", "0o7"])("point forecast rejects %s as lat, lon and elevationM", async (raw) => {
+    const app = createApp();
+    expect((await app.request(`/v1/forecast/point?lat=${raw}&lon=1`)).status).toBe(400);
+    expect((await app.request(`/v1/forecast/point?lat=1&lon=${raw}`)).status).toBe(400);
+    expect((await app.request(`/v1/forecast/point?lat=1&lon=1&elevationM=${raw}`)).status).toBe(400);
+  });
+
+  test("the ledger rejects a non-decimal limit", async () => {
+    const res = await createApp().request("/v1/accuracy/ledger?limit=0x10");
+    expect(res.status).toBe(400);
+  });
+
+  test("the dashboard falls back to its default limit instead of reading hex", () => {
+    expect(parseDashboardLimit("0x1")).toBe(20);
+    expect(parseDashboardLimit("0b1")).toBe(20);
+    expect(parseDashboardLimit("3")).toBe(3);
+    expect(parseDashboardLimit(" 4 ")).toBe(4);
+    expect(parseDashboardLimit(5)).toBe(5);
+  });
+
+  test("parseDecimalNumber accepts ordinary decimals and exponents only", () => {
+    for (const [raw, expected] of [
+      ["5", 5],
+      [" 5 ", 5],
+      ["-0.5", -0.5],
+      ["+3", 3],
+      [".5", 0.5],
+      ["1e1", 10],
+      ["2.4E3", 2400],
+      [7, 7],
+    ] as const) {
+      expect(parseDecimalNumber(raw)).toBe(expected);
+    }
+    for (const raw of ["0x10", "0b11", "0o7", "1_0", "Infinity", "NaN", "", "  ", "1,5", "5px"]) {
+      expect(parseDecimalNumber(raw)).toBeNaN();
+    }
+    expect(parseDecimalNumber(Number.POSITIVE_INFINITY)).toBeNaN();
   });
 });

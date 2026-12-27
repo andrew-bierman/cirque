@@ -15,6 +15,7 @@ import {
   resolveResortsFromSlugs,
 } from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
+import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 import { resolveEngineVersion } from "../version";
 
@@ -22,11 +23,11 @@ const DEFAULT_DASHBOARD_LIMIT = 20;
 const ACTIVE_STORM_THRESHOLD_CM = 15;
 export const DASHBOARD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=900";
 
-function parseDashboardLimit(raw: string | number | undefined): number {
+export function parseDashboardLimit(raw: string | number | undefined): number {
   if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
     return DEFAULT_DASHBOARD_LIMIT;
   }
-  const parsed = typeof raw === "number" ? raw : Number(raw);
+  const parsed = parseDecimalNumber(raw);
   if (!Number.isFinite(parsed)) return DEFAULT_DASHBOARD_LIMIT;
   return Math.round(clamp(parsed, 1, RESORTS_CATALOG.length));
 }

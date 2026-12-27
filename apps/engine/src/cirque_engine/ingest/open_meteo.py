@@ -189,7 +189,8 @@ def is_in_conus(latitude: float, longitude: float) -> bool:
 def select_models_for_resort(lat: float, lon: float, country: str = "") -> list[ModelSpec]:
     """Select regional high-resolution and global Open-Meteo NWP models for a resort."""
     norm_country = country.strip().upper()
-    if norm_country == "US":
+    if norm_country in ("US", "") and is_in_conus(lat, lon):
+        # HRRR/NBM CONUS grids cover only the lower 48; Alaska and Hawaii use the global models
         model_ids = _CONUS_MODEL_IDS
     elif norm_country == "CA":
         model_ids = _CANADA_MODEL_IDS
@@ -197,8 +198,6 @@ def select_models_for_resort(lat: float, lon: float, country: str = "") -> list[
         model_ids = _EUROPE_MODEL_IDS
     elif norm_country == "JP":
         model_ids = _JAPAN_MODEL_IDS
-    elif not norm_country and is_in_conus(lat, lon):
-        model_ids = _CONUS_MODEL_IDS
     else:
         model_ids = _ROW_MODEL_IDS
     return [MODEL_CATALOG[mid] for mid in model_ids]
