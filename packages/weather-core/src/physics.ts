@@ -42,6 +42,11 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Returns `value` when it is a finite number, otherwise `fallback`. */
+export function finiteOr(value: number | null | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 export function roundTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
@@ -51,7 +56,8 @@ export function roundTo(value: number, decimals: number): number {
  * Stull (2011) empirical wet-bulb temperature approximation in Celsius.
  */
 export function computeWetBulbTempC(tempC: number, rhPct: number): number {
-  const rh = clamp(rhPct, 5, 100);
+  if (!Number.isFinite(tempC)) return Number.NaN;
+  const rh = clamp(finiteOr(rhPct, 70), 5, 100);
   return (
     tempC * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
     Math.atan(tempC + rh) -
@@ -65,6 +71,9 @@ export function computeWetBulbTempC(tempC: number, rhPct: number): number {
  * Apparent temperature (wind chill for cold conditions, Steadman otherwise).
  */
 export function computeApparentTempC(tempC: number, windKph: number, rhPct: number): number {
+  if (!Number.isFinite(tempC)) return Number.NaN;
+  windKph = Math.max(0, finiteOr(windKph, 0));
+  rhPct = finiteOr(rhPct, 70);
   if (tempC <= 10 && windKph >= 4.8) {
     const vPow = windKph ** 0.16;
     return roundTo(13.12 + 0.6215 * tempC - 11.37 * vPow + 0.3965 * tempC * vPow, 1);
@@ -167,10 +176,16 @@ export function computeBandWindKph(
   aspectDeg?: number,
   windDirDeg?: number,
 ): number {
-  const deltaKm = (bandElevM - gridElevM) / 1000;
+  if (!Number.isFinite(gridWindKph)) return 0;
+  const deltaKm = finiteOr(bandElevM - gridElevM, 0) / 1000;
   const elevFactor = clamp(1 + 0.24 * deltaKm, 0.72, 1.55);
   let exposureFactor = 1.0;
-  if (aspectDeg !== undefined && windDirDeg !== undefined) {
+  if (
+    aspectDeg !== undefined &&
+    windDirDeg !== undefined &&
+    Number.isFinite(aspectDeg) &&
+    Number.isFinite(windDirDeg)
+  ) {
     const angleDiffRad = ((aspectDeg - windDirDeg) * Math.PI) / 180;
     // Slight windward ridge enhancement, modest leeward sheltering
     exposureFactor = 1 + 0.08 * Math.cos(angleDiffRad);
@@ -186,8 +201,8 @@ export function computeOrographicPrecipMm(
   gridElevM: number,
   bandElevM: number,
 ): number {
-  if (gridPrecipMm <= 0) return 0;
-  const deltaKm = (bandElevM - gridElevM) / 1000;
+  if (!Number.isFinite(gridPrecipMm) || gridPrecipMm <= 0) return 0;
+  const deltaKm = finiteOr(bandElevM - gridElevM, 0) / 1000;
   const factor = clamp(1 + 0.15 * deltaKm, 0.68, 1.6);
   return roundTo(Math.max(0, gridPrecipMm * factor), 2);
 }
@@ -201,8 +216,12 @@ export function computeSnowLineM(
   rhPct: number,
   bandElevM: number,
 ): number {
-  const rh = clamp(rhPct, 10, 100);
+  const rh = clamp(finiteOr(rhPct, 70), 10, 100);
   const wetBulbC = computeWetBulbTempC(bandTempC, rh);
+  if (!Number.isFinite(wetBulbC) || !Number.isFinite(bandElevM)) {
+    // No usable local temperature: fall back to the freezing level itself (0 if unknown)
+    return Math.round(Math.max(0, finiteOr(freezingLevelM, 0)));
+  }
   const wetBulbDepressionC = Math.max(0, bandTempC - wetBulbC);
   // ~150 m lower per 1 C of wet-bulb depression, bounded to avoid unrealistic drops
   const snowLineFromFreezing = freezingLevelM - clamp(wetBulbDepressionC * 150, 0, 500);
@@ -218,6 +237,7 @@ export function computeSnowLineM(
  * Smooth logistic partitioning between snow (1) and rain (0) based on wet-bulb temp.
  */
 export function computeSnowFraction(wetBulbC: number): number {
+  if (!Number.isFinite(wetBulbC)) return 0.0;
   if (wetBulbC <= -0.8) return 1.0;
   if (wetBulbC >= 2.8) return 0.0;
   // Centered around Tw = 0.8 C
@@ -235,8 +255,17 @@ export function computeLearnedSlr(params: {
   precipMm: number;
   snowFraction: number;
 }): number {
-  if (params.snowFraction <= 0.05) return 0;
+  if (!Number.isFinite(params.snowFraction) || params.snowFraction <= 0.05) return 0;
+  if (!Number.isFinite(params.tempC)) return 0;
   const w = SLR_MODEL_WEIGHTS;
+  params = {
+    ...params,
+    windKph: Math.max(0, finiteOr(params.windKph, 0)),
+    rhPct: finiteOr(params.rhPct, w.rhBaselinePct),
+    elevationM: finiteOr(params.elevationM, w.elevationBaselineKm * 1000),
+    precipMm: Math.max(0, finiteOr(params.precipMm, 0)),
+    snowFraction: clamp(params.snowFraction, 0, 1),
+  };
   const wetBulbC = computeWetBulbTempC(params.tempC, params.rhPct);
   const dgzProximity = Math.exp(-(((params.tempC + 14.0) / w.dendriticSigmaC) ** 2));
   const dendriticTerm = w.dendriticAmplitude * dgzProximity;
@@ -303,9 +332,17 @@ export function computePowderScore(params: {
   tempC: number;
   snowQuality: SnowQuality;
 }): number {
-  if (params.snow24hCm < 1.0) {
-    return roundTo(clamp(params.snow24hCm * 1.5, 0, 2.0), 1);
+  const snow24hCm = finiteOr(params.snow24hCm, 0);
+  if (snow24hCm < 1.0) {
+    return roundTo(clamp(snow24hCm * 1.5, 0, 2.0), 1);
   }
+  params = {
+    ...params,
+    snow24hCm,
+    snowOvernightCm: Math.max(0, finiteOr(params.snowOvernightCm, 0)),
+    slr: finiteOr(params.slr, 7.0),
+    windKph: Math.max(0, finiteOr(params.windKph, 0)),
+  };
   const depthComponent = clamp((params.snow24hCm / 25) * 6.0, 0, 6.2);
   const overnightBonus = clamp((params.snowOvernightCm / 15) * 1.4, 0, 1.5);
   const slrComponent = clamp(((params.slr - 7.0) / 8.5) * 2.2, 0, 2.3);
@@ -341,10 +378,12 @@ export function calibrateSnowRange(
   spreadCm: number,
   horizonHours: number,
 ): SnowRange {
-  const safeP50 = roundTo(Math.max(0, p50Cm), 1);
+  const safeP50 = Number.isFinite(p50Cm) ? roundTo(Math.max(0, p50Cm), 1) : 0;
   if (safeP50 <= 0.05) {
     return { p10Cm: 0, p50Cm: 0, p90Cm: 0 };
   }
+  spreadCm = Math.max(0, finiteOr(spreadCm, 0));
+  horizonHours = finiteOr(horizonHours, 24);
   const horizonRelFloor = horizonHours <= 24 ? 0.22 : horizonHours <= 48 ? 0.26 : 0.3;
   const halfWidth = Math.max(spreadCm * 1.28, safeP50 * horizonRelFloor);
   const p10 = roundTo(Math.max(0, safeP50 - halfWidth * 0.85), 1);
@@ -366,7 +405,17 @@ function formatHourRange(startHour: number, endHour: number): string {
   return `${pad(startHour)}:00–${pad(endHour)}:00`;
 }
 
-export function computeSummerMetrics(hourly24: HourlyPoint[]): SummerMetrics {
+export function computeSummerMetrics(rawHourly24: HourlyPoint[]): SummerMetrics {
+  // Non-finite samples must not poison sums/maxima (NaN would leak into trailScore).
+  const hourly24 = rawHourly24.map((pt) => ({
+    ...pt,
+    precipMm: Math.max(0, finiteOr(pt.precipMm, 0)),
+    windGustKph: Math.max(0, finiteOr(pt.windGustKph, 0)),
+    tempC: finiteOr(pt.tempC, 10),
+    snowfallCm: Math.max(0, finiteOr(pt.snowfallCm, 0)),
+    precipProbPct: clamp(finiteOr(pt.precipProbPct, 0), 0, 100),
+    cloudCoverPct: clamp(finiteOr(pt.cloudCoverPct, 0), 0, 100),
+  }));
   const precip24hMm = roundTo(
     hourly24.reduce((sum, pt) => sum + pt.precipMm, 0),
     1,
