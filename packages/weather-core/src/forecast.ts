@@ -725,7 +725,7 @@ function buildDailySummaryText(
       : windMaxKph >= 30
         ? "with moderate alpine winds."
         : "with light mountain winds.";
-  return `${roundTo(snowCm, 0)} cm of ${qualityLabel}${slrNote} ${windNote}`;
+  return `${roundTo(snowCm, 1)} cm of ${qualityLabel}${slrNote} ${windNote}`;
 }
 
 /**
@@ -1260,8 +1260,8 @@ function buildBriefing(params: {
   const qualityLabel = mid.snowQuality.replaceAll("_", " ");
   const headline =
     snow24 >= 2
-      ? `${snow24} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
-      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 0)} cm in the 7-day outlook.`;
+      ? `${roundTo(mid.snow24h.p50Cm, 1)} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
+      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 1)} cm in the 7-day outlook.`;
 
   const slrNote =
     mid.avgSlr24h >= 8
