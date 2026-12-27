@@ -46,6 +46,7 @@ extension ResortStore {
                 switch outcome {
                 case .resorts(.success(let live)):
                     resorts = live
+                    localCache.save(live, for: .resorts)
                     anyCoreSucceeded = true
                 case .resorts(.failure(let error)):
                     resortsError = error
@@ -54,6 +55,7 @@ extension ResortStore {
                     compareItems = live.items
                     compareUnavailableSlugs = live.unavailableSlugs
                     compareItemsAreSample = false
+                    localCache.save(live, for: .compare)
                     anyCoreSucceeded = true
                 case .compare(.failure(let error)):
                     compareError = error
@@ -61,11 +63,13 @@ extension ResortStore {
                     if case .success(let live) = result {
                         accuracyScorecard = live
                         accuracyIsSample = false
+                        localCache.save(live, for: .accuracy)
                     }
                 case .liveVerification(let result):
                     if case .success(let live) = result {
                         liveVerificationSummary = live
                         liveVerificationIsSample = false
+                        localCache.save(live, for: .liveVerification)
                     }
                 // Stored under the slug that was fetched: the selection can change while the load is in flight.
                 case .forecast(let result):
@@ -174,10 +178,13 @@ extension ResortStore {
     public func refreshForecast(for slug: String) async {
         guard let forecast = try? await apiClient.fetchForecast(slug: slug),
               forecast.provenance.cacheStatus != .fallback else { return }
+        let fetchedAt = Date()
         forecasts[slug] = forecast
+        forecastFetchedAt[slug] = fetchedAt
         forecastCachedAt[slug] = nil
         bundledForecastSlugs.remove(slug)
-        try? await diskCache.saveForecast(forecast, for: slug)
+        localCache.save(forecast, for: .forecast(slug: slug), savedAt: fetchedAt)
+        try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
     }
 
     public func refreshDashboard() async {
@@ -228,10 +235,11 @@ extension ResortStore {
             // An old road status is not shown as the current one.
             if !Task.isCancelled, let corridorId = TravelVisibility.corridorId(forResort: slug) {
                 travelCorridors[corridorId] = travel?.response
-                if travel == nil {
-                    failedTravelCorridors.insert(corridorId)
-                } else {
+                if let travel {
                     failedTravelCorridors.remove(corridorId)
+                    localCache.save(travel.response, for: .travelCorridor(id: corridorId))
+                } else {
+                    failedTravelCorridors.insert(corridorId)
                 }
             }
         case .trackRecord(let result):
@@ -255,8 +263,14 @@ extension ResortStore {
         guard isShowing(slug), !Task.isCancelled else { return }
         switch result {
         case .success(let answer):
+            let checkedAt = Date()
             alerts = answer.alerts
-            alertsState = answer.state(receivedAt: Date())
+            alertsState = answer.state(receivedAt: checkedAt)
+            localCache.save(
+                CachedAlerts(alerts: answer.alerts, status: answer.status, checkedAt: checkedAt),
+                for: .alerts(slug: slug),
+                savedAt: checkedAt
+            )
         case .failure(let error):
             if Self.isCancellation(error) { return }
             // Alerts already known stay up while the service cannot be checked.
@@ -272,6 +286,7 @@ extension ResortStore {
         switch result {
         case .success(let record):
             trackRecords[slug] = .loaded(record)
+            localCache.save(record, for: .trackRecord(slug: slug))
         case .failure(let error):
             if Task.isCancelled || Self.isCancellation(error) { return }
             if case .loaded = trackRecords[slug] { return }
@@ -288,13 +303,19 @@ extension ResortStore {
 
     /// Shows the forecast saved on this device, with its age, while a newer one loads.
     private func showSavedForecast(for slug: String) async {
-        guard !hasLiveForecast(for: slug), let saved = await diskCache.loadForecast(for: slug),
+        guard !hasLiveForecast(for: slug) else { return }
+        if let entry = localCache.loadEntry(ForecastResponse.self, for: .forecast(slug: slug)) {
+            guard !hasLiveForecast(for: slug) else { return }
+            applySavedForecast(CachedForecastEntry(forecast: entry.value, cachedAt: entry.savedAt), for: slug)
+            return
+        }
+        guard let saved = await diskCache.loadForecast(for: slug),
               // A live result can land while the disk is read.
               !hasLiveForecast(for: slug) else { return }
         applySavedForecast(saved, for: slug)
     }
 
-    private func applySavedForecast(_ saved: CachedForecastEntry, for slug: String) {
+    func applySavedForecast(_ saved: CachedForecastEntry, for slug: String) {
         forecasts[slug] = saved.forecast
         forecastFetchedAt[slug] = saved.cachedAt
         forecastCachedAt[slug] = saved.cachedAt
@@ -302,12 +323,18 @@ extension ResortStore {
     }
 
     private func showSavedDashboard() async {
-        guard dashboard == nil || dashboardIsSample, let saved = await diskCache.loadDashboard(),
+        guard dashboard == nil || dashboardIsSample else { return }
+        if let entry = localCache.loadEntry(DashboardResponse.self, for: .dashboard) {
+            guard dashboard == nil || dashboardIsSample else { return }
+            applySavedDashboard(CachedDashboardEntry(dashboard: entry.value, cachedAt: entry.savedAt))
+            return
+        }
+        guard let saved = await diskCache.loadDashboard(),
               dashboard == nil || dashboardIsSample else { return }
         applySavedDashboard(saved)
     }
 
-    private func applySavedDashboard(_ saved: CachedDashboardEntry) {
+    func applySavedDashboard(_ saved: CachedDashboardEntry) {
         dashboard = saved.dashboard
         dashboardFetchedAt = saved.cachedAt
         dashboardCachedAt = saved.cachedAt
@@ -322,12 +349,18 @@ extension ResortStore {
         modelsDownSlugs.remove(slug)
         liveForecastRevisions[slug, default: 0] += 1
         markForecastReal(slug)
+        localCache.save(forecast, for: .forecast(slug: slug), savedAt: fetchedAt)
         try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
     }
 
     /// Shows the newest real forecast after a failed fetch: the disk copy, or the one in memory if that is newer.
     private func applyForecastFallback(for slug: String, since revision: Int, error: Error) async {
-        let cached = await diskCache.loadForecast(for: slug)
+        let cached: CachedForecastEntry?
+        if let entry = localCache.loadEntry(ForecastResponse.self, for: .forecast(slug: slug)) {
+            cached = CachedForecastEntry(forecast: entry.value, cachedAt: entry.savedAt)
+        } else {
+            cached = await diskCache.loadForecast(for: slug)
+        }
         // A live result can land while the disk is read.
         guard liveForecastRevisions[slug, default: 0] == revision else { return }
         if Self.isUnavailable(error) {
@@ -354,6 +387,7 @@ extension ResortStore {
     private func applyLiveObservations(_ response: ObservationsResponse, for slug: String) {
         observations[slug] = response
         sampleObservationSlugs.remove(slug)
+        localCache.save(response, for: .observations(slug: slug))
     }
 
     private func applyLiveDashboard(_ live: DashboardResponse) async {
@@ -363,11 +397,17 @@ extension ResortStore {
         dashboardCachedAt = nil
         dashboardIsSample = false
         liveDashboardRevision += 1
+        localCache.save(live, for: .dashboard, savedAt: fetchedAt)
         try? await diskCache.saveDashboard(live, cachedAt: fetchedAt)
     }
 
     private func applyDashboardFallback(since revision: Int) async {
-        let cached = await diskCache.loadDashboard()
+        let cached: CachedDashboardEntry?
+        if let entry = localCache.loadEntry(DashboardResponse.self, for: .dashboard) {
+            cached = CachedDashboardEntry(dashboard: entry.value, cachedAt: entry.savedAt)
+        } else {
+            cached = await diskCache.loadDashboard()
+        }
         guard liveDashboardRevision == revision else { return }
         if dashboard != nil, let fetchedAt = dashboardFetchedAt,
            Self.isMemoryNewer(fetchedAt: fetchedAt, than: cached?.cachedAt) {

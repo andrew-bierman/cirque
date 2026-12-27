@@ -217,7 +217,9 @@ public final class ResortStore {
         didSet {
             defaults.set(selectedResortSlug, forKey: DefaultsKey.selectedResort)
             pushToCloud(selectedResortSlug, forKey: DefaultsKey.selectedResort)
-            if selectedResortSlug != oldValue { clearAlerts() }
+            if selectedResortSlug != oldValue {
+                hydrateResortFromCache(selectedResortSlug)
+            }
         }
     }
     public var selectedBand: ElevationBandKey {
@@ -300,6 +302,7 @@ public final class ResortStore {
     let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
     let diskCache: ForecastDiskCache
+    let localCache: any LocalCache
     private let cloudStore: (any CloudKeyValueStoring)?
     private var isApplyingCloudSync = false
 
@@ -307,11 +310,15 @@ public final class ResortStore {
         apiClient: CirqueAPIClient = CirqueAPIClient(),
         defaults: UserDefaults = .standard,
         diskCache: ForecastDiskCache = ForecastDiskCache(),
+        localCache: (any LocalCache)? = nil,
         cloudStore: (any CloudKeyValueStoring)? = nil
     ) {
         self.apiClient = apiClient
         self.defaults = defaults
         self.diskCache = diskCache
+        self.localCache = localCache ?? SharingLocalCache(
+            directory: SharingLocalCache.defaultDirectory(root: diskCache.directoryURL, baseURL: apiClient.baseURL)
+        )
         let resolvedCloudStore = cloudStore ?? (defaults === UserDefaults.standard ? UbiquitousKeyValueStoreBridge.shared : nil)
         self.cloudStore = resolvedCloudStore
         _ = resolvedCloudStore?.synchronize()
@@ -355,7 +362,7 @@ public final class ResortStore {
         resolvedCloudStore?.startObservingExternalChanges { [weak self] keys in
             self?.applyCloudChanges(keys: keys)
         }
-
+        hydrateLaunchFromCache()
         seedBundledFixtures()
     }
 
@@ -797,6 +804,73 @@ public final class ResortStore {
             default:
                 break
             }
+        }
+    }
+
+    /// Synchronously hydrates saved locations, forecasts, alerts, and dashboard state on init
+    /// so cold launch renders cached data immediately without a blank or sample flash.
+    private func hydrateLaunchFromCache() {
+        if let cachedResorts = localCache.load([Resort].self, for: .resorts), !cachedResorts.isEmpty {
+            resorts = cachedResorts
+        }
+        if let cachedCompare = localCache.load(CompareAnswer.self, for: .compare) {
+            compareItems = cachedCompare.items
+            compareUnavailableSlugs = cachedCompare.unavailableSlugs
+            compareItemsAreSample = false
+        }
+        if let cachedDashboard = localCache.loadEntry(DashboardResponse.self, for: .dashboard) {
+            applySavedDashboard(
+                CachedDashboardEntry(dashboard: cachedDashboard.value, cachedAt: cachedDashboard.savedAt)
+            )
+        }
+        if let cachedAccuracy = localCache.load(AccuracyScorecard.self, for: .accuracy) {
+            accuracyScorecard = cachedAccuracy
+            accuracyIsSample = false
+        }
+        if let cachedLiveVerification = localCache.load(LiveVerificationSummary.self, for: .liveVerification) {
+            liveVerificationSummary = cachedLiveVerification
+            liveVerificationIsSample = false
+        }
+        hydrateResortFromCache(selectedResortSlug)
+    }
+
+    /// Synchronously hydrates per-resort forecast, alerts, observations, travel, and track record
+    /// on cold launch and location switch while background refresh revalidates.
+    func hydrateResortFromCache(_ slug: String) {
+        if !hasLiveForecast(for: slug),
+           let cachedForecast = localCache.loadEntry(ForecastResponse.self, for: .forecast(slug: slug)) {
+            applySavedForecast(
+                CachedForecastEntry(forecast: cachedForecast.value, cachedAt: cachedForecast.savedAt),
+                for: slug
+            )
+        }
+
+        if activePointLocation == nil {
+            if let cachedAlerts = localCache.load(CachedAlerts.self, for: .alerts(slug: slug)) {
+                alerts = cachedAlerts.alerts
+                alertsState = cachedAlerts.alertsState()
+            } else {
+                clearAlerts()
+            }
+        }
+
+        if observations[slug] == nil || sampleObservationSlugs.contains(slug),
+           let cachedObservations = localCache.load(ObservationsResponse.self, for: .observations(slug: slug)) {
+            observations[slug] = cachedObservations
+            sampleObservationSlugs.remove(slug)
+        }
+
+        if let corridorId = TravelVisibility.corridorId(forResort: slug),
+           travelCorridors[corridorId] == nil,
+           let cachedTravel = localCache.load(TravelCorridorResponse.self, for: .travelCorridor(id: corridorId)) {
+            travelCorridors[corridorId] = cachedTravel
+        }
+
+        if case .loaded = trackRecords[slug] {
+            return
+        }
+        if let cachedTrackRecord = localCache.load(TrackRecordResponse.self, for: .trackRecord(slug: slug)) {
+            trackRecords[slug] = .loaded(cachedTrackRecord)
         }
     }
 }
