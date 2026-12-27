@@ -299,6 +299,7 @@ export interface CirqueEdgeModelInput {
   precipMm: number;
   precipSpreadMm?: number;
   tempC: number;
+  temp700mbC?: number;
   rhPct?: number;
   windKph?: number;
   windDirDeg?: number;
@@ -726,7 +727,10 @@ export function evaluateCirqueEdgeModel(
       Number.isFinite(input.aspectDeg)
         ? windwardAlignment(input.windDirDeg, input.aspectDeg)
         : 0.25;
-    const temp700 = tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
+    const temp700 =
+      input.temp700mbC !== undefined && Number.isFinite(input.temp700mbC)
+        ? clamp(input.temp700mbC, -MAX_INPUT_ABS_TEMP_C, MAX_INPUT_ABS_TEMP_C)
+        : tempC - 6.2 * Math.max(0, 3.01 - elevationM / 1000);
     const elevAnom = clamp(elevationM - 2500, -250, 600);
     const slopeDeg =
       input.slopeDeg !== undefined && Number.isFinite(input.slopeDeg)
