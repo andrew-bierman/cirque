@@ -2,6 +2,7 @@ import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
+import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const METERS_TO_FEET = 3.28084;
@@ -28,7 +29,7 @@ function parseBoundedNumber(
 ): number | null {
   if (raw === undefined) return null;
   if (typeof raw === "string" && raw.trim() === "") return null;
-  const value = typeof raw === "number" ? raw : Number(raw);
+  const value = parseDecimalNumber(raw);
   if (!Number.isFinite(value) || value < min || value > max) return null;
   return value;
 }
