@@ -1,5 +1,5 @@
 import { getResortBySlug, type Resort } from "@cirque/contracts";
-import { hasSnotelStation } from "@cirque/weather-core";
+import { computePinballCrpsCm, hasSnotelStation } from "@cirque/weather-core";
 import { and, desc, eq, gte, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
@@ -30,32 +30,13 @@ export interface ScoreClosedLedgerOptions {
   fetchImpl?: FetcherLike;
 }
 
-function pinballLoss(quantile: number, forecast: number, observed: number): number {
-  const err = observed - forecast;
-  return err >= 0 ? quantile * err : (quantile - 1) * err;
-}
+export { computePinballCrpsCm };
 
 function resolveBandElevationM(resort: Resort, bandKey: string): number {
   if (bandKey === "base" || bandKey === "mid" || bandKey === "summit") {
     return resort.bands[bandKey].elevationM;
   }
   return resort.bands.mid.elevationM;
-}
-
-/**
- * Computes the mean quantile pinball loss across p10, p50, and p90 in cm. This is what the
- * `crps_cm` column stores; CRPS is twice this value (see `crpsFromMeanPinballCm`).
- */
-export function computePinballCrpsCm(
-  p10: number,
-  p50: number,
-  p90: number,
-  observed: number,
-): number {
-  const loss10 = pinballLoss(0.1, p10, observed);
-  const loss50 = pinballLoss(0.5, p50, observed);
-  const loss90 = pinballLoss(0.9, p90, observed);
-  return roundTo((loss10 + loss50 + loss90) / 3, 3);
 }
 
 interface OpenMeteoHourlySnowfall {

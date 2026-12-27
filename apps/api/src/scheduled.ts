@@ -6,7 +6,7 @@ import { loadEdgeModelsForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
 import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
 import { refreshUdotTravelSnapshots } from "./services/travel-udot";
-import { archiveForecastLedger } from "./storage/cache";
+import { archiveForecastLedger, loadResortCalibrationProfiles } from "./storage/cache";
 import type { Env } from "./types";
 
 const DEFAULT_REFRESH_BATCH_SIZE = 4;
@@ -30,6 +30,7 @@ async function refreshResortBatch(
     env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "US") : null;
   const globalEdgeModels =
     env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "CH") : null;
+  const calibrationProfiles = env.DB ? await loadResortCalibrationProfiles(env) : null;
   const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_REFRESH_BATCH_SIZE));
 
   for (let i = 0; i < resorts.length; i += batchSize) {
@@ -43,6 +44,7 @@ async function refreshResortBatch(
             refresh: true,
             fetchFn: options?.fetchFn,
             edgeModels: resortEdgeModels ?? undefined,
+            calibration: calibrationProfiles?.get(resort.slug) ?? null,
           }),
         ]);
         // Stations are a separate feed: refresh them even when the models failed
