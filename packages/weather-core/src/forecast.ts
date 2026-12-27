@@ -1267,13 +1267,15 @@ function buildBriefing(params: {
     mid.avgSlr24h >= 8
       ? `${mid.avgSlr24h}:1 SLR ${qualityLabel}`
       : "Settled pack with dry surface snow";
-  const avgSnowLine =
-    mid.daily[0] !== undefined
+  // The same hour the snow line cards show
+  const snowLineM =
+    mid.hourly[0]?.snowLineM ??
+    (mid.daily[0] !== undefined
       ? Math.round((mid.daily[0].snowLineMinM + mid.daily[0].snowLineMaxM) / 2)
-      : resort.bands.base.elevationM;
+      : resort.bands.base.elevationM);
   const windScourNote =
     maxSummitGust > 55 ? " Ridge wind-scour/leeward loading expected above treeline." : "";
-  const snowQualityNote = `${slrNote}; snow line near ${avgSnowLine.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
+  const snowQualityNote = `${slrNote}; snow line near ${snowLineM.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
 
   return {
     headline,
