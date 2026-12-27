@@ -121,7 +121,7 @@ public struct ResortDetailView: View {
         #if os(iOS)
         .toolbar {
             if let stormActivity, stormActivity.isAvailable {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .cirquePinnedTrailing) {
                     FollowStormButton(store: store, controller: stormActivity)
                 }
             }
