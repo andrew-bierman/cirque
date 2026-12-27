@@ -318,7 +318,8 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: apple-xcresults
+          # A re-run of a failed job needs a name of its own, or its upload is refused.
+          name: apple-xcresults-${{ github.run_attempt }}
           path: ${{ runner.temp }}/xcresult
           retention-days: 7
 
