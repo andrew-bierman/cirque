@@ -18,6 +18,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  qa-lint:
+    name: Release Config & Asset QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate Apple AppIcon catalog, ExportOptions, and ASC script
+        run: |
+          python3 -B -m unittest discover -s apps/apple/scripts -p 'test_validate_release_config.py' -v
+          python3 -B apps/apple/scripts/validate-release-config.py
+
   python-engine:
     name: Python ML Engine
     runs-on: ubuntu-latest
