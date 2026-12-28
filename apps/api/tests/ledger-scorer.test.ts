@@ -512,6 +512,7 @@ describe("scoreClosedLedgerEntries backlog", () => {
       },
       refreshCaltransChainSnapshot: async () => null,
       refreshUdotTravelSnapshots: async () => ({ rtr: null, events: null, nws: null }),
+      refreshCdotNwsSnapshot: async () => null,
     };
     await runScheduled({ cron: FORECAST_REFRESH_CRON }, {}, deps);
     // A 24h and a 48h window for every resort
