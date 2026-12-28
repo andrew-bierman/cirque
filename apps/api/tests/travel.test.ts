@@ -10,6 +10,8 @@ import type { FetcherLike } from "../src/pipeline/fetch-types";
 import {
   CALTRANS_CHAIN_FEED,
   CALTRANS_CHAIN_SNAPSHOT,
+  CALTRANS_NWS_SNAPSHOT,
+  NWS_DONNER_ALERTS_FEED,
   createCaltransProvider,
   refreshCaltransChainSnapshot,
 } from "../src/services/travel-caltrans";
@@ -306,7 +308,9 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
         },
       ],
     });
-    expect(bucketReads).toEqual(Array(5).fill(snapshotKey));
+    expect(bucketReads).toEqual(
+      Array.from({ length: 5 }, () => [snapshotKey, CALTRANS_NWS_SNAPSHOT]).flat(),
+    );
     expect(upstreamCalls).toEqual([]);
   });
 
@@ -429,7 +433,31 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
 
     const provider = createCaltransProvider(
       async (url) => {
-        upstreamCalls.push(String(url));
+        const href = String(url);
+        upstreamCalls.push(href);
+        if (href === NWS_DONNER_ALERTS_FEED) {
+          return Response.json({
+            updated: new Date(now - 60_000).toISOString(),
+            features: [
+              {
+                properties: {
+                  id: "urn:oid:donner:active",
+                  headline: "Winter Storm Warning for Donner Summit",
+                  sent: new Date(now - 10 * 60_000).toISOString(),
+                  expires: new Date(now + 60 * 60_000).toISOString(),
+                },
+              },
+              {
+                properties: {
+                  id: "urn:oid:donner:expired",
+                  headline: "Expired Tahoe Advisory",
+                  sent: new Date(now - 3 * 60 * 60_000).toISOString(),
+                  expires: new Date(now - 5 * 60_000).toISOString(),
+                },
+              },
+            ],
+          });
+        }
         return Response.json({ data: [fixture("R-2")] });
       },
       () => now,
@@ -446,11 +474,56 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
       }),
     ]);
 
-    expect(upstreamCalls).toEqual([CALTRANS_CHAIN_FEED]);
-    expect(puts).toHaveLength(1);
+    expect(upstreamCalls.toSorted()).toEqual(
+      [CALTRANS_CHAIN_FEED, NWS_DONNER_ALERTS_FEED].toSorted(),
+    );
+    expect(puts.map((p) => p.key).toSorted()).toEqual(
+      [CALTRANS_CHAIN_SNAPSHOT, CALTRANS_NWS_SNAPSHOT].toSorted(),
+    );
     expect(first.traction.status).toBe("required");
     expect(second.traction.status).toBe("required");
     expect(first.traction.checkpoints?.[0]?.fresh).toBe(true);
+    expect(first.alerts.status).toBe("reported");
+    expect(first.alerts.items).toHaveLength(1);
+    expect(first.alerts.items[0]?.message).toContain("Donner Summit");
+    expect(first.alerts.source.url).toBe(NWS_DONNER_ALERTS_FEED);
+    expect(first.road.status).toBe("unknown");
+    expect(first.closure.status).toBe("unknown");
+  });
+
+  test("keeps Donner alerts unknown with no_active_alerts_reported when CAZ072/CAZ133 feed is empty", async () => {
+    const rawNws = JSON.stringify({
+      updated: new Date(now - 60_000).toISOString(),
+      features: [],
+    });
+    const bucket = {
+      async get(key: string) {
+        if (key !== CALTRANS_NWS_SNAPSHOT) return null;
+        return {
+          size: new TextEncoder().encode(rawNws).byteLength,
+          uploaded: new Date(now - 60_000),
+          json: async () => JSON.parse(rawNws),
+        };
+      },
+    } as unknown as R2Bucket;
+
+    let fetched = 0;
+    const provider = createCaltransProvider(
+      async () => {
+        fetched += 1;
+        return new Response(null, { status: 500 });
+      },
+      () => now,
+    );
+
+    const result = await provider.read(donner, {
+      ENVIRONMENT: "production",
+      FORECAST_BUCKET: bucket,
+    });
+    expect(fetched).toBe(0);
+    expect(result.alerts.status).toBe("unknown");
+    expect(result.alerts.reason).toBe("no_active_alerts_reported");
+    expect(result.alerts.source.url).toBe(NWS_DONNER_ALERTS_FEED);
   });
 });
 
@@ -1031,6 +1104,10 @@ describe("scheduled cron routing for travel snapshots", () => {
         calls.push("caltrans");
         return null;
       },
+      async refreshCaltransNwsSnapshot() {
+        calls.push("caltrans-nws");
+        return null;
+      },
       async refreshUdotTravelSnapshots() {
         calls.push("udot");
         return { rtr: null, events: null, nws: null };
@@ -1046,7 +1123,7 @@ describe("scheduled cron routing for travel snapshots", () => {
   test("frequent travel cron only refreshes Caltrans, UDOT, and CDOT NWS snapshots", async () => {
     const { calls, deps } = makeDeps();
     await runScheduled({ cron: TRAVEL_REFRESH_CRON }, {}, deps);
-    expect(calls).toEqual(["caltrans", "udot", "cdot-nws"]);
+    expect(calls).toEqual(["caltrans", "caltrans-nws", "udot", "cdot-nws"]);
   });
 
   test("3-hour forecast cron runs resort refreshes and scoring without travel snapshots", async () => {
@@ -1062,7 +1139,7 @@ describe("scheduled cron routing for travel snapshots", () => {
       throw new Error("Caltrans 503");
     };
     await runScheduled({ cron: TRAVEL_REFRESH_CRON }, {}, deps);
-    expect(calls).toEqual(["caltrans-fail", "udot", "cdot-nws"]);
+    expect(calls).toEqual(["caltrans-fail", "caltrans-nws", "udot", "cdot-nws"]);
   });
 });
 

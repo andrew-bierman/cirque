@@ -35,7 +35,10 @@ import {
   computePinballCrpsCm,
   scoreClosedLedgerEntries,
 } from "../src/services/ledger-scorer";
-import { CALTRANS_CHAIN_SNAPSHOT } from "../src/services/travel-caltrans";
+import {
+  CALTRANS_CHAIN_SNAPSHOT,
+  CALTRANS_NWS_SNAPSHOT,
+} from "../src/services/travel-caltrans";
 import { CDOT_NWS_SNAPSHOT } from "../src/services/travel-status";
 import {
   FORECAST_TTL_MS,
@@ -630,6 +633,24 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
       { httpMetadata: { contentType: "application/json" } },
     );
 
+    await workerEnv.FORECAST_BUCKET.put(
+      CALTRANS_NWS_SNAPSHOT,
+      JSON.stringify({
+        updated: nowIso,
+        features: [
+          {
+            properties: {
+              id: "urn:oid:2.49.0.1.840.0.donner.workerd-test",
+              headline: "Winter Weather Advisory for Greater Lake Tahoe Area and Donner Summit",
+              sent: nowIso,
+              expires: expiresIso,
+            },
+          },
+        ],
+      }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+
     const donnerRes = await SELF.fetch(
       "https://cirque-api.local/v1/travel/corridors/donner-pass-i80",
     );
@@ -639,10 +660,13 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
         status: string;
         checkpoints?: Array<{ fresh: boolean; code: string }>;
       };
+      alerts: { status: string; items: Array<{ message: string }> };
     };
     expect(donnerBody.traction.status).toBe("unknown");
     expect(donnerBody.traction.checkpoints?.[0]?.fresh).toBe(true);
     expect(donnerBody.traction.checkpoints?.[0]?.code).toBe("R-0");
+    expect(donnerBody.alerts.status).toBe("reported");
+    expect(donnerBody.alerts.items[0]?.message).toContain("Donner Summit");
   });
 
   it("serves /v1/resorts/:slug/forecast, observations, alerts, and 404s in workerd", async () => {

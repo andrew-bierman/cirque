@@ -511,6 +511,7 @@ describe("scoreClosedLedgerEntries backlog", () => {
         return { scored: 0, skipped: 0 };
       },
       refreshCaltransChainSnapshot: async () => null,
+      refreshCaltransNwsSnapshot: async () => null,
       refreshUdotTravelSnapshots: async () => ({ rtr: null, events: null, nws: null }),
       refreshCdotNwsSnapshot: async () => null,
     };
