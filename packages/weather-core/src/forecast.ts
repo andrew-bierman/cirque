@@ -304,6 +304,22 @@ export function selectModelsForResort(resort: Resort): OpenMeteoModelSpec[] {
   }));
 }
 
+/**
+ * Magnitude ceilings for raw samples, matching the edge model's serving ceilings. A
+ * finite-but-absurd reading (1e308 is the largest double JSON can carry) is not a missing sample,
+ * so the elevation, exposure, gust and snow-ratio factors downstream would scale it to Infinity
+ * and the answer would fail its own schema. Samples beyond these ceilings are treated as missing,
+ * exactly like a NaN.
+ */
+const MAX_SERIES_MAGNITUDE: Partial<Record<string, number>> = {
+  temperature_2m: 150,
+  temperature_850hPa: 150,
+  temperature_700hPa: 150,
+  precipitation: 10_000,
+  wind_speed_10m: 1_000,
+  wind_gusts_10m: 1_000,
+};
+
 function getNumericSeries(
   hourly: Record<string, Array<number | null> | string[] | undefined>,
   field: string,
@@ -313,8 +329,15 @@ function getNumericSeries(
   const suffixed = hourly[`${field}_${openMeteoId}`];
   const series: unknown[] | undefined = Array.isArray(suffixed) ? suffixed : hourly[field];
   if (Array.isArray(series)) {
-    // Anything but a finite number (strings, 1e999 -> Infinity) is a missing sample
-    return series.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null));
+    const maxMagnitude = MAX_SERIES_MAGNITUDE[field];
+    // Anything but a finite number in range (strings, 1e999 -> Infinity, 1e308) is a missing sample
+    return series.map((v) =>
+      typeof v === "number" &&
+      Number.isFinite(v) &&
+      (maxMagnitude === undefined || Math.abs(v) <= maxMagnitude)
+        ? v
+        : null,
+    );
   }
   return new Array<number | null>(length).fill(null);
 }

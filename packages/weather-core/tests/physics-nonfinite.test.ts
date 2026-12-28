@@ -13,6 +13,7 @@ import {
   computeSummerMetrics,
   computeWetBulbTempC,
   finiteOr,
+  roundTo,
 } from "../src/physics";
 
 const NaNv = Number.NaN;
@@ -26,6 +27,16 @@ describe("physics helpers never leak non-finite values", () => {
     expect(finiteOr(undefined, 9)).toBe(9);
     expect(finiteOr(null, 9)).toBe(9);
     expect(finiteOr(Number.POSITIVE_INFINITY, 9)).toBe(9);
+  });
+
+  it("roundTo keeps a finite value finite", () => {
+    // Scaling by the rounding factor overflows first; rounding could only make it non-finite
+    expect(roundTo(1e308, 1)).toBe(1e308);
+    expect(roundTo(-1e308, 2)).toBe(-1e308);
+    expect(roundTo(1.2345, 2)).toBe(1.23);
+    expect(roundTo(25, 0)).toBe(25);
+    expect(roundTo(Number.POSITIVE_INFINITY, 1)).toBe(Number.POSITIVE_INFINITY);
+    expect(roundTo(NaNv, 1)).toBeNaN();
   });
 
   it("apparent temperature falls back for missing wind / humidity", () => {

@@ -49,7 +49,9 @@ export function finiteOr(value: number | null | undefined, fallback: number): nu
 
 export function roundTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
+  const scaled = value * factor;
+  // Scaling a huge finite value (1e308) overflows; rounding it could only make it non-finite
+  return Number.isFinite(scaled) ? Math.round(scaled) / factor : value;
 }
 
 /**
