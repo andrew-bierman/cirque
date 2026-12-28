@@ -528,6 +528,25 @@ function computeModelHourForBand(
   };
 }
 
+/** At or below this window precipitation, the headline uses the hourly physics total. */
+export const SNOWFALL_PHYSICS_BLEND_START_MM = 2;
+/** At or above this window precipitation, the headline uses the ML median unchanged. */
+export const SNOWFALL_PHYSICS_BLEND_END_MM = 10;
+
+/**
+ * Weight of the ML median against the hourly physics total for a forecast window.
+ * Dry and trace windows (< 2 mm) stay on hourly physics so the model cannot invent
+ * snowfall when none is forecast; windows >= 10 mm keep the ML median unchanged.
+ */
+export function snowfallMlBlendWeight(precipMm: number): number {
+  if (!Number.isFinite(precipMm) || precipMm <= SNOWFALL_PHYSICS_BLEND_START_MM) return 0;
+  if (precipMm >= SNOWFALL_PHYSICS_BLEND_END_MM) return 1;
+  return (
+    (precipMm - SNOWFALL_PHYSICS_BLEND_START_MM) /
+    (SNOWFALL_PHYSICS_BLEND_END_MM - SNOWFALL_PHYSICS_BLEND_START_MM)
+  );
+}
+
 function evaluateMlWindow(params: {
   hourly: HourlyPoint[];
   hourlyRhPct: number[];
@@ -677,10 +696,40 @@ function evaluateMlWindow(params: {
     weights,
   );
 
+  let physicsP10Cm = 0;
+  let physicsP50Cm = 0;
+  let physicsP90Cm = 0;
+  for (const pt of slice) {
+    physicsP10Cm += pt.snowP10Cm;
+    physicsP50Cm += pt.snowfallCm;
+    physicsP90Cm += pt.snowP90Cm;
+  }
+
+  const mlWeight = snowfallMlBlendWeight(precipMm);
+  if (mlWeight <= 0) {
+    return {
+      p10Cm: roundTo(physicsP10Cm, 1),
+      p50Cm: roundTo(physicsP50Cm, 1),
+      p90Cm: roundTo(physicsP90Cm, 1),
+      slrP50: mlOut.slrP50,
+    };
+  }
+  if (mlWeight >= 1) {
+    return {
+      p10Cm: roundTo(mlOut.snowP10Cm, 1),
+      p50Cm: roundTo(mlOut.snowP50Cm, 1),
+      p90Cm: roundTo(mlOut.snowP90Cm, 1),
+      slrP50: mlOut.slrP50,
+    };
+  }
+
+  const lerpSnow = (physicsCm: number, mlCm: number) =>
+    roundTo(physicsCm + (mlCm - physicsCm) * mlWeight, 1);
+  const p50Cm = lerpSnow(physicsP50Cm, mlOut.snowP50Cm);
   return {
-    p10Cm: roundTo(mlOut.snowP10Cm, 1),
-    p50Cm: roundTo(mlOut.snowP50Cm, 1),
-    p90Cm: roundTo(mlOut.snowP90Cm, 1),
+    p10Cm: roundTo(Math.min(p50Cm, lerpSnow(physicsP10Cm, mlOut.snowP10Cm)), 1),
+    p50Cm,
+    p90Cm: roundTo(Math.max(p50Cm, lerpSnow(physicsP90Cm, mlOut.snowP90Cm)), 1),
     slrP50: mlOut.slrP50,
   };
 }
