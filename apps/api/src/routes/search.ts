@@ -29,6 +29,14 @@ interface OpenMeteoGeocodingPayload {
   results?: OpenMeteoGeocodingResult[];
 }
 
+/** First value that is a non-blank string. Open-Meteo sends `""` as often as it omits a field. */
+function firstText(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
 function isDuplicateLocation(
   existing: SearchLocationResult,
   candidate: SearchLocationResult,
@@ -128,14 +136,16 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         }
 
         for (const item of payload.results) {
+          // One malformed entry must not throw out of the loop and drop every valid global match.
+          if (!item || typeof item !== "object") continue;
           const parsed = SearchLocationResultSchema.safeParse({
-            name: item.name,
-            region: item.admin1 ?? item.country ?? "Global",
-            country: item.country_code ?? "",
+            name: firstText(item.name),
+            region: firstText(item.admin1, item.country) ?? "Global",
+            country: firstText(item.country_code) ?? "",
             latitude: item.latitude,
             longitude: item.longitude,
             elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
-            timezone: typeof item.timezone === "string" && item.timezone ? item.timezone : "UTC",
+            timezone: firstText(item.timezone) ?? "UTC",
             isCurated: false,
           });
 
