@@ -1091,3 +1091,64 @@ test("get_accuracy_summary validates shapes and exposes per-section errors on pa
     },
   );
 });
+
+test("observations tools and resources turn missing placeholders into null without mutating input", async () => {
+  const payload = {
+    resortSlug: "alta",
+    updatedAt: checkedAt,
+    stations: [
+      {
+        stationId: "765:UT:SNTL",
+        stationName: "Alta Collins",
+        snowDepthCm: 0,
+        snow24hCm: 0,
+        missing: ["snowDepthCm", "snow24hCm", 42, null],
+      },
+      {
+        stationId: "no-array-missing",
+        snowDepthCm: 0,
+        missing: "not-an-array",
+      },
+      null,
+      "malformed-station",
+    ],
+  };
+
+  await withMockServer(
+    (url) => {
+      if (url.pathname === "/v1/resorts/alta/observations") return Response.json(payload);
+      return Response.json({}, { status: 404 });
+    },
+    async (client) => {
+      const tool = await client.callTool({
+        name: "get_resort_observations",
+        arguments: { resort: "alta" },
+      });
+      const data = (tool.structuredContent as { data: Record<string, unknown> }).data;
+      const stations = data.stations as Array<Record<string, unknown> | null | string>;
+      expect(stations[0]).toMatchObject({
+        stationId: "765:UT:SNTL",
+        snowDepthCm: null,
+        snow24hCm: null,
+      });
+      expect(stations[1]).toEqual({
+        stationId: "no-array-missing",
+        snowDepthCm: 0,
+        missing: "not-an-array",
+      });
+      expect(stations[2]).toBeNull();
+      expect(stations[3]).toBe("malformed-station");
+      expect((payload.stations[0] as { snowDepthCm: number }).snowDepthCm).toBe(0);
+
+      const resource = await client.readResource({ uri: "cirque://resorts/alta/observations" });
+      const parsed = JSON.parse(
+        resource.contents[0] && "text" in resource.contents[0] ? resource.contents[0].text : "{}",
+      );
+      expect(parsed.stations[0]).toMatchObject({
+        snowDepthCm: null,
+        snow24hCm: null,
+      });
+      expect(parsed.stations[1]).toMatchObject({ snowDepthCm: 0, missing: "not-an-array" });
+    },
+  );
+});
