@@ -54,7 +54,7 @@ async function mapWithConcurrency<T, R>(
 
 export function resolveResortsFromSlugs(
   slugsParam: string | undefined,
-): { requested: string[]; matched: Resort[] } | null {
+): { requested: string[]; matched: Resort[]; unknown: string[] } | null {
   const trimmed = slugsParam?.trim();
   if (!trimmed) return null;
 
@@ -69,7 +69,11 @@ export function resolveResortsFromSlugs(
   const matched = requested
     .map((slug) => getResortBySlug(slug))
     .filter((r): r is Resort => Boolean(r));
-  return { requested, matched };
+  const matchedSlugs = new Set(matched.map(({ slug }) => slug));
+  // A requested slug that matches no tracked resort is dropped from the fan-out; callers must
+  // still name it, or a 200 looks like a complete answer for everything that was asked for.
+  const unknown = requested.filter((slug) => !matchedSlugs.has(slug));
+  return { requested, matched, unknown };
 }
 
 export interface CompareForecasts {
@@ -146,11 +150,19 @@ export function createCompareRouter(deps?: RuntimeDeps) {
       }
 
       // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const { items, unavailableSlugs, complete } = await fetchCompareForecasts(resorts, env, {
+      const {
+        items,
+        unavailableSlugs: failedSlugs,
+        complete: forecastsComplete,
+      } = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
+      const unknownSlugs = resolved?.unknown ?? [];
+      const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+      // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
+      const complete = forecastsComplete && unknownSlugs.length === 0;
       if (unavailableSlugs.length > 0) {
         set.headers[UNAVAILABLE_SLUGS_HEADER] = unavailableSlugs.join(",");
       }
@@ -174,7 +186,7 @@ export function createCompareRouter(deps?: RuntimeDeps) {
       detail: {
         summary: "Compare resorts",
         description:
-          "Resorts with no current forecast are left out and named in the `X-Cirque-Unavailable-Slugs` response header. `stale: true` marks a resort shown on its last real forecast. 503 `forecast_unavailable` when every resort fails.",
+          "Resorts with no current forecast, and requested slugs that match no tracked resort, are left out and named in the `X-Cirque-Unavailable-Slugs` response header. `stale: true` marks a resort shown on its last real forecast. 503 `forecast_unavailable` when every resort fails.",
       },
     },
   );

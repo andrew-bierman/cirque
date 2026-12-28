@@ -636,6 +636,25 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     return [...new Set(parts)].join(",");
   }
 
+  /**
+   * Splits a slug list into the `slugs` query strings the API accepts: at most 15 slugs and at
+   * most 1000 characters per request. Order is kept so a chunk never contains a partial slug list.
+   */
+  function chunkSlugsForCompare(slugs: readonly string[]): string[] {
+    const chunks: string[] = [];
+    let current: string[] = [];
+    for (const slug of slugs) {
+      if (current.length >= 15 || [...current, slug].join(",").length > 1000) {
+        chunks.push(current.join(","));
+        current = [slug];
+      } else {
+        current.push(slug);
+      }
+    }
+    if (current.length > 0) chunks.push(current.join(","));
+    return chunks;
+  }
+
   server.registerTool(
     "get_snow_dashboard",
     {
@@ -778,7 +797,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     {
       title: "Evaluate Powder Alert Rules",
       description:
-        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts. Resorts in unavailableSlugs were not checked. Resorts in staleSlugs were checked against an older forecast.",
+        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts. Resorts in unavailableSlugs were not checked. Resorts in staleSlugs were checked against an older forecast. Rules scoped to more resorts than one compare request allows are split across requests, and the call fails rather than answering for only part of them.",
       inputSchema: z.object({
         rules: z.array(powderAlertRuleInput).min(1).max(MAX_POWDER_ALERT_RULES),
         slugs: slugsInputSchema(15).optional(),
@@ -798,14 +817,24 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       const scoped = enabled.length > 0 && enabled.every((rule) => rule.resortSlug !== null)
         ? [...new Set(enabled.map((rule) => rule.resortSlug as string))]
         : [];
-      const query: Record<string, string> = {};
-      if (slugs !== undefined) query.slugs = formatSlugsQuery(slugs);
-      else if (scoped.length > 0 && scoped.length <= 15) query.slugs = scoped.join(",");
-      const res = await get("/v1/compare", query, true, ctx.mcpReq.signal);
-      if (!res.data || !Array.isArray(res.data.results)) {
-        return result({ source: res.source, reason: res.data ? "invalid_response" : res.reason });
+      const requested =
+        slugs !== undefined ? formatSlugsQuery(slugs).split(",").filter(Boolean) : scoped;
+      // Every requested resort has to be compared, so a long list is split across requests
+      // instead of silently falling back to the API's default set.
+      const queries: Array<Record<string, string>> =
+        requested.length > 0 ? chunkSlugsForCompare(requested).map((csv) => ({ slugs: csv })) : [{}];
+      const responses = await Promise.all(
+        queries.map((query) => get("/v1/compare", query, true, ctx.mcpReq.signal)),
+      );
+      const failed = responses.find((res) => !res.data || !Array.isArray(res.data.results));
+      // A partial answer would read as a check of every rule, so one failed request fails the call.
+      if (failed) {
+        return result({ source: failed.source, reason: failed.data ? "invalid_response" : failed.reason });
       }
-      const candidates = res.data.results.filter(
+      const compared = responses.flatMap((res) =>
+        Array.isArray(res.data?.results) ? res.data.results : [],
+      );
+      const candidates = compared.filter(
         (item): item is JsonObject & PowderAlertCandidate =>
           !!item &&
           typeof item === "object" &&
@@ -834,15 +863,29 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           )
           .map((rule) => rule.id),
       }));
-      const { unavailableSlugs } = res.data;
+      const unavailableSlugs = [
+        ...new Set(
+          responses.flatMap((res) => {
+            const value = res.data?.unavailableSlugs;
+            return Array.isArray(value) ? value.filter((slug): slug is string => typeof slug === "string") : [];
+          }),
+        ),
+      ];
       const staleSlugs = candidates.filter(isStale).map((item) => item.slug);
+      const source =
+        responses.length === 1
+          ? responses[0]?.source
+          : {
+              urls: responses.map((res) => res.source.url),
+              retrievedAt: responses[responses.length - 1]?.source.retrievedAt,
+            };
       return result({
-        source: res.source,
+        source,
         data: {
           evaluated: candidates.length,
           matches,
           ...(staleSlugs.length > 0 ? { staleSlugs } : {}),
-          ...(unavailableSlugs ? { unavailableSlugs } : {}),
+          ...(unavailableSlugs.length > 0 ? { unavailableSlugs } : {}),
         },
         note: rankingNote(candidates),
       });
