@@ -29,11 +29,36 @@ concurrency:
 jobs:
   testflight:
     name: Archive & Upload to TestFlight
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Select Xcode 27 & verify iOS 27+ SDK
+        run: |
+          set -euo pipefail
+          XCODE_APP="$(find /Applications -maxdepth 1 \( -type d -o -type l \) -name 'Xcode_27*.app' | sort -V | tail -n 1)"
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+            XCODE_APP="/Applications/Xcode.app"
+          fi
+          if [ -z "$XCODE_APP" ] || [ ! -d "$XCODE_APP/Contents/Developer" ]; then
+            echo "::error::No Xcode 27+ installation found in /Applications"
+            ls -la /Applications || true
+            exit 1
+          fi
+          export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          sw_vers
+          xcodebuild -version
+          swift --version
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: $SDK_VER"
+          SDK_MAJOR="${SDK_VER%%.*}"
+          if ! [[ "$SDK_MAJOR" =~ ^[0-9]+$ ]] || [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "::error::iPhoneOS SDK $SDK_VER is < 27; refusing to archive/upload without iOS 27+ Duo SDK support"
+            exit 1
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -76,11 +101,6 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
 
           /usr/bin/plutil -replace teamID -string "$APPLE_TEAM_ID" apps/apple/ExportOptions-AppStore.plist
-
-      - name: Show Xcode & Swift versions
-        run: |
-          xcodebuild -version
-          swift --version
 
       - name: Install XcodeGen
         run: brew install xcodegen
