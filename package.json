@@ -23,10 +23,10 @@
     "qa:visual:apple": "bash scripts/visual-qa-apple.sh",
     "marketing:assets": "bun scripts/generate-marketing-assets.ts",
     "typecheck": "turbo run typecheck",
-    "lint": "bun lint && bun run check:filenames && bun run check:swiftui-hig",
+    "lint": "bun lint --max-warnings 0 && bun run check:filenames && bun run check:swiftui-hig",
     "check:filenames": "bun scripts/check-kebab-case.ts",
     "check:swiftui-hig": "bun test ./scripts/check-swiftui-hig.test.ts && bun scripts/check-swiftui-hig.ts",
-    "doctor": "react-doctor apps/web -y --no-supply-chain --no-telemetry",
+    "doctor": "react-doctor apps/web -y --no-supply-chain --no-telemetry --blocking warning",
     "format": "bun fmt",
     "format:check": "bun fmt --check"
   },

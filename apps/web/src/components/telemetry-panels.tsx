@@ -136,6 +136,130 @@ export function SnowpackTelemetryPanel({
   );
 }
 
+function EmptyAdvisoriesNotice({
+  lastChecked,
+  onRetryAlerts,
+  state,
+}: {
+  lastChecked: string | null;
+  onRetryAlerts?: () => void;
+  state: AlertsSource["state"];
+}) {
+  if (state === "loading") {
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Loading weather advisories"
+        className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted"
+      >
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
+        <span>Checking NWS advisories…</span>
+      </div>
+    );
+  }
+  if (state === "unavailable") {
+    return (
+      <div
+        role="group"
+        aria-label="Alerts unavailable"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-4 text-xs text-ink-secondary"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-ink">Alerts unavailable</p>
+            <p className="text-ink-muted">
+              Could not reach the NWS advisory feed, so active advisories may not be shown.
+              {lastChecked && ` ${lastChecked}`}
+            </p>
+          </div>
+        </div>
+        {onRetryAlerts && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Retry loading alerts"
+            onClick={onRetryAlerts}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (state === "not_covered" || state === "not_offered") {
+    return (
+      <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
+        <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+        <span>
+          {state === "not_covered"
+            ? "The US National Weather Service does not cover this mountain. Check the local weather service for alerts."
+            : "NWS advisories are not available for this location."}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
+      <CheckCircle2 className="h-4 w-4 shrink-0 text-alpine" aria-hidden="true" />
+      <span>No active NWS winter weather advisories for this forecast zone.</span>
+    </div>
+  );
+}
+
+function ActiveAdvisoriesList({
+  alerts,
+  lastChecked,
+}: {
+  alerts: AlertsSource["alerts"];
+  lastChecked: string | null;
+}) {
+  return (
+    <div className="space-y-3">
+      {lastChecked && (
+        <p className="text-xs text-ink-secondary tabular-nums">
+          Alerts could not be updated. {lastChecked}
+        </p>
+      )}
+      {alerts.map((alert) => {
+        const severe = isSevereAlertSeverity(alert.severity);
+        return (
+          <div
+            key={alert.id}
+            className={cn(
+              "space-y-1.5 rounded-2xl border p-4 text-xs",
+              severe ? "border-rose/30 bg-rose/10" : "border-amber/30 bg-amber/10",
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle
+                className={cn("h-3.5 w-3.5", severe ? "text-rose" : "text-amber")}
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-ink">{alert.event}</span>
+              <Badge
+                variant={getAlertSeverityTone(alert.severity)}
+                className="bg-surface/85 capitalize"
+              >
+                {alert.severity}
+              </Badge>
+              <span className="text-ink-muted">{alert.source}</span>
+            </div>
+            <p className="font-medium text-ink-secondary">{alert.headline}</p>
+            {alert.description && (
+              <p className="text-ink-muted leading-relaxed whitespace-pre-line">
+                {alert.description}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function WindTelemetryPanel({
   forecast,
   band,
@@ -220,101 +344,14 @@ export function WindTelemetryPanel({
             Weather &amp; Avalanche Advisories
           </h3>
 
-          {alerts.length > 0 ? null : state === "loading" ? (
-            <div
-              role="status"
-              aria-busy="true"
-              aria-label="Loading weather advisories"
-              className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted"
-            >
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
-              <span>Checking NWS advisories…</span>
-            </div>
-          ) : state === "unavailable" ? (
-            <div
-              role="group"
-              aria-label="Alerts unavailable"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-4 text-xs text-ink-secondary"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
-                <div>
-                  <p className="font-semibold text-ink">Alerts unavailable</p>
-                  <p className="text-ink-muted">
-                    Could not reach the NWS advisory feed, so active advisories may not be shown.
-                    {lastChecked && ` ${lastChecked}`}
-                  </p>
-                </div>
-              </div>
-              {onRetryAlerts && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Retry loading alerts"
-                  onClick={onRetryAlerts}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Retry
-                </Button>
-              )}
-            </div>
-          ) : state === "not_covered" || state === "not_offered" ? (
-            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
-              <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-              <span>
-                {state === "not_covered"
-                  ? "The US National Weather Service does not cover this mountain. Check the local weather service for alerts."
-                  : "NWS advisories are not available for this location."}
-              </span>
-            </div>
+          {alerts.length > 0 ? (
+            <ActiveAdvisoriesList alerts={alerts} lastChecked={lastChecked} />
           ) : (
-            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-alpine" aria-hidden="true" />
-              <span>No active NWS winter weather advisories for this forecast zone.</span>
-            </div>
-          )}
-
-          {alerts.length > 0 && (
-            <div className="space-y-3">
-              {lastChecked && (
-                <p className="text-xs text-ink-secondary tabular-nums">
-                  Alerts could not be updated. {lastChecked}
-                </p>
-              )}
-              {alerts.map((alert) => {
-                const severe = isSevereAlertSeverity(alert.severity);
-                return (
-                  <div
-                    key={alert.id}
-                    className={cn(
-                      "space-y-1.5 rounded-2xl border p-4 text-xs",
-                      severe ? "border-rose/30 bg-rose/10" : "border-amber/30 bg-amber/10",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <AlertTriangle
-                        className={cn("h-3.5 w-3.5", severe ? "text-rose" : "text-amber")}
-                        aria-hidden="true"
-                      />
-                      <span className="font-semibold text-ink">{alert.event}</span>
-                      <Badge
-                        variant={getAlertSeverityTone(alert.severity)}
-                        className="bg-surface/85 capitalize"
-                      >
-                        {alert.severity}
-                      </Badge>
-                      <span className="text-ink-muted">{alert.source}</span>
-                    </div>
-                    <p className="font-medium text-ink-secondary">{alert.headline}</p>
-                    {alert.description && (
-                      <p className="text-ink-muted leading-relaxed whitespace-pre-line">
-                        {alert.description}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <EmptyAdvisoriesNotice
+              lastChecked={lastChecked}
+              onRetryAlerts={onRetryAlerts}
+              state={state}
+            />
           )}
         </div>
       </div>
