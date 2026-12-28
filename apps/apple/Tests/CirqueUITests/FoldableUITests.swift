@@ -12,14 +12,46 @@ final class FoldableUITests: XCTestCase {
         case open = 3.14159
     }
 
+    @MainActor private var initialOrientation: UIDeviceOrientation?
+    @MainActor private var initialHingeAngle: CGFloat?
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
     @MainActor
+    override func tearDown() async throws {
+        var needsSettle = false
+        if let angle = initialHingeAngle, let hinge = XCUIDevice.shared.hinge {
+            hinge.angle = angle
+            needsSettle = true
+        }
+        if let orientation = initialOrientation {
+            let restored: UIDeviceOrientation = orientation.isValidInterfaceOrientation ? orientation : .portrait
+            if XCUIDevice.shared.orientation != restored {
+                XCUIDevice.shared.orientation = restored
+                needsSettle = true
+            }
+        }
+        if needsSettle {
+            try? await Task.sleep(for: .seconds(1))
+        }
+        initialHingeAngle = nil
+        initialOrientation = nil
+        try await super.tearDown()
+    }
+
+    @MainActor
     private func launch(screen: String) throws -> XCUIApplication {
-        guard XCUIDevice.shared.hinge != nil else {
+        guard let hinge = XCUIDevice.shared.hinge else {
             throw XCTSkip("This device has no hinge")
+        }
+        if initialHingeAngle == nil {
+            initialHingeAngle = hinge.angle
+        }
+        if initialOrientation == nil {
+            let current = XCUIDevice.shared.orientation
+            initialOrientation = current.isValidInterfaceOrientation ? current : .portrait
         }
         pose(.closed)
         let app = XCUIApplication()

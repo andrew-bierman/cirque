@@ -96,7 +96,7 @@ final class HonestDataUITests: XCTestCase {
         let app = launch(screen: "forecast", apiURL: server.baseURL.absoluteString)
         XCTAssertTrue(bestWindow("Alta window", in: app).waitForExistence(timeout: 20))
 
-        app.tabBars.firstMatch.buttons["Compare"].tap()
+        selectCirqueSection("Compare", in: app)
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Snowbird")).firstMatch
         for _ in 0 ..< 6 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(row.waitForExistence(timeout: 5), "Compare should list Snowbird")
