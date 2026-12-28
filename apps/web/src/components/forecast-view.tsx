@@ -124,6 +124,59 @@ function ForecastErrorCard({
   );
 }
 
+function ForecastStaleBanner({
+  errorMessage,
+  isError,
+  onRetry,
+  warning,
+}: {
+  errorMessage?: string;
+  isError: boolean;
+  onRetry: () => void;
+  warning: string | null;
+}) {
+  if (isError) {
+    const message = errorMessage
+      ? `Showing cached forecast — ${errorMessage}`
+      : "Showing cached forecast — live refresh failed.";
+    return <StaleDataRetryBanner message={message} onRetry={onRetry} />;
+  }
+  if (!warning) {
+    return null;
+  }
+  return <StaleDataRetryBanner message={warning} onRetry={onRetry} />;
+}
+
+function PointForecastBanner({
+  activeResortName,
+  activeResortSlug,
+  onReturnToResort,
+  pointLocation,
+}: {
+  activeResortName: string;
+  activeResortSlug: string;
+  onReturnToResort: (slug: string) => void;
+  pointLocation: { latitude: number; longitude: number };
+}) {
+  return (
+    <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-ink">
+        <Badge variant="glacier">
+          <MapPin className="h-3 w-3" aria-hidden="true" />
+          Global Point Forecast
+        </Badge>
+        <span className="text-ink-secondary tabular-nums">
+          {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
+        </span>
+      </div>
+      <Button variant="ghost" size="sm" onClick={() => onReturnToResort(activeResortSlug)}>
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+        Return to {activeResortName}
+      </Button>
+    </div>
+  );
+}
+
 /** Apple Weather-inspired progressive disclosure forecast view for /forecast/$slug. */
 export function ForecastView({
   resort,
@@ -190,44 +243,25 @@ export function ForecastView({
   }
 
   const source = describeForecast(forecast, now);
+  const isResortForecast = !pointLocation;
 
   return (
     <div className="space-y-8">
-      {!isError && source.warning && (
-        <StaleDataRetryBanner message={source.warning} onRetry={onRetry} />
-      )}
-      {isError && (
-        <StaleDataRetryBanner
-          message={
-            errorMessage
-              ? `Showing cached forecast — ${errorMessage}`
-              : "Showing cached forecast — live refresh failed."
-          }
-          onRetry={onRetry}
-        />
-      )}
+      <ForecastStaleBanner
+        errorMessage={errorMessage}
+        isError={isError}
+        onRetry={onRetry}
+        warning={source.warning}
+      />
       {/* 1. Top Hero: Resort, Current Conditions, 48h Snow, Powder Score, Elevation Switcher */}
       <div className="space-y-4">
         {pointLocation ? (
-          <div className="cirque-glass-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-glacier/25 bg-glacier-soft/50 px-4 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2 text-ink">
-              <Badge variant="glacier">
-                <MapPin className="h-3 w-3" aria-hidden="true" />
-                Global Point Forecast
-              </Badge>
-              <span className="text-ink-secondary tabular-nums">
-                {pointLocation.latitude.toFixed(3)}°, {pointLocation.longitude.toFixed(3)}°
-              </span>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onReturnToResort(activeResortSlug)}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Return to {activeResortName}
-            </Button>
-          </div>
+          <PointForecastBanner
+            activeResortName={activeResortName}
+            activeResortSlug={activeResortSlug}
+            onReturnToResort={onReturnToResort}
+            pointLocation={pointLocation}
+          />
         ) : (
           <AlertsBanner source={alerts} timezone={forecast.timezone} now={now} />
         )}
@@ -275,9 +309,9 @@ export function ForecastView({
           band={activeBandForecast}
           selectedBand={selectedBand}
           unit={unit}
-          observations={pointLocation ? undefined : observations}
-          observationsLoading={!pointLocation && observationsLoading}
-          observationsError={!pointLocation && observationsError}
+          observations={isResortForecast ? observations : undefined}
+          observationsLoading={isResortForecast && observationsLoading}
+          observationsError={isResortForecast && observationsError}
           onRetryObservations={onRetryObservations}
           alerts={alerts}
           now={now}
@@ -287,9 +321,12 @@ export function ForecastView({
         />
       </section>
 
-      {!pointLocation && <TrackRecordCard resortSlug={resort.slug} unit={unit} />}
-
-      {!pointLocation && <TravelCorridorCard resortSlug={resort.slug} />}
+      {isResortForecast && (
+        <>
+          <TrackRecordCard resortSlug={resort.slug} unit={unit} />
+          <TravelCorridorCard resortSlug={resort.slug} />
+        </>
+      )}
     </div>
   );
 }

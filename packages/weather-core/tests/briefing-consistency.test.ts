@@ -3,7 +3,7 @@ import { getResortBySlug } from "@cirque/contracts";
 import { type RawModelSeries, assembleForecastResponse, selectModelsForResort } from "../src/forecast";
 
 const alta = getResortBySlug("alta")!;
-const BANDS = ["base", "mid", "summit"] as const;
+type Band = "base" | "mid" | "summit";
 
 /**
  * Light, cold snow under a freezing level that climbs 50 m an hour, so the snow line now is not the
@@ -81,7 +81,7 @@ describe("the briefing quotes the same numbers as the forecast", () => {
     // Hours 3 and 30 are missing from every model, so position and source hour differ
     const { bands } = forecast(0.16, [3, 30]);
     expect(bands.mid.hourly).toHaveLength(166);
-    const lines = (band: (typeof BANDS)[number]) => ({
+    const lines = (band: Band) => ({
       hourly: bands[band].hourly.map((h) => [h.time, h.snowLineM]),
       daily: bands[band].daily.map((d) => [d.date, d.snowLineMinM, d.snowLineMaxM]),
       highlights: [

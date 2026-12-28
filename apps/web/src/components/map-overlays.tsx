@@ -194,18 +194,7 @@ export interface MapFloatingControlsProps {
   onToggleSnowHalos: () => void;
 }
 
-export function MapFloatingControls({
-  layersOverlayRef,
-  basemap,
-  onSelectBasemap,
-  is3d,
-  onToggle3d,
-  hasCustomBearing,
-  onResetNorth3d,
-  layersOpen,
-  onToggleLayersOpen,
-  onCloseLayers,
-  activeOverlayCount,
+function buildMapLayerSections({
   formattedSnowLine,
   observationsCount,
   stationsUnavailable,
@@ -224,8 +213,35 @@ export function MapFloatingControls({
   onToggleRadar,
   showSnowHalos,
   onToggleSnowHalos,
-}: MapFloatingControlsProps) {
-  const layerSections: Array<{ title: string; items: LayerToggleItem[] }> = [
+}: Pick<
+  MapFloatingControlsProps,
+  | "formattedSnowLine"
+  | "observationsCount"
+  | "stationsUnavailable"
+  | "radarAvailable"
+  | "showSnowLine"
+  | "onToggleSnowLine"
+  | "showSlopeAngle"
+  | "onToggleSlopeAngle"
+  | "showAspect"
+  | "onToggleAspect"
+  | "showSkiRuns"
+  | "onToggleSkiRuns"
+  | "showSnotel"
+  | "onToggleSnotel"
+  | "showRadar"
+  | "onToggleRadar"
+  | "showSnowHalos"
+  | "onToggleSnowHalos"
+>): Array<{ title: string; items: LayerToggleItem[] }> {
+  const snotelDescription =
+    observationsCount > 0
+      ? "Live USDA snowpack stations"
+      : stationsUnavailable
+        ? "No recent station readings"
+        : "No SNOTEL stations for this mountain";
+
+  return [
     {
       title: "Terrain Analysis",
       items: [
@@ -276,12 +292,7 @@ export function MapFloatingControls({
           key: "snotel",
           icon: <Radio className="h-4 w-4 text-alpine" aria-hidden="true" />,
           label: "SNOTEL",
-          description:
-            observationsCount > 0
-              ? "Live USDA snowpack stations"
-              : stationsUnavailable
-                ? "No recent station readings"
-                : "No SNOTEL stations for this mountain",
+          description: snotelDescription,
           active: showSnotel && observationsCount > 0,
           disabled: observationsCount === 0,
           onToggle: onToggleSnotel,
@@ -307,6 +318,119 @@ export function MapFloatingControls({
       ],
     },
   ];
+}
+
+function MapLayersDrawer({
+  basemap,
+  layerSections,
+  onCloseLayers,
+  onSelectBasemap,
+}: {
+  basemap: BasemapMode;
+  layerSections: Array<{ title: string; items: LayerToggleItem[] }>;
+  onCloseLayers: () => void;
+  onSelectBasemap: (mode: BasemapMode) => void;
+}) {
+  return (
+    <div
+      id="map-layers-drawer"
+      data-testid="map-layers-drawer"
+      role="region"
+      aria-label="Map layers"
+      className="pointer-events-auto max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold tracking-wide text-ink uppercase">Map Layers</span>
+        <button
+          type="button"
+          onClick={onCloseLayers}
+          aria-label="Close layers drawer"
+          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-ink-muted">Basemap</p>
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle/60 p-1">
+          {BASEMAP_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={basemap === option.value}
+              onClick={() => onSelectBasemap(option.value)}
+              className={cn(
+                "cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                basemap === option.value ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {layerSections.map((section) => (
+        <div key={section.title} className="space-y-1.5">
+          <p className="text-xs font-medium text-ink-muted">{section.title}</p>
+          <div className="space-y-1.5">
+            {section.items.map((layer) => (
+              <button
+                key={layer.key}
+                type="button"
+                disabled={layer.disabled}
+                aria-pressed={layer.active}
+                onClick={layer.onToggle}
+                className={cn(
+                  "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  layer.active
+                    ? "border-glacier/40 bg-glacier-soft/75 text-ink"
+                    : "border-border bg-surface-subtle/40 text-ink hover:bg-surface-subtle",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span className="shrink-0">{layer.icon}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-ink">{layer.label}</span>
+                    <span className="block truncate text-xs text-ink-muted tabular-nums">{layer.description}</span>
+                  </span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+                    layer.active
+                      ? "border-glacier bg-glacier text-white dark:text-slate-950"
+                      : "border-border-strong bg-surface",
+                  )}
+                >
+                  {layer.active && <Check className="h-3 w-3" />}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function MapFloatingControls(props: MapFloatingControlsProps) {
+  const {
+    layersOverlayRef,
+    basemap,
+    onSelectBasemap,
+    is3d,
+    onToggle3d,
+    hasCustomBearing,
+    onResetNorth3d,
+    layersOpen,
+    onToggleLayersOpen,
+    onCloseLayers,
+    activeOverlayCount,
+  } = props;
+  const layerSections = buildMapLayerSections(props);
 
   return (
     <div
@@ -387,87 +511,12 @@ export function MapFloatingControls({
       </div>
 
       {layersOpen && (
-        <div
-          id="map-layers-drawer"
-          data-testid="map-layers-drawer"
-          role="region"
-          aria-label="Map layers"
-          className="pointer-events-auto max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wide text-ink uppercase">Map Layers</span>
-            <button
-              type="button"
-              onClick={onCloseLayers}
-              aria-label="Close layers drawer"
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-ink-muted">Basemap</p>
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle/60 p-1">
-              {BASEMAP_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={basemap === option.value}
-                  onClick={() => onSelectBasemap(option.value)}
-                  className={cn(
-                    "cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-                    basemap === option.value ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {layerSections.map((section) => (
-            <div key={section.title} className="space-y-1.5">
-              <p className="text-xs font-medium text-ink-muted">{section.title}</p>
-              <div className="space-y-1.5">
-                {section.items.map((layer) => (
-                  <button
-                    key={layer.key}
-                    type="button"
-                    disabled={layer.disabled}
-                    aria-pressed={layer.active}
-                    onClick={layer.onToggle}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                      layer.active
-                        ? "border-glacier/40 bg-glacier-soft/75 text-ink"
-                        : "border-border bg-surface-subtle/40 text-ink hover:bg-surface-subtle",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <span className="shrink-0">{layer.icon}</span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-xs font-semibold text-ink">{layer.label}</span>
-                        <span className="block truncate text-xs text-ink-muted tabular-nums">{layer.description}</span>
-                      </span>
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
-                        layer.active
-                          ? "border-glacier bg-glacier text-white dark:text-slate-950"
-                          : "border-border-strong bg-surface",
-                      )}
-                    >
-                      {layer.active && <Check className="h-3 w-3" />}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <MapLayersDrawer
+          basemap={basemap}
+          layerSections={layerSections}
+          onCloseLayers={onCloseLayers}
+          onSelectBasemap={onSelectBasemap}
+        />
       )}
     </div>
   );
