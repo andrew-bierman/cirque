@@ -29,6 +29,7 @@ import {
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import { CALTRANS_CHAIN_SNAPSHOT } from "../src/services/travel-caltrans";
 import {
+  FORECAST_TTL_MS,
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
   clearInMemoryCaches,
@@ -686,7 +687,7 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
   });
 
   it("keeps the stored forecast byte-identical when the models fail after it expires", async () => {
-    const generatedAt = new Date(Date.now() - 91 * 60_000).toISOString();
+    const generatedAt = new Date(Date.now() - (FORECAST_TTL_MS + 60_000)).toISOString();
     const base = ForecastResponseSchema.parse(forecastAltaFixture);
     const slug = "jay-peak";
     const store = (cacheStatus: "live" | "fallback") =>

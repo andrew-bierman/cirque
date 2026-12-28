@@ -55,6 +55,7 @@ import {
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
   FORECAST_FAILURE_TTL_MS,
+  FORECAST_TTL_MS,
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
   clearInMemoryCaches,
@@ -2497,7 +2498,7 @@ describe("@cirque/api routes", () => {
         expect(served.status).toBe(503);
       }
 
-      // Legacy R2 envelope without ttlMs/expiresAt still works with 90m default TTL and marks 'hit'
+      // Legacy R2 envelope without ttlMs/expiresAt still works with the default TTL and marks 'hit'
       const liveForecast = {
         ...madeUp,
         provenance: { ...madeUp.provenance, cacheStatus: "live" as const },
@@ -2510,12 +2511,12 @@ describe("@cirque/api routes", () => {
       expect(legacyCached).not.toBeNull();
       expect(legacyCached?.provenance.cacheStatus).toBe("hit");
 
-      // Explicit putCachedForecast for live forecast writes 90m TTL
+      // Explicit putCachedForecast for live forecast writes FORECAST_TTL_MS
       await putCachedForecast(env, "brighton", liveForecast);
       const brightonEnv = JSON.parse(r2Store.get("forecasts/brighton.json")!) as {
         ttlMs?: number;
       };
-      expect(brightonEnv.ttlMs).toBe(90 * 60 * 1000);
+      expect(brightonEnv.ttlMs).toBe(FORECAST_TTL_MS);
     } finally {
       Date.now = originalNow;
     }

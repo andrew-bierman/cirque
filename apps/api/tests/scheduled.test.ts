@@ -12,7 +12,7 @@ import {
   runScheduled,
 } from "../src/scheduled";
 import { scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
-import { clearInMemoryCaches } from "../src/storage/cache";
+import { FORECAST_TTL_MS, clearInMemoryCaches } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
 const HOUR_MS = 3_600_000;
@@ -276,5 +276,14 @@ describe("the three-hourly forecast run", () => {
     });
     expect(result).toEqual({ scored: RESORTS_CATALOG.length * 2 - 2, skipped: 2 });
     expect(countRows(sqlite, "verification_scores")).toBe(result.scored);
+  });
+
+  test("forecast cache TTL exceeds the scheduled refresh cadence and matches wrangler.toml", () => {
+    const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    expect(wrangler).toContain(`"${FORECAST_REFRESH_CRON}"`);
+    const match = /^0 \*\/(\d+) \* \* \*$/.exec(FORECAST_REFRESH_CRON);
+    expect(match).not.toBeNull();
+    const cronIntervalMs = Number(match![1]) * HOUR_MS;
+    expect(FORECAST_TTL_MS).toBeGreaterThan(cronIntervalMs);
   });
 });
