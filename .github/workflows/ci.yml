@@ -89,9 +89,13 @@ jobs:
         run: bun run build
 
   web-e2e:
-    name: Web E2E (Playwright)
+    name: Web E2E (Playwright ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -113,10 +117,23 @@ jobs:
         run: bun install
 
       - name: Install Playwright Chromium
-        run: cd apps/web && bunx playwright install --with-deps chromium
+        working-directory: apps/web
+        run: bunx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E tests
-        run: bun run test:e2e
+      - name: Run Playwright E2E tests (shard ${{ matrix.shard }}/4)
+        working-directory: apps/web
+        run: bunx playwright test --shard=${{ matrix.shard }}/4
+
+      - name: Upload Playwright test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-e2e-results-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   web-e2e-stack:
     name: Web E2E Stack (built site, local API, stubbed feeds)
