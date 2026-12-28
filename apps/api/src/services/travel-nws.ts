@@ -76,24 +76,15 @@ export function isNwsSnapshotFresh(
 ): boolean {
   const obj = asObject(payload);
   if (!obj || !Array.isArray(obj.features)) return false;
-  if (uploadedMs !== null) {
-    if (
-      uploadedMs > now + TRAVEL_FUTURE_SKEW_MS ||
-      now - uploadedMs > TRAVEL_SNAPSHOT_FRESH_MS
-    ) {
-      return false;
-    }
-  }
+  const withinWindow = (ms: number) =>
+    ms <= now + TRAVEL_FUTURE_SKEW_MS && now - ms <= TRAVEL_SNAPSHOT_FRESH_MS;
+  if (uploadedMs !== null && !withinWindow(uploadedMs)) return false;
   if (typeof obj.updated === "string") {
     const updatedMs = Date.parse(obj.updated);
-    if (Number.isFinite(updatedMs)) {
-      return (
-        updatedMs <= now + TRAVEL_FUTURE_SKEW_MS &&
-        now - updatedMs <= TRAVEL_SNAPSHOT_FRESH_MS
-      );
-    }
+    if (Number.isFinite(updatedMs)) return withinWindow(updatedMs);
   }
-  return true;
+  // Nothing dates this snapshot, so its age cannot be verified: it is never treated as current.
+  return uploadedMs !== null;
 }
 
 export async function fetchQualifiedFeaturesJson(

@@ -490,6 +490,39 @@ describe("forecast serving and caching path", () => {
     expect(items.map((item) => item.slug)).toEqual(["snowbird"]);
   });
 
+  it("names requested slugs that match no tracked resort instead of dropping them", async () => {
+    const app = createApp(createUpstream());
+
+    const compareRes = await app.request("/v1/compare?slugs=alta,not-a-resort");
+    expect(compareRes.status).toBe(200);
+    expect(compareRes.headers.get(UNAVAILABLE_SLUGS_HEADER)).toBe("not-a-resort");
+    // A partial answer must never be cached as if it answered everything that was asked for.
+    expect(compareRes.headers.get("Cache-Control")).toBe("no-store");
+    const items = z.array(CompareResortItemSchema).parse(await compareRes.json());
+    expect(items.map((item) => item.slug)).toEqual(["alta"]);
+
+    const dashboardRes = await app.request("/v1/dashboard?slugs=alta,not-a-resort");
+    expect(dashboardRes.status).toBe(200);
+    expect(dashboardRes.headers.get("Cache-Control")).toBe("no-store");
+    const dashboard = DashboardResponseSchema.parse(await dashboardRes.json());
+    expect(dashboard.unavailableSlugs).toEqual(["not-a-resort"]);
+    expect(dashboard.leaders.map((item) => item.slug)).toEqual(["alta"]);
+
+    // Known slugs alongside an unknown one are still ranked, and a real outage is still named.
+    const mixedRes = await app.request("/v1/compare?slugs=not-a-resort,alta,snowbird");
+    expect(mixedRes.headers.get(UNAVAILABLE_SLUGS_HEADER)).toBe("not-a-resort");
+    expect(
+      z
+        .array(CompareResortItemSchema)
+        .parse(await mixedRes.json())
+        .map((item) => item.slug),
+    ).toEqual(["alta", "snowbird"]);
+
+    // A request for nothing but unknown slugs is still a 404 rather than an empty ranking.
+    expect((await app.request("/v1/compare?slugs=not-a-resort")).status).toBe(404);
+    expect((await app.request("/v1/dashboard?slugs=not-a-resort")).status).toBe(404);
+  });
+
   it("marks a resort ranked on an old forecast and says when it was made", async () => {
     const { env } = createBucket();
     await getForecast(createApp(createUpstream()), ALTA_FORECAST, env);

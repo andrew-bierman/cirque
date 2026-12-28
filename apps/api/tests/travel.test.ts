@@ -529,6 +529,7 @@ describe("Caltrans keyless Donner chain checkpoints", () => {
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { isNwsSnapshotFresh } from "../src/services/travel-nws";
 import {
   NWS_UTZ111_ALERTS_FEED,
   UDOT_EVENTS_FEED,
@@ -536,6 +537,7 @@ import {
   UDOT_NWS_SNAPSHOT,
   UDOT_RTR_FEED,
   UDOT_RTR_SNAPSHOT,
+  isEventsSnapshotFresh,
   parseNwsUtz111Alerts,
   parseUdotTrafficEvents,
   parseUdotTravelTimes,
@@ -1005,6 +1007,110 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
       FORECAST_BUCKET: bucket3,
     });
     expect(upstream3).toHaveLength(3);
+  });
+
+  test("never treats an undated NWS or events snapshot as current", () => {
+    const evalNow = Date.UTC(2026, 11, 19, 15, 30, 0);
+    const freshMs = evalNow - 60_000;
+
+    // An R2 upload time is enough on its own, and so is a timestamp inside the payload.
+    expect(
+      isNwsSnapshotFresh({ features: [] }, freshMs, evalNow),
+    ).toBe(true);
+    expect(
+      isNwsSnapshotFresh(
+        { features: [], updated: new Date(freshMs).toISOString() },
+        null,
+        evalNow,
+      ),
+    ).toBe(true);
+    expect(
+      isEventsSnapshotFresh(
+        { features: [{ attributes: { LastUpdated: "12/19/2026 03:25 PM" } }] },
+        null,
+        evalNow,
+      ),
+    ).toBe(true);
+
+    // Nothing dates these, so their age cannot be verified and they are never current.
+    expect(isNwsSnapshotFresh({ features: [] }, null, evalNow)).toBe(false);
+    expect(
+      isNwsSnapshotFresh({ features: [], updated: "not a timestamp" }, null, evalNow),
+    ).toBe(false);
+    expect(isEventsSnapshotFresh({ features: [] }, null, evalNow)).toBe(false);
+    expect(
+      isEventsSnapshotFresh(
+        { features: [{ attributes: { LastUpdated: "not a timestamp" } }] },
+        null,
+        evalNow,
+      ),
+    ).toBe(false);
+  });
+
+  test("refreshes snapshots whose age cannot be verified instead of reporting them as current", async () => {
+    const rtrFixture = loadTravelFixture("udot-rtr-cottonwood.json") as {
+      features: Array<{ attributes: { LATEST_LOCAL_DATETIME: number } }>;
+    };
+    const eventsFixture = loadTravelFixture("udot-traffic-events.json");
+    const nwsFixture = loadTravelFixture("nws-utz111-alerts.json");
+    const latestMs = Math.max(
+      ...rtrFixture.features.map((f) => f.attributes.LATEST_LOCAL_DATETIME),
+    );
+    const evalNow = latestMs + 5 * 60_000;
+
+    // R2 reports no upload time for these, and neither payload carries a usable timestamp.
+    const stored = new Map<string, string>([
+      [UDOT_RTR_SNAPSHOT, JSON.stringify(rtrFixture)],
+      [
+        UDOT_EVENTS_SNAPSHOT,
+        JSON.stringify({
+          features: [{ attributes: { OBJECTID: 1, LastUpdated: "not a timestamp" } }],
+        }),
+      ],
+      [
+        UDOT_NWS_SNAPSHOT,
+        JSON.stringify({ features: [], updated: "not a timestamp" }),
+      ],
+    ]);
+    const bucket = {
+      async get(key: string) {
+        const value = stored.get(key);
+        if (value === undefined) return null;
+        const body = new Response(value);
+        return {
+          size: new TextEncoder().encode(value).byteLength,
+          json: () => body.json(),
+        };
+      },
+      async put(key: string, value: string) {
+        stored.set(key, value);
+      },
+    } as unknown as R2Bucket;
+
+    const upstream: string[] = [];
+    const provider = createUdotProvider(
+      async (url) => {
+        const s = String(url);
+        upstream.push(s);
+        if (s === UDOT_RTR_FEED) return Response.json(rtrFixture);
+        if (s === UDOT_EVENTS_FEED) return Response.json(eventsFixture);
+        if (s === NWS_UTZ111_ALERTS_FEED) return Response.json(nwsFixture);
+        return new Response("Not found", { status: 404 });
+      },
+      () => evalNow,
+    );
+
+    const result = await provider.read(little!, {
+      ENVIRONMENT: "production",
+      FORECAST_BUCKET: bucket,
+    });
+
+    expect(upstream.sort()).toEqual(
+      [UDOT_EVENTS_FEED, NWS_UTZ111_ALERTS_FEED, UDOT_RTR_FEED].sort(),
+    );
+    expect(result.road.status).toBe("reported");
+    expect(stored.get(UDOT_EVENTS_SNAPSHOT)).toBe(JSON.stringify(eventsFixture));
+    expect(stored.get(UDOT_NWS_SNAPSHOT)).toBe(JSON.stringify(nwsFixture));
   });
 });
 

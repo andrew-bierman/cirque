@@ -220,12 +220,18 @@ export const DashboardResponseSchema = z.object({
   maxSnow7dCm: z.number().min(0),
   topResortSlug: z.string().nullable(),
   summaryHeadline: z.string(),
-  /** Requested resorts with no current forecast. They are left out of `leaders` and all totals. */
+  /**
+   * Requested resorts with no current forecast, and requested slugs that match no tracked resort.
+   * They are left out of `leaders` and all totals.
+   */
   unavailableSlugs: z.array(z.string()).optional(),
 });
 export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
 
-/** Response header on `/v1/compare` naming requested resorts with no current forecast. */
+/**
+ * Response header on `/v1/compare` naming requested resorts with no current forecast and
+ * requested slugs that match no tracked resort.
+ */
 export const UNAVAILABLE_SLUGS_HEADER = "X-Cirque-Unavailable-Slugs";
 
 /** Body of the 503 sent when there is no real forecast to show. */

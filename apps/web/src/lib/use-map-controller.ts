@@ -150,6 +150,9 @@ export function useMapController({
 
   const onSelectLocationRef = useRef(onSelectLocation);
   const onSelectResortRef = useRef(onSelectResort);
+  // The map is built once, so the target it opens on is read through a ref: a later selection
+  // must never re-create the map, and the reposition effect below handles it instead.
+  const selectedTargetRef = useRef(selectedTarget);
   const hasFittedInitialRef = useRef(false);
   const hasPositionedTargetRef = useRef(false);
   const prevIs3dRef = useRef(is3d);
@@ -167,6 +170,7 @@ export function useMapController({
 
   useEffect(() => { onSelectLocationRef.current = onSelectLocation; }, [onSelectLocation]);
   useEffect(() => { onSelectResortRef.current = onSelectResort; }, [onSelectResort]);
+  useEffect(() => { selectedTargetRef.current = selectedTarget; }, [selectedTarget]);
   useEffect(() => { is3dRef.current = is3d; }, [is3d]);
   useEffect(() => { basemapRef.current = basemap; }, [basemap]);
   useEffect(() => { showSnowLineRef.current = showSnowLine; }, [showSnowLine]);
@@ -278,13 +282,14 @@ export function useMapController({
 
     let map: MapLibreMap;
     try {
+      const initialTarget = selectedTargetRef.current;
       const initialCenter: [number, number] =
-        selectedTarget !== null ? [selectedTarget.longitude, selectedTarget.latitude] : [-111.638, 40.588];
+        initialTarget !== null ? [initialTarget.longitude, initialTarget.latitude] : [-111.638, 40.588];
       map = new MapLibreMap({
         container: el,
         style: createInitialMapStyle(themeRef.current, liveSnowLineMRef.current),
         center: initialCenter,
-        zoom: selectedTarget !== null ? 10.5 : 2,
+        zoom: initialTarget !== null ? 10.5 : 2,
         pitch: is3dRef.current ? DEFAULT_3D_PITCH : 0,
         bearing: is3dRef.current ? DEFAULT_3D_BEARING : 0,
         maxPitch: 75,
@@ -368,7 +373,6 @@ export function useMapController({
       hasFittedInitialRef.current = false;
       hasPositionedTargetRef.current = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglUnavailable]);
 
   const targetLatitude = selectedTarget?.latitude;

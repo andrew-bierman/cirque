@@ -74,11 +74,19 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       }
 
       // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const { items, unavailableSlugs, complete } = await fetchCompareForecasts(resorts, env, {
+      const {
+        items,
+        unavailableSlugs: failedSlugs,
+        complete: forecastsComplete,
+      } = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
+      const unknownSlugs = resolved?.unknown ?? [];
+      const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+      // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
+      const complete = forecastsComplete && unknownSlugs.length === 0;
       const generatedAt = items.reduce(
         (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
         items[0]?.generatedAt ?? new Date().toISOString(),
@@ -138,7 +146,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       detail: {
         summary: "Ranked snowfall dashboard",
         description:
-          "Resorts with no current forecast are left out of `leaders` and all totals and listed in `unavailableSlugs`. 503 `forecast_unavailable` when every resort fails.",
+          "Resorts with no current forecast, and requested slugs that match no tracked resort, are left out of `leaders` and all totals and listed in `unavailableSlugs`. 503 `forecast_unavailable` when every resort fails.",
       },
     },
   );

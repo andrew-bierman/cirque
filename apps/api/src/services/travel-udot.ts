@@ -451,7 +451,7 @@ export function parseNwsUtz111Alerts(
   return parseNwsZoneAlerts(payload, now);
 }
 
-function isEventsSnapshotFresh(
+export function isEventsSnapshotFresh(
   payload: unknown,
   uploadedMs: number | null,
   now: number,
@@ -479,7 +479,8 @@ function isEventsSnapshotFresh(
       maxUpdatedMs <= now + FUTURE_SKEW_MS && now - maxUpdatedMs <= RTR_FRESH_MS
     );
   }
-  return true;
+  // Nothing dates this snapshot, so its age cannot be verified: it is never treated as current.
+  return false;
 }
 
 export async function refreshUdotTravelSnapshots(
