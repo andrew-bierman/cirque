@@ -4,7 +4,10 @@ import type { FetcherLike } from "./pipeline/fetch-types";
 import { getOrFetchForecast, getOrFetchObservations } from "./pipeline/service";
 import { loadEdgeModelsForCountry } from "./services/edge-ml";
 import { scoreClosedLedgerEntries } from "./services/ledger-scorer";
-import { refreshCaltransChainSnapshot } from "./services/travel-caltrans";
+import {
+  refreshCaltransChainSnapshot,
+  refreshCaltransNwsSnapshot,
+} from "./services/travel-caltrans";
 import { refreshCdotNwsSnapshot } from "./services/travel-status";
 import { refreshUdotTravelSnapshots } from "./services/travel-udot";
 import { archiveForecastLedger, loadResortCalibrationProfiles } from "./storage/cache";
@@ -131,6 +134,7 @@ export interface ScheduledDeps {
   refreshModelOnlyResorts: typeof refreshModelOnlyResorts;
   scoreClosedLedgerEntries: typeof scoreClosedLedgerEntries;
   refreshCaltransChainSnapshot: typeof refreshCaltransChainSnapshot;
+  refreshCaltransNwsSnapshot: typeof refreshCaltransNwsSnapshot;
   refreshUdotTravelSnapshots: typeof refreshUdotTravelSnapshots;
   refreshCdotNwsSnapshot: typeof refreshCdotNwsSnapshot;
 }
@@ -141,6 +145,7 @@ const defaultScheduledDeps: ScheduledDeps = {
   refreshModelOnlyResorts,
   scoreClosedLedgerEntries,
   refreshCaltransChainSnapshot,
+  refreshCaltransNwsSnapshot,
   refreshUdotTravelSnapshots,
   refreshCdotNwsSnapshot,
 };
@@ -173,6 +178,7 @@ async function refreshTravelSnapshots(env: Env, deps: ScheduledDeps): Promise<vo
   // Best-effort travel snapshot refresh; isolate Caltrans, UDOT, and CDOT/NWS failures.
   await Promise.allSettled([
     deps.refreshCaltransChainSnapshot(env),
+    deps.refreshCaltransNwsSnapshot(env),
     deps.refreshUdotTravelSnapshots(env),
     deps.refreshCdotNwsSnapshot(env),
   ]);

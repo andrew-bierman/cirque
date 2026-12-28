@@ -73,8 +73,15 @@ and [code chart](https://cwwp2.dot.ca.gov/documentation/cc/cc-chart.html).
 Source freshness is measured from the point's last record timestamp, translated
 from Pacific wall time to UTC, not the older timestamp when a sign last changed.
 Ambiguous DST wall times, future timestamps, and records older than five minutes
-cannot establish a requirement. This canary does not parse road weather, travel
-alerts or closures from the point feed.
+cannot establish a requirement. The chain-control feed does not cover road
+weather or closures; weather alerts (`alerts`) are sourced separately from the
+keyless NOAA/NWS public-domain zone feed
+`https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133` (verified via
+`/points/` for Kingvale & Donner Summit `CAZ133` and Donner Lake Interchange
+`CAZ072`), cached in R2 (`travel/caltrans/nws-donner-alerts.json`) with a
+30-minute freshness gate and scheduled refresh alongside the chain snapshot.
+Active non-expired zone alerts return `alerts.status: "reported"`, while empty
+snapshots remain `status: "unknown"` (`no_active_alerts_reported`).
 
 In the default path the API reads `travel/caltrans/d3-chain-controls.json` from
 the existing `FORECAST_BUCKET` R2 binding. When no fresh checkpoint is cached in
