@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -194,7 +195,7 @@ jobs:
     name: Apple SwiftUI (macOS 26)
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -258,6 +259,7 @@ jobs:
             -only-testing:CirqueUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/ios.xcresult" \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build macOS Xcode target
@@ -308,7 +310,18 @@ jobs:
             -only-testing:CirqueTVUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataTVUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/tvos.xcresult" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI test results
+        # A job that hits its time limit counts as cancelled, not failed.
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          # A re-run of a failed job needs a name of its own, or its upload is refused.
+          name: apple-xcresults-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/xcresult
+          retention-days: 7
 
   android-compose:
     name: Android Jetpack Compose
