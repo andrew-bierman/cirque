@@ -7,6 +7,7 @@ public protocol CloudKeyValueStoring: AnyObject {
     func string(forKey aKey: String) -> String?
     func array(forKey aKey: String) -> [Any]?
     func data(forKey aKey: String) -> Data?
+    func double(forKey aKey: String) -> Double
     func set(_ value: Any?, forKey aKey: String)
     @discardableResult func synchronize() -> Bool
     func startObservingExternalChanges(_ handler: @escaping @MainActor ([String]) -> Void)
@@ -33,6 +34,10 @@ public final class UbiquitousKeyValueStoreBridge: CloudKeyValueStoring {
 
     public func data(forKey aKey: String) -> Data? {
         store.data(forKey: aKey)
+    }
+
+    public func double(forKey aKey: String) -> Double {
+        store.double(forKey: aKey)
     }
 
     public func set(_ value: Any?, forKey aKey: String) {

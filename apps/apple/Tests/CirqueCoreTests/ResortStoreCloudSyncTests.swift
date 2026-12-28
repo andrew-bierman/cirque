@@ -22,6 +22,10 @@ struct ResortStoreCloudSyncTests {
             storage[aKey] as? Data
         }
 
+        func double(forKey aKey: String) -> Double {
+            (storage[aKey] as? NSNumber)?.doubleValue ?? 0
+        }
+
         func set(_ value: Any?, forKey aKey: String) {
             if let value {
                 storage[aKey] = value
@@ -133,5 +137,103 @@ struct ResortStoreCloudSyncTests {
         #expect(store.selectedResortSlug == "chamonix")
         #expect(store.favoriteSlugs == ["chamonix", "zermatt"])
         #expect(cloud.synchronizeCount == syncsBeforeExternal)
+    }
+
+    @Test("Last-write-wins adopts newer cloud preferences on launch and pushes newer offline edits")
+    @MainActor
+    func timestampedReconciliationOnLaunch() throws {
+        let deviceA = makeDefaultsSuite()
+        let deviceB = makeDefaultsSuite()
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheDirA = cachesBase.appendingPathComponent("cirque-lww-a-\(UUID().uuidString)", isDirectory: true)
+        let cacheDirB = cachesBase.appendingPathComponent("cirque-lww-b-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            deviceA.cleanup()
+            deviceB.cleanup()
+            try? FileManager.default.removeItem(at: cacheDirA)
+            try? FileManager.default.removeItem(at: cacheDirB)
+        }
+
+        let cloud = MockCloudStore()
+
+        // Device B wrote older favorites at t=100, but newer unitSystem offline at t=300.
+        var clockB = Date(timeIntervalSince1970: 100)
+        let initialB = ResortStore(
+            defaults: deviceB.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirB),
+            cloudStore: nil,
+            now: { clockB }
+        )
+        initialB.toggleFavorite("snowbird")
+        clockB = Date(timeIntervalSince1970: 300)
+        initialB.unitSystem = .metric
+
+        // Device A wrote newer favorites at t=200 and older unitSystem at t=200.
+        let clockA = Date(timeIntervalSince1970: 200)
+        let storeA = ResortStore(
+            defaults: deviceA.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirA),
+            cloudStore: cloud,
+            now: { clockA }
+        )
+        storeA.toggleFavorite("alta")
+        storeA.toggleFavorite("niseko")
+        storeA.unitSystem = .imperial
+
+        // Re-launching Device B with cloudStore reconciles both directions by timestamp.
+        let relaunchedB = ResortStore(
+            defaults: deviceB.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirB),
+            cloudStore: cloud,
+            now: { Date(timeIntervalSince1970: 350) }
+        )
+        #expect(relaunchedB.favoriteSlugs == ["alta", "niseko"])
+        #expect(relaunchedB.unitSystem == .metric)
+        #expect(cloud.string(forKey: "cirque.unitSystem") == "metric")
+        #expect(cloud.double(forKey: "cirque.unitSystem.updatedAt") == 300)
+    }
+
+    @Test("Stale external iCloud updates do not overwrite newer local preferences")
+    @MainActor
+    func ignoresStaleExternalChangesAndAcceptsNewerOnes() throws {
+        let device = makeDefaultsSuite()
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheDir = cachesBase.appendingPathComponent("cirque-lww-ext-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            device.cleanup()
+            try? FileManager.default.removeItem(at: cacheDir)
+        }
+
+        let cloud = MockCloudStore()
+        let currentNow = Date(timeIntervalSince1970: 200)
+        let store = ResortStore(
+            defaults: device.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDir),
+            cloudStore: cloud,
+            now: { currentNow }
+        )
+
+        store.toggleFavorite("alta")
+        store.selectedResortSlug = "alta"
+        let syncsAfterLocal = cloud.synchronizeCount
+
+        // Stale external change (t=100 < local t=200) is ignored.
+        cloud.set(["snowbird"], forKey: "cirque.favoriteSlugs")
+        cloud.set(100.0, forKey: "cirque.favoriteSlugs.updatedAt")
+        cloud.set("snowbird", forKey: "cirque.selectedResortSlug")
+        cloud.set(100.0, forKey: "cirque.selectedResortSlug.updatedAt")
+        cloud.simulateExternalChange(keys: ["cirque.favoriteSlugs", "cirque.selectedResortSlug"])
+
+        #expect(store.favoriteSlugs == ["alta"])
+        #expect(store.selectedResortSlug == "alta")
+        #expect(cloud.synchronizeCount == syncsAfterLocal)
+
+        // Newer external change (t=300 > local t=200) is applied without echoing.
+        cloud.set(["chamonix", "zermatt"], forKey: "cirque.favoriteSlugs")
+        cloud.set(300.0, forKey: "cirque.favoriteSlugs.updatedAt")
+        cloud.simulateExternalChange(keys: ["cirque.favoriteSlugs"])
+
+        #expect(store.favoriteSlugs == ["chamonix", "zermatt"])
+        #expect(cloud.synchronizeCount == syncsAfterLocal)
     }
 }
