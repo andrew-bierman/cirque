@@ -546,8 +546,10 @@ export function calibrateSnowRange(
 }
 
 function parseHourFromIso(time: string): number {
-  const hour = Number(time.slice(11, 13));
-  return Number.isFinite(hour) ? hour : 12;
+  const match = /T(\d{1,2}):/.exec(time);
+  if (!match) return 12;
+  const hour = Number(match[1]);
+  return hour >= 0 && hour <= 23 ? hour : 12;
 }
 
 function formatHourRange(startHour: number, endHour: number): string {
