@@ -23,9 +23,9 @@ Ready-to-paste metadata for App Store Connect (iOS, iPadOS, and macOS).
 
 ## Version Information (Current Release — tracks `MARKETING_VERSION` in `apps/apple/project.yml`)
 
-- **Promotional Text** (`<= 170` chars, 166 chars):
+- **Promotional Text** (`<= 170` chars, 161 chars):
   ```text
-  Elevation-calibrated snow forecasts for Base, Mid & Summit. Track live storms, 7-day hourly snow, SNOTEL observations, and ML-verified totals—offline-ready and free.
+  Elevation-calibrated snow forecasts for Base, Mid & Summit. Track live storms, 7-day hourly snow, SNOTEL snow stakes, and verified totals—offline-ready and free.
   ```
 - **Keywords** (`<= 100` chars, 99 chars):
   ```text
@@ -46,15 +46,15 @@ STORM DASHBOARD & GLOBAL RANKINGS
 • Save favorite mountains and search any resort or custom mountain coordinate.
 
 ELEVATION-BAND FORECASTS & LIVE SNOTEL
-• Switch between Base, Mid, and Summit for 24h, 48h, and 7-day snowfall totals with calibrated P10–P90 spread ranges.
+• Switch between Base, Mid, and Summit for 24h, 48h, and 7-day snowfall totals with calibrated low-to-high snowfall ranges.
 • See live USDA SNOTEL 24h observed snowfall and base depth alongside expected totals, snow density (SLR), snow line, wind-hold risk, and Powder Score (1–10).
 
 7-DAY HOURLY EXPLORER & MULTI-MODEL CONSENSUS
 • Inspect hour-by-hour snowfall, temperature, wind gusts, and snow line across 24h, 48h, 72h, and 7-day horizons.
-• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source ML ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storms.
+• Compare ECMWF IFS, NOAA HRRR, NOAA NBM, and NOAA GFS side by side, backed by Cirque's open-source forecast ensemble verified across 792 mountain stations (506 US SNOTEL and 286 global) and 197,350 storms.
 
 INTERACTIVE MAP, COMPARE, WIDGETS & OFFLINE MODE
-• Browse global snow overlays on an interactive MapKit terrain view and rank resorts side by side.
+• Browse global snow overlays on an interactive 3D terrain map and rank resorts side by side.
 • Cached forecasts keep your saved mountains readable when mountain cell service drops.
 • Add Home Screen and Lock Screen Snow Widgets and set local Powder Alerts.
 
