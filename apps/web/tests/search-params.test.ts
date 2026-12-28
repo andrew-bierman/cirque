@@ -35,6 +35,15 @@ describe("validateForecastSearch coordinates", () => {
     expect(validateForecastSearch({ lat: true, lon: 7 })).toEqual({});
   });
 
+  test("rejects hex, binary, and octal prefixes like the API's decimal parser", () => {
+    expect(validateForecastSearch({ lat: "0x10", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0x10" })).toEqual({});
+    expect(validateForecastSearch({ lat: "0b10", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0b10" })).toEqual({});
+    expect(validateForecastSearch({ lat: "0o17", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0o17" })).toEqual({});
+  });
+
   test("requires both coordinates; point metadata is dropped without them", () => {
     expect(
       validateForecastSearch({
@@ -81,6 +90,13 @@ describe("validateForecastSearch elevation", () => {
   test("drops a blank or non-numeric elevation", () => {
     expect(validateForecastSearch({ ...point, elevationM: "" })).toEqual(point);
     expect(validateForecastSearch({ ...point, elevationM: "high" })).toEqual(point);
+  });
+
+  test("drops hex, binary, and octal elevation strings", () => {
+    expect(validateForecastSearch({ ...point, elevationM: "0x10" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: "0b10" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: "0o17" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: " 2950.4 " }).elevationM).toBe(2950);
   });
 });
 
