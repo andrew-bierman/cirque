@@ -55,7 +55,11 @@ interface StoredEnvelope<T> {
   data: T;
 }
 
-export const FORECAST_TTL_MS = 90 * 60 * 1000;
+/**
+ * Exceeds the 2-hour `FORECAST_REFRESH_CRON` cadence with a 30-minute overlap buffer so all
+ * 40 resorts stay warm in R2 between scheduled runs instead of expiring simultaneously.
+ */
+export const FORECAST_TTL_MS = 150 * 60 * 1000;
 /** How long a failed upstream call is remembered, to spare the weather models. */
 export const FORECAST_FAILURE_TTL_MS = 2 * 60 * 1000;
 const OBSERVATIONS_TTL_MS = 15 * 60 * 1000;

@@ -1700,6 +1700,21 @@ struct CirqueCoreTests {
             #expect(error.code == .notConnectedToInternet)
         }
     }
+
+    @Test("CirqueAPIClient bypasses URLCache and allows enough timeout for multi-resort refresh")
+    func apiClientRefreshRequestPolicy() async throws {
+        let client = Self.makeMockClient()
+        defer { Self.resetMock() }
+
+        let log = RequestLog()
+        let live = try LivePayloads()
+        Self.install(routes: live.healthyRoutes(), log: log)
+
+        _ = try await client.fetchDashboard(limit: 100)
+        let req = try #require(log.requests.first { $0.url?.path == "/v1/dashboard" })
+        #expect(req.cachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(req.timeoutInterval >= 20)
+    }
 }
 
 private final class MockURLProtocol: URLProtocol, @unchecked Sendable {

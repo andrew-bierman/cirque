@@ -121,7 +121,7 @@ export async function refreshModelOnlyResorts(
   return refreshResortBatch(modelOnlyResorts, env, options);
 }
 
-export const FORECAST_REFRESH_CRON = "0 */3 * * *";
+export const FORECAST_REFRESH_CRON = "0 */2 * * *";
 export const TRAVEL_REFRESH_CRON = "*/5 * * * *";
 
 export interface ScheduledDeps {
