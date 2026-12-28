@@ -140,6 +140,7 @@ function createDeps(fetchFn: FetcherLike, overrides: Partial<ScheduledDeps> = {}
     scoreClosedLedgerEntries: (env) => scoreClosedLedgerEntries(env, { fetchImpl: fetchFn }),
     refreshCaltransChainSnapshot: async () => null,
     refreshUdotTravelSnapshots: async () => ({ rtr: null, events: null, nws: null }),
+    refreshCdotNwsSnapshot: async () => null,
     ...overrides,
   };
   return { deps, refreshed };

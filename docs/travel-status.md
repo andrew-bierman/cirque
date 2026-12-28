@@ -96,7 +96,16 @@ upstream calls with production settings.
 
 `GET /v1/travel/corridors/i-70-vail-pass` is registered with the `cdot`
 provider (`createCdotProvider`). Because no qualified keyless public machine
-feed is currently installed for Colorado DOT (`COtrip`), all four sections
-(`road`, `traction`, `closure`, `alerts`) return `status: "unknown"` with
-`reason: "no_qualified_keyless_feed"` and official `cotrip.org` links
-(`/list/conditions`, `/list/chain-laws`, `/list/closures`, `/list/alerts`).
+feed is currently installed for Colorado DOT (`COtrip`), `road`, `traction`,
+and `closure` return `status: "unknown"` with `reason: "no_qualified_keyless_feed"`
+and official `cotrip.org` links (`/list/conditions`, `/list/chain-laws`,
+`/list/closures`).
+
+Weather alerts (`alerts`) use the keyless, public-domain NOAA/NWS forecast zone
+feed `https://api.weather.gov/alerts/active?zone=COZ034` (verified via
+`/points/39.5303,-106.2170` for Vail Pass and `/points/39.6805,-105.9154` for
+Eisenhower-Johnson Tunnel), cached in R2 (`travel/cdot/nws-coz034-alerts.json`)
+with a 30-minute freshness gate and scheduled refresh alongside UDOT and
+Caltrans. Active, non-expired zone alerts return `alerts.status: "reported"`;
+empty snapshots remain `status: "unknown"` (`no_active_alerts_reported`) and
+never imply an all-clear.
