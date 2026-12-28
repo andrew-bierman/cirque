@@ -314,7 +314,7 @@ function boundedResourceJson(uri: URL, value: JsonObject, onOversized: () => Jso
     : resourceJson(uri, serialized);
 }
 
-function apiOrigin(value: string): URL {
+export function apiOrigin(value: string = DEFAULT_API): URL {
   const base = new URL(value);
   const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
   if (

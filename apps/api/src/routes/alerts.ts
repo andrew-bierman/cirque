@@ -46,6 +46,11 @@ function normalizeSeverity(raw: unknown): AlertSeverity {
   return parsed.success ? parsed.data : "unknown";
 }
 
+/** An unreadable timestamp would otherwise produce an alert that can never expire. */
+function parseableTimestamp(value: string, fallback: string): string {
+  return Number.isFinite(Date.parse(value)) ? value : fallback;
+}
+
 export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string): WeatherAlert[] {
   const alerts: WeatherAlert[] = [];
   const defaultExpiry = new Date(Date.parse(fallbackTimestamp) + 6 * 3600 * 1000).toISOString();
@@ -86,8 +91,8 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
       severity: normalizeSeverity(props.severity),
       headline: typeof props.headline === "string" && props.headline ? props.headline : event,
       description: typeof props.description === "string" ? props.description : "",
-      startsAt,
-      expiresAt,
+      startsAt: parseableTimestamp(startsAt, fallbackTimestamp),
+      expiresAt: parseableTimestamp(expiresAt, defaultExpiry),
       source:
         typeof props.senderName === "string" && props.senderName
           ? props.senderName
@@ -103,7 +108,11 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
 }
 
 function withoutExpired(alerts: WeatherAlert[], nowMs: number): WeatherAlert[] {
-  return alerts.filter((alert) => !(Date.parse(alert.expiresAt) <= nowMs));
+  return alerts.filter((alert) => {
+    const expiresAt = Date.parse(alert.expiresAt);
+    // An expiry that cannot be read is treated as past: it must never be listed as active forever.
+    return Number.isFinite(expiresAt) && expiresAt > nowMs;
+  });
 }
 
 export const ALERTS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";

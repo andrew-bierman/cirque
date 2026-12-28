@@ -6,6 +6,7 @@ import { parseDashboardLimit } from "../src/routes/dashboard";
 import { parseDecimalNumber } from "../src/routes/query-number";
 import { corridors } from "../src/services/travel-status";
 import { parseUdotTrafficEvents } from "../src/services/travel-udot";
+import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { archiveForecastLedger, clearInMemoryCaches, putCachedAlerts } from "../src/storage/cache";
 import type { Env } from "../src/types";
 
@@ -127,6 +128,106 @@ describe("search errors are never edge-cached", () => {
     const res = await createApp().request(`/v1/resorts/search?q=${"a".repeat(101)}`);
     expect(res.status).toBe(400);
     expect(res.headers.get("Cache-Control") ?? "").not.toContain("public");
+  });
+});
+
+describe("geocoding junk never costs the valid global matches", () => {
+  test("non-object entries are skipped and a blank admin1 falls back to the country", async () => {
+    const fetchFn: FetcherLike = async () =>
+      Response.json({
+        results: [
+          null,
+          "Hintertux",
+          {
+            name: "Hintertux",
+            latitude: 47.11,
+            longitude: 11.86,
+            elevation: 1500,
+            country_code: "AT",
+            admin1: "",
+            country: "Austria",
+            timezone: "Europe/Vienna",
+          },
+        ],
+      });
+    const res = await createApp({ fetchFn }).request("/v1/resorts/search?q=hintertux");
+    expect(res.status).toBe(200);
+    // One malformed entry used to throw out of the loop and degrade the whole answer to curated-only.
+    expect(res.headers.get("Cache-Control")).toContain("public");
+    const results = (await res.json()) as Array<{ isCurated: boolean; name: string; region: string; country: string }>;
+    const global = results.filter((result) => !result.isCurated);
+    expect(global).toHaveLength(1);
+    expect(global[0]).toMatchObject({ name: "Hintertux", region: "Austria", country: "AT" });
+  });
+});
+
+describe("weather alerts always carry readable timestamps", () => {
+  test("an unreadable onset or expiry falls back instead of making an alert that cannot expire", async () => {
+    clearInMemoryCaches();
+    const now = Date.now();
+    const fetchFn: FetcherLike = async () =>
+      Response.json({
+        features: [
+          {
+            properties: {
+              id: "unreadable-times",
+              event: "Winter Storm Warning",
+              severity: "Severe",
+              onset: "not-a-date",
+              ends: "whenever",
+            },
+          },
+          {
+            properties: {
+              id: "readable-times",
+              event: "Winter Weather Advisory",
+              severity: "Minor",
+              onset: new Date(now).toISOString(),
+              ends: new Date(now + 3_600_000).toISOString(),
+            },
+          },
+        ],
+      });
+    const res = await createApp({ fetchFn }).request("/v1/resorts/alta/alerts?refresh=true");
+    expect(res.status).toBe(200);
+    const { alerts } = AlertsResponseSchema.parse(await res.json());
+    expect(alerts.map((alert) => alert.id)).toEqual(["unreadable-times", "readable-times"]);
+    for (const alert of alerts) {
+      expect(Number.isFinite(Date.parse(alert.startsAt))).toBe(true);
+      expect(Number.isFinite(Date.parse(alert.expiresAt))).toBe(true);
+    }
+    clearInMemoryCaches();
+  });
+
+  test("a stored alert whose expiry cannot be read is not listed as active", async () => {
+    clearInMemoryCaches();
+    const nowIso = new Date().toISOString();
+    await putCachedAlerts(
+      {},
+      "alta",
+      AlertsResponseSchema.parse({
+        resortSlug: "alta",
+        resortName: "Alta",
+        updatedAt: nowIso,
+        status: "current",
+        alerts: [
+          {
+            id: "unreadable-expiry",
+            event: "Winter Storm Warning",
+            severity: "severe",
+            headline: "Winter Storm Warning",
+            description: "",
+            startsAt: nowIso,
+            expiresAt: "whenever",
+            source: "NWS",
+          },
+        ],
+      }),
+    );
+    const res = await createApp().request("/v1/resorts/alta/alerts");
+    expect(res.status).toBe(200);
+    expect(AlertsResponseSchema.parse(await res.json()).alerts).toEqual([]);
+    clearInMemoryCaches();
   });
 });
 

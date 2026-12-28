@@ -142,3 +142,37 @@ test("worker keys rate limits by cf-connecting-ip, falls back to unknown, and re
   expect(invalidType.status).toBe(415);
   expect(keys).toEqual(["203.0.113.5", "unknown"]);
 });
+
+test("worker fails a misconfigured CIRQUE_API_ORIGIN once, before spending rate-limit quota", async () => {
+  const keys: string[] = [];
+  const env = {
+    CIRQUE_API_ORIGIN: "api.cirque.ski",
+    MCP_RATE_LIMITER: {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: true };
+      },
+    },
+  };
+  const originalError = console.error;
+  const logged: unknown[] = [];
+  console.error = (...args: unknown[]) => {
+    logged.push(args);
+  };
+  try {
+    for (const origin of ["api.cirque.ski", "http://api.cirque.ski", "https://user:pw@api.cirque.ski", "https://api.cirque.ski/v1"]) {
+      const res = await worker.fetch(jsonRequest(initBody), { ...env, CIRQUE_API_ORIGIN: origin });
+      expect(res.status, origin).toBe(500);
+      expect(await res.json(), origin).toEqual({ error: "Server is misconfigured" });
+    }
+  } finally {
+    console.error = originalError;
+  }
+  expect(keys).toEqual([]);
+  expect(logged).toHaveLength(4);
+
+  const ok = await worker.fetch(jsonRequest(initBody), { ...env, CIRQUE_API_ORIGIN: "https://api.cirque.ski" });
+  expect(ok.status).toBe(200);
+  await ok.text();
+  expect(keys).toEqual(["unknown"]);
+});
