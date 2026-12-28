@@ -3,6 +3,13 @@ name: Cirque CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '!docs/integrations/**'
+      - '!apps/engine/**'
+      - '!integrations/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
   workflow_dispatch:
 
