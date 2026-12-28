@@ -101,6 +101,14 @@ function convertTempToC(value: number, unitCode?: string): number {
   return ((value - 32) * 5) / 9;
 }
 
+/**
+ * No station reading, in any unit it is stored in, comes within orders of magnitude of this. A
+ * finite-but-absurd reading (1e308) overflows its unit conversion, or the rounding and sums
+ * downstream, so it is dropped like the sentinels instead of reaching clients as a non-finite
+ * number the schema accepts and JSON can only serialize as null.
+ */
+const MAX_READING_MAGNITUDE = 1e6;
+
 function extractValidSeries(
   series: AwdbElementSeries | undefined,
   converter: (val: number, unit?: string) => number,
@@ -115,6 +123,7 @@ function extractValidSeries(
     const timestampMs = parseAwdbTimestampMs(pt.date, utcOffset);
     if (!Number.isFinite(timestampMs)) continue;
     const converted = converter(pt.value, unit);
+    if (!Number.isFinite(converted) || Math.abs(converted) > MAX_READING_MAGNITUDE) continue;
     if (converted < minValidValue) continue;
     out.push({ timestampMs, value: converted });
   }

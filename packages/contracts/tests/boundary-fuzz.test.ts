@@ -102,6 +102,51 @@ describe("@cirque/contracts boundary and fuzz tests", () => {
     }
   });
 
+  it("rejects a non-finite number that JSON would serialize as null on ForecastResponseSchema", () => {
+    const mutations: Array<(f: typeof forecastAltaFixture) => void> = [
+      (f) => {
+        f.bands.mid.currentTempC = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.elevationM = Number.NEGATIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.snow24h.p50Cm = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.hourly[0]!.tempC = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.hourly[0]!.apparentTempC = Number.NEGATIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.hourly[0]!.windKph = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.hourly[0]!.freezingLevelM = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.hourly[0]!.snowLineM = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.bands.mid.daily[0]!.tempMaxC = Number.POSITIVE_INFINITY;
+      },
+      (f) => {
+        f.models[0]!.resolutionKm = Number.POSITIVE_INFINITY;
+      },
+    ];
+
+    // structuredClone, not cloneJson: a JSON round trip would already have turned these into null
+    expect(ForecastResponseSchema.safeParse(structuredClone(forecastAltaFixture)).success).toBe(
+      true,
+    );
+    for (const mutate of mutations) {
+      const candidate = structuredClone(forecastAltaFixture);
+      mutate(candidate);
+      expect(ForecastResponseSchema.safeParse(candidate).success).toBe(false);
+    }
+  });
+
   it("rejects invalid types, missing fields, and non-integer IDs on TravelCorridorResultSchema", () => {
     const badFloatId = cloneJson(travelLccFixture) as Record<string, unknown>;
     badFloatId.closure = {

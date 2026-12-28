@@ -359,6 +359,45 @@ describe("malformed upstream values", () => {
     }
   });
 
+  it("treats a finite-but-absurd sample as missing instead of letting it overflow", async () => {
+    // 1e308 survives JSON parsing, then overflows to Infinity once the physics scales it
+    for (const field of Object.keys(FIELD_DEFAULTS) as Field[]) {
+      const hourly = setField(
+        healthyHourly(),
+        field,
+        (h) => (h === 3 ? 1e308 : FIELD_DEFAULTS[field]),
+        ["gfs_seamless"],
+      );
+      const forecast = await forecastFor(hourly);
+      expect(`${field}: ${forecast.provenance.cacheStatus}`).toBe(
+        `${field}: live`,
+      );
+      expectSoundForecast(forecast);
+    }
+
+    // Every field the physics scales must read exactly as if that hour had not been reported
+    const withSample = (field: string, sample: number | null) => {
+      const hourly = healthyHourly();
+      const baseline = FIELD_DEFAULTS[field as Field] ?? -6;
+      hourly[`${field}_gfs_seamless`] = (hourly.time as string[]).map((_, h) =>
+        h === 3 ? sample : baseline,
+      );
+      return forecastFor(hourly);
+    };
+    for (const field of [
+      "temperature_2m",
+      "precipitation",
+      "wind_speed_10m",
+      "wind_gusts_10m",
+      "temperature_850hPa",
+      "temperature_700hPa",
+    ]) {
+      expect(await withSample(field, 1e308)).toEqual(
+        await withSample(field, null),
+      );
+    }
+  });
+
   it("never turns negative precipitation into negative snow", async () => {
     const forecast = await forecastFor(
       setField(healthyHourly(), "precipitation", () => -5),
@@ -617,6 +656,38 @@ describe("SNOTEL ingestion", () => {
       expect(series?.map((s) => s.snwdCm.length)).toEqual(
         stations.map(() => 2),
       );
+    }
+  });
+
+  it("drops a finite-but-absurd reading whose unit conversion would overflow", async () => {
+    const depthOnly = await observeOnly([
+      element("SNWD", "in", [{ date: "2026-12-14 00:00", value: 44 }]),
+    ]);
+    const noData = await observeOnly([]);
+
+    for (const [code, unit] of [
+      ["SNWD", "in"],
+      ["SNWD", "cm"],
+    ] as const) {
+      const absurd = await observeOnly([
+        element(code, unit, [{ date: "2026-12-14 00:00", value: 1e308 }]),
+      ]);
+      expectAllNumbersFinite(absurd);
+      expect(absurd).toEqual(noData);
+    }
+
+    for (const [code, unit] of [
+      ["WTEQ", "in"],
+      ["WTEQ", "mm"],
+      ["TOBS", "degF"],
+      ["TOBS", "degC"],
+    ] as const) {
+      const absurd = await observeOnly([
+        element("SNWD", "in", [{ date: "2026-12-14 00:00", value: 44 }]),
+        element(code, unit, [{ date: "2026-12-14 00:00", value: 1e308 }]),
+      ]);
+      expectAllNumbersFinite(absurd);
+      expect(absurd).toEqual(depthOnly);
     }
   });
 
