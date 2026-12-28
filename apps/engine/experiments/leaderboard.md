@@ -4,6 +4,7 @@ Chronological holdout benchmarks (`2024-25` winter and unseen `2025-26` CONUS ba
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261228-cirque33-global` | 2026-12-28 | `global_mountain_era5_v6_10yr` (ARCO-ERA5, 292 stns, `v5/v6` holdout `n=15,074`; **promoted**) | Hetzner cpx52 (5f CB+LGBM+XGB 70/30 Res+Dir -> 6-seed MLP, `257.63 KB`) | 4.70 cm | 3.12 cm | 81.3% | 6.45 cm |
 | `run-20261228-cirque33-conus` | 2026-12-28 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `42.2%` `>=30cm` cov) | CPU (5f 24f CB+LGBM+XGB 60/40 Res+Dir -> 5-seed MLP, `335.98 KB`) | 4.29 cm | 2.70 cm | 80.2% | 6.97 cm |
 | `run-20261217-230450-cirque32-global-residual` | 2026-12-17 | `global_mountain_era5_v6_10yr` (ARCO-ERA5, 292 stns, `v5/v6` holdout `n=15,074`; **promoted**) | Colab GPU (5f CB+LGBM+XGB Kuchera-Residual -> 5-seed MLP, `270.06 KB`) | 4.71 cm | 3.12 cm | 81.3% | 6.45 cm |
 | `run-20261216-035234-cirque31-conus-mh` (24-72h) | 2026-12-16 | `snotel_hrrr_3km_2026_backfill` (unseen MH `n=16,278`; **promoted US >=48h**) | Colab L4 (5f CB+LGBM+XGB MH -> 5-seed MLP, `365.96 KB`) | 5.42 cm | 3.44 cm | 79.8% | — |
