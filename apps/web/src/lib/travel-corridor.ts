@@ -54,10 +54,11 @@ function formatCorridorHeading(roadway: string, corridorName: string): string {
 }
 
 function sanitizeSourceUrl(rawUrl: string | null | undefined): string | null {
-  if (!rawUrl) return null;
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
   try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? trimmed : null;
   } catch {
     return null;
   }

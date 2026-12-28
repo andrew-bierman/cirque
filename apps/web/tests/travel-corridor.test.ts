@@ -174,7 +174,7 @@ describe("deriveTravelCorridorViewModel", () => {
     expect(vm.corridorName).toBe("Little Cottonwood Canyon");
     expect(vm.roadway).toBe("SR-210");
     expect(vm.corridorHeading).toBe("SR-210 Little Cottonwood Canyon");
-    expect(vm.sourceUrl).toBe("https://udottraffic.utah.gov/");
+    expect(vm.sourceUrl).toBe("https://udottraffic.utah.gov");
     expect(vm.traction).toEqual({ label: "Traction Law Required", variant: "rose" });
     expect(vm.closure).toEqual({ label: "Directional Hold / Closure", variant: "rose" });
     expect(vm.alertBadge).toEqual({ label: "3 Active Alerts", variant: "rose" });
