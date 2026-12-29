@@ -155,9 +155,10 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       }
 
       const { env } = getRequestRuntime();
+      const waitUntil = getWaitUntil();
       const refresh = query.refresh === "true" || query.refresh === true;
       if (!refresh) {
-        const cached = await getCachedAlerts(env, resort.slug);
+        const cached = await getCachedAlerts(env, resort.slug, { waitUntil });
         if (cached) {
           return respondWithConditionalJson({
             request,
@@ -173,7 +174,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         cacheable: boolean;
       }> => {
         // Never drop a warning we know about just because NWS cannot be reached
-        const cached = await getCachedAlerts(env, resort.slug);
+        const cached = await getCachedAlerts(env, resort.slug, { waitUntil });
         if (cached) return { payload: answer("current", cached), cacheable: false };
         const saved = await getSavedAlerts(env, resort.slug);
         if (!saved) return { payload: answer("unavailable"), cacheable: false };
@@ -215,7 +216,6 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
           });
 
           const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
-          const waitUntil = getWaitUntil();
           if (waitUntil) {
             waitUntil(persistTask);
           } else {

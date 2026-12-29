@@ -52,7 +52,8 @@ export interface ConditionalJsonOptions<T> {
 }
 
 /**
- * Applies `ETag` and `Cache-Control` headers and returns `304 Not Modified` when `If-None-Match` matches.
+ * Applies `ETag` and `Cache-Control` headers, serializes JSON once, and returns `304 Not Modified`
+ * when `If-None-Match` matches.
  */
 export async function respondWithConditionalJson<T>({
   request,
@@ -60,8 +61,9 @@ export async function respondWithConditionalJson<T>({
   payload,
   cacheControl = EDGE_SW_CACHE_CONTROL,
   weak = false,
-}: ConditionalJsonOptions<T>): Promise<T | Response> {
-  const etag = await computeEtag(payload, { weak });
+}: ConditionalJsonOptions<T>): Promise<Response> {
+  const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const etag = await computeEtag(serialized, { weak });
   set.headers["ETag"] = etag;
   set.headers["Cache-Control"] = cacheControl;
 
@@ -69,5 +71,8 @@ export async function respondWithConditionalJson<T>({
     return new Response(null, { status: 304 });
   }
 
-  return payload;
+  return new Response(serialized, {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
 }

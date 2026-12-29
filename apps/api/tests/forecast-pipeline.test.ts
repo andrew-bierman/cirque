@@ -313,10 +313,11 @@ describe("forecast serving and caching path", () => {
     expect(await getCachedObservations(env, "alta")).toBeNull();
   });
 
-  it("falls through a corrupt or failing edge cache to memory without a 500", async () => {
+  it("falls through a corrupt or failing edge cache without a 500", async () => {
     const { state, fetchFn } = createUpstream();
+    const { env } = createBucket();
     const app = createApp({ fetchFn });
-    await getForecast(app, ALTA_FORECAST);
+    await getForecast(app, ALTA_FORECAST, env);
 
     const reject = async () => {
       throw new Error("cache unavailable");
@@ -327,15 +328,17 @@ describe("forecast serving and caching path", () => {
       { match: reject, put: reject },
     ];
     for (const cache of brokenCaches) {
+      // Clear L1 memory so each iteration exercises the L2 Cache API failure -> L3 R2 fallthrough.
+      clearInMemoryCaches();
       await withCacheApi(cache, async () => {
-        const cached = await getForecast(app, ALTA_FORECAST);
+        const cached = await getForecast(app, ALTA_FORECAST, env);
         expect(cached.forecast.provenance.cacheStatus).toBe("hit");
       });
     }
     expect(state.calls).toBe(1);
 
     await withCacheApi(brokenCaches[2], async () => {
-      const refreshed = await getForecast(app, `${ALTA_FORECAST}?refresh=true`);
+      const refreshed = await getForecast(app, `${ALTA_FORECAST}?refresh=true`, env);
       expect(refreshed.forecast.provenance.cacheStatus).toBe("live");
     });
     expect(warnings).toContain("[cirque:storage] cache_api.match failed");

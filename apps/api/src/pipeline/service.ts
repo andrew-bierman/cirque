@@ -87,7 +87,10 @@ export async function getOrFetchForecast(
   const shouldPersistToR2 = options?.persistToR2 ?? !isSyntheticPoint;
 
   if (!options?.refresh) {
-    const cached = await getCachedForecast(env, cacheKey, { readFromR2: shouldPersistToR2 });
+    const cached = await getCachedForecast(env, cacheKey, {
+      readFromR2: shouldPersistToR2,
+      waitUntil: options?.waitUntil,
+    });
     if (cached) {
       return cached;
     }
@@ -166,7 +169,10 @@ async function resolveForecastMiss(
   } catch (error) {
     if (!(error instanceof ForecastUnavailableError)) throw error;
     // A failed `refresh` or a slow concurrent miss must never replace an unexpired real forecast.
-    const cached = await getCachedForecast(env, cacheKey, { readFromR2: shouldPersistToR2 });
+    const cached = await getCachedForecast(env, cacheKey, {
+      readFromR2: shouldPersistToR2,
+      waitUntil: options?.waitUntil,
+    });
     if (cached) return cached;
     console.warn("[cirque:forecast] models unavailable", {
       slug: resort.slug,
@@ -200,25 +206,28 @@ async function resolveForecastMiss(
 export async function getOrFetchObservationsWithStatus(
   resort: Resort,
   env: Env,
-  options?: { refresh?: boolean; fetchFn?: FetcherLike },
+  options?: { refresh?: boolean; fetchFn?: FetcherLike; waitUntil?: (p: Promise<unknown>) => void },
 ): Promise<{ observations: ObservationsResponse; live: boolean }> {
   if (!options?.refresh) {
-    const cached = await getCachedObservations(env, resort.slug);
+    const cached = await getCachedObservations(env, resort.slug, {
+      waitUntil: options?.waitUntil,
+    });
     if (cached) {
       return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
     }
     return coalesceInFlight(inFlightObservations, options?.fetchFn, resort.slug, () =>
-      resolveObservationsMiss(resort, env, options?.fetchFn),
+      resolveObservationsMiss(resort, env, options?.fetchFn, options?.waitUntil),
     );
   }
 
-  return resolveObservationsMiss(resort, env, options?.fetchFn);
+  return resolveObservationsMiss(resort, env, options?.fetchFn, options?.waitUntil);
 }
 
 async function resolveObservationsMiss(
   resort: Resort,
   env: Env,
   fetchFn?: FetcherLike,
+  waitUntil?: (p: Promise<unknown>) => void,
 ): Promise<{ observations: ObservationsResponse; live: boolean }> {
   const { observations, live } = await fetchResortObservations(resort, {
     fetchFn,
@@ -227,11 +236,16 @@ async function resolveObservationsMiss(
   // An answer without a single reading never replaces readings we already hold
   const hasReadings = observations.stations.length > 0;
   if (live && (hasReadings || !observations.unavailableStations)) {
-    await putCachedObservations(env, resort.slug, observations);
+    const persistTask = putCachedObservations(env, resort.slug, observations);
+    if (waitUntil) {
+      waitUntil(persistTask);
+    } else {
+      await persistTask;
+    }
     return { observations, live };
   }
 
-  const cached = await getCachedObservations(env, resort.slug);
+  const cached = await getCachedObservations(env, resort.slug, { waitUntil });
   if (cached) {
     return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
   }
