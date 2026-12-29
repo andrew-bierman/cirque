@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { searchLocations } from "@/lib/api";
 import { OPEN_SEARCH_EVENT } from "@/lib/keyboard-shortcuts";
+import { mergeSearchResults, searchCuratedLocal } from "@/lib/spotlight-match";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
@@ -8,7 +9,7 @@ import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bookmark, Loader2, MapPin, RefreshCw, Search, X } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface SpotlightSearchProps {
   onSelectLocation: (loc: SearchLocationResult) => void;
@@ -49,14 +50,30 @@ function resolveEnterSelection(
     : results[0];
 }
 
+function SpotlightRetryRow({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+      <span className="min-w-0 text-rose">{message}</span>
+      <button
+        type="button"
+        aria-label="Retry search"
+        onClick={onRetry}
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+      >
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+        Retry
+      </button>
+    </div>
+  );
+}
+
 function SpotlightResultsBody({
   listboxId,
   optionIdPrefix,
   hasSearchQuery,
   savedMountains,
-  searchInput,
   debouncedQuery,
-  isFetching,
+  isLoading,
   isError,
   error,
   searchResults,
@@ -72,9 +89,8 @@ function SpotlightResultsBody({
   optionIdPrefix: string;
   hasSearchQuery: boolean;
   savedMountains: SavedMountain[];
-  searchInput: string;
   debouncedQuery: string;
-  isFetching: boolean;
+  isLoading: boolean;
   isError: boolean;
   error: unknown;
   searchResults: SearchLocationResult[];
@@ -121,7 +137,7 @@ function SpotlightResultsBody({
     );
   }
 
-  if (searchInput.trim() !== debouncedQuery || isFetching) {
+  if (isLoading) {
     return (
       <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
         <div className="flex items-center gap-2 px-3 py-3 text-xs text-ink-muted">
@@ -132,23 +148,11 @@ function SpotlightResultsBody({
     );
   }
 
-  if (isError) {
+  const errorMessage = error instanceof Error ? error.message : "Search failed";
+  if (isError && searchResults.length === 0) {
     return (
       <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
-        <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
-          <span className="min-w-0 text-rose">
-            {error instanceof Error ? error.message : "Search failed"}
-          </span>
-          <button
-            type="button"
-            aria-label="Retry search"
-            onClick={onRetry}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Retry
-          </button>
-        </div>
+        <SpotlightRetryRow message={errorMessage} onRetry={onRetry} />
       </div>
     );
   }
@@ -228,6 +232,9 @@ function SpotlightResultsBody({
           );
         })}
       </div>
+      {isError && (
+        <SpotlightRetryRow message={`Live search unavailable: ${errorMessage}`} onRetry={onRetry} />
+      )}
     </div>
   );
 }
@@ -332,16 +339,23 @@ export function SpotlightSearch({
     staleTime: 1000 * 60 * 5,
   });
 
-  const searchResults = searchQuery.data ?? [];
-  const hasSearchQuery = searchInput.trim().length >= 2;
-  const isSearchLoading =
-    hasSearchQuery && (searchInput.trim() !== debouncedQuery || searchQuery.isFetching);
+  const trimmedInput = searchInput.trim();
+  const hasSearchQuery = trimmedInput.length >= 2;
+  // Curated resorts resolve instantly from the bundled catalog on every keystroke; the (debounced)
+  // network results are appended once they arrive for the *current* query, so rows never jump.
+  const localResults = useMemo(
+    () => (hasSearchQuery ? searchCuratedLocal(trimmedInput) : []),
+    [hasSearchQuery, trimmedInput],
+  );
+  const remoteSettled = trimmedInput === debouncedQuery && !searchQuery.isFetching;
+  const searchResults = useMemo(
+    () => mergeSearchResults(localResults, remoteSettled ? searchQuery.data : undefined),
+    [localResults, remoteSettled, searchQuery.data],
+  );
+  // Only block on the spinner when there is nothing to show yet.
+  const isSearchLoading = hasSearchQuery && !remoteSettled && searchResults.length === 0;
   const hasVisibleResultsList =
-    isSearchOpen &&
-    hasSearchQuery &&
-    !isSearchLoading &&
-    !searchQuery.isError &&
-    searchResults.length > 0;
+    isSearchOpen && hasSearchQuery && !isSearchLoading && searchResults.length > 0;
   const activeOptionId =
     hasVisibleResultsList && highlightIndex >= 0 && highlightIndex < searchResults.length
       ? `${optionIdPrefix}-${highlightIndex}`
@@ -350,7 +364,7 @@ export function SpotlightSearch({
   const liveStatusMessage = getSpotlightStatusMessage({
     hasSearchQuery,
     isSearchLoading,
-    isError: searchQuery.isError,
+    isError: searchQuery.isError && searchResults.length === 0,
     error: searchQuery.error,
     debouncedQuery,
     resultCount: searchResults.length,
@@ -487,9 +501,8 @@ export function SpotlightSearch({
             optionIdPrefix={optionIdPrefix}
             hasSearchQuery={hasSearchQuery}
             savedMountains={savedMountains}
-            searchInput={searchInput}
             debouncedQuery={debouncedQuery}
-            isFetching={searchQuery.isFetching}
+            isLoading={isSearchLoading}
             isError={searchQuery.isError}
             error={searchQuery.error}
             searchResults={searchResults}
