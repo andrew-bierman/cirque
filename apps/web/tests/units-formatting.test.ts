@@ -9,7 +9,9 @@ import {
   formatSnowDisplayValue,
   formatSnowInterval,
   formatSwe,
+  formatElevation,
   formatTemp,
+  formatWind,
   getSnowQualityMeta,
   loadUnitSystem,
   saveUnitSystem,
@@ -261,5 +263,28 @@ describe("unit system persistence edge cases", () => {
     expect(typeof window).toBe("undefined");
     expect(loadUnitSystem()).toBe("imperial");
     expect(() => saveUnitSystem("metric")).not.toThrow();
+  });
+});
+
+describe("formatWind and formatElevation missing values", () => {
+  test("a missing wind speed renders the placeholder, never NaN or a calm 0", () => {
+    for (const unit of ["imperial", "metric"] as const) {
+      expect(formatWind(Number.NaN, unit)).toBe("—");
+      expect(formatWind(null as unknown as number, unit)).toBe("—");
+      expect(formatWind(undefined as unknown as number, unit)).toBe("—");
+      expect(formatWind(Number.POSITIVE_INFINITY, unit)).toBe("—");
+    }
+    expect(formatWind(0, "metric")).toBe("0 kph");
+    expect(formatWind(100, "imperial")).toBe("62 mph");
+  });
+
+  test("a missing elevation renders the placeholder, never NaN ft or 0 m", () => {
+    for (const unit of ["imperial", "metric"] as const) {
+      expect(formatElevation(Number.NaN, unit)).toBe("—");
+      expect(formatElevation(null as unknown as number, unit)).toBe("—");
+    }
+    expect(formatElevation(Number.NaN, "imperial", 8000)).toBe("8,000 ft");
+    expect(formatElevation(2400, "metric")).toBe("2,400 m");
+    expect(formatElevation(0, "metric")).toBe("0 m");
   });
 });

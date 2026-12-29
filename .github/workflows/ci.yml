@@ -3,35 +3,40 @@ name: Cirque CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '!docs/integrations/**'
+      - '!apps/engine/**'
+      - '!integrations/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: Detect Apple changes
-    if: github.event_name == 'pull_request'
+  qa-lint:
+    name: Release Config & Asset QA
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
-    outputs:
-      apple: ${{ steps.filter.outputs.apple }}
     steps:
-      - name: Filter changed paths
-        id: filter
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            apple:
-              - 'apps/apple/**'
-              - '.github/workflows/ci.yml'
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate Apple AppIcon catalog, ExportOptions, and ASC script
+        run: |
+          python3 -B -m unittest discover -s apps/apple/scripts -p 'test_validate_release_config.py' -v
+          python3 -B apps/apple/scripts/validate-release-config.py
 
   python-engine:
     name: Python ML Engine
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/engine
@@ -41,6 +46,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync
@@ -54,6 +61,7 @@ jobs:
   ts-api-and-web:
     name: TypeScript API & Web
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -62,6 +70,14 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "canary"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock*') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install dependencies
         run: bun install
@@ -88,8 +104,13 @@ jobs:
         run: bun run build
 
   web-e2e:
-    name: Web E2E (Playwright)
+    name: Web E2E (Playwright ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -98,6 +119,57 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "canary"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock*') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests (shard ${{ matrix.shard }}/4)
+        working-directory: apps/web
+        run: bunx playwright test --shard=${{ matrix.shard }}/4
+
+      - name: Upload Playwright test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-e2e-results-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  web-e2e-stack:
+    name: Web E2E Stack (built site, local API, stubbed feeds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock*') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install dependencies
         run: bun install
@@ -105,12 +177,13 @@ jobs:
       - name: Install Playwright Chromium
         run: cd apps/web && bunx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E tests
-        run: bun run test:e2e
+      - name: Run the built site against the local API
+        run: bun run test:e2e:stack
 
   web-e2e-live:
     name: Web E2E Live (Playwright)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -119,6 +192,14 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "canary"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock*') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install dependencies
         run: bun install
@@ -143,14 +224,17 @@ jobs:
             cat apps/api/.wrangler-dev.log
             exit 1
           fi
-          bun --cwd apps/web test:e2e:live
+          if ! bun --cwd apps/web test:e2e:live; then
+            # This suite uses the real feeds, so say which ones failed
+            grep -A 5 "models unavailable" apps/api/.wrangler-dev.log | tail -n 60 || true
+            exit 1
+          fi
 
   apple-swiftui:
-    name: Apple SwiftUI (macOS 15)
-    needs: changes
-    # Skip only on an explicit 'false': pushes (changes skipped) and a failed changes job still run this.
-    if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
-    runs-on: macos-15
+    name: Apple SwiftUI (macOS 26)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -214,6 +298,7 @@ jobs:
             -only-testing:CirqueUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/ios.xcresult" \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build macOS Xcode target
@@ -264,11 +349,23 @@ jobs:
             -only-testing:CirqueTVUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath apps/apple/.build/DerivedDataTVUITests \
+            -resultBundlePath "$RUNNER_TEMP/xcresult/tvos.xcresult" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI test results
+        # A job that hits its time limit counts as cancelled, not failed.
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          # A re-run of a failed job needs a name of its own, or its upload is refused.
+          name: apple-xcresults-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/xcresult
+          retention-days: 7
 
   android-compose:
     name: Android Jetpack Compose
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -286,3 +383,51 @@ jobs:
 
       - name: Run Android unit tests, lint, and build debug/release APKs
         run: gradle -p apps/android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+
+  android-e2e:
+    name: Android E2E (emulator, shrunk build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 8.11.1
+
+      - name: Let the runner use hardware virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build the shrunk app and its tests
+        run: gradle -p apps/android :app:assembleE2e :e2e:assembleE2e
+
+      - name: Run the tests on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: gradle -p apps/android :e2e:connectedE2eAndroidTest
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-e2e-reports
+          path: |
+            apps/android/e2e/build/reports
+            apps/android/e2e/build/outputs/androidTest-results
+          retention-days: 7

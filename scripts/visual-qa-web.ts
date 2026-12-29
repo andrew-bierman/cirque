@@ -12,6 +12,7 @@ import {
   getFixtureObservations,
   getFixtureSearchLocations,
 } from "../apps/web/src/lib/fixtures";
+import trackRecordFixture from "../packages/contracts/fixtures/track-record-alta.json";
 
 type ViewportName = "mobile" | "tablet" | "laptop" | "desktop";
 
@@ -202,13 +203,14 @@ async function main() {
           } else if (pathname === "/v1/accuracy") {
             payload = getFixtureAccuracy();
           } else {
-            const resortMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/(forecast|observations|alerts)$/);
+            const resortMatch = pathname.match(/^\/v1\/resorts\/([^/]+)\/(forecast|observations|alerts|track-record)$/);
             if (resortMatch) {
               const slug = decodeURIComponent(resortMatch[1]);
               const kind = resortMatch[2];
               if (kind === "forecast") payload = getFixtureForecast(slug);
               else if (kind === "observations") payload = getFixtureObservations(slug);
               else if (kind === "alerts") payload = getFixtureAlerts(slug);
+              else if (kind === "track-record") payload = trackRecordFixture;
             }
           }
 

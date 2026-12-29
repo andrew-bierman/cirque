@@ -17,12 +17,15 @@
       "powderScore": 9.1,
       "confidencePct": 86,
       "currentTempC": -8.6,
-      "windHoldRisk": "low"
+      "windHoldRisk": "low",
+      "generatedAt": "2026-12-10T05:00:00Z",
+      "stale": false
     }
   ],
   "totalResortsTracked": 42,
   "activeStormCount": 6,
   "maxSnow7dCm": 51.0,
   "topResortSlug": "alta",
-  "summaryHeadline": "6 active storms across 42 tracked resorts; Alta Ski Area leads with 51 cm 7d."
+  "summaryHeadline": "6 active storms across 42 tracked resorts; Alta Ski Area leads with 51 cm 7d.",
+  "unavailableSlugs": ["mt-baker"]
 }

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Cirque Mountain Weather API",
-    "version": "1.5.49",
+    "version": "1.21.2",
     "description": "Elevation-calibrated mountain snowfall forecasts, USDA SNOTEL snowpack observations, canyon travel corridors, and live cirque-3.0-conus / cirque-3.0-global verification scores."
   },
   "servers": [
@@ -32,7 +32,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Ranked snowfall dashboard JSON" }
+          "200": { "description": "Ranked snowfall dashboard JSON. Items with stale=true show an older forecast made at their generatedAt. Resorts in unavailableSlugs have no current forecast, which does not mean no snow." }
         }
       }
     },
@@ -66,7 +66,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Resort forecast briefing and provenance" }
+          "200": { "description": "Resort forecast briefing and provenance. When provenance.cacheStatus is stale, this is the last real forecast; say how old provenance.generatedAt is." }
         }
       }
     },
@@ -83,7 +83,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Station snow depth, SWE, and temperature observations" }
+          "200": { "description": "Station snow depth, SWE, and temperature observations. Fields named in a station's missing list were not reported; their numbers are placeholders, not zero. Stations in unavailableStations reported nothing recent." }
         }
       }
     },

@@ -5,6 +5,8 @@ import { useSyncExternalStore } from "react";
 
 export const QUERY_CACHE_STORAGE_KEY = "cirque.query-cache.v1";
 export const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24; // 24h
+/** Drops answers saved before the API stopped inventing forecasts and station readings. */
+export const QUERY_CACHE_BUSTER = "real-data-only";
 export const QUERY_PERSIST_THROTTLE_MS = 1000;
 
 export interface SyncStorageLike {

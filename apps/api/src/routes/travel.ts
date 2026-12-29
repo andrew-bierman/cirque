@@ -16,7 +16,7 @@ export function createTravelRouter(deps?: RuntimeDeps) {
   const providers: Record<string, TravelProvider> = {
     udot: createUdotProvider(fetcher),
     caltrans: createCaltransProvider(fetcher),
-    cdot: createCdotProvider(),
+    cdot: createCdotProvider(fetcher),
   };
   return new Elysia({ prefix: "/v1/travel", aot: false })
     .get(

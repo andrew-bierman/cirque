@@ -7,6 +7,7 @@ import {
   CompareResortItemSchema,
   DashboardResponseSchema,
   ForecastResponseSchema,
+  ForecastUnavailableResponseSchema,
   HourlyHighlightsSchema,
   type HourlyPoint,
   LiveVerificationSummarySchema,
@@ -16,6 +17,7 @@ import {
   SearchLocationResultSchema,
   getResortBySlug,
 } from "@cirque/contracts";
+import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import { z } from "zod";
 import apiPackageJson from "../package.json";
 import { checkRateLimit, createApp } from "../src/app";
@@ -30,7 +32,7 @@ import {
 } from "../src/routes/http-cache";
 import {
   refreshFeaturedResorts,
-  refreshInternationalResorts,
+  refreshModelOnlyResorts,
   refreshSnotelResorts,
 } from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
@@ -52,7 +54,8 @@ import {
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
-  FALLBACK_TTL_MS,
+  FORECAST_FAILURE_TTL_MS,
+  FORECAST_TTL_MS,
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
   clearInMemoryCaches,
@@ -159,8 +162,11 @@ function awdbDate(utcMs: number): string {
   return new Date(utcMs - 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 
-function buildMockSnotelPayload() {
-  const startMs = Date.parse("2026-12-07T00:00:00.000Z");
+/** SNOTEL series covering the fixed 2026-12-09 to 2026-12-10 windows used by the ledger tests. */
+const LEDGER_SNOTEL_START_MS = Date.parse("2026-12-07T00:00:00.000Z");
+
+/** 75 hourly readings from `startMs`; the last one is the newest. */
+function buildMockSnotelPayload(startMs: number) {
   const snwdValues = Array.from({ length: 75 }, (_, i) => ({
     date: awdbDate(startMs + i * 3600_000),
     value: i < 48 ? 40.0 : i < 72 ? 43.0 : 47.0,
@@ -169,7 +175,8 @@ function buildMockSnotelPayload() {
     date: awdbDate(startMs + i * 3600_000),
     value: i < 48 ? 10.0 : 11.2,
   }));
-  const tobsValues = [{ date: "2026-12-10 04:00", value: 18.0 }];
+  const lastMs = startMs + 74 * 3600_000;
+  const tobsValues = [{ date: awdbDate(lastMs), value: 18.0 }];
 
   return [
     {
@@ -202,7 +209,7 @@ function buildMockSnotelPayload() {
         },
         {
           stationElement: { elementCode: "TOBS", storedUnitCode: "degF" },
-          values: [{ date: "2026-12-10 04:00", value: 14.0 }],
+          values: [{ date: awdbDate(lastMs), value: 14.0 }],
         },
       ],
     },
@@ -214,6 +221,8 @@ function createMockFetcher(options?: {
   failSnotel?: boolean;
   failGeocoding?: boolean;
   failNws?: boolean;
+  /** First SNOTEL reading. Defaults to a series whose newest reading is from the past hour. */
+  snotelStartMs?: number;
 }): {
   fetchFn: FetcherLike;
   openMeteoCalls: () => number;
@@ -322,8 +331,8 @@ function createMockFetcher(options?: {
                 headline: "Winter Storm Warning issued for Wasatch Mountains",
                 description:
                   "Heavy snow expected above 7000 feet. Total snow accumulations 14 to 24 inches.",
-                onset: "2026-12-10T06:00:00-07:00",
-                expires: "2026-12-11T12:00:00-07:00",
+                onset: new Date(Date.now() - 3600_000).toISOString(),
+                expires: new Date(Date.now() + 24 * 3600_000).toISOString(),
                 senderName: "NWS Salt Lake City UT",
               },
             },
@@ -338,7 +347,7 @@ function createMockFetcher(options?: {
       if (options?.failSnotel) {
         return new Response("Upstream timeout", { status: 503 });
       }
-      return new Response(JSON.stringify(buildMockSnotelPayload()), {
+      return new Response(JSON.stringify(buildMockSnotelPayload(options?.snotelStartMs ?? Date.now() - 74.5 * 3600_000)), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -489,7 +498,7 @@ describe("@cirque/api routes", () => {
     expect(mock.openMeteoCalls()).toBe(2);
   });
 
-  it("GET /v1/resorts/:slug/forecast handles non-US resorts, 404s, and upstream fallback", async () => {
+  it("GET /v1/resorts/:slug/forecast handles non-US resorts, 404s, and upstream failure", async () => {
     const okMock = createMockFetcher();
     const appOk = createApp({ fetchFn: okMock.fetchFn });
 
@@ -503,18 +512,18 @@ describe("@cirque/api routes", () => {
     const missingRes = await appOk.request("/v1/resorts/does-not-exist/forecast");
     expect(missingRes.status).toBe(404);
 
-    // Upstream 429 triggers deterministic fallback
+    // Upstream 429 with nothing saved is unavailable, never an invented forecast
     clearInMemoryCaches();
     const failMock = createMockFetcher({ failOpenMeteo: true });
     const appFail = createApp({ fetchFn: failMock.fetchFn });
     const fallbackRes = await appFail.request("/v1/resorts/alta/forecast");
-    expect(fallbackRes.status).toBe(200);
-    const fallbackForecast = ForecastResponseSchema.parse(await fallbackRes.json());
-    expect(fallbackForecast.provenance.cacheStatus).toBe("fallback");
-    expect(fallbackForecast.bands.mid.daily.length).toBe(7);
+    expect(fallbackRes.status).toBe(503);
+    expect(ForecastUnavailableResponseSchema.parse(await fallbackRes.json()).error).toBe(
+      "forecast_unavailable",
+    );
   });
 
-  it("GET /v1/resorts/:slug/observations returns live SNOTEL data and handles non-SNOTEL/fallback", async () => {
+  it("GET /v1/resorts/:slug/observations returns live SNOTEL data and names stations it could not read", async () => {
     const mock = createMockFetcher();
     const app = createApp({ fetchFn: mock.fetchFn });
 
@@ -534,14 +543,15 @@ describe("@cirque/api routes", () => {
     expect(chamObs.stations).toEqual([]);
     expect(mock.snotelCalls()).toBe(1);
 
-    // SNOTEL upstream failure gracefully falls back
+    // SNOTEL upstream failure names the station and invents nothing
     clearInMemoryCaches();
     const failMock = createMockFetcher({ failSnotel: true });
     const appFail = createApp({ fetchFn: failMock.fetchFn });
     const fallbackObsRes = await appFail.request("/v1/resorts/snowbird/observations");
     expect(fallbackObsRes.status).toBe(200);
     const fallbackObs = ObservationsResponseSchema.parse(await fallbackObsRes.json());
-    expect(fallbackObs.stations.length).toBe(1);
+    expect(fallbackObs.stations).toEqual([]);
+    expect(fallbackObs.unavailableStations?.length).toBe(1);
 
     const notFoundRes = await app.request("/v1/resorts/unknown-peak/observations");
     expect(notFoundRes.status).toBe(404);
@@ -678,6 +688,41 @@ describe("@cirque/api routes", () => {
     expect(failResults[0]?.slug).toBe("alta");
   });
 
+  it("GET /v1/resorts/search does not edge-cache a curated-only result when geocoding failed", async () => {
+    const failMock = createMockFetcher({ failGeocoding: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const failRes = await appFail.request("/v1/resorts/search?q=alta");
+    expect(failRes.status).toBe(200);
+    expect(failRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const rejectMock = createMockFetcher();
+    const appReject = createApp({
+      fetchFn: (input, init) => {
+        if (String(input).includes("geocoding-api")) {
+          return Promise.resolve(new Response("busy", { status: 503 }));
+        }
+        return rejectMock.fetchFn(input, init);
+      },
+    });
+    const rejectRes = await appReject.request("/v1/resorts/search?q=alta");
+    expect(rejectRes.headers.get("Cache-Control")).toBe("no-store");
+
+    // A query too short to geocode is complete as-is and stays cacheable
+    const shortRes = await appFail.request("/v1/resorts/search?q=a");
+    expect(shortRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+  });
+
+  it("GET /v1/dashboard treats a whitespace-only ?limit= as absent, like an empty one", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    for (const limit of ["", "%20", "%20%20"]) {
+      const res = await app.request(`/v1/dashboard?slugs=alta,snowbird,chamonix&limit=${limit}`);
+      expect(res.status).toBe(200);
+      const body = DashboardResponseSchema.parse(await res.json());
+      expect(body.leaders).toHaveLength(3);
+    }
+  });
+
   it("GET /v1/forecast/point synthesizes a Resort and returns full multi-model ForecastResponse", async () => {
     const mock = createMockFetcher();
     const app = createApp({ fetchFn: mock.fetchFn });
@@ -770,21 +815,21 @@ describe("@cirque/api routes", () => {
     const chamRes = await app.request("/v1/resorts/chamonix/alerts", {}, env);
     expect(chamRes.status).toBe(200);
     const chamAlerts = AlertsResponseSchema.parse(await chamRes.json());
-    expect(chamAlerts.alerts).toEqual([]);
+    expect(chamAlerts).toMatchObject({ status: "not_covered", alerts: [] });
     expect(mock.nwsCalls()).toBe(1);
 
     // Unknown resort returns 404
     const notFoundRes = await app.request("/v1/resorts/unknown-resort/alerts", {}, env);
     expect(notFoundRes.status).toBe(404);
 
-    // Upstream NWS failure returns empty alerts gracefully without caching failure
+    // Upstream NWS failure is reported as unavailable, not as no alerts, and is not cached
     clearInMemoryCaches();
     const failMock = createMockFetcher({ failNws: true });
     const appFail = createApp({ fetchFn: failMock.fetchFn });
     const failRes = await appFail.request("/v1/resorts/snowbird/alerts");
     expect(failRes.status).toBe(200);
     const failAlerts = AlertsResponseSchema.parse(await failRes.json());
-    expect(failAlerts.alerts).toEqual([]);
+    expect(failAlerts).toMatchObject({ status: "unavailable", alerts: [] });
   });
 
   it("mapNwsFeatures prefers CAP ends over expires for alert expiration (#307)", () => {
@@ -1452,7 +1497,7 @@ describe("@cirque/api routes", () => {
       DEFAULT_CIRQUE_EDGE_MODEL.version,
     );
 
-    const mock = createMockFetcher();
+    const mock = createMockFetcher({ snotelStartMs: LEDGER_SNOTEL_START_MS });
     const now = new Date("2026-12-11T12:00:00.000Z");
     const env: Env = { DB: mockDb };
 
@@ -1934,6 +1979,58 @@ describe("@cirque/api routes", () => {
     expect(badSlugsRes.status).toBe(404);
   });
 
+  it("enforces the 15-slug cap and 1000-character slugs limit on /v1/dashboard and /v1/compare", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const fifteenSlugs = RESORTS_CATALOG.slice(0, 15).map((resort) => resort.slug);
+    const sixteenSlugs = RESORTS_CATALOG.slice(0, 16).map((resort) => resort.slug);
+    const fifteenCsv = fifteenSlugs.join(",");
+    const sixteenCsv = sixteenSlugs.join(",");
+
+    // 15 slugs is accepted unchanged on both routes.
+    const compareFifteenRes = await app.request(`/v1/compare?slugs=${fifteenCsv}`);
+    expect(compareFifteenRes.status).toBe(200);
+    expect(compareFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const compareFifteen = z.array(CompareResortItemSchema).parse(await compareFifteenRes.json());
+    expect(compareFifteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashFifteenRes = await app.request(`/v1/dashboard?slugs=${fifteenCsv}`);
+    expect(dashFifteenRes.status).toBe(200);
+    expect(dashFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const dashFifteen = DashboardResponseSchema.parse(await dashFifteenRes.json());
+    expect(dashFifteen.totalResortsTracked).toBe(15);
+
+    // 16+ slugs is capped to the first 15 with the cap header on both routes.
+    const compareSixteenRes = await app.request(`/v1/compare?slugs=${sixteenCsv}`);
+    expect(compareSixteenRes.status).toBe(200);
+    expect(compareSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const compareSixteen = z.array(CompareResortItemSchema).parse(await compareSixteenRes.json());
+    expect(compareSixteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashSixteenRes = await app.request(`/v1/dashboard?slugs=${sixteenCsv}`);
+    expect(dashSixteenRes.status).toBe(200);
+    expect(dashSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const dashSixteen = DashboardResponseSchema.parse(await dashSixteenRes.json());
+    expect(dashSixteen.totalResortsTracked).toBe(15);
+
+    // Exactly 1000 characters is accepted; 1001 characters fails validation on both routes.
+    const maxLengthCsv = "alta,".repeat(200);
+    expect(maxLengthCsv).toHaveLength(1000);
+    const overLengthCsv = `${maxLengthCsv}a`;
+    expect(overLengthCsv).toHaveLength(1001);
+
+    for (const path of ["/v1/dashboard", "/v1/compare"]) {
+      const maxRes = await app.request(`${path}?slugs=${maxLengthCsv}`);
+      expect(maxRes.status).toBe(200);
+
+      const overRes = await app.request(`${path}?slugs=${overLengthCsv}`);
+      expect(overRes.status).toBe(400);
+      const overBody = (await overRes.json()) as { error: string; path: string };
+      expect(overBody.error).toBe("Invalid request parameters");
+      expect(overBody.path).toBe(path);
+    }
+  });
+
   it("serves OpenAPI spec, Scalar UI at /openapi, and Server-Timing headers", async () => {
     const app = createApp();
 
@@ -2132,7 +2229,8 @@ describe("@cirque/api routes", () => {
     const cirqueModel = liveSummary.models.find((m) => m.modelId === "cirque");
     expect(cirqueModel).toBeDefined();
     expect(cirqueModel?.maeCm).toBe(1.0);
-    expect(cirqueModel?.crpsCm).toBe(0.72);
+    // Twice the stored pinball loss, the same scale as the raw models' CRPS
+    expect(cirqueModel?.crpsCm).toBe(1.44);
     expect(cirqueModel?.coverage80pct).toBe(1);
     expect(cirqueModel?.brier12in).toBeGreaterThanOrEqual(0);
     expect(cirqueModel?.brier12in).toBeLessThanOrEqual(1);
@@ -2181,22 +2279,24 @@ describe("@cirque/api routes", () => {
       },
     } as unknown as R2Bucket;
 
-    const mock = createMockFetcher();
+    const mock = createMockFetcher({ snotelStartMs: LEDGER_SNOTEL_START_MS });
     const featuredRes = await refreshFeaturedResorts(
       { DB: mockDb, FORECAST_BUCKET: mockBucket },
       { fetchFn: mock.fetchFn, batchSize: 4 },
     );
     expect(featuredRes.failed).toEqual([]);
 
-    const intlRes = await refreshInternationalResorts(
+    const intlRes = await refreshModelOnlyResorts(
       { DB: mockDb, FORECAST_BUCKET: mockBucket },
       { fetchFn: mock.fetchFn, batchSize: 4, excludeSlugs: new Set(featuredRes.refreshed) },
     );
     expect(intlRes.failed).toEqual([]);
-    const expectedNonFeaturedIntl = RESORTS_CATALOG.filter(
-      (r) => r.country !== "US" && !featuredRes.refreshed.includes(r.slug),
-    ).length;
-    expect(intlRes.refreshed.length).toBe(expectedNonFeaturedIntl);
+    // Every resort without a station, including the ten in the US that no group used to cover
+    const expectedModelOnly = RESORTS_CATALOG.filter(
+      (r) => r.stations.length === 0 && !featuredRes.refreshed.includes(r.slug),
+    ).map((r) => r.slug);
+    expect(intlRes.refreshed.toSorted()).toEqual(expectedModelOnly.toSorted());
+    expect(intlRes.refreshed).toEqual(expect.arrayContaining(["mammoth-mountain", "jay-peak"]));
 
     // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v6
     for (const slug of ["chamonix", "zermatt", "niseko", "whistler-blackcomb"]) {
@@ -2347,7 +2447,7 @@ describe("@cirque/api routes", () => {
     expect(legacyParsed.edgeModels).toBeUndefined();
   });
 
-  it("enforces short R2 fallback TTL and preserves cacheStatus='fallback' without poisoning (#349)", async () => {
+  it("never stores a failure in R2 and ignores made-up copies stored by older versions (#349)", async () => {
     const r2Store = new Map<string, string>();
     const bucket = {
       async get(key: string) {
@@ -2368,54 +2468,40 @@ describe("@cirque/api routes", () => {
     Date.now = () => fakeNow;
     try {
       const res = await appFail.request("/v1/resorts/alta/forecast", undefined, env);
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(503);
       expect(res.headers.get("Cache-Control")).toBe("no-store");
-      const fallback = ForecastResponseSchema.parse(await res.json());
-      expect(fallback.provenance.cacheStatus).toBe("fallback");
+      expect(res.headers.get("Retry-After")).toBe(String(FORECAST_FAILURE_TTL_MS / 1000));
+      ForecastUnavailableResponseSchema.parse(await res.json());
+      expect(r2Store.size).toBe(0);
+      expect(await getCachedForecast({}, "alta")).toBeNull();
 
-      // Envelope persisted in R2 carries the 2-minute fallback TTL
-      const rawStored = r2Store.get("forecasts/alta.json");
-      expect(rawStored).toBeDefined();
-      const envelope = JSON.parse(rawStored!) as {
-        storedAt: number;
-        ttlMs?: number;
-        expiresAt?: number;
-      };
-      expect(envelope.ttlMs).toBe(FALLBACK_TTL_MS);
-      expect(envelope.expiresAt).toBe(fakeNow + FALLBACK_TTL_MS);
+      // Within 2 minutes the failure is remembered; afterwards the models are asked again
+      const callsAfterFirstFailure = failMock.openMeteoCalls();
+      expect(callsAfterFirstFailure).toBeGreaterThanOrEqual(1);
+      fakeNow += FORECAST_FAILURE_TTL_MS - 1;
+      await appFail.request("/v1/resorts/alta/forecast", undefined, env);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure);
+      fakeNow += 1;
+      await appFail.request("/v1/resorts/alta/forecast", undefined, env);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure * 2);
 
-      // In-memory read within 2 minutes preserves cacheStatus='fallback'
-      const memCached = await getCachedForecast({}, "alta");
-      expect(memCached?.provenance.cacheStatus).toBe("fallback");
+      // A made-up copy counts as missing however new it is, with or without an explicit TTL
+      const madeUp = buildFallbackForecast(getResortBySlug("solitude")!, {}, new Date(fakeNow));
+      for (const envelope of [
+        { storedAt: fakeNow - 60_000, data: madeUp },
+        { storedAt: fakeNow, expiresAt: fakeNow + 60_000, data: madeUp },
+      ]) {
+        r2Store.set("forecasts/solitude.json", JSON.stringify(envelope));
+        clearInMemoryCaches();
+        expect(await getCachedForecast(env, "solitude")).toBeNull();
+        const served = await appFail.request("/v1/resorts/solitude/forecast", undefined, env);
+        expect(served.status).toBe(503);
+      }
 
-      // R2 read within 2 minutes (after clearing in-memory cache) preserves cacheStatus='fallback'
-      clearInMemoryCaches();
-      fakeNow += 60_000;
-      const r2Cached = await getCachedForecast(env, "alta");
-      expect(r2Cached).not.toBeNull();
-      expect(r2Cached?.provenance.cacheStatus).toBe("fallback");
-
-      // Past the 2-minute fallback TTL (but well within 90m normal TTL), R2 entry must expire
-      fakeNow += FALLBACK_TTL_MS + 1000;
-      const expired = await getCachedForecast(env, "alta");
-      expect(expired).toBeNull();
-
-      // Legacy R2 envelope without ttlMs/expiresAt still enforces 2m TTL for fallback forecasts
-      r2Store.set(
-        "forecasts/solitude.json",
-        JSON.stringify({ storedAt: fakeNow - 3 * 60_000, data: fallback }),
-      );
-      expect(await getCachedForecast(env, "solitude")).toBeNull();
-      r2Store.set(
-        "forecasts/solitude.json",
-        JSON.stringify({ storedAt: fakeNow - 60_000, data: fallback }),
-      );
-      expect((await getCachedForecast(env, "solitude"))?.provenance.cacheStatus).toBe("fallback");
-
-      // Legacy R2 envelope without ttlMs/expiresAt still works with 90m default TTL and marks 'hit'
+      // Legacy R2 envelope without ttlMs/expiresAt still works with the default TTL and marks 'hit'
       const liveForecast = {
-        ...fallback,
-        provenance: { ...fallback.provenance, cacheStatus: "live" as const },
+        ...madeUp,
+        provenance: { ...madeUp.provenance, cacheStatus: "live" as const },
       };
       r2Store.set(
         "forecasts/snowbird.json",
@@ -2425,12 +2511,12 @@ describe("@cirque/api routes", () => {
       expect(legacyCached).not.toBeNull();
       expect(legacyCached?.provenance.cacheStatus).toBe("hit");
 
-      // Explicit putCachedForecast for live forecast writes 90m TTL
+      // Explicit putCachedForecast for live forecast writes FORECAST_TTL_MS
       await putCachedForecast(env, "brighton", liveForecast);
       const brightonEnv = JSON.parse(r2Store.get("forecasts/brighton.json")!) as {
         ttlMs?: number;
       };
-      expect(brightonEnv.ttlMs).toBe(90 * 60 * 1000);
+      expect(brightonEnv.ttlMs).toBe(FORECAST_TTL_MS);
     } finally {
       Date.now = originalNow;
     }
@@ -2537,7 +2623,7 @@ describe("@cirque/api routes", () => {
     expect(tinyBuckets.has("b")).toBe(true);
   });
 
-  it("emits Cache-Control headers on forecast, observations, and alerts routes with no-store on fallbacks (#349)", async () => {
+  it("emits Cache-Control headers on forecast, observations, and alerts routes with no-store on failures (#349)", async () => {
     clearInMemoryCaches();
     const okMock = createMockFetcher();
     const appOk = createApp({ fetchFn: okMock.fetchFn });
@@ -2562,7 +2648,7 @@ describe("@cirque/api routes", () => {
     expect(intlAlertsRes.status).toBe(200);
     expect(intlAlertsRes.headers.get("Cache-Control")).toBe(ALERTS_CACHE_CONTROL);
 
-    // Fallback responses emit Cache-Control: no-store
+    // Failures emit Cache-Control: no-store
     clearInMemoryCaches();
     const failMock = createMockFetcher({ failOpenMeteo: true, failSnotel: true });
     const failAllFetch: FetcherLike = async (input, init) => {
@@ -2574,7 +2660,7 @@ describe("@cirque/api routes", () => {
     const appFail = createApp({ fetchFn: failAllFetch });
 
     const fallbackForecast = await appFail.request("/v1/resorts/alta/forecast");
-    expect(fallbackForecast.status).toBe(200);
+    expect(fallbackForecast.status).toBe(503);
     expect(fallbackForecast.headers.get("Cache-Control")).toBe("no-store");
 
     const fallbackObs = await appFail.request("/v1/resorts/alta/observations");
@@ -2588,7 +2674,7 @@ describe("@cirque/api routes", () => {
     const fallbackPoint = await appFail.request(
       "/v1/forecast/point?lat=40.58&lon=-111.64&name=Fallback%20Peak",
     );
-    expect(fallbackPoint.status).toBe(200);
+    expect(fallbackPoint.status).toBe(503);
     expect(fallbackPoint.headers.get("Cache-Control")).toBe("no-store");
   });
 
@@ -2769,19 +2855,19 @@ describe("D1/R2 storage failure isolation and observability", () => {
     expect(await getCachedForecast({}, "synthetic-cap-269")).not.toBeNull();
   });
 
-  it("sets Cache-Control: no-store on /v1/compare and /v1/dashboard when any resort falls back, and deduplicates edge weight loads with waitUntil", async () => {
+  it("sets Cache-Control: no-store on /v1/compare and /v1/dashboard when resorts are unavailable, and deduplicates edge weight loads with waitUntil", async () => {
     clearInMemoryCaches();
     const failingFetch: FetcherLike = async () =>
       new Response("upstream down", { status: 503 });
     const app = createApp({ fetchFn: failingFetch });
 
     const compareRes = await app.request("/v1/compare?slugs=alta,snowbird");
-    expect(compareRes.status).toBe(200);
+    expect(compareRes.status).toBe(503);
     expect(compareRes.headers.get("Cache-Control")).toBe("no-store");
 
     clearInMemoryCaches();
     const dashboardRes = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=2");
-    expect(dashboardRes.status).toBe(200);
+    expect(dashboardRes.status).toBe(503);
     expect(dashboardRes.headers.get("Cache-Control")).toBe("no-store");
 
     // Verify fetchCompareForecasts deduplicates R2 edge-model loads per country and forwards waitUntil
@@ -2803,7 +2889,7 @@ describe("D1/R2 storage failure isolation and observability", () => {
     const waitUntilTasks: Array<Promise<unknown>> = [];
     const mock = createMockFetcher();
     const resorts = [getResortBySlug("alta")!, getResortBySlug("snowbird")!, getResortBySlug("jackson-hole")!];
-    const entries = await fetchCompareForecasts(
+    const { items, unavailableSlugs } = await fetchCompareForecasts(
       resorts,
       { FORECAST_BUCKET: mockBucket },
       {
@@ -2811,8 +2897,9 @@ describe("D1/R2 storage failure isolation and observability", () => {
         waitUntil: (p) => waitUntilTasks.push(p),
       },
     );
-    expect(entries).toHaveLength(3);
-    expect(entries.every((e) => e.cacheStatus === "live")).toBe(true);
+    expect(items).toHaveLength(3);
+    expect(items.every((item) => !item.stale)).toBe(true);
+    expect(unavailableSlugs).toEqual([]);
     expect(waitUntilTasks).toHaveLength(3);
     await Promise.all(waitUntilTasks);
     // 3 US resorts share 1 country load (2 R2 keys: short + multi-horizon), not 3x

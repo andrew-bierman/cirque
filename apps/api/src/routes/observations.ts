@@ -32,6 +32,11 @@ export function createObservationsRouter(deps?: RuntimeDeps) {
       query: t.Object({
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
+      detail: {
+        summary: "Station observations",
+        description:
+          "Only stations that reported snow depth in the last 24 hours. `missing` names fields a station did not report; their numbers are placeholders. `unavailableStations` names silent stations.",
+      },
     },
   );
 }

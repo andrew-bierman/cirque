@@ -5,6 +5,7 @@ import { SnowpackCard } from "@/components/snowpack-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getAlertSeverityTone, isSevereAlertSeverity } from "@/lib/alert-severity";
+import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import {
   STORM_SLAB_SNOW_THRESHOLD_CM,
   STORM_SLAB_WIND_THRESHOLD_KPH,
@@ -27,7 +28,6 @@ import type {
   ElevationBandKey,
   ForecastResponse,
   ObservationsResponse,
-  WeatherAlert,
 } from "@cirque/contracts";
 import {
   AlertCircle,
@@ -40,15 +40,6 @@ import {
   Wind,
 } from "lucide-react";
 
-/**
- * Fetch state of the NWS alerts feed for the active location.
- * - `loading`: first request still in flight (nothing cached)
- * - `error`: request failed and nothing is cached
- * - `unavailable`: alerts are not offered for this location (global point forecasts)
- * - `ok`: `alerts` is authoritative, including the genuine empty case
- */
-export type AlertsStatus = "loading" | "error" | "unavailable" | "ok";
-
 export function SnowpackTelemetryPanel({
   forecast,
   band,
@@ -57,6 +48,7 @@ export function SnowpackTelemetryPanel({
   observationsLoading,
   observationsError = false,
   onRetryObservations,
+  now,
   totalSwe48hMm,
 }: {
   forecast: ForecastResponse;
@@ -66,6 +58,7 @@ export function SnowpackTelemetryPanel({
   observationsLoading: boolean;
   observationsError?: boolean;
   onRetryObservations?: () => void;
+  now: number | null;
   totalSwe48hMm: number;
 }) {
   const extendedDays = band.daily.slice(2, 7);
@@ -82,6 +75,8 @@ export function SnowpackTelemetryPanel({
         isLoading={observationsLoading}
         isError={observationsError}
         onRetry={onRetryObservations}
+        timezone={forecast.timezone}
+        now={now}
         unit={unit}
         embedded
       />
@@ -141,24 +136,150 @@ export function SnowpackTelemetryPanel({
   );
 }
 
+function EmptyAdvisoriesNotice({
+  lastChecked,
+  onRetryAlerts,
+  state,
+}: {
+  lastChecked: string | null;
+  onRetryAlerts?: () => void;
+  state: AlertsSource["state"];
+}) {
+  if (state === "loading") {
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Loading weather advisories"
+        className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted"
+      >
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
+        <span>Checking NWS advisories…</span>
+      </div>
+    );
+  }
+  if (state === "unavailable") {
+    return (
+      <div
+        role="group"
+        aria-label="Alerts unavailable"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-4 text-xs text-ink-secondary"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-ink">Alerts unavailable</p>
+            <p className="text-ink-muted">
+              Could not reach the NWS advisory feed, so active advisories may not be shown.
+              {lastChecked && ` ${lastChecked}`}
+            </p>
+          </div>
+        </div>
+        {onRetryAlerts && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Retry loading alerts"
+            onClick={onRetryAlerts}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (state === "not_covered" || state === "not_offered") {
+    return (
+      <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
+        <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+        <span>
+          {state === "not_covered"
+            ? "The US National Weather Service does not cover this mountain. Check the local weather service for alerts."
+            : "NWS advisories are not available for this location."}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
+      <CheckCircle2 className="h-4 w-4 shrink-0 text-alpine" aria-hidden="true" />
+      <span>No active NWS winter weather advisories for this forecast zone.</span>
+    </div>
+  );
+}
+
+function ActiveAdvisoriesList({
+  alerts,
+  lastChecked,
+}: {
+  alerts: AlertsSource["alerts"];
+  lastChecked: string | null;
+}) {
+  return (
+    <div className="space-y-3">
+      {lastChecked && (
+        <p className="text-xs text-ink-secondary tabular-nums">
+          Alerts could not be updated. {lastChecked}
+        </p>
+      )}
+      {alerts.map((alert) => {
+        const severe = isSevereAlertSeverity(alert.severity);
+        return (
+          <div
+            key={alert.id}
+            className={cn(
+              "space-y-1.5 rounded-2xl border p-4 text-xs",
+              severe ? "border-rose/30 bg-rose/10" : "border-amber/30 bg-amber/10",
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle
+                className={cn("h-3.5 w-3.5", severe ? "text-rose" : "text-amber")}
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-ink">{alert.event}</span>
+              <Badge
+                variant={getAlertSeverityTone(alert.severity)}
+                className="bg-surface/85 capitalize"
+              >
+                {alert.severity}
+              </Badge>
+              <span className="text-ink-muted">{alert.source}</span>
+            </div>
+            <p className="font-medium text-ink-secondary">{alert.headline}</p>
+            {alert.description && (
+              <p className="text-ink-muted leading-relaxed whitespace-pre-line">
+                {alert.description}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function WindTelemetryPanel({
   forecast,
   band,
   unit,
-  alerts,
-  alertsStatus = "ok",
+  alerts: source,
+  now,
   onRetryAlerts,
   peakGust48hKph,
 }: {
   forecast: ForecastResponse;
   band: BandForecast;
   unit: UnitSystem;
-  alerts: WeatherAlert[];
-  alertsStatus?: AlertsStatus;
+  alerts: AlertsSource;
+  now: number | null;
   onRetryAlerts?: () => void;
   peakGust48hKph: number;
 }) {
   const slabAdvisory = getStormSlabAdvisory(band);
+  const { alerts, state } = source;
+  const lastChecked = formatLastChecked(source, forecast.timezone, now);
   const hasSevereAlert = alerts.some((alert) => isSevereAlertSeverity(alert.severity));
 
   return (
@@ -223,91 +344,14 @@ export function WindTelemetryPanel({
             Weather &amp; Avalanche Advisories
           </h3>
 
-          {alerts.length > 0 ? null : alertsStatus === "loading" ? (
-            <div
-              role="status"
-              aria-busy="true"
-              aria-label="Loading weather advisories"
-              className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted"
-            >
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" aria-hidden="true" />
-              <span>Checking NWS advisories…</span>
-            </div>
-          ) : alertsStatus === "error" ? (
-            <div
-              role="group"
-              aria-label="Alerts unavailable"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-4 text-xs text-ink-secondary"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
-                <div>
-                  <p className="font-semibold text-ink">Alerts unavailable</p>
-                  <p className="text-ink-muted">
-                    Could not reach the NWS advisory feed, so active advisories may not be shown.
-                  </p>
-                </div>
-              </div>
-              {onRetryAlerts && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Retry loading alerts"
-                  onClick={onRetryAlerts}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Retry
-                </Button>
-              )}
-            </div>
-          ) : alertsStatus === "unavailable" ? (
-            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-muted">
-              <Info className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-              <span>NWS advisories are not available for this location.</span>
-            </div>
+          {alerts.length > 0 ? (
+            <ActiveAdvisoriesList alerts={alerts} lastChecked={lastChecked} />
           ) : (
-            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-surface-subtle/40 px-4 py-5 text-xs text-ink-secondary">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-alpine" aria-hidden="true" />
-              <span>No active NWS winter weather advisories for this forecast zone.</span>
-            </div>
-          )}
-
-          {alerts.length > 0 && (
-            <div className="space-y-3">
-              {alerts.map((alert) => {
-                const severe = isSevereAlertSeverity(alert.severity);
-                return (
-                  <div
-                    key={alert.id}
-                    className={cn(
-                      "space-y-1.5 rounded-2xl border p-4 text-xs",
-                      severe ? "border-rose/30 bg-rose/10" : "border-amber/30 bg-amber/10",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <AlertTriangle
-                        className={cn("h-3.5 w-3.5", severe ? "text-rose" : "text-amber")}
-                        aria-hidden="true"
-                      />
-                      <span className="font-semibold text-ink">{alert.event}</span>
-                      <Badge
-                        variant={getAlertSeverityTone(alert.severity)}
-                        className="bg-surface/85 capitalize"
-                      >
-                        {alert.severity}
-                      </Badge>
-                      <span className="text-ink-muted">{alert.source}</span>
-                    </div>
-                    <p className="font-medium text-ink-secondary">{alert.headline}</p>
-                    {alert.description && (
-                      <p className="text-ink-muted leading-relaxed whitespace-pre-line">
-                        {alert.description}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <EmptyAdvisoriesNotice
+              lastChecked={lastChecked}
+              onRetryAlerts={onRetryAlerts}
+              state={state}
+            />
           )}
         </div>
       </div>
@@ -369,25 +413,25 @@ export function PhysicsTelemetryPanel({
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(snowLineM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">{snowLineRelation}</p>
+          <dd className="mt-1 text-xs text-ink-muted">{snowLineRelation}</dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Freezing Level (48h)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatElevation(freezingLevelM, unit)}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted tabular-nums">
+          <dd className="mt-1 text-xs text-ink-muted tabular-nums">
             Range: {formatElevation(minFreezeM, unit)}–{formatElevation(maxFreezeM, unit)}
-          </p>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">24h Crystal Ratio (SLR)</dt>
           <dd className="mt-1 text-lg font-semibold text-ink tabular-nums">
             {formatSlr(band.avgSlr24h)}
           </dd>
-          <div className="mt-1.5">
+          <dd className="mt-1.5">
             <SnowQualityBadge quality={band.snowQuality} compact />
-          </div>
+          </dd>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface-subtle/40 p-4">
           <dt className="text-xs text-ink-muted">Orographic Gain (48h)</dt>
@@ -398,7 +442,7 @@ export function PhysicsTelemetryPanel({
               unit,
             )}
           </dd>
-          <p className="mt-1 text-xs text-ink-muted">Summit gain over base</p>
+          <dd className="mt-1 text-xs text-ink-muted">Summit gain over base</dd>
         </div>
       </dl>
     </div>

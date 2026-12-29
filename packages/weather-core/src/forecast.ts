@@ -15,6 +15,11 @@ import {
 } from "@cirque/contracts";
 import pkg from "../package.json" with { type: "json" };
 import {
+  type OnlineCalibrationProfile,
+  applyCalibratedSnowRange,
+  resolveCalibratedHorizonModelWeights,
+} from "./calibration";
+import {
   type CirqueEdgeModelWeights,
   type ObjectBucketLike,
   type RegionalEdgeModels,
@@ -36,6 +41,30 @@ export interface ForecastEnvConfig {
   ENGINE_VERSION?: string;
   ML_MODEL_VERSION?: string;
   FORECAST_BUCKET?: ObjectBucketLike;
+}
+
+export type ForecastUnavailableReason =
+  | "upstream_status"
+  | "upstream_unreachable"
+  | "invalid_payload"
+  | "no_model_data"
+  /** The models failed moments ago, so they were not asked again. */
+  | "recent_failure";
+
+/**
+ * Thrown when no weather model output could be read. Callers may serve an earlier real
+ * forecast or answer "unavailable"; they must never substitute made-up weather.
+ */
+export class ForecastUnavailableError extends Error {
+  readonly resortSlug: string;
+  readonly reason: ForecastUnavailableReason;
+
+  constructor(resortSlug: string, reason: ForecastUnavailableReason, options?: ErrorOptions) {
+    super(`No weather model output for ${resortSlug} (${reason})`, options);
+    this.name = "ForecastUnavailableError";
+    this.resortSlug = resortSlug;
+    this.reason = reason;
+  }
 }
 
 function resolveEngineVersion(env?: ForecastEnvConfig): string {
@@ -61,9 +90,44 @@ import {
   computeWindHoldRisk,
   roundTo,
 } from "./physics";
+import { hasSnotelStation } from "./snotel";
 
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const OPEN_METEO_TIMEOUT_MS = 6000;
+const OPEN_METEO_RETRY_DELAYS_MS = [250, 750] as const;
+const MAX_RETRY_AFTER_MS = 2000;
+const RETRYABLE_UPSTREAM_STATUSES = new Set([429]);
+
+function parseRetryAfterMs(headerValue: string | null, maxMs: number): number | null {
+  if (!headerValue) return null;
+  const seconds = Number(headerValue.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(Math.round(seconds * 1000), maxMs);
+}
+
+/**
+ * Fetches an Open-Meteo URL and retries transient rate-limit/gateway responses with bounded backoff.
+ */
+async function fetchOpenMeteoWithRetry(
+  fetchFn: FetcherLike,
+  url: string,
+  retryDelaysMs: readonly number[] = OPEN_METEO_RETRY_DELAYS_MS,
+): Promise<Response> {
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    const response = await fetchFn(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
+    });
+    if (response.ok || !RETRYABLE_UPSTREAM_STATUSES.has(response.status) || attempt === retryDelaysMs.length) {
+      return response;
+    }
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), MAX_RETRY_AFTER_MS);
+    await response.body?.cancel().catch(() => {});
+    const delayMs = retryAfterMs ?? retryDelaysMs[attempt] ?? 250;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  throw new Error("Unreachable retry loop termination");
+}
 
 export const EUROPEAN_COUNTRIES = new Set(["FR", "CH", "AT", "IT", "NO", "SE", "DE", "AD", "ES"]);
 
@@ -136,36 +200,29 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
 
 const MODEL_SPECS_BY_ID = new Map(MODEL_SPECS.map((m) => [m.openMeteoId, m]));
 
-/**
- * Horizon-bucket consensus weights synced from slr-rf-lgbm-v2 / biasBlend training.
- */
-const HORIZON_MODEL_WEIGHTS: Record<"short" | "mid" | "extended", Record<string, number>> = {
-  short: {
-    ecmwf_ifs: 0.1659,
-    noaa_hrrr: 0.2027,
-    noaa_nbm: 0.2075,
-    dwd_icon: 0.1573,
-    noaa_gfs: 0.1286,
-  },
-  mid: {
-    ecmwf_ifs: 0.1512,
-    noaa_hrrr: 0.1998,
-    noaa_nbm: 0.1732,
-    dwd_icon: 0.1714,
-    noaa_gfs: 0.1579,
-  },
-  extended: {
-    ecmwf_ifs: 0.1677,
-    noaa_hrrr: 0.195,
-    noaa_nbm: 0.2006,
-    dwd_icon: 0.1747,
-    noaa_gfs: 0.1266,
-  },
-};
-
-function getHorizonModelWeight(modelId: string, fallbackWeight: number, horizonHours: number): number {
+function resolveModelWeightForHorizon(
+  weightsByBucket: Record<"short" | "mid" | "extended", Map<string, number>>,
+  modelId: string,
+  fallbackWeight: number,
+  horizonHours: number,
+): number {
   const bucket = horizonHours <= 24 ? "short" : horizonHours <= 48 ? "mid" : "extended";
-  return HORIZON_MODEL_WEIGHTS[bucket][modelId] ?? fallbackWeight;
+  return weightsByBucket[bucket].get(modelId) ?? fallbackWeight;
+}
+
+function buildHorizonWeightMaps(
+  models: readonly RawModelSeries[],
+  calibration?: OnlineCalibrationProfile,
+): Record<"short" | "mid" | "extended", Map<string, number>> {
+  const descriptors = models.map((m) => ({
+    modelId: m.spec.modelId,
+    baseWeight: m.spec.baseWeight,
+  }));
+  return {
+    short: resolveCalibratedHorizonModelWeights(descriptors, 24, calibration),
+    mid: resolveCalibratedHorizonModelWeights(descriptors, 48, calibration),
+    extended: resolveCalibratedHorizonModelWeights(descriptors, 72, calibration),
+  };
 }
 
 interface OpenMeteoPayload {
@@ -175,7 +232,7 @@ interface OpenMeteoPayload {
   hourly?: Record<string, Array<number | null> | string[] | undefined>;
 }
 
-interface RawModelSeries {
+export interface RawModelSeries {
   spec: OpenMeteoModelSpec;
   tempC: Array<number | null>;
   rhPct: Array<number | null>;
@@ -211,6 +268,7 @@ interface BandHourModelOutput {
   scourFactor: number;
   /** False when the model reported no precipitation value for this hour (missing, not dry). */
   hasPrecip: boolean;
+  temp700mbC: number | null;
 }
 
 function isWithinConus(lat: number, lon: number): boolean {
@@ -246,6 +304,22 @@ export function selectModelsForResort(resort: Resort): OpenMeteoModelSpec[] {
   }));
 }
 
+/**
+ * Magnitude ceilings for raw samples, matching the edge model's serving ceilings. A
+ * finite-but-absurd reading (1e308 is the largest double JSON can carry) is not a missing sample,
+ * so the elevation, exposure, gust and snow-ratio factors downstream would scale it to Infinity
+ * and the answer would fail its own schema. Samples beyond these ceilings are treated as missing,
+ * exactly like a NaN.
+ */
+const MAX_SERIES_MAGNITUDE: Partial<Record<string, number>> = {
+  temperature_2m: 150,
+  temperature_850hPa: 150,
+  temperature_700hPa: 150,
+  precipitation: 10_000,
+  wind_speed_10m: 1_000,
+  wind_gusts_10m: 1_000,
+};
+
 function getNumericSeries(
   hourly: Record<string, Array<number | null> | string[] | undefined>,
   field: string,
@@ -255,11 +329,21 @@ function getNumericSeries(
   const suffixed = hourly[`${field}_${openMeteoId}`];
   const series: unknown[] | undefined = Array.isArray(suffixed) ? suffixed : hourly[field];
   if (Array.isArray(series)) {
-    // Anything but a finite number (strings, 1e999 -> Infinity) is a missing sample
-    return series.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null));
+    const maxMagnitude = MAX_SERIES_MAGNITUDE[field];
+    // Anything but a finite number in range (strings, 1e999 -> Infinity, 1e308) is a missing sample
+    return series.map((v) =>
+      typeof v === "number" &&
+      Number.isFinite(v) &&
+      (maxMagnitude === undefined || Math.abs(v) <= maxMagnitude)
+        ? v
+        : null,
+    );
   }
   return new Array<number | null>(length).fill(null);
 }
+
+/** Hours of the first 24 that need a temperature and precipitation from at least one model. */
+const MIN_FIRST_DAY_HOURS_WITH_DATA = 18;
 
 function hasAnyFiniteValue(arr: Array<number | null>): boolean {
   return arr.some((v) => typeof v === "number" && Number.isFinite(v));
@@ -358,18 +442,20 @@ function computeModelHourForBand(
 
   const temp850mbC = series.temp850mbC?.[hourIdx];
   const temp700mbC = series.temp700mbC?.[hourIdx];
-  const { isInversion } = computeEffectiveLapseRateCPerKm({
+  const { lapseRateCPerKm, isInversion } = computeEffectiveLapseRateCPerKm({
     gridTempC: rawTemp,
     rhPct,
     precipMm: gridPrecip,
     windKph: gridWind,
     temp850mbC,
     temp700mbC,
+    gridElevM,
   });
   const tempC = computeLapseAdjustedTempC(rawTemp, gridElevM, band.elevationM, rhPct, gridPrecip, {
     windKph: gridWind,
     temp850mbC,
     temp700mbC,
+    gridElevM,
   });
   const windKph = computeBandWindKph(
     gridWind,
@@ -381,10 +467,18 @@ function computeModelHourForBand(
   const gustRatio = gridWind > 0 ? gridGust / gridWind : 1.45;
   const windGustKph = roundTo(Math.max(windKph, windKph * clamp(gustRatio, 1.15, 2.1)), 1);
   const apparentTempC = computeApparentTempC(tempC, windKph, rhPct);
-  const precipMm = computeOrographicPrecipMm(gridPrecip, gridElevM, band.elevationM);
+  const precipMm = computeOrographicPrecipMm(gridPrecip, gridElevM, band.elevationM, {
+    windKph: gridWind,
+    windDirDeg,
+    aspectDeg: band.aspectDeg,
+    slopeDeg: band.slopeDeg,
+  });
   const wetBulbC = computeWetBulbTempC(tempC, rhPct);
   const snowFraction = computeSnowFraction(wetBulbC);
-  const snowLineM = computeSnowLineM(freezingLevelM, tempC, rhPct, band.elevationM);
+  const snowLineM = computeSnowLineM(freezingLevelM, tempC, rhPct, band.elevationM, {
+    precipMm,
+    lapseRateCPerKm,
+  });
   const slr = computeLearnedSlr({
     tempC,
     windKph,
@@ -392,9 +486,14 @@ function computeModelHourForBand(
     elevationM: band.elevationM,
     precipMm,
     snowFraction,
+    temp700mbC,
   });
   // 1 mm SWE = 0.1 cm liquid depth * SLR -> snowfall cm, attenuated for ridge wind-scour
-  const scourFactor = computeRidgeWindScourFactor(band.key, windGustKph);
+  const scourFactor = computeRidgeWindScourFactor(band.key, windGustKph, {
+    tempC,
+    windDirDeg,
+    aspectDeg: band.aspectDeg,
+  });
   const snowfallCm =
     precipMm > 0 && snowFraction > 0.05
       ? roundTo(precipMm * 0.1 * snowFraction * slr * scourFactor, 2)
@@ -425,15 +524,37 @@ function computeModelHourForBand(
     isInversion,
     scourFactor,
     hasPrecip: typeof rawPrecip === "number" && Number.isFinite(rawPrecip),
+    temp700mbC: typeof temp700mbC === "number" && Number.isFinite(temp700mbC) ? temp700mbC : null,
   };
+}
+
+/** At or below this window precipitation, the headline uses the hourly physics total. */
+export const SNOWFALL_PHYSICS_BLEND_START_MM = 2;
+/** At or above this window precipitation, the headline uses the ML median unchanged. */
+export const SNOWFALL_PHYSICS_BLEND_END_MM = 10;
+
+/**
+ * Weight of the ML median against the hourly physics total for a forecast window.
+ * Dry and trace windows (< 2 mm) stay on hourly physics so the model cannot invent
+ * snowfall when none is forecast; windows >= 10 mm keep the ML median unchanged.
+ */
+export function snowfallMlBlendWeight(precipMm: number): number {
+  if (!Number.isFinite(precipMm) || precipMm <= SNOWFALL_PHYSICS_BLEND_START_MM) return 0;
+  if (precipMm >= SNOWFALL_PHYSICS_BLEND_END_MM) return 1;
+  return (
+    (precipMm - SNOWFALL_PHYSICS_BLEND_START_MM) /
+    (SNOWFALL_PHYSICS_BLEND_END_MM - SNOWFALL_PHYSICS_BLEND_START_MM)
+  );
 }
 
 function evaluateMlWindow(params: {
   hourly: HourlyPoint[];
   hourlyRhPct: number[];
+  hourlyTemp700mbC: Array<number | null>;
   /** Index into the raw model series for each `hourly` entry. */
   sourceHours: number[];
   models: RawModelSeries[];
+  weightsByBucket: Record<"short" | "mid" | "extended", Map<string, number>>;
   gridElevM: number;
   band: ElevationBand;
   startIdx: number;
@@ -444,8 +565,10 @@ function evaluateMlWindow(params: {
   const {
     hourly,
     hourlyRhPct,
+    hourlyTemp700mbC,
     sourceHours,
     models,
+    weightsByBucket,
     gridElevM,
     band,
     startIdx,
@@ -475,45 +598,92 @@ function evaluateMlWindow(params: {
       if (raw === null || raw === undefined || !Number.isFinite(raw)) continue;
       validHours += 1;
       const p = Math.max(0, raw);
-      sum += computeOrographicPrecipMm(p, gridElevM, band.elevationM);
+      const gridWind = Math.max(0, m.windKph[h] ?? 15);
+      const windDirDeg = clamp(m.windDirDeg[h] ?? 290, 0, 360);
+      sum += computeOrographicPrecipMm(p, gridElevM, band.elevationM, {
+        windKph: gridWind,
+        windDirDeg,
+        aspectDeg: band.aspectDeg,
+        slopeDeg: band.slopeDeg,
+      });
     }
     if (validHours > 0) {
-      precipEntries.push({ value: sum, weight: m.spec.baseWeight, validHours });
+      precipEntries.push({
+        value: sum,
+        weight: resolveModelWeightForHorizon(
+          weightsByBucket,
+          m.spec.modelId,
+          m.spec.baseWeight,
+          horizonHours,
+        ),
+        validHours,
+      });
     }
   }
   const fullCoveragePrecips = precipEntries.filter((e) => e.validHours >= minCoverageHours);
   const modelPrecips = fullCoveragePrecips.length > 0 ? fullCoveragePrecips : precipEntries;
   const precipSpreadMm = weightedMeanAndStd(modelPrecips).std;
 
-  const usePrecipWeight = precipMm > 0;
+  // Compute phase partitioning hour-by-hour before aggregating so frontal rain-to-snow transitions
+  // do not suffer Jensen's-inequality distortion from averaging warm rain and cold snow hours.
+  let snowPrecipSum = 0;
+  let snowFracMeanSum = 0;
+  const hourlySnowFracs = new Array<number>(slice.length);
+  for (let idx = 0; idx < slice.length; idx++) {
+    const pt = slice[idx]!;
+    const rh = clamp(hourlyRhPct[startIdx + idx] ?? 78, 10, 100);
+    const sf = computeSnowFraction(computeWetBulbTempC(pt.tempC, rh));
+    hourlySnowFracs[idx] = sf;
+    snowPrecipSum += pt.precipMm * sf;
+    snowFracMeanSum += sf;
+  }
+
+  const useSnowPrecipWeight = snowPrecipSum > 0;
+  const usePrecipWeight = !useSnowPrecipWeight && precipMm > 0;
   let weightSum = 0;
   let tempSum = 0;
   let rhSum = 0;
   let windSum = 0;
+  let temp700Sum = 0;
+  let temp700WeightSum = 0;
   const windDirItems: Array<{ value: number; weight: number }> = [];
 
   for (let idx = 0; idx < slice.length; idx++) {
     const pt = slice[idx]!;
-    const w = usePrecipWeight ? pt.precipMm : 1;
+    const w = useSnowPrecipWeight
+      ? pt.precipMm * hourlySnowFracs[idx]!
+      : usePrecipWeight
+        ? pt.precipMm
+        : 1;
     weightSum += w;
     tempSum += pt.tempC * w;
     rhSum += (hourlyRhPct[startIdx + idx] ?? 78) * w;
     windSum += pt.windKph * w;
+    const t700 = hourlyTemp700mbC[startIdx + idx];
+    if (t700 !== null && t700 !== undefined && Number.isFinite(t700)) {
+      temp700Sum += t700 * w;
+      temp700WeightSum += w;
+    }
     windDirItems.push({ value: pt.windDirDeg, weight: w });
   }
 
   const denom = weightSum > 0 ? weightSum : slice.length;
   const tempC = tempSum / denom;
+  const temp700mbC = temp700WeightSum > 0 ? temp700Sum / temp700WeightSum : undefined;
   const rhPct = clamp(rhSum / denom, 10, 100);
   const windKph = Math.max(0, windSum / denom);
   const windDirDeg = weightedCircularMeanDeg(windDirItems);
-  const snowFraction = computeSnowFraction(computeWetBulbTempC(tempC, rhPct));
+  const snowFraction =
+    precipMm > 0
+      ? clamp(snowPrecipSum / precipMm, 0, 1)
+      : clamp(snowFracMeanSum / slice.length, 0, 1);
 
   const mlOut = evaluateCirqueEdgeModel(
     {
       precipMm,
       precipSpreadMm,
       tempC,
+      temp700mbC,
       rhPct,
       windKph,
       windDirDeg,
@@ -526,12 +696,58 @@ function evaluateMlWindow(params: {
     weights,
   );
 
+  let physicsP10Cm = 0;
+  let physicsP50Cm = 0;
+  let physicsP90Cm = 0;
+  for (const pt of slice) {
+    physicsP10Cm += pt.snowP10Cm;
+    physicsP50Cm += pt.snowfallCm;
+    physicsP90Cm += pt.snowP90Cm;
+  }
+
+  const mlWeight = snowfallMlBlendWeight(precipMm);
+  if (mlWeight <= 0) {
+    return {
+      p10Cm: roundTo(physicsP10Cm, 1),
+      p50Cm: roundTo(physicsP50Cm, 1),
+      p90Cm: roundTo(physicsP90Cm, 1),
+      slrP50: mlOut.slrP50,
+    };
+  }
+  if (mlWeight >= 1) {
+    return {
+      p10Cm: roundTo(mlOut.snowP10Cm, 1),
+      p50Cm: roundTo(mlOut.snowP50Cm, 1),
+      p90Cm: roundTo(mlOut.snowP90Cm, 1),
+      slrP50: mlOut.slrP50,
+    };
+  }
+
+  const lerpSnow = (physicsCm: number, mlCm: number) =>
+    roundTo(physicsCm + (mlCm - physicsCm) * mlWeight, 1);
+  const p50Cm = lerpSnow(physicsP50Cm, mlOut.snowP50Cm);
   return {
-    p10Cm: roundTo(mlOut.snowP10Cm, 1),
-    p50Cm: roundTo(mlOut.snowP50Cm, 1),
-    p90Cm: roundTo(mlOut.snowP90Cm, 1),
+    p10Cm: roundTo(Math.min(p50Cm, lerpSnow(physicsP10Cm, mlOut.snowP10Cm)), 1),
+    p50Cm,
+    p90Cm: roundTo(Math.max(p50Cm, lerpSnow(physicsP90Cm, mlOut.snowP90Cm)), 1),
     slrP50: mlOut.slrP50,
   };
+}
+
+/**
+ * Overnight share of a snow total. The ML total replaces the hourly sum, so the overnight hours are
+ * scaled to it; otherwise "overnight" could exceed the total it is part of.
+ */
+function computeOvernightSnowCm(
+  points: HourlyPoint[],
+  mlTotalCm: number | undefined,
+): number {
+  const sumSnow = (pts: HourlyPoint[]) => roundTo(pts.reduce((sum, p) => sum + p.snowfallCm, 0), 1);
+  const overnightCm = sumSnow(points.filter((p) => isOvernightHour(parseIsoHour(p.time))));
+  if (mlTotalCm === undefined) return overnightCm;
+  const totalCm = sumSnow(points);
+  if (totalCm <= 0) return 0;
+  return roundTo(Math.min(mlTotalCm, overnightCm * (mlTotalCm / totalCm)), 1);
 }
 
 function buildDailySummary(
@@ -562,18 +778,7 @@ function buildDailySummary(
     );
   const snowTotal = calibrated.p50Cm;
 
-  const rawOvernightSnowCm = roundTo(
-    points
-      .filter((p) => isOvernightHour(parseIsoHour(p.time)))
-      .reduce((sum, p) => sum + p.snowfallCm, 0),
-    1,
-  );
-  const overnightSnowCm =
-    mlRange && rawSnowTotal > 0
-      ? roundTo(Math.min(snowTotal, rawOvernightSnowCm * (snowTotal / rawSnowTotal)), 1)
-      : mlRange
-        ? 0
-        : rawOvernightSnowCm;
+  const overnightSnowCm = computeOvernightSnowCm(points, mlRange?.p50Cm);
   const daytimeSnowCm = roundTo(Math.max(0, snowTotal - overnightSnowCm), 1);
   const precipMm = roundTo(
     points.reduce((sum, p) => sum + p.precipMm, 0),
@@ -658,7 +863,7 @@ function buildDailySummaryText(
       : windMaxKph >= 30
         ? "with moderate alpine winds."
         : "with light mountain winds.";
-  return `${roundTo(snowCm, 0)} cm of ${qualityLabel}${slrNote} ${windNote}`;
+  return `${roundTo(snowCm, 1)} cm of ${qualityLabel}${slrNote} ${windNote}`;
 }
 
 /**
@@ -741,18 +946,35 @@ function buildBandForecast(params: {
   band: ElevationBand;
   times: string[];
   models: RawModelSeries[];
+  weightsByBucket: Record<"short" | "mid" | "extended", Map<string, number>>;
   gridElevM: number;
   modelAgreementPct: number;
   edgeModels?: RegionalEdgeModels;
+  calibration?: OnlineCalibrationProfile;
+  /** Snow line by source hour, taken from the mid band. */
+  mountainSnowLineM?: ReadonlyMap<number, number>;
 }): {
   forecast: BandForecast;
+  snowLineBySourceHour: Map<number, number>;
   hours24: number;
   hours48: number;
   perModelTotals: Map<string, { snow24hCm: number; snow48hCm: number; snow7dCm: number }>;
 } {
-  const { band, times, models, gridElevM, modelAgreementPct, edgeModels } = params;
+  const {
+    band,
+    times,
+    models,
+    weightsByBucket,
+    gridElevM,
+    modelAgreementPct,
+    edgeModels,
+    calibration,
+    mountainSnowLineM,
+  } = params;
+  const snowLineBySourceHour = new Map<number, number>();
   const hourly: HourlyPoint[] = [];
   const hourlyRhPct: number[] = [];
+  const hourlyTemp700mbC: Array<number | null> = [];
   const sourceHours: number[] = [];
   const perModelTotals = new Map<
     string,
@@ -791,7 +1013,12 @@ function buildBandForecast(params: {
         if (out.scourFactor < 1 && out.snowfallCm > 0) hasScour24h = true;
         if (out.isInversion) hasInversion24h = true;
       }
-      const weight = getHorizonModelWeight(model.spec.modelId, model.spec.baseWeight, i + 1);
+      const weight = resolveModelWeightForHorizon(
+        weightsByBucket,
+        model.spec.modelId,
+        model.spec.baseWeight,
+        i + 1,
+      );
       outputs.push({ modelId: model.spec.modelId, weight, out });
 
       const totals = perModelTotals.get(model.spec.modelId);
@@ -857,6 +1084,11 @@ function buildBandForecast(params: {
     const rhStats = weightedMeanAndStd(
       outputs.map((o) => ({ value: o.out.rhPct, weight: o.weight })),
     );
+    const temp700Items = outputs.flatMap((o) =>
+      o.out.temp700mbC !== null ? [{ value: o.out.temp700mbC, weight: o.weight }] : [],
+    );
+    const temp700Mean =
+      temp700Items.length > 0 ? weightedMeanAndStd(temp700Items).mean : null;
 
     const snowSlrItems = outputs
       .filter((o) => o.out.slr > 0)
@@ -878,6 +1110,11 @@ function buildBandForecast(params: {
       snowFraction: fracStats.mean,
     });
 
+    // A snow line is one height for the whole mountain, so every band reports the mid band's
+    const snowLineM =
+      mountainSnowLineM?.get(i) ?? Math.round(Math.max(0, snowLineStats.mean));
+    snowLineBySourceHour.set(i, snowLineM);
+
     hourly.push({
       time,
       tempC,
@@ -891,13 +1128,14 @@ function buildBandForecast(params: {
       windGustKph: roundTo(Math.max(windKph, gustStats.mean), 1),
       windDirDeg: Math.round(windDirMeanDeg) % 360,
       freezingLevelM: Math.round(freezingStats.mean),
-      snowLineM: Math.round(Math.max(0, snowLineStats.mean)),
+      snowLineM,
       precipProbPct: Math.round(clamp(probStats.mean, 0, 100)),
       cloudCoverPct: Math.round(clamp(cloudStats.mean, 0, 100)),
       visibilityM: Math.round(Math.max(100, visStats.mean)),
       snowQuality,
     });
     hourlyRhPct.push(clamp(rhStats.mean, 10, 100));
+    hourlyTemp700mbC.push(temp700Mean);
     sourceHours.push(i);
   }
 
@@ -927,7 +1165,20 @@ function buildBandForecast(params: {
           : horizonHours <= 48
             ? totals.hours48
             : totals.hours7d;
-      return validHours > 0 ? [{ value, weight: m.spec.baseWeight, validHours }] : [];
+      return validHours > 0
+        ? [
+            {
+              value,
+              weight: resolveModelWeightForHorizon(
+                weightsByBucket,
+                m.spec.modelId,
+                m.spec.baseWeight,
+                horizonHours,
+              ),
+              validHours,
+            },
+          ]
+        : [];
     });
     const fullCoverage = entries.filter((entry) => entry.validHours >= minCoverageHours);
     return fullCoverage.length > 0 ? fullCoverage : entries;
@@ -946,8 +1197,10 @@ function buildBandForecast(params: {
     ? evaluateMlWindow({
         hourly,
         hourlyRhPct,
+        hourlyTemp700mbC,
         sourceHours,
         models,
+        weightsByBucket,
         gridElevM,
         band,
         startIdx: 0,
@@ -957,16 +1210,19 @@ function buildBandForecast(params: {
       })
     : null;
 
-  const snow24h = ml24
+  const rawSnow24h = ml24
     ? { p10Cm: ml24.p10Cm, p50Cm: ml24.p50Cm, p90Cm: ml24.p90Cm }
     : computeHorizonRange(slice24, 24);
+  const snow24h = applyCalibratedSnowRange(rawSnow24h, calibration, 24);
 
   const rawMl48 = activeMlMh
     ? evaluateMlWindow({
         hourly,
         hourlyRhPct,
+        hourlyTemp700mbC,
         sourceHours,
         models,
+        weightsByBucket,
         gridElevM,
         band,
         startIdx: 0,
@@ -976,20 +1232,21 @@ function buildBandForecast(params: {
       })
     : null;
 
-  const snow48h = rawMl48
-    ? (() => {
-        const p50Cm = roundTo(Math.max(snow24h.p50Cm, rawMl48.p50Cm), 1);
-        const p10Cm = roundTo(Math.min(p50Cm, Math.max(snow24h.p10Cm, rawMl48.p10Cm)), 1);
-        const p90Cm = roundTo(Math.max(p50Cm, snow24h.p90Cm, rawMl48.p90Cm), 1);
-        return { p10Cm, p50Cm, p90Cm };
-      })()
+  const uncalibratedSnow48h = rawMl48
+    ? { p10Cm: rawMl48.p10Cm, p50Cm: rawMl48.p50Cm, p90Cm: rawMl48.p90Cm }
     : computeHorizonRange(slice48, 48);
+  const calSnow48h = applyCalibratedSnowRange(uncalibratedSnow48h, calibration, 48);
+  const snow48h = (() => {
+    const p50Cm = roundTo(Math.max(snow24h.p50Cm, calSnow48h.p50Cm), 1);
+    const p10Cm = roundTo(Math.min(p50Cm, Math.max(snow24h.p10Cm, calSnow48h.p10Cm)), 1);
+    const p90Cm = roundTo(Math.max(p50Cm, snow24h.p90Cm, calSnow48h.p90Cm), 1);
+    return { p10Cm, p50Cm, p90Cm };
+  })();
 
-  const snowOvernightCm = roundTo(
-    slice24
-      .filter((p) => isOvernightHour(parseIsoHour(p.time)))
-      .reduce((sum, p) => sum + p.snowfallCm, 0),
-    1,
+  const hasShortOverride = ml24 !== null || Boolean(calibration?.horizons.short.active);
+  const snowOvernightCm = computeOvernightSnowCm(
+    slice24,
+    hasShortOverride ? snow24h.p50Cm : undefined,
   );
 
   const snow24Hours = slice24.filter((p) => p.snowfallCm > 0.05);
@@ -1036,44 +1293,86 @@ function buildBandForecast(params: {
     else byDate.set(dateKey, { startIdx: idx, pts: [pt] });
   }
   const daily: DailySummary[] = [];
+  let mlSnow7dCm = 0;
   let dayIdx = 0;
   for (const [date, entry] of byDate.entries()) {
     if (daily.length >= 15) break;
     const dayWeights = dayIdx === 0 ? activeMlShort : activeMlMh;
-    const mlDay = dayWeights
-      ? evaluateMlWindow({
-          hourly,
-          hourlyRhPct,
-          sourceHours,
-          models,
-          gridElevM,
-          band,
-          startIdx: entry.startIdx,
-          endIdx: entry.startIdx + entry.pts.length,
-          horizonHours: (dayIdx + 1) * 24,
-          weights: dayWeights,
-        })
+    const dayHorizonHours = (dayIdx + 1) * 24;
+    const evaluateDayUntil = (endIdx: number) =>
+      dayWeights
+        ? evaluateMlWindow({
+            hourly,
+            hourlyRhPct,
+            hourlyTemp700mbC,
+            sourceHours,
+            models,
+            weightsByBucket,
+            gridElevM,
+            band,
+            startIdx: entry.startIdx,
+            endIdx,
+            horizonHours: dayHorizonHours,
+            weights: dayWeights,
+          })
+        : undefined;
+    const dayEndIdx = entry.startIdx + entry.pts.length;
+    const mlDay = evaluateDayUntil(dayEndIdx);
+    const calibratedMlDay = mlDay
+      ? applyCalibratedSnowRange(mlDay, calibration, dayHorizonHours)
       : undefined;
-    daily.push(buildDailySummary(date, entry.pts, modelAgreementPct, dayIdx, mlDay));
+    // Day one starts now, not at midnight, so 168 hours end partway through an eighth date
+    if (dayEndIdx <= hours168) {
+      mlSnow7dCm += calibratedMlDay?.p50Cm ?? 0;
+    } else if (entry.startIdx < hours168) {
+      const partialDay = evaluateDayUntil(hours168);
+      mlSnow7dCm += partialDay
+        ? applyCalibratedSnowRange(partialDay, calibration, dayHorizonHours).p50Cm
+        : 0;
+    }
+    const daySummary = buildDailySummary(
+      date,
+      entry.pts,
+      modelAgreementPct,
+      dayIdx,
+      calibratedMlDay,
+    );
+    if (!calibratedMlDay && calibration) {
+      const calDaySnow = applyCalibratedSnowRange(daySummary.snow, calibration, dayHorizonHours);
+      const overnightSnowCm = computeOvernightSnowCm(entry.pts, calDaySnow.p50Cm);
+      daily.push({
+        ...daySummary,
+        snow: calDaySnow,
+        overnightSnowCm,
+        daytimeSnowCm: roundTo(Math.max(0, calDaySnow.p50Cm - overnightSnowCm), 1),
+        summary: buildDailySummaryText(
+          calDaySnow.p50Cm,
+          daySummary.snowQuality,
+          daySummary.windMaxKph,
+          daySummary.avgSlr,
+        ),
+      });
+    } else {
+      daily.push(daySummary);
+    }
     dayIdx++;
   }
 
-  const snow7d = activeMlShort
-    ? (() => {
-        const sum7dP50 = roundTo(
-          daily.slice(0, 7).reduce((s, d) => s + d.snow.p50Cm, 0),
-          1,
-        );
-        const p50Cm = roundTo(Math.max(snow48h.p50Cm, sum7dP50), 1);
-        const spread7d = weightedMeanAndStd(getModelSpreadItems(168, slice7d.length)).std;
-        const cal7d = calibrateSnowRange(p50Cm, spread7d, 168);
-        return {
-          p10Cm: roundTo(Math.min(p50Cm, Math.max(snow48h.p10Cm, cal7d.p10Cm)), 1),
-          p50Cm,
-          p90Cm: roundTo(Math.max(p50Cm, snow48h.p90Cm, cal7d.p90Cm), 1),
-        };
-      })()
-    : computeHorizonRange(slice7d, 168);
+  const snow7d = (() => {
+    const raw7d = activeMlShort
+      ? (() => {
+          const p50Cm = roundTo(Math.max(snow48h.p50Cm, mlSnow7dCm), 1);
+          const spread7d = weightedMeanAndStd(getModelSpreadItems(168, slice7d.length)).std;
+          return calibrateSnowRange(p50Cm, spread7d, 168);
+        })()
+      : applyCalibratedSnowRange(computeHorizonRange(slice7d, 168), calibration, 168);
+    const p50Cm = roundTo(Math.max(snow48h.p50Cm, raw7d.p50Cm), 1);
+    return {
+      p10Cm: roundTo(Math.min(p50Cm, Math.max(snow48h.p10Cm, raw7d.p10Cm)), 1),
+      p50Cm,
+      p90Cm: roundTo(Math.max(p50Cm, snow48h.p90Cm, raw7d.p90Cm), 1),
+    };
+  })();
 
   const microclimateNotes: string[] = [];
   if (band.key === "summit" && hasScour24h) {
@@ -1110,11 +1409,13 @@ function buildBandForecast(params: {
     hours24,
     hours48,
     perModelTotals,
+    snowLineBySourceHour,
   };
 }
 
 function computeModelAgreementPct(
   models: RawModelSeries[],
+  weightsByBucket: Record<"short" | "mid" | "extended", Map<string, number>>,
   midBand: ElevationBand,
   gridElevM: number,
   horizonHours: number,
@@ -1130,7 +1431,17 @@ function computeModelAgreementPct(
       sum += out.snowfallCm;
       validHours += 1;
     }
-    if (validHours > 0) totals.push({ value: sum, weight: m.spec.baseWeight });
+    if (validHours > 0) {
+      totals.push({
+        value: sum,
+        weight: resolveModelWeightForHorizon(
+          weightsByBucket,
+          m.spec.modelId,
+          m.spec.baseWeight,
+          horizonHours,
+        ),
+      });
+    }
   }
   const { mean, std } = weightedMeanAndStd(totals);
   if (mean < 1.0) {
@@ -1192,20 +1503,22 @@ function buildBriefing(params: {
   const qualityLabel = mid.snowQuality.replaceAll("_", " ");
   const headline =
     snow24 >= 2
-      ? `${snow24} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
-      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 0)} cm in the 7-day outlook.`;
+      ? `${roundTo(mid.snow24h.p50Cm, 1)} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
+      : `Dry alpine conditions at ${resort.bands.mid.label} with ${roundTo(mid.snow7d.p50Cm, 1)} cm in the 7-day outlook.`;
 
   const slrNote =
     mid.avgSlr24h >= 8
       ? `${mid.avgSlr24h}:1 SLR ${qualityLabel}`
       : "Settled pack with dry surface snow";
-  const avgSnowLine =
-    mid.daily[0] !== undefined
+  // The same hour the snow line cards show
+  const snowLineM =
+    mid.hourly[0]?.snowLineM ??
+    (mid.daily[0] !== undefined
       ? Math.round((mid.daily[0].snowLineMinM + mid.daily[0].snowLineMaxM) / 2)
-      : resort.bands.base.elevationM;
+      : resort.bands.base.elevationM);
   const windScourNote =
     maxSummitGust > 55 ? " Ridge wind-scour/leeward loading expected above treeline." : "";
-  const snowQualityNote = `${slrNote}; snow line near ${avgSnowLine.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
+  const snowQualityNote = `${slrNote}; snow line near ${snowLineM.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
 
   return {
     headline,
@@ -1217,118 +1530,8 @@ function buildBriefing(params: {
   };
 }
 
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
-/**
- * Deterministic fallback forecast when upstream Open-Meteo is unreachable or rate-limited.
- */
-export function buildFallbackForecast(
-  resort: Resort,
-  env: ForecastEnvConfig,
-  now: Date = new Date(),
-): ForecastResponse {
-  const dateSeed = now.toISOString().slice(0, 10);
-  const seed = hashSeed(`${resort.slug}:${dateSeed}`);
-  const activeSpecs = selectModelsForResort(resort);
-  const baseDateUtc = new Date(`${dateSeed}T00:00:00Z`);
-
-  const times: string[] = [];
-  for (let h = 0; h < 168; h++) {
-    const dt = new Date(baseDateUtc.getTime() + h * 3600 * 1000);
-    times.push(dt.toISOString().slice(0, 16));
-  }
-
-  // Latitude-calibrated cool-season baseline temperature at mid elevation
-  const latFactor = clamp((Math.abs(resort.latitude) - 38) * 0.25, -1, 3);
-  const midElevM = resort.bands.mid.elevationM;
-  const baseGridTemp = -3.2 - latFactor - ((midElevM - 2200) / 1000) * 4.5;
-  const stormWavePhase = (seed % 36) / 6;
-
-  const syntheticModels: RawModelSeries[] = activeSpecs.map((spec, modelIdx) => {
-    const modelBias = (modelIdx - 1.5) * 0.14;
-    const tempC: Array<number | null> = [];
-    const rhPct: Array<number | null> = [];
-    const precipMm: Array<number | null> = [];
-    const precipProbPct: Array<number | null> = [];
-    const cloudCoverPct: Array<number | null> = [];
-    const visibilityM: Array<number | null> = [];
-    const windKph: Array<number | null> = [];
-    const windGustKph: Array<number | null> = [];
-    const windDirDeg: Array<number | null> = [];
-    const freezingLevelM: Array<number | null> = [];
-
-    const maxHours = spec.openMeteoId === "ncep_hrrr_conus" ? 48 : 168;
-    for (let h = 0; h < 168; h++) {
-      if (h >= maxHours) {
-        tempC.push(null);
-        rhPct.push(null);
-        precipMm.push(null);
-        precipProbPct.push(null);
-        cloudCoverPct.push(null);
-        visibilityM.push(null);
-        windKph.push(null);
-        windGustKph.push(null);
-        windDirDeg.push(null);
-        freezingLevelM.push(null);
-        continue;
-      }
-
-      const diurnal = Math.sin(((h - 6) * Math.PI) / 12) * 2.1;
-      const stormEnvelope = Math.max(0, Math.sin(h / 14 + stormWavePhase) - 0.15);
-      const t = roundTo(baseGridTemp + diurnal - stormEnvelope * 1.8 + modelBias * 0.8, 1);
-      const p = roundTo(Math.max(0, stormEnvelope * (1.35 + modelBias)), 2);
-      const w = roundTo(16 + stormEnvelope * 18 + (seed % 7), 1);
-
-      tempC.push(t);
-      rhPct.push(Math.round(clamp(68 + stormEnvelope * 26, 45, 98)));
-      precipMm.push(p);
-      precipProbPct.push(Math.round(clamp(20 + stormEnvelope * 75, 10, 95)));
-      cloudCoverPct.push(Math.round(clamp(30 + stormEnvelope * 68, 15, 100)));
-      visibilityM.push(p > 0.3 ? 1100 : 18000);
-      windKph.push(w);
-      windGustKph.push(roundTo(w * 1.55, 1));
-      windDirDeg.push(285 + ((seed + h) % 35));
-      freezingLevelM.push(Math.round(Math.max(200, midElevM + t / 0.0065)));
-    }
-
-    return {
-      spec,
-      tempC,
-      rhPct,
-      precipMm,
-      precipProbPct,
-      cloudCoverPct,
-      visibilityM,
-      windKph,
-      windGustKph,
-      windDirDeg,
-      freezingLevelM,
-    };
-  });
-
-  return assembleForecastResponse({
-    resort,
-    env,
-    times,
-    models: syntheticModels,
-    gridElevM: midElevM,
-    now,
-    cacheStatus: "fallback",
-    dataSources:
-      resort.stations.length > 0
-        ? ["Cirque Fallback Climatology", "USDA NRCS SNOTEL"]
-        : ["Cirque Fallback Climatology"],
-  });
-}
-
-function assembleForecastResponse(params: {
+/** Turns parsed model series into a forecast. Exported for `testing.ts`; app code calls `generateResortForecast`. */
+export function assembleForecastResponse(params: {
   resort: Resort;
   env: ForecastEnvConfig;
   times: string[];
@@ -1338,34 +1541,61 @@ function assembleForecastResponse(params: {
   cacheStatus: "live" | "fallback";
   dataSources: string[];
   edgeModels?: RegionalEdgeModels;
+  calibration?: OnlineCalibrationProfile;
 }): ForecastResponse {
-  const { resort, env, times, models, gridElevM, now, cacheStatus, dataSources, edgeModels } =
-    params;
-  const modelAgreementPct = computeModelAgreementPct(models, resort.bands.mid, gridElevM, 48);
-
-  const base = buildBandForecast({
-    band: resort.bands.base,
+  const {
+    resort,
+    env,
     times,
     models,
     gridElevM,
-    modelAgreementPct,
+    now,
+    cacheStatus,
+    dataSources,
     edgeModels,
-  });
+    calibration,
+  } = params;
+  const weightsByBucket = buildHorizonWeightMaps(models, calibration);
+  const modelAgreementPct = computeModelAgreementPct(
+    models,
+    weightsByBucket,
+    resort.bands.mid,
+    gridElevM,
+    48,
+  );
+
+  // Mid first: the other bands take its snow line
   const mid = buildBandForecast({
     band: resort.bands.mid,
     times,
     models,
+    weightsByBucket,
     gridElevM,
     modelAgreementPct,
     edgeModels,
+    calibration,
+  });
+  const base = buildBandForecast({
+    band: resort.bands.base,
+    times,
+    models,
+    weightsByBucket,
+    gridElevM,
+    modelAgreementPct,
+    edgeModels,
+    calibration,
+    mountainSnowLineM: mid.snowLineBySourceHour,
   });
   const summit = buildBandForecast({
     band: resort.bands.summit,
     times,
     models,
+    weightsByBucket,
     gridElevM,
     modelAgreementPct,
     edgeModels,
+    calibration,
+    mountainSnowLineM: mid.snowLineBySourceHour,
   });
 
   const initializedAt = `${now.toISOString().slice(0, 13)}:00:00Z`;
@@ -1375,12 +1605,13 @@ function assembleForecastResponse(params: {
       snow48hCm: 0,
       snow7dCm: 0,
     };
+    const effectiveWeight = weightsByBucket.short.get(m.spec.modelId) ?? m.spec.baseWeight;
     return {
       modelId: m.spec.modelId,
       displayName: m.spec.displayName,
       provider: m.spec.provider,
       resolutionKm: m.spec.resolutionKm,
-      weight: roundTo(m.spec.baseWeight, 3),
+      weight: roundTo(effectiveWeight, 3),
       snow24hCm: roundTo(totals.snow24hCm, 1),
       snow48hCm: roundTo(totals.snow48hCm, 1),
       snow7dCm: roundTo(totals.snow7dCm, 1),
@@ -1424,6 +1655,10 @@ function assembleForecastResponse(params: {
   });
 }
 
+/**
+ * Builds a forecast from live weather models. Rejects with `ForecastUnavailableError` when the
+ * models cannot be reached or return nothing usable.
+ */
 export async function generateResortForecast(
   resort: Resort,
   env: ForecastEnvConfig,
@@ -1431,6 +1666,7 @@ export async function generateResortForecast(
     fetchFn?: FetcherLike;
     now?: Date;
     edgeModels?: RegionalEdgeModels | Promise<RegionalEdgeModels | undefined>;
+    calibration?: OnlineCalibrationProfile;
   },
 ): Promise<ForecastResponse> {
   const now = options?.now ?? new Date();
@@ -1465,12 +1701,11 @@ export async function generateResortForecast(
   url.searchParams.set("wind_speed_unit", "kmh");
   url.searchParams.set("precipitation_unit", "mm");
 
+  let response: Response;
+  let loadedEdgeModels: RegionalEdgeModels | undefined;
   try {
-    const [response, loadedEdgeModels] = await Promise.all([
-      fetchFn(url.toString(), {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(OPEN_METEO_TIMEOUT_MS),
-      }),
+    [response, loadedEdgeModels] = await Promise.all([
+      fetchOpenMeteoWithRetry(fetchFn, url.toString()),
       options?.edgeModels !== undefined
         ? // ML is an enhancement: a failed lookup must not discard live weather
           Promise.resolve(options.edgeModels).catch(() => undefined)
@@ -1478,16 +1713,22 @@ export async function generateResortForecast(
           ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country)
           : Promise.resolve(undefined),
     ]);
+  } catch (error) {
+    throw new ForecastUnavailableError(resort.slug, "upstream_unreachable", { cause: error });
+  }
 
-    if (!response.ok) {
-      return buildFallbackForecast(resort, env, now);
-    }
+  if (!response.ok) {
+    throw new ForecastUnavailableError(resort.slug, "upstream_status", {
+      cause: new Error(`HTTP ${response.status}`),
+    });
+  }
 
+  try {
     const payload = (await response.json()) as OpenMeteoPayload;
     const hourly = payload?.hourly;
     const rawTimes = hourly?.time;
     if (!hourly || !Array.isArray(rawTimes) || rawTimes.length === 0) {
-      return buildFallbackForecast(resort, env, now);
+      throw new ForecastUnavailableError(resort.slug, "no_model_data");
     }
 
     const stringTimes = rawTimes.map((t) => String(t));
@@ -1580,9 +1821,15 @@ export async function generateResortForecast(
       });
     }
 
-    // With no usable hour in the first 24, "0 cm in 24h" would be a claim we have no data for
-    if (!parsedModels.some((m) => hasAnyFiniteValue(m.tempC.slice(0, 24)))) {
-      return buildFallbackForecast(resort, env, now);
+    // Missing hours add up as dry, so a mostly empty first day would claim "0 cm in 24h" with
+    // no data behind it
+    const hoursWithData = times
+      .slice(0, 24)
+      .filter((_, i) =>
+        parsedModels.some((m) => Number.isFinite(m.tempC[i]) && Number.isFinite(m.precipMm[i])),
+      );
+    if (hoursWithData.length < MIN_FIRST_DAY_HOURS_WITH_DATA) {
+      throw new ForecastUnavailableError(resort.slug, "no_model_data");
     }
 
     // Renormalize weights across models that actually returned valid data
@@ -1601,7 +1848,7 @@ export async function generateResortForecast(
         : resort.bands.mid.elevationM;
 
     const dataSources = ["Open-Meteo"];
-    if (resort.stations.some((s) => s.network === "SNOTEL")) {
+    if (hasSnotelStation(resort)) {
       dataSources.push("USDA NRCS SNOTEL");
     }
     if (resort.nwsGridId) {
@@ -1620,9 +1867,11 @@ export async function generateResortForecast(
       cacheStatus: "live",
       dataSources,
       edgeModels: loadedEdgeModels,
+      calibration: options?.calibration,
     });
-  } catch {
-    return buildFallbackForecast(resort, env, now);
+  } catch (error) {
+    if (error instanceof ForecastUnavailableError) throw error;
+    throw new ForecastUnavailableError(resort.slug, "invalid_payload", { cause: error });
   }
 }
 
@@ -1646,5 +1895,7 @@ export function forecastToCompareItem(
     confidencePct: forecast.briefing.modelAgreementPct,
     currentTempC: mid.currentTempC,
     windHoldRisk: forecast.briefing.windHoldRisk,
+    generatedAt: forecast.provenance.generatedAt,
+    ...(forecast.provenance.cacheStatus === "stale" ? { stale: true } : {}),
   });
 }

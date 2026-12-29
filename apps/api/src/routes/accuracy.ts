@@ -7,6 +7,7 @@ import {
   getVerificationLedger,
 } from "../storage/cache";
 import { respondWithConditionalJson } from "./http-cache";
+import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime } from "./runtime";
 
 const MIN_LEDGER_LIMIT = 1;
@@ -31,7 +32,7 @@ const LedgerQuerySchema = z.object({
       if (value === undefined) return undefined;
       const trimmed = String(value).trim();
       if (!trimmed) return undefined;
-      const numeric = Number(trimmed);
+      const numeric = parseDecimalNumber(trimmed);
       if (!Number.isFinite(numeric)) return Number.NaN;
       return Math.min(MAX_LEDGER_LIMIT, Math.max(MIN_LEDGER_LIMIT, Math.floor(numeric)));
     })
