@@ -714,13 +714,55 @@ export async function archiveForecastLedger(
   multiHorizonEdgeModelVersion: string = edgeModelVersion,
 ): Promise<void> {
   // Only a forecast made now is a new prediction; a replayed or made-up one is not
-  if (!env.DB || forecast.provenance.cacheStatus !== "live") return;
+  if (forecast.provenance.cacheStatus !== "live") return;
+  const issuedAt = forecast.provenance.generatedAt;
+  const issuedMs = Date.parse(issuedAt);
+  const baseMs = Number.isFinite(issuedMs) ? issuedMs : Date.now();
+  const mid = forecast.bands.mid;
+
+  if (env.FORECAST_BUCKET) {
+    const datePrefix = new Date(baseMs).toISOString().slice(0, 10);
+    const issuedKey = issuedAt.replace(/[:.]/g, "-");
+    const archiveKey = `archive/forecasts/${datePrefix}/${forecast.resortSlug}/${issuedKey}.json`;
+    const snapshot = {
+      resortSlug: forecast.resortSlug,
+      issuedAt,
+      edgeModelVersion,
+      multiHorizonEdgeModelVersion,
+      models: forecast.models,
+      bands: {
+        base: {
+          snow24h: forecast.bands.base.snow24h,
+          snow48h: forecast.bands.base.snow48h,
+          snow7d: forecast.bands.base.snow7d,
+        },
+        mid: {
+          snow24h: mid.snow24h,
+          snow48h: mid.snow48h,
+          snow7d: mid.snow7d,
+        },
+        summit: {
+          snow24h: forecast.bands.summit.snow24h,
+          snow48h: forecast.bands.summit.snow48h,
+          snow7d: forecast.bands.summit.snow7d,
+        },
+      },
+    };
+    try {
+      await env.FORECAST_BUCKET.put(archiveKey, JSON.stringify(snapshot), {
+        httpMetadata: { contentType: "application/json" },
+      });
+    } catch (error) {
+      warnStorageFailure("r2.archive_forecast", error, {
+        resortSlug: forecast.resortSlug,
+        key: archiveKey,
+      });
+    }
+  }
+
+  if (!env.DB) return;
   try {
     const db = createDb(env.DB);
-    const issuedAt = forecast.provenance.generatedAt;
-    const issuedMs = Date.parse(issuedAt);
-    const baseMs = Number.isFinite(issuedMs) ? issuedMs : Date.now();
-    const mid = forecast.bands.mid;
 
     const horizons = [
       {
