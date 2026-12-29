@@ -1,0 +1,34 @@
+{
+  "generated_at": "2026-12-29T14:03:02.367382+00:00",
+  "baseline_c310": {
+    "n": 11654,
+    "crps_cm": 2.6877,
+    "mae_cm": 4.2836,
+    "rmse_cm": 6.5846,
+    "bias_cm": -1.1085,
+    "brier_6in": 0.1154,
+    "brier_12in": 0.0241,
+    "coverage_80pct": 0.7963,
+    "heavy_30cm_coverage": 0.4116
+  },
+  "promote_vs_c310": true,
+  "best_tag": "tw0.04_lr2e-3_s314_ha0.08",
+  "candidate_c311": {
+    "n": 11654,
+    "crps_cm": 2.6858,
+    "mae_cm": 4.2769,
+    "rmse_cm": 6.5807,
+    "bias_cm": -1.1475,
+    "brier_6in": 0.1154,
+    "brier_12in": 0.024,
+    "coverage_80pct": 0.8032,
+    "heavy_30cm_coverage": 0.4248
+  },
+  "dm_vs_c310": {
+    "dm_stat": -0.7685,
+    "p_value": 0.4432444072238084,
+    "mean_diff": -0.00505,
+    "n_days": 169
+  },
+  "artifact_kb": 336.27
+}
