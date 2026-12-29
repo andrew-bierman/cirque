@@ -55,7 +55,7 @@ export function createAccuracyRouter() {
     })
     .get(
       "/ledger",
-      async ({ query }) => {
+      async ({ query, request, set }) => {
         const parsed = LedgerQuerySchema.safeParse(query);
         if (!parsed.success) {
           const message = parsed.error.issues[0]?.message ?? "Invalid ledger query parameters";
@@ -68,9 +68,15 @@ export function createAccuracyRouter() {
         }
 
         const { env } = getRequestRuntime();
-        return getVerificationLedger(env, {
+        const payload = await getVerificationLedger(env, {
           resort,
           limit,
+        });
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload,
+          cacheControl: "public, max-age=120, stale-while-revalidate=300",
         });
       },
       {
