@@ -20,7 +20,10 @@ const NWS_USER_AGENT = "CirqueWeather/0.1 (open-source)";
 const NWS_TIMEOUT_MS = 5000;
 /** How long the last answer keeps being shown, as "could not be checked", while NWS is down. */
 const MAX_SAVED_ALERTS_AGE_MS = 12 * 3600_000;
-const inFlightAlerts = new WeakMap<object, Map<string, Promise<AlertsResponse>>>();
+const inFlightAlerts = new WeakMap<
+  object,
+  Map<string, Promise<{ payload: AlertsResponse; cacheable: boolean }>>
+>();
 
 interface NwsFeature {
   id?: unknown;
@@ -165,22 +168,30 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
         }
       }
 
-      const unavailableResponse = async (): Promise<AlertsResponse> => {
-        set.headers["Cache-Control"] = "no-store";
+      const unavailableResponse = async (): Promise<{
+        payload: AlertsResponse;
+        cacheable: boolean;
+      }> => {
         // Never drop a warning we know about just because NWS cannot be reached
         const cached = await getCachedAlerts(env, resort.slug);
-        if (cached) return answer("current", cached);
+        if (cached) return { payload: answer("current", cached), cacheable: false };
         const saved = await getSavedAlerts(env, resort.slug);
-        if (!saved) return answer("unavailable");
+        if (!saved) return { payload: answer("unavailable"), cacheable: false };
         const { updatedAt } = saved;
         const isRecent = nowMs - Date.parse(updatedAt) <= MAX_SAVED_ALERTS_AGE_MS;
-        return answer("unavailable", { updatedAt, alerts: isRecent ? saved.alerts : [] });
+        return {
+          payload: answer("unavailable", { updatedAt, alerts: isRecent ? saved.alerts : [] }),
+          cacheable: false,
+        };
       };
 
       const fetchFn = deps?.fetchFn ?? fetch;
       const url = `${NWS_ALERTS_URL}?point=${resort.latitude},${resort.longitude}`;
 
-      const loadAlerts = async (): Promise<AlertsResponse> => {
+      const loadAlerts = async (): Promise<{
+        payload: AlertsResponse;
+        cacheable: boolean;
+      }> => {
         try {
           const response = await fetchFn(url, {
             headers: {
@@ -211,25 +222,25 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
             await persistTask;
           }
 
-          return alertsResponse;
+          return { payload: alertsResponse, cacheable: true };
         } catch {
           return await unavailableResponse();
         }
       };
 
-      const alertsResponse = refresh
+      const result = refresh
         ? await loadAlerts()
         : await coalesceInFlight(inFlightAlerts, deps?.fetchFn, resort.slug, loadAlerts);
 
-      if (alertsResponse.status !== "current") {
+      if (!result.cacheable) {
         set.headers["Cache-Control"] = "no-store";
-        return alertsResponse;
+        return result.payload;
       }
 
       return respondWithConditionalJson({
         request,
         set,
-        payload: alertsResponse,
+        payload: result.payload,
         cacheControl: ALERTS_CACHE_CONTROL,
       });
     },
