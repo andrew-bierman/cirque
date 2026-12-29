@@ -36,7 +36,7 @@ const inFlightObservations = new WeakMap<
   Map<string, Promise<{ observations: ObservationsResponse; live: boolean }>>
 >();
 
-function coalesceInFlight<T>(
+export function coalesceInFlight<T>(
   registry: WeakMap<object, Map<string, Promise<T>>>,
   fetchFn: FetcherLike | undefined,
   key: string,

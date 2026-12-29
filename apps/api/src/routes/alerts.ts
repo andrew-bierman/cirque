@@ -9,6 +9,7 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
+import { coalesceInFlight } from "../pipeline/service";
 import { getCachedAlerts, getSavedAlerts, putCachedAlerts } from "../storage/cache";
 import type { RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
@@ -19,6 +20,7 @@ const NWS_USER_AGENT = "CirqueWeather/0.1 (open-source)";
 const NWS_TIMEOUT_MS = 5000;
 /** How long the last answer keeps being shown, as "could not be checked", while NWS is down. */
 const MAX_SAVED_ALERTS_AGE_MS = 12 * 3600_000;
+const inFlightAlerts = new WeakMap<object, Map<string, Promise<AlertsResponse>>>();
 
 interface NwsFeature {
   id?: unknown;
@@ -178,45 +180,58 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       const fetchFn = deps?.fetchFn ?? fetch;
       const url = `${NWS_ALERTS_URL}?point=${resort.latitude},${resort.longitude}`;
 
-      try {
-        const response = await fetchFn(url, {
-          headers: {
-            "User-Agent": NWS_USER_AGENT,
-            Accept: "application/geo+json, application/json",
-          },
-          signal: AbortSignal.timeout(NWS_TIMEOUT_MS),
-        });
+      const loadAlerts = async (): Promise<AlertsResponse> => {
+        try {
+          const response = await fetchFn(url, {
+            headers: {
+              "User-Agent": NWS_USER_AGENT,
+              Accept: "application/geo+json, application/json",
+            },
+            signal: AbortSignal.timeout(NWS_TIMEOUT_MS),
+          });
 
-        if (!response.ok) {
+          if (!response.ok) {
+            return await unavailableResponse();
+          }
+
+          const payload = (await response.json()) as NwsAlertsPayload;
+          if (!Array.isArray(payload?.features)) {
+            return await unavailableResponse();
+          }
+          const alertsResponse = answer("current", {
+            alerts: mapNwsFeatures(payload.features, nowIso),
+            updatedAt: nowIso,
+          });
+
+          const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
+          const waitUntil = getWaitUntil();
+          if (waitUntil) {
+            waitUntil(persistTask);
+          } else {
+            await persistTask;
+          }
+
+          return alertsResponse;
+        } catch {
           return await unavailableResponse();
         }
+      };
 
-        const payload = (await response.json()) as NwsAlertsPayload;
-        if (!Array.isArray(payload?.features)) {
-          return await unavailableResponse();
-        }
-        const alertsResponse = answer("current", {
-          alerts: mapNwsFeatures(payload.features, nowIso),
-          updatedAt: nowIso,
-        });
+      const alertsResponse = refresh
+        ? await loadAlerts()
+        : await coalesceInFlight(inFlightAlerts, deps?.fetchFn, resort.slug, loadAlerts);
 
-        const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
-        const waitUntil = getWaitUntil();
-        if (waitUntil) {
-          waitUntil(persistTask);
-        } else {
-          await persistTask;
-        }
-
-        return respondWithConditionalJson({
-          request,
-          set,
-          payload: alertsResponse,
-          cacheControl: ALERTS_CACHE_CONTROL,
-        });
-      } catch {
-        return await unavailableResponse();
+      if (alertsResponse.status !== "current") {
+        set.headers["Cache-Control"] = "no-store";
+        return alertsResponse;
       }
+
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload: alertsResponse,
+        cacheControl: ALERTS_CACHE_CONTROL,
+      });
     },
     {
       params: t.Object({

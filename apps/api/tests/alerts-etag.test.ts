@@ -38,4 +38,28 @@ describe("GET /v1/resorts/:slug/alerts ETag", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("etag")).toBeNull();
   });
+
+  it("coalesces concurrent cache misses for the same resort", async () => {
+    let upstreamCalls = 0;
+    const fetchFn = async () => {
+      upstreamCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return new Response(JSON.stringify({ features: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/geo+json" },
+      });
+    };
+    const app = createApp({ fetchFn });
+
+    const [a, b, c] = await Promise.all([
+      app.fetch(new Request("http://localhost/v1/resorts/alta/alerts"), {}),
+      app.fetch(new Request("http://localhost/v1/resorts/alta/alerts"), {}),
+      app.fetch(new Request("http://localhost/v1/resorts/alta/alerts"), {}),
+    ]);
+
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(c.status).toBe(200);
+    expect(upstreamCalls).toBe(1);
+  });
 });
