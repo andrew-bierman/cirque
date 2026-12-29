@@ -13,8 +13,8 @@ android {
         applicationId = "com.biermancollective.cirque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1024000
-        versionName = "1.24.0"
+        versionCode = 1025000
+        versionName = "1.25.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://api.cirque.ski/v1\"")
