@@ -11,6 +11,7 @@ import {
 import { Elysia, status, t } from "elysia";
 import { getCachedAlerts, getSavedAlerts, putCachedAlerts } from "../storage/cache";
 import type { RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active";
@@ -123,7 +124,7 @@ export const ALERTS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate
 export function createAlertsRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/alerts",
-    async ({ params, query, set }) => {
+    async ({ params, query, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
         return status(404, { error: "Resort not found", slug: params.slug });
@@ -153,8 +154,12 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       if (!refresh) {
         const cached = await getCachedAlerts(env, resort.slug);
         if (cached) {
-          set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
-          return answer("current", cached);
+          return respondWithConditionalJson({
+            request,
+            set,
+            payload: answer("current", cached),
+            cacheControl: ALERTS_CACHE_CONTROL,
+          });
         }
       }
 
@@ -203,8 +208,12 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
           await persistTask;
         }
 
-        set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;
-        return alertsResponse;
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: alertsResponse,
+          cacheControl: ALERTS_CACHE_CONTROL,
+        });
       } catch {
         return await unavailableResponse();
       }
