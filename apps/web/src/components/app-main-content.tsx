@@ -3,10 +3,15 @@ import { CompareView } from "@/components/compare-view";
 import { DashboardView } from "@/components/dashboard-view";
 import { ForecastView } from "@/components/forecast-view";
 import { QueryErrorCard, StaleDataRetryBanner } from "@/components/query-error-card";
-import type { AlertsStatus } from "@/components/telemetry-panels";
 import type { AppTab } from "@/components/top-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isChunkLoadError, tryChunkReload } from "@/lib/chunk-reload";
+import {
+  NO_ALERTS_OFFERED,
+  describeAlerts,
+  getUnavailableResorts,
+  keepRecentReadings,
+} from "@/lib/data-source";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
@@ -18,7 +23,7 @@ import type {
   Resort,
   SearchLocationResult,
 } from "@cirque/contracts";
-import { type ReactNode, Suspense, lazy } from "react";
+import { type ReactNode, Suspense, lazy, useMemo, useState } from "react";
 
 function lazyWithReload<P extends object>(
   loader: () => Promise<{ default: (props: P) => ReactNode }>,
@@ -55,6 +60,38 @@ function MapSkeleton() {
 
 type AppQueriesState = ReturnType<typeof useAppQueries>;
 
+/** Station readings from the last day. Bundled sample readings never count as one. */
+function useStationReadings({ now, observationsQuery }: AppQueriesState) {
+  const { data } = observationsQuery;
+  const observations = data?.fromFallback ? undefined : data?.data;
+  const readings = keepRecentReadings(observations, now ?? Date.now());
+  // The same object until a station goes silent: the map closes open popups when it changes
+  const [stable, setStable] = useState({ observations, readings });
+  const isSame =
+    stable.observations === observations &&
+    stable.readings?.stations.length === readings?.stations.length;
+  if (!isSame) setStable({ observations, readings });
+  return isSame ? stable.readings : readings;
+}
+
+/** `withDashboard` only where the dashboard's own rows are shown: its saved answer may be older. */
+function useUnavailableResorts(
+  { resorts, compareQuery, dashboardQuery }: AppQueriesState,
+  { withDashboard = false } = {},
+) {
+  const compare = compareQuery.data;
+  const dashboard = withDashboard ? dashboardQuery.data?.data : undefined;
+  return useMemo(
+    () =>
+      getUnavailableResorts(
+        resorts,
+        [...(compare?.unavailableSlugs ?? []), ...(dashboard?.unavailableSlugs ?? [])],
+        [...(compare?.data ?? []), ...(dashboard?.leaders ?? [])],
+      ),
+    [compare, dashboard, resorts],
+  );
+}
+
 type AppMainContentProps = {
   activeTab: AppTab;
   isHydrated: boolean;
@@ -85,6 +122,7 @@ function AppDashboardTab({
   onToggleSaveMountain,
 }: AppMainContentProps) {
   const { resorts, activeResort, dashboardQuery, compareQuery } = queries;
+  const unavailableResorts = useUnavailableResorts(queries, { withDashboard: true });
   const allowPreHydrationData = isHydrated || ssrHasData;
   const anyPending = dashboardQuery.isPending || compareQuery.isPending;
   const anyError = dashboardQuery.isError || compareQuery.isError;
@@ -98,6 +136,8 @@ function AppDashboardTab({
       resorts={resorts}
       dashboard={allowPreHydrationData ? dashboardQuery.data?.data : undefined}
       compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? []) : []}
+      unavailableResorts={allowPreHydrationData ? unavailableResorts : []}
+      now={queries.now}
       isLoading={!allowPreHydrationData || anyPending}
       isError={isFatalError}
       isRefreshError={isRefreshError}
@@ -142,17 +182,19 @@ function AppForecastTab(props: AppMainContentProps) {
     alertsQuery,
     observationsQuery,
   } = queries;
-  const forecastIsError = pointLocation ? pointForecastQuery.isError : curatedForecastQuery.isError;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  // Cached alerts stay authoritative through a failed background refresh; only a load
-  // with nothing to show is reported as loading / error instead of "all clear".
-  const alertsStatus: AlertsStatus = pointLocation
-    ? "unavailable"
-    : alertsQuery.data
-      ? "ok"
-      : alertsQuery.isError
-        ? "error"
-        : "loading";
+  const alerts = pointLocation
+    ? NO_ALERTS_OFFERED
+    : describeAlerts(
+        alertsQuery.data,
+        {
+          isError: alertsQuery.isError,
+          isFetching: alertsQuery.isFetching,
+          receivedAt: alertsQuery.dataUpdatedAt,
+        },
+        queries.now ?? Date.now(),
+      );
+  const stationReadings = useStationReadings(queries);
   // Remount per location so selected day / horizon / telemetry tab never leak from one
   // mountain to the next. Band is a search param and is deliberately not part of the key,
   // and the key is stable across refetches for the same location.
@@ -172,19 +214,23 @@ function AppForecastTab(props: AppMainContentProps) {
       onRetry={() =>
         void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
       }
-      isError={forecastIsError}
-      errorMessage={forecastError instanceof Error ? forecastError.message : undefined}
+      isError={queries.isForecastUnavailable}
+      errorMessage={
+        forecastError instanceof Error
+          ? forecastError.message
+          : "The last saved forecast is over 12 hours old."
+      }
       pointLocation={pointLocation}
       unit={effectiveUnit}
       isSaved={isCurrentSaved}
       onToggleSave={() => onToggleSaveMountain(activeSavedTarget)}
-      alerts={pointLocation ? [] : (alertsQuery.data?.alerts ?? [])}
-      alertsStatus={alertsStatus}
+      alerts={alerts}
+      now={queries.now}
       onRetryAlerts={() => void alertsQuery.refetch()}
-      observations={pointLocation ? undefined : observationsQuery.data?.data}
+      observations={pointLocation ? undefined : stationReadings}
       observationsLoading={!pointLocation && observationsQuery.isPending}
       observationsError={
-        !pointLocation && observationsQuery.isError && !observationsQuery.data
+        !pointLocation && !observationsQuery.isPending && !stationReadings
       }
       onRetryObservations={() => void observationsQuery.refetch()}
     />
@@ -201,7 +247,9 @@ function AppMapTab({
   onSelectResort,
   onSelectLocation,
 }: AppMainContentProps) {
-  const { resorts, activeResort, compareQuery, observationsQuery } = queries;
+  const { resorts, activeResort, compareQuery } = queries;
+  const unavailableResorts = useUnavailableResorts(queries);
+  const stationReadings = useStationReadings(queries);
   const hasCachedCompare = Boolean(compareQuery.data?.data);
   if (compareQuery.isError && !hasCachedCompare) {
     return (
@@ -227,7 +275,10 @@ function AppMapTab({
         <LazyMapView
           resorts={resorts}
           compareItems={compareQuery.data?.data ?? []}
-          observations={observationsQuery.data?.data?.stations ?? []}
+          unavailableResorts={unavailableResorts}
+          observations={stationReadings?.stations}
+          stationsUnavailable={!stationReadings || Boolean(stationReadings.unavailableStations?.length)}
+          now={queries.now}
           isLoading={compareQuery.isPending}
           unit={effectiveUnit}
           theme={effectiveTheme}
@@ -252,6 +303,7 @@ function AppCompareTab({
   onToggleSaveMountain,
 }: AppMainContentProps) {
   const { activeResort, compareQuery } = queries;
+  const unavailableResorts = useUnavailableResorts(queries);
   const allowPreHydrationData = isHydrated || ssrHasData;
   const effectiveItems = allowPreHydrationData ? (compareQuery.data?.data ?? []) : [];
   const hasCachedCompare = effectiveItems.length > 0;
@@ -275,6 +327,8 @@ function AppCompareTab({
       )}
       <CompareView
         items={effectiveItems}
+        unavailableResorts={allowPreHydrationData ? unavailableResorts : []}
+        now={queries.now}
         isLoading={(!allowPreHydrationData || compareQuery.isPending) && !hasCachedCompare}
         unit={effectiveUnit}
         selectedSlug={activeResort.slug}

@@ -41,7 +41,8 @@ struct ForecastPipelineTests {
 
         rig.goOffline()
         let restarted = rig.makeStore()
-        #expect(restarted.forecastSource(for: "alta") == .bundledPreview)
+        let initialCachedAt = try #require(restarted.forecastCachedAt["alta"])
+        #expect(restarted.forecastSource(for: "alta") == .cached(initialCachedAt))
         await restarted.loadInitialData()
 
         #expect(restarted.usingOfflineFallback)
@@ -53,8 +54,8 @@ struct ForecastPipelineTests {
         #expect(cachedAt >= before.addingTimeInterval(-1) && cachedAt <= Date())
         #expect(restarted.dashboard == rig.live.dashboard)
         #expect(!restarted.isDashboardSample)
-        // Sample stations are never paired with a real forecast.
-        #expect(restarted.observations["alta"] == nil)
+        // Real observations from the previous live fetch are hydrated from cache; sample ones are not.
+        #expect(restarted.observations["alta"] == rig.live.observations)
         #expect(!restarted.hasSampleObservations(for: "alta"))
 
         rig.goOnline()
@@ -90,6 +91,51 @@ struct ForecastPipelineTests {
 
         #expect(rig.store.observations["alta"] == rig.live.observations)
         #expect(!rig.store.hasSampleObservations(for: "alta"))
+    }
+
+    /// Endpoints `loadInitialData()` requests besides the forecast.
+    @Test("Initial load keeps the live forecast when one other endpoint fails", arguments: [
+        "/v1/resorts", "/v1/compare", "/v1/resorts/alta/observations", "/v1/dashboard",
+    ])
+    func initialLoadSurvivesOneFailedEndpoint(failing: String) async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(failing, .status(500))
+
+        await rig.store.loadInitialData()
+
+        #expect(rig.stub.requestedPaths.contains(failing))
+        #expect(rig.store.forecastSource(for: "alta") == .live)
+        #expect(rig.store.forecasts["alta"] == rig.live.forecast)
+    }
+
+    /// `refreshCurrentResort()` requests only the forecast, observations, alerts and travel corridor.
+    @Test("Refresh keeps the live forecast when alerts fail")
+    func refreshSurvivesFailedAlerts() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        let alertsPath = "/v1/resorts/alta/alerts"
+        rig.stub.set(alertsPath, .status(500))
+
+        await rig.store.refreshCurrentResort()
+
+        #expect(rig.stub.requestedPaths.contains(alertsPath))
+        #expect(!rig.stub.requestedPaths.contains("/v1/compare"))
+        #expect(rig.store.forecastSource(for: "alta") == .live)
+        #expect(rig.store.forecasts["alta"] == rig.live.forecast)
+    }
+
+    @Test("A failing forecast does not discard live resorts and compare rows")
+    func failedForecastKeepsLiveLists() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(Self.forecastPath, .status(500))
+
+        await rig.store.loadInitialData()
+
+        #expect(rig.stub.requestedPaths.contains(Self.forecastPath))
+        #expect(rig.store.resorts == rig.live.resorts)
+        #expect(rig.store.compareItems == rig.live.compare)
     }
 
     @Test("A dashboard rebuilt from live compare rows is not a sample")
@@ -190,12 +236,13 @@ struct ForecastPipelineTests {
 
     // MARK: - Cancellation and overlapping loads
 
-    @Test("A cancelled initial load is not an outage and does not read the cache")
+    @Test("A cancelled initial load is not an outage and keeps showing the saved copies")
     func cancelledInitialLoad() async throws {
         let rig = try PipelineRig()
         defer { rig.cleanup() }
-        try await rig.cache.saveForecast(rig.live.forecast, for: "alta", cachedAt: Date(timeIntervalSince1970: 1_765_344_000))
-        try await rig.cache.saveDashboard(rig.live.dashboard, cachedAt: Date(timeIntervalSince1970: 1_765_344_000))
+        let cachedAt = Date(timeIntervalSince1970: 1_765_344_000)
+        try await rig.cache.saveForecast(rig.live.forecast, for: "alta", cachedAt: cachedAt)
+        try await rig.cache.saveDashboard(rig.live.dashboard, cachedAt: cachedAt)
         rig.stub.setAll(.hang)
         let alert = WeatherAlert(
             id: "shown", event: "Winter Storm Warning", severity: .unknown, headline: "h", description: "d",
@@ -211,8 +258,10 @@ struct ForecastPipelineTests {
         #expect(!rig.store.isLoading)
         #expect(!rig.store.usingOfflineFallback)
         #expect(rig.store.lastError == nil)
-        #expect(rig.store.forecastSource(for: "alta") == .bundledPreview)
-        #expect(rig.store.isDashboardSample)
+        #expect(rig.store.forecasts["alta"] == rig.live.forecast)
+        #expect(rig.store.forecastSource(for: "alta") == .cached(cachedAt))
+        #expect(rig.store.dashboard == rig.live.dashboard)
+        #expect(!rig.store.isDashboardSample)
         #expect(rig.store.alerts == [alert])
     }
 
@@ -297,7 +346,7 @@ struct ForecastPipelineTests {
 // MARK: - Harness
 
 /// Live payloads that differ from the bundled seed, so "live applied" and "sample still shown" are distinct.
-private struct PipelinePayloads {
+struct PipelinePayloads {
     let resorts: [Resort]
     let compare: [CompareResortItem]
     let forecast: ForecastResponse
@@ -331,7 +380,7 @@ private struct PipelinePayloads {
 }
 
 @MainActor
-private struct PipelineRig {
+struct PipelineRig {
     let live: PipelinePayloads
     let stub = PipelineStub()
     let directory: URL
@@ -373,15 +422,17 @@ private struct PipelineRig {
 }
 
 enum PipelineReply: Sendable {
-    case body(Data)
+    case body(Data, headers: [String: String] = [:])
     case status(Int, delay: TimeInterval = 0)
+    /// A 503 whose body says what is unavailable, as the API sends when it is up but a source is not.
+    case unavailable(String)
     case unreachable
     /// Never answers; the request ends only by cancellation.
     case hang
 }
 
 /// Routes for one unique host, so parallel tests never see each other's replies.
-private final class PipelineStub: Sendable {
+final class PipelineStub: Sendable {
     let host = "\(UUID().uuidString.lowercased()).cirque.test"
 
     func makeClient() -> CirqueAPIClient {
@@ -456,8 +507,8 @@ private final class PipelineURLProtocol: URLProtocol, @unchecked Sendable {
             hostsRecord(host, path)
         }
         switch reply {
-        case .body(let data):
-            respond(url: url, status: 200, body: data)
+        case .body(let data, let headers):
+            respond(url: url, status: 200, body: data, headers: headers)
         case .status(let code, let delay) where delay > 0:
             DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
                 guard !stopLock.withLock({ stopped }) else { return }
@@ -465,6 +516,9 @@ private final class PipelineURLProtocol: URLProtocol, @unchecked Sendable {
             }
         case .status(let code, _):
             respond(url: url, status: code, body: Data())
+        case .unavailable(let message):
+            let body = Data(#"{"error":"unavailable","message":"\#(message)"}"#.utf8)
+            respond(url: url, status: 503, body: body)
         case .unreachable:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         case .hang:
@@ -484,8 +538,8 @@ private final class PipelineURLProtocol: URLProtocol, @unchecked Sendable {
         return state.routes[path] ?? state.fallback
     }
 
-    private func respond(url: URL, status: Int, body: Data) {
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    private func respond(url: URL, status: Int, body: Data, headers: [String: String] = [:]) {
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)

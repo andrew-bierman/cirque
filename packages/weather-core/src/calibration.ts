@@ -1,0 +1,536 @@
+import type { SnowRange } from "@cirque/contracts";
+import { clamp, roundTo } from "./physics";
+
+export type HorizonBucket = "short" | "mid" | "extended";
+
+/**
+ * Unified horizon-bucket prior model weights across CONUS and global regional NWP feeds.
+ * US weights preserve the calibrated `slr-rf-lgbm-v2 / biasBlend` stacking scale; international
+ * high-res regional models (`msc_gem`, `meteofrance_arome`, `jma_msm`) sit on the same scale so
+ * regional models do not accidentally double-weight against ECMWF/ICON/GFS.
+ */
+export const HORIZON_MODEL_WEIGHTS: Record<HorizonBucket, Record<string, number>> = {
+  short: {
+    noaa_nbm: 0.2075,
+    noaa_hrrr: 0.2027,
+    meteofrance_arome: 0.202,
+    msc_gem: 0.198,
+    jma_msm: 0.196,
+    ecmwf_ifs: 0.1659,
+    dwd_icon: 0.1573,
+    noaa_gfs: 0.1286,
+  },
+  mid: {
+    noaa_hrrr: 0.1998,
+    msc_gem: 0.178,
+    meteofrance_arome: 0.174,
+    noaa_nbm: 0.1732,
+    dwd_icon: 0.1714,
+    jma_msm: 0.168,
+    noaa_gfs: 0.1579,
+    ecmwf_ifs: 0.1512,
+  },
+  extended: {
+    noaa_nbm: 0.2006,
+    noaa_hrrr: 0.195,
+    dwd_icon: 0.1747,
+    ecmwf_ifs: 0.1677,
+    msc_gem: 0.165,
+    meteofrance_arome: 0.162,
+    jma_msm: 0.156,
+    noaa_gfs: 0.1266,
+  },
+};
+
+export function resolveHorizonBucket(horizonHours: number): HorizonBucket {
+  if (!Number.isFinite(horizonHours) || horizonHours <= 24) return "short";
+  if (horizonHours <= 48) return "mid";
+  return "extended";
+}
+
+export function getPriorHorizonModelWeight(
+  modelId: string,
+  fallbackWeight: number,
+  horizonHours: number,
+): number {
+  const bucket = resolveHorizonBucket(horizonHours);
+  const prior = HORIZON_MODEL_WEIGHTS[bucket][modelId];
+  if (prior !== undefined && Number.isFinite(prior) && prior > 0) {
+    return prior;
+  }
+  return Number.isFinite(fallbackWeight) && fallbackWeight > 0 ? fallbackWeight : 0.15;
+}
+
+export interface CalibrationObservationRecord {
+  resortSlug: string;
+  horizonHours: number;
+  issuedAt?: string;
+  targetWindowStart?: string;
+  targetWindowEnd: string;
+  scoredAt?: string;
+  observedSnowCm: number;
+  cirqueP10Cm: number;
+  cirqueP50Cm: number;
+  cirqueP90Cm: number;
+  withinP10P90: boolean;
+  /** Signed per-model errors: modelForecastCm - observedSnowCm. */
+  rawModelErrors: Record<string, number>;
+  /** Station telemetry (SNOTEL) vs Open-Meteo past-snowfall estimate. */
+  truthSource?: "station" | "model_analysis";
+  edgeModelVersion?: string;
+}
+
+export interface HorizonCalibrationAdjustment {
+  horizonBucket: HorizonBucket;
+  sampleCount: number;
+  effectiveSampleSize: number;
+  snowEffectiveSampleSize: number;
+  /** Empirical-Bayes multiplicative snow adjustment, bounded [0.75, 1.30]. */
+  biasMultiplier: number;
+  /** Empirical-Bayes interval half-width multiplier toward 80% coverage, bounded [0.75, 1.45]. */
+  spreadScale: number;
+  /** Recency-weighted empirical 80% interval coverage (null when sampleCount === 0). */
+  empiricalCoverage80pct: number | null;
+  /** Recency-weighted signed mean error (cirqueP50 - observed, cm). */
+  weightedBiasCm: number | null;
+  /** Per-model skill multipliers relative to prior weights, bounded [0.50, 1.80]. */
+  modelSkillMultipliers: Record<string, number>;
+  /** Per-model recency-weighted storm RMSE in cm. */
+  modelRmseCm: Record<string, number>;
+  /** True when sufficient verified samples exist to apply adjustments beyond pure prior. */
+  active: boolean;
+}
+
+export interface OnlineCalibrationProfile {
+  asOf: string;
+  resortSlug?: string;
+  truthSource: "station" | "mixed";
+  halfLifeDays: number;
+  horizons: Record<HorizonBucket, HorizonCalibrationAdjustment>;
+}
+
+export interface FitOnlineCalibrationOptions {
+  /** Causal cutoff timestamp: records closing after `asOf` are strictly ignored. */
+  asOf?: Date | string | number;
+  /** Optional resort filter; omit to fit a pooled regional/global profile. */
+  resortSlug?: string;
+  /** Exponential recency decay half-life in days (default 14). */
+  halfLifeDays?: number;
+  /** Maximum observation age in days to retain (default 90). */
+  maxAgeDays?: number;
+  /** Minimum effective samples required before bias/weight calibration activates (default 5). */
+  minEffectiveSamples?: number;
+  /** Minimum effective samples required before interval spread recalibration activates (default 8). */
+  minSpreadEffectiveSamples?: number;
+  /**
+   * Default true: only ground-truth `station` (SNOTEL) scores drive online bias updates so
+   * forecasts are never calibrated toward Open-Meteo's own coarse-grid past snowfall estimate.
+   */
+  stationOnly?: boolean;
+  /** Nominal target coverage for `[p10, p90]` intervals (default 0.80). */
+  targetCoverage80pct?: number;
+}
+
+const DAY_MS = 24 * 3600_000;
+const SNOW_EVENT_THRESHOLD_CM = 1.5;
+const DRY_EVENT_WEIGHT = 0.2;
+const BIAS_PRIOR_PSEUDO_CM = 25;
+const BIAS_SHRINKAGE_K = 10;
+const SPREAD_SHRINKAGE_K = 12;
+const MODEL_WEIGHT_SHRINKAGE_K = 12;
+const MODEL_MSE_REGULARIZATION_CM2 = 4.0;
+const MIN_BIAS_MULTIPLIER = 0.75;
+const MAX_BIAS_MULTIPLIER = 1.3;
+const MIN_SPREAD_SCALE = 0.75;
+const MAX_SPREAD_SCALE = 1.45;
+const MIN_MODEL_MULTIPLIER = 0.5;
+const MAX_MODEL_MULTIPLIER = 1.8;
+const MIN_NORMALIZED_MODEL_WEIGHT = 0.05;
+
+function toTimestampMs(value: Date | string | number | undefined): number {
+  if (value === undefined) return Date.now();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  return Date.parse(value);
+}
+
+function kishEffectiveSampleSize(weights: readonly number[]): number {
+  let sumW = 0;
+  let sumW2 = 0;
+  for (const w of weights) {
+    if (!Number.isFinite(w) || w <= 0) continue;
+    sumW += w;
+    sumW2 += w * w;
+  }
+  return sumW2 > 0 ? (sumW * sumW) / sumW2 : 0;
+}
+
+function emptyHorizonAdjustment(horizonBucket: HorizonBucket): HorizonCalibrationAdjustment {
+  return {
+    horizonBucket,
+    sampleCount: 0,
+    effectiveSampleSize: 0,
+    snowEffectiveSampleSize: 0,
+    biasMultiplier: 1,
+    spreadScale: 1,
+    empiricalCoverage80pct: null,
+    weightedBiasCm: null,
+    modelSkillMultipliers: {},
+    modelRmseCm: {},
+    active: false,
+  };
+}
+
+interface WeightedRecord {
+  record: CalibrationObservationRecord;
+  recencyWeight: number;
+  eventWeight: number;
+  isSnowEvent: boolean;
+}
+
+function fitHorizonBucket(
+  horizonBucket: HorizonBucket,
+  items: readonly WeightedRecord[],
+  options: {
+    minEffectiveSamples: number;
+    minSpreadEffectiveSamples: number;
+    targetCoverage: number;
+  },
+): HorizonCalibrationAdjustment {
+  if (items.length === 0) {
+    return emptyHorizonAdjustment(horizonBucket);
+  }
+
+  const allWeights = items.map((item) => item.eventWeight);
+  const snowItems = items.filter((item) => item.isSnowEvent);
+  const snowWeights = snowItems.map((item) => item.recencyWeight);
+
+  const effectiveSampleSize = kishEffectiveSampleSize(allWeights);
+  const snowEffectiveSampleSize = kishEffectiveSampleSize(snowWeights);
+
+  let wSum = 0;
+  let biasNum = 0;
+  let covNum = 0;
+  for (const { record, eventWeight } of items) {
+    wSum += eventWeight;
+    biasNum += eventWeight * (record.cirqueP50Cm - record.observedSnowCm);
+    covNum += eventWeight * (record.withinP10P90 ? 1 : 0);
+  }
+  const weightedBiasCm = wSum > 0 ? roundTo(biasNum / wSum, 3) : null;
+  const empiricalCoverage80pct = wSum > 0 ? roundTo(covNum / wSum, 4) : null;
+
+  // 1. Empirical-Bayes multiplicative snow bias correction (ratio of recency-weighted means)
+  let biasMultiplier = 1;
+  if (snowEffectiveSampleSize >= options.minEffectiveSamples) {
+    let obsSum = 0;
+    let predSum = 0;
+    for (const { record, recencyWeight } of snowItems) {
+      obsSum += recencyWeight * Math.max(0, record.observedSnowCm);
+      predSum += recencyWeight * Math.max(0, record.cirqueP50Cm);
+    }
+    const rawRatio = (obsSum + BIAS_PRIOR_PSEUDO_CM) / (predSum + BIAS_PRIOR_PSEUDO_CM);
+    const shrinkage = snowEffectiveSampleSize / (snowEffectiveSampleSize + BIAS_SHRINKAGE_K);
+    biasMultiplier = roundTo(
+      clamp(1 + shrinkage * (rawRatio - 1), MIN_BIAS_MULTIPLIER, MAX_BIAS_MULTIPLIER),
+      4,
+    );
+  }
+
+  // 2. Empirical-Bayes interval spread recalibration toward nominal 80% coverage
+  let spreadScale = 1;
+  if (
+    empiricalCoverage80pct !== null &&
+    effectiveSampleSize >= options.minSpreadEffectiveSamples
+  ) {
+    const coverageGap = options.targetCoverage - empiricalCoverage80pct;
+    const spreadShrinkage = effectiveSampleSize / (effectiveSampleSize + SPREAD_SHRINKAGE_K);
+    const rawScale = Math.exp(1.25 * coverageGap * spreadShrinkage);
+    spreadScale = roundTo(clamp(rawScale, MIN_SPREAD_SCALE, MAX_SPREAD_SCALE), 4);
+  }
+
+  // 3. Per-model skill weighting via recency-weighted inverse regularized MSE
+  const modelStats = new Map<
+    string,
+    { weights: number[]; weightedSqErrSum: number; weightSum: number }
+  >();
+  for (const { record, recencyWeight } of items) {
+    for (const [modelId, errCm] of Object.entries(record.rawModelErrors)) {
+      if (!Number.isFinite(errCm)) continue;
+      const modelPredCm = record.observedSnowCm + errCm;
+      const isModelSnow =
+        Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >= SNOW_EVENT_THRESHOLD_CM;
+      const w = recencyWeight * (isModelSnow ? 1.0 : DRY_EVENT_WEIGHT);
+      const entry = modelStats.get(modelId) ?? {
+        weights: [],
+        weightedSqErrSum: 0,
+        weightSum: 0,
+      };
+      entry.weights.push(w);
+      entry.weightedSqErrSum += w * errCm * errCm;
+      entry.weightSum += w;
+      modelStats.set(modelId, entry);
+    }
+  }
+
+  const modelRmseCm: Record<string, number> = {};
+  const eligibleModels: Array<{ modelId: string; nEff: number; invMse: number }> = [];
+  for (const [modelId, stats] of modelStats.entries()) {
+    if (stats.weightSum <= 0) continue;
+    const mse = stats.weightedSqErrSum / stats.weightSum;
+    const rmse = Math.sqrt(Math.max(0, mse));
+    modelRmseCm[modelId] = roundTo(rmse, 3);
+    const nEff = kishEffectiveSampleSize(stats.weights);
+    if (nEff >= options.minEffectiveSamples) {
+      eligibleModels.push({
+        modelId,
+        nEff,
+        invMse: 1 / (mse + MODEL_MSE_REGULARIZATION_CM2),
+      });
+    }
+  }
+
+  const modelSkillMultipliers: Record<string, number> = {};
+  if (eligibleModels.length >= 2) {
+    const meanInvMse =
+      eligibleModels.reduce((sum, item) => sum + item.invMse, 0) / eligibleModels.length;
+    if (meanInvMse > 0) {
+      for (const { modelId, nEff, invMse } of eligibleModels) {
+        const relativeSkill = invMse / meanInvMse;
+        const shrinkage = nEff / (nEff + MODEL_WEIGHT_SHRINKAGE_K);
+        modelSkillMultipliers[modelId] = roundTo(
+          clamp(1 + shrinkage * (relativeSkill - 1), MIN_MODEL_MULTIPLIER, MAX_MODEL_MULTIPLIER),
+          4,
+        );
+      }
+    }
+  }
+
+  const active =
+    biasMultiplier !== 1 ||
+    spreadScale !== 1 ||
+    Object.keys(modelSkillMultipliers).length > 0;
+
+  return {
+    horizonBucket,
+    sampleCount: items.length,
+    effectiveSampleSize: roundTo(effectiveSampleSize, 2),
+    snowEffectiveSampleSize: roundTo(snowEffectiveSampleSize, 2),
+    biasMultiplier,
+    spreadScale,
+    empiricalCoverage80pct,
+    weightedBiasCm,
+    modelSkillMultipliers,
+    modelRmseCm,
+    active,
+  };
+}
+
+/**
+ * Fits a strictly causal, empirical-Bayes online calibration profile from verified historical
+ * forecast scores. Safe under sparse or noisy samples: shrinks smoothly toward neutral priors
+ * (`biasMultiplier = 1`, `spreadScale = 1`, prior model weights) when effective sample size is low.
+ */
+export function fitOnlineCalibrationProfile(
+  records: readonly CalibrationObservationRecord[],
+  options: FitOnlineCalibrationOptions = {},
+): OnlineCalibrationProfile {
+  const asOfMs = toTimestampMs(options.asOf);
+  const safeAsOfMs = Number.isFinite(asOfMs) ? asOfMs : Date.now();
+  const halfLifeDays = clamp(
+    options.halfLifeDays !== undefined && Number.isFinite(options.halfLifeDays)
+      ? options.halfLifeDays
+      : 14,
+    1,
+    180,
+  );
+  const maxAgeDays = clamp(
+    options.maxAgeDays !== undefined && Number.isFinite(options.maxAgeDays)
+      ? options.maxAgeDays
+      : 90,
+    1,
+    365,
+  );
+  const minEffectiveSamples = Math.max(1, options.minEffectiveSamples ?? 5);
+  const minSpreadEffectiveSamples = Math.max(
+    minEffectiveSamples,
+    options.minSpreadEffectiveSamples ?? 8,
+  );
+  const stationOnly = options.stationOnly ?? true;
+  const targetCoverage = clamp(options.targetCoverage80pct ?? 0.8, 0.5, 0.95);
+  const resortFilter = options.resortSlug?.trim().toLowerCase() || undefined;
+
+  const byBucket: Record<HorizonBucket, WeightedRecord[]> = {
+    short: [],
+    mid: [],
+    extended: [],
+  };
+
+  for (const record of records) {
+    if (resortFilter && record.resortSlug.trim().toLowerCase() !== resortFilter) continue;
+    if (stationOnly && record.truthSource === "model_analysis") continue;
+    if (
+      !Number.isFinite(record.observedSnowCm) ||
+      !Number.isFinite(record.cirqueP10Cm) ||
+      !Number.isFinite(record.cirqueP50Cm) ||
+      !Number.isFinite(record.cirqueP90Cm) ||
+      !Number.isFinite(record.horizonHours) ||
+      record.horizonHours <= 0
+    ) {
+      continue;
+    }
+
+    const windowEndMs = Date.parse(record.targetWindowEnd);
+    if (!Number.isFinite(windowEndMs) || windowEndMs > safeAsOfMs) continue;
+    if (record.scoredAt) {
+      const scoredMs = Date.parse(record.scoredAt);
+      if (Number.isFinite(scoredMs) && scoredMs > safeAsOfMs) continue;
+    }
+
+    const ageDays = (safeAsOfMs - windowEndMs) / DAY_MS;
+    if (ageDays < 0 || ageDays > maxAgeDays) continue;
+
+    const recencyWeight = Math.pow(0.5, ageDays / halfLifeDays);
+    const isSnowEvent =
+      Math.max(record.observedSnowCm, record.cirqueP50Cm) >= SNOW_EVENT_THRESHOLD_CM;
+    const eventWeight = recencyWeight * (isSnowEvent ? 1.0 : DRY_EVENT_WEIGHT);
+    const bucket = resolveHorizonBucket(record.horizonHours);
+    byBucket[bucket].push({
+      record,
+      recencyWeight,
+      eventWeight,
+      isSnowEvent,
+    });
+  }
+
+  const fitOpts = { minEffectiveSamples, minSpreadEffectiveSamples, targetCoverage };
+  const shortAdj = fitHorizonBucket("short", byBucket.short, fitOpts);
+  const midAdj = fitHorizonBucket("mid", byBucket.mid, fitOpts);
+  let extendedAdj = fitHorizonBucket("extended", byBucket.extended, fitOpts);
+
+  // D1 currently archives 24h and 48h windows; when extended has insufficient direct samples,
+  // conservatively inherit damped 48h model-skill weights without extrapolating short-range bias.
+  if (!extendedAdj.active && Object.keys(midAdj.modelSkillMultipliers).length > 0) {
+    const dampedMultipliers: Record<string, number> = {};
+    for (const [modelId, mult] of Object.entries(midAdj.modelSkillMultipliers)) {
+      dampedMultipliers[modelId] = roundTo(1 + 0.5 * (mult - 1), 4);
+    }
+    extendedAdj = {
+      ...extendedAdj,
+      modelSkillMultipliers: dampedMultipliers,
+      active: Object.keys(dampedMultipliers).length > 0,
+    };
+  }
+
+  return {
+    asOf: new Date(safeAsOfMs).toISOString(),
+    ...(resortFilter ? { resortSlug: resortFilter } : {}),
+    truthSource: stationOnly ? "station" : "mixed",
+    halfLifeDays,
+    horizons: {
+      short: shortAdj,
+      mid: midAdj,
+      extended: extendedAdj,
+    },
+  };
+}
+
+/**
+ * Resolves normalized ensemble weights (summing strictly to 1.0) across the supplied models for
+ * `horizonHours`, combining calibrated horizon priors with empirical online skill multipliers.
+ */
+export function resolveCalibratedHorizonModelWeights(
+  models: ReadonlyArray<{ modelId: string; baseWeight: number }>,
+  horizonHours: number,
+  calibration?: OnlineCalibrationProfile,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  if (models.length === 0) return result;
+
+  const bucket = resolveHorizonBucket(horizonHours);
+  const multipliers = calibration?.horizons[bucket]?.modelSkillMultipliers;
+
+  const rawWeights: Array<{ modelId: string; weight: number }> = [];
+  let sum = 0;
+  for (const m of models) {
+    const prior = getPriorHorizonModelWeight(m.modelId, m.baseWeight, horizonHours);
+    const mult = multipliers?.[m.modelId];
+    const safeMult =
+      mult !== undefined && Number.isFinite(mult)
+        ? clamp(mult, MIN_MODEL_MULTIPLIER, MAX_MODEL_MULTIPLIER)
+        : 1.0;
+    const w = Math.max(1e-6, prior * safeMult);
+    rawWeights.push({ modelId: m.modelId, weight: w });
+    sum += w;
+  }
+
+  if (sum <= 0) {
+    const uniform = 1 / models.length;
+    for (const m of models) result.set(m.modelId, uniform);
+    return result;
+  }
+
+  // Enforce a safe minimum weight floor when multiple models are active so no feed is silenced
+  const floor = models.length > 1 ? Math.min(MIN_NORMALIZED_MODEL_WEIGHT, 0.5 / models.length) : 0;
+  let flooredSum = 0;
+  const floored = rawWeights.map(({ modelId, weight }) => {
+    const normalized = Math.max(floor, weight / sum);
+    flooredSum += normalized;
+    return { modelId, weight: normalized };
+  });
+
+  for (const { modelId, weight } of floored) {
+    result.set(modelId, weight / flooredSum);
+  }
+  return result;
+}
+
+/**
+ * Applies online empirical-Bayes bias and spread recalibration to a snowfall quantile range
+ * while strictly preserving non-negativity, zero-dry-day invariance, and `p10 <= p50 <= p90`.
+ */
+export function applyCalibratedSnowRange(
+  range: SnowRange,
+  calibration: OnlineCalibrationProfile | undefined,
+  horizonHours: number,
+): SnowRange {
+  const safeP50 = Number.isFinite(range.p50Cm) ? Math.max(0, range.p50Cm) : 0;
+  const safeP10 = Number.isFinite(range.p10Cm) ? clamp(range.p10Cm, 0, safeP50) : 0;
+  const safeP90 = Number.isFinite(range.p90Cm) ? Math.max(safeP50, range.p90Cm) : safeP50;
+
+  if (!calibration || safeP50 <= 0) {
+    return {
+      p10Cm: roundTo(safeP10, 1),
+      p50Cm: roundTo(safeP50, 1),
+      p90Cm: roundTo(safeP90, 1),
+    };
+  }
+
+  const bucket = resolveHorizonBucket(horizonHours);
+  const adj = calibration.horizons[bucket];
+  if (!adj || !adj.active) {
+    return {
+      p10Cm: roundTo(safeP10, 1),
+      p50Cm: roundTo(safeP50, 1),
+      p90Cm: roundTo(safeP90, 1),
+    };
+  }
+
+  const biasMult = clamp(
+    Number.isFinite(adj.biasMultiplier) ? adj.biasMultiplier : 1,
+    MIN_BIAS_MULTIPLIER,
+    MAX_BIAS_MULTIPLIER,
+  );
+  const spreadScale = clamp(
+    Number.isFinite(adj.spreadScale) ? adj.spreadScale : 1,
+    MIN_SPREAD_SCALE,
+    MAX_SPREAD_SCALE,
+  );
+
+  const p50Cm = roundTo(Math.max(0, safeP50 * biasMult), 1);
+  const lowerHalf = Math.max(0, safeP50 - safeP10) * biasMult * spreadScale;
+  const upperHalf = Math.max(0, safeP90 - safeP50) * biasMult * spreadScale;
+  const p10Cm = roundTo(clamp(p50Cm - lowerHalf, 0, p50Cm), 1);
+  const p90Cm = roundTo(Math.max(p50Cm, p50Cm + upperHalf), 1);
+
+  return { p10Cm, p50Cm, p90Cm };
+}

@@ -465,6 +465,41 @@ def test_snotel_missing_temperature_sentinel_is_not_reported_as_a_reading() -> N
     assert obs.snow_24h_cm == pytest.approx(6.0 * 2.54, abs=0.05)
 
 
+@pytest.mark.parametrize(
+    ("station_id", "raw", "expected"),
+    [
+        ("1308:UT:SNTL", "2026-01-10 06:00", "2026-01-10T14:00:00Z"),
+        ("1308:UT:SNTL", "2026-07-10 20:00", "2026-07-11T04:00:00Z"),  # no DST at stations
+        ("1001:AK:SNTL", "2026-01-10 06:00", "2026-01-10T15:00:00Z"),
+        ("1308:UT:SNTL", "2026-01-10T06:00:00Z", "2026-01-10T06:00:00Z"),
+    ],
+)
+def test_snotel_observed_at_is_utc_not_unlabelled_station_time(
+    station_id: str, raw: str, expected: str
+) -> None:
+    ref = StationRef(
+        network="SNOTEL",
+        station_id=station_id,
+        name="Station",
+        elevation_m=2667.0,
+        latitude=40.59,
+        longitude=-111.64,
+    )
+    payload = [
+        {
+            "stationTriplet": station_id,
+            "data": [
+                {
+                    "stationElement": {"elementCode": "SNWD"},
+                    "values": [{"date": raw, "value": 50.0}],
+                }
+            ],
+        }
+    ]
+    (obs,) = SnotelClient().parse_observations([ref], payload)
+    assert obs.observed_at == expected
+
+
 STATION = HistoricalStation(
     station_id="1308:UT:SNTL",
     name="Atwater",

@@ -13,10 +13,11 @@ android {
         applicationId = "com.biermancollective.cirque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1005050
-        versionName = "1.5.50"
+        versionCode = 1021005
+        versionName = "1.21.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "API_BASE_URL", "\"https://api.cirque.ski/v1\"")
     }
 
     val releaseStoreFile = System.getenv("CIRQUE_UPLOAD_STORE_FILE")
@@ -50,6 +51,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // The release build as shipped, shrunk by R8, but pointed at the stub API of the :e2e tests.
+        create("e2e") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "API_BASE_URL", "\"http://127.0.0.1:8099/v1\"")
         }
     }
 

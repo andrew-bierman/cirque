@@ -32,7 +32,7 @@ import {
 } from "../src/routes/http-cache";
 import {
   refreshFeaturedResorts,
-  refreshInternationalResorts,
+  refreshModelOnlyResorts,
   refreshSnotelResorts,
 } from "../src/scheduled";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
@@ -55,6 +55,7 @@ import {
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
   FORECAST_FAILURE_TTL_MS,
+  FORECAST_TTL_MS,
   VerificationLedgerResponseSchema,
   archiveForecastLedger,
   clearInMemoryCaches,
@@ -685,6 +686,41 @@ describe("@cirque/api routes", () => {
     const failResults = z.array(SearchLocationResultSchema).parse(await failRes.json());
     expect(failResults.length).toBe(1);
     expect(failResults[0]?.slug).toBe("alta");
+  });
+
+  it("GET /v1/resorts/search does not edge-cache a curated-only result when geocoding failed", async () => {
+    const failMock = createMockFetcher({ failGeocoding: true });
+    const appFail = createApp({ fetchFn: failMock.fetchFn });
+    const failRes = await appFail.request("/v1/resorts/search?q=alta");
+    expect(failRes.status).toBe(200);
+    expect(failRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const rejectMock = createMockFetcher();
+    const appReject = createApp({
+      fetchFn: (input, init) => {
+        if (String(input).includes("geocoding-api")) {
+          return Promise.resolve(new Response("busy", { status: 503 }));
+        }
+        return rejectMock.fetchFn(input, init);
+      },
+    });
+    const rejectRes = await appReject.request("/v1/resorts/search?q=alta");
+    expect(rejectRes.headers.get("Cache-Control")).toBe("no-store");
+
+    // A query too short to geocode is complete as-is and stays cacheable
+    const shortRes = await appFail.request("/v1/resorts/search?q=a");
+    expect(shortRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=1800");
+  });
+
+  it("GET /v1/dashboard treats a whitespace-only ?limit= as absent, like an empty one", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    for (const limit of ["", "%20", "%20%20"]) {
+      const res = await app.request(`/v1/dashboard?slugs=alta,snowbird,chamonix&limit=${limit}`);
+      expect(res.status).toBe(200);
+      const body = DashboardResponseSchema.parse(await res.json());
+      expect(body.leaders).toHaveLength(3);
+    }
   });
 
   it("GET /v1/forecast/point synthesizes a Resort and returns full multi-model ForecastResponse", async () => {
@@ -1943,6 +1979,58 @@ describe("@cirque/api routes", () => {
     expect(badSlugsRes.status).toBe(404);
   });
 
+  it("enforces the 15-slug cap and 1000-character slugs limit on /v1/dashboard and /v1/compare", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+    const fifteenSlugs = RESORTS_CATALOG.slice(0, 15).map((resort) => resort.slug);
+    const sixteenSlugs = RESORTS_CATALOG.slice(0, 16).map((resort) => resort.slug);
+    const fifteenCsv = fifteenSlugs.join(",");
+    const sixteenCsv = sixteenSlugs.join(",");
+
+    // 15 slugs is accepted unchanged on both routes.
+    const compareFifteenRes = await app.request(`/v1/compare?slugs=${fifteenCsv}`);
+    expect(compareFifteenRes.status).toBe(200);
+    expect(compareFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const compareFifteen = z.array(CompareResortItemSchema).parse(await compareFifteenRes.json());
+    expect(compareFifteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashFifteenRes = await app.request(`/v1/dashboard?slugs=${fifteenCsv}`);
+    expect(dashFifteenRes.status).toBe(200);
+    expect(dashFifteenRes.headers.get("X-Cirque-Slug-Cap")).toBeNull();
+    const dashFifteen = DashboardResponseSchema.parse(await dashFifteenRes.json());
+    expect(dashFifteen.totalResortsTracked).toBe(15);
+
+    // 16+ slugs is capped to the first 15 with the cap header on both routes.
+    const compareSixteenRes = await app.request(`/v1/compare?slugs=${sixteenCsv}`);
+    expect(compareSixteenRes.status).toBe(200);
+    expect(compareSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const compareSixteen = z.array(CompareResortItemSchema).parse(await compareSixteenRes.json());
+    expect(compareSixteen.map((item) => item.slug)).toEqual(fifteenSlugs);
+
+    const dashSixteenRes = await app.request(`/v1/dashboard?slugs=${sixteenCsv}`);
+    expect(dashSixteenRes.status).toBe(200);
+    expect(dashSixteenRes.headers.get("X-Cirque-Slug-Cap")).toBe("15");
+    const dashSixteen = DashboardResponseSchema.parse(await dashSixteenRes.json());
+    expect(dashSixteen.totalResortsTracked).toBe(15);
+
+    // Exactly 1000 characters is accepted; 1001 characters fails validation on both routes.
+    const maxLengthCsv = "alta,".repeat(200);
+    expect(maxLengthCsv).toHaveLength(1000);
+    const overLengthCsv = `${maxLengthCsv}a`;
+    expect(overLengthCsv).toHaveLength(1001);
+
+    for (const path of ["/v1/dashboard", "/v1/compare"]) {
+      const maxRes = await app.request(`${path}?slugs=${maxLengthCsv}`);
+      expect(maxRes.status).toBe(200);
+
+      const overRes = await app.request(`${path}?slugs=${overLengthCsv}`);
+      expect(overRes.status).toBe(400);
+      const overBody = (await overRes.json()) as { error: string; path: string };
+      expect(overBody.error).toBe("Invalid request parameters");
+      expect(overBody.path).toBe(path);
+    }
+  });
+
   it("serves OpenAPI spec, Scalar UI at /openapi, and Server-Timing headers", async () => {
     const app = createApp();
 
@@ -2141,7 +2229,8 @@ describe("@cirque/api routes", () => {
     const cirqueModel = liveSummary.models.find((m) => m.modelId === "cirque");
     expect(cirqueModel).toBeDefined();
     expect(cirqueModel?.maeCm).toBe(1.0);
-    expect(cirqueModel?.crpsCm).toBe(0.72);
+    // Twice the stored pinball loss, the same scale as the raw models' CRPS
+    expect(cirqueModel?.crpsCm).toBe(1.44);
     expect(cirqueModel?.coverage80pct).toBe(1);
     expect(cirqueModel?.brier12in).toBeGreaterThanOrEqual(0);
     expect(cirqueModel?.brier12in).toBeLessThanOrEqual(1);
@@ -2197,15 +2286,17 @@ describe("@cirque/api routes", () => {
     );
     expect(featuredRes.failed).toEqual([]);
 
-    const intlRes = await refreshInternationalResorts(
+    const intlRes = await refreshModelOnlyResorts(
       { DB: mockDb, FORECAST_BUCKET: mockBucket },
       { fetchFn: mock.fetchFn, batchSize: 4, excludeSlugs: new Set(featuredRes.refreshed) },
     );
     expect(intlRes.failed).toEqual([]);
-    const expectedNonFeaturedIntl = RESORTS_CATALOG.filter(
-      (r) => r.country !== "US" && !featuredRes.refreshed.includes(r.slug),
-    ).length;
-    expect(intlRes.refreshed.length).toBe(expectedNonFeaturedIntl);
+    // Every resort without a station, including the ten in the US that no group used to cover
+    const expectedModelOnly = RESORTS_CATALOG.filter(
+      (r) => r.stations.length === 0 && !featuredRes.refreshed.includes(r.slug),
+    ).map((r) => r.slug);
+    expect(intlRes.refreshed.toSorted()).toEqual(expectedModelOnly.toSorted());
+    expect(intlRes.refreshed).toEqual(expect.arrayContaining(["mammoth-mountain", "jay-peak"]));
 
     // Verify Chamonix, Zermatt, Niseko, Whistler were archived with edge-ml-global-v6
     for (const slug of ["chamonix", "zermatt", "niseko", "whistler-blackcomb"]) {
@@ -2385,12 +2476,14 @@ describe("@cirque/api routes", () => {
       expect(await getCachedForecast({}, "alta")).toBeNull();
 
       // Within 2 minutes the failure is remembered; afterwards the models are asked again
+      const callsAfterFirstFailure = failMock.openMeteoCalls();
+      expect(callsAfterFirstFailure).toBeGreaterThanOrEqual(1);
       fakeNow += FORECAST_FAILURE_TTL_MS - 1;
       await appFail.request("/v1/resorts/alta/forecast", undefined, env);
-      expect(failMock.openMeteoCalls()).toBe(1);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure);
       fakeNow += 1;
       await appFail.request("/v1/resorts/alta/forecast", undefined, env);
-      expect(failMock.openMeteoCalls()).toBe(2);
+      expect(failMock.openMeteoCalls()).toBe(callsAfterFirstFailure * 2);
 
       // A made-up copy counts as missing however new it is, with or without an explicit TTL
       const madeUp = buildFallbackForecast(getResortBySlug("solitude")!, {}, new Date(fakeNow));
@@ -2405,7 +2498,7 @@ describe("@cirque/api routes", () => {
         expect(served.status).toBe(503);
       }
 
-      // Legacy R2 envelope without ttlMs/expiresAt still works with 90m default TTL and marks 'hit'
+      // Legacy R2 envelope without ttlMs/expiresAt still works with the default TTL and marks 'hit'
       const liveForecast = {
         ...madeUp,
         provenance: { ...madeUp.provenance, cacheStatus: "live" as const },
@@ -2418,12 +2511,12 @@ describe("@cirque/api routes", () => {
       expect(legacyCached).not.toBeNull();
       expect(legacyCached?.provenance.cacheStatus).toBe("hit");
 
-      // Explicit putCachedForecast for live forecast writes 90m TTL
+      // Explicit putCachedForecast for live forecast writes FORECAST_TTL_MS
       await putCachedForecast(env, "brighton", liveForecast);
       const brightonEnv = JSON.parse(r2Store.get("forecasts/brighton.json")!) as {
         ttlMs?: number;
       };
-      expect(brightonEnv.ttlMs).toBe(90 * 60 * 1000);
+      expect(brightonEnv.ttlMs).toBe(FORECAST_TTL_MS);
     } finally {
       Date.now = originalNow;
     }

@@ -2,20 +2,31 @@ package com.biermancollective.cirque.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,28 +41,46 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.newestForecast
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 @Composable
 fun MapScreen(
@@ -62,6 +91,9 @@ fun MapScreen(
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onRetry: () -> Unit = {},
+    /** False until a ranking has loaded, when a resort without a row may still have a forecast. */
+    hasRanking: Boolean = true,
+    now: Long = rememberNow(),
 ) {
     val regions = remember(resorts) {
         listOf(ALL_REGIONS) + resorts.map { it.region }.distinct().sorted()
@@ -73,6 +105,7 @@ fun MapScreen(
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
     var panY by rememberSaveable { mutableFloatStateOf(0f) }
     val panOffset = Offset(panX, panY)
+    var isShowingList by rememberSaveable { mutableStateOf(false) }
 
     if (resorts.isEmpty()) {
         MapEmptyState(isLoading = isLoading, errorMessage = errorMessage, onRetry = onRetry)
@@ -85,6 +118,7 @@ fun MapScreen(
         if (selectedRegion == ALL_REGIONS) resorts else resorts.filter { it.region == selectedRegion }
     }
     val leaderBySlug = remember(leaders) { leaders.associateBy { it.slug } }
+    val missingText = if (hasRanking) "No current forecast" else "Forecast not loaded"
     val selectedResort = remember(filteredResorts, selectedSlug) {
         filteredResorts.firstOrNull { it.slug == selectedSlug } ?: filteredResorts.firstOrNull()
     }
@@ -97,8 +131,9 @@ fun MapScreen(
             val maxLon = filteredResorts.maxOf { it.longitude }
             val minLat = filteredResorts.minOf { it.latitude }
             val maxLat = filteredResorts.maxOf { it.latitude }
-            val lonPad = max(1.0, (maxLon - minLon) * 0.15)
-            val latPad = max(0.8, (maxLat - minLat) * 0.15)
+            // Neighbouring resorts are a few hundredths of a degree apart, so a region fills the map.
+            val lonPad = max(0.05, (maxLon - minLon) * 0.15)
+            val latPad = max(0.05, (maxLat - minLat) * 0.15)
             GeoBounds(
                 minLon = minLon - lonPad,
                 maxLon = maxLon + lonPad,
@@ -145,79 +180,33 @@ fun MapScreen(
                     shape = MaterialTheme.shapes.large,
                 ),
         ) {
-            val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            val primaryColor = MaterialTheme.colorScheme.primary
-            val selectedStrokeColor = MaterialTheme.colorScheme.onSurface
-            val stormColor = Color(0xFF00B4D8)
-            val moderateColor = Color(0xFF38A169)
-            val quietColor = MaterialTheme.colorScheme.secondary
-            val tapHitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(filteredResorts, bounds) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            panX += pan.x
-                            panY += pan.y
-                        }
-                    }
-                    .pointerInput(filteredResorts, bounds, scale, panOffset, tapHitRadiusPx) {
-                        detectTapGestures { tap ->
-                            val w = size.width.toFloat()
-                            val h = size.height.toFloat()
-                            var bestSlug: String? = null
-                            var bestDist = tapHitRadiusPx
-                            filteredResorts.forEach { resort ->
-                                val pos = projectToCanvas(resort, bounds, w, h, scale, panOffset)
-                                val d = hypot(pos.x - tap.x, pos.y - tap.y)
-                                if (d < bestDist) {
-                                    bestDist = d
-                                    bestSlug = resort.slug
-                                }
-                            }
-                            if (bestSlug != null) {
-                                selectedSlug = bestSlug
-                            }
-                        }
+            if (isShowingList) {
+                ResortList(
+                    resorts = filteredResorts,
+                    leaderBySlug = leaderBySlug,
+                    unitSystem = unitSystem,
+                    missingText = missingText,
+                    now = now,
+                    onSelectResort = onSelectResort,
+                )
+            } else {
+                ResortPins(
+                    resorts = filteredResorts,
+                    leaderBySlug = leaderBySlug,
+                    selectedSlug = selectedResort?.slug,
+                    unitSystem = unitSystem,
+                    missingText = missingText,
+                    now = now,
+                    bounds = bounds,
+                    scale = scale,
+                    pan = panOffset,
+                    onTransform = { pan, zoom ->
+                        scale = (scale * zoom).coerceIn(1f, 5f)
+                        panX += pan.x
+                        panY += pan.y
                     },
-            ) {
-                val w = size.width
-                val h = size.height
-
-                // Latitude / Longitude graticule
-                for (i in 1..4) {
-                    val x = w * i / 5f
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-                    val y = h * i / 5f
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
-                }
-
-                filteredResorts.forEach { resort ->
-                    val pos = projectToCanvas(resort, bounds, w, h, scale, panOffset)
-                    if (pos.x in -20f..(w + 20f) && pos.y in -20f..(h + 20f)) {
-                        val leader = leaderBySlug[resort.slug]
-                        val snow24h = leader?.snow24h?.p50Cm ?: 0.0
-                        val pinColor = when {
-                            snow24h >= 15.0 -> stormColor
-                            snow24h >= 5.0 -> primaryColor
-                            snow24h > 0.5 -> moderateColor
-                            else -> quietColor
-                        }
-                        val isSelected = selectedResort?.slug == resort.slug
-                        val radius = if (isSelected) 11.dp.toPx() else 7.dp.toPx()
-                        drawCircle(color = pinColor, radius = radius, center = pos)
-                        if (isSelected) {
-                            drawCircle(
-                                color = selectedStrokeColor,
-                                radius = radius + 3.dp.toPx(),
-                                center = pos,
-                                style = Stroke(width = 2.dp.toPx()),
-                            )
-                        }
-                    }
-                }
+                    onSelectPin = { selectedSlug = it },
+                )
             }
 
             Row(
@@ -245,7 +234,17 @@ fun MapScreen(
                 ) {
                     Icon(Icons.Default.RestartAlt, contentDescription = "Reset map zoom")
                 }
+                IconButton(onClick = { isShowingList = !isShowingList }) {
+                    Icon(
+                        imageVector = if (isShowingList) Icons.Default.Map else Icons.AutoMirrored.Filled.List,
+                        contentDescription = if (isShowingList) "Show map" else "Show resorts as a list",
+                    )
+                }
             }
+        }
+
+        if (!isShowingList) {
+            MapLegend(unitSystem = unitSystem)
         }
 
         if (selectedResort != null) {
@@ -292,12 +291,264 @@ fun MapScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                            RankingStatus.oldText(leader, now)?.let { oldText ->
+                                Text(
+                                    text = oldText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = missingText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     Button(onClick = { onSelectResort(selectedResort.slug) }) {
                         Text("Forecast")
                     }
                 }
+            }
+        }
+    }
+}
+
+/** "Alta Ski Area, 5–10\" of snow in 24 hours", with the age of an old forecast, or why there is none. */
+private fun mapPinLabel(
+    resort: Resort,
+    leader: CompareResortItem?,
+    unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
+): String {
+    if (leader == null) return "${resort.name}, ${missingText.replaceFirstChar { it.lowercase() }}"
+    val snow = "${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} of snow in 24 hours"
+    return listOfNotNull(resort.name, snow, RankingStatus.oldText(leader, now)).joinToString(", ")
+}
+
+/** Colors for 24-hour snow. A resort without a forecast has none and is drawn as a ring. */
+@Composable
+private fun pinColor(snow24hCm: Double): Color = when {
+    snow24hCm >= STORM_CM -> Color(0xFF00B4D8)
+    snow24hCm >= MODERATE_CM -> MaterialTheme.colorScheme.primary
+    snow24hCm > TRACE_CM -> Color(0xFF38A169)
+    else -> MaterialTheme.colorScheme.secondary
+}
+
+@Composable
+private fun ResortPins(
+    resorts: List<Resort>,
+    leaderBySlug: Map<String, CompareResortItem>,
+    selectedSlug: String?,
+    unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
+    bounds: GeoBounds,
+    scale: Float,
+    pan: Offset,
+    onTransform: (pan: Offset, zoom: Float) -> Unit,
+    onSelectPin: (String) -> Unit,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    val tapHitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val currentOnTransform by rememberUpdatedState(onTransform)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(resorts, bounds) {
+                detectTransformGestures { _, panChange, zoom, _ -> currentOnTransform(panChange, zoom) }
+            }
+            .pointerInput(resorts, bounds, scale, pan, tapHitRadiusPx) {
+                detectTapGestures { tap ->
+                    // Pins can overlap, so a touch picks the nearest one, not the one drawn last.
+                    resorts
+                        .map { resort ->
+                            val pin = projectToCanvas(
+                                resort, bounds, size.width.toFloat(), size.height.toFloat(), scale, pan,
+                            )
+                            resort.slug to hypot(pin.x - tap.x, pin.y - tap.y)
+                        }
+                        .filter { (_, distance) -> distance < tapHitRadiusPx }
+                        .minByOrNull { (_, distance) -> distance }
+                        ?.let { (slug, _) -> onSelectPin(slug) }
+                }
+            },
+    ) {
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Latitude / Longitude graticule
+            for (i in 1..4) {
+                val x = size.width * i / 5f
+                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                val y = size.height * i / 5f
+                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            }
+        }
+
+        resorts.forEach { resort ->
+            val position = projectToCanvas(resort, bounds, width, height, scale, pan)
+            // A pin off the map has no node, so screen readers and the Tab key only meet visible ones.
+            if (position.x in 0f..width && position.y in 0f..height) {
+                key(resort.slug) {
+                    val leader = leaderBySlug[resort.slug]
+                    ResortPin(
+                        label = mapPinLabel(resort, leader, unitSystem, missingText, now),
+                        slug = resort.slug,
+                        snow24hCm = leader?.snow24h?.p50Cm,
+                        isSelected = resort.slug == selectedSlug,
+                        position = position,
+                        onSelect = { onSelectPin(resort.slug) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One pin with a 48 dp target for TalkBack, switches and keyboards. Touches go to the map around it. */
+@Composable
+private fun ResortPin(
+    label: String,
+    slug: String,
+    snow24hCm: Double?,
+    isSelected: Boolean,
+    position: Offset,
+    onSelect: () -> Unit,
+) {
+    val fill = snow24hCm?.let { pinColor(it) }
+    val ringColor = MaterialTheme.colorScheme.outline
+    val selectedColor = MaterialTheme.colorScheme.onSurface
+    val focusColor = MaterialTheme.colorScheme.primary
+    var isFocused by remember { mutableStateOf(false) }
+
+    Canvas(
+        modifier = Modifier
+            .offset {
+                val half = PIN_TARGET.toPx() / 2
+                IntOffset((position.x - half).roundToInt(), (position.y - half).roundToInt())
+            }
+            .size(PIN_TARGET)
+            .testTag("map_pin_$slug")
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                selected = isSelected
+                onClick(label = "Select") {
+                    onSelect()
+                    true
+                }
+            }
+            .onFocusChanged { isFocused = it.isFocused }
+            .onKeyEvent { event ->
+                val isActivation = event.key == Key.Enter || event.key == Key.NumPadEnter ||
+                    event.key == Key.DirectionCenter || event.key == Key.Spacebar
+                if (isActivation && event.type == KeyEventType.KeyUp) onSelect()
+                isActivation
+            }
+            .focusable(),
+    ) {
+        val radius = if (isSelected) 11.dp.toPx() else 7.dp.toPx()
+        if (fill != null) {
+            drawCircle(color = fill, radius = radius)
+        } else {
+            drawCircle(color = ringColor, radius = radius, style = Stroke(width = 2.dp.toPx()))
+        }
+        if (isSelected) {
+            drawCircle(color = selectedColor, radius = radius + 3.dp.toPx(), style = Stroke(width = 2.dp.toPx()))
+        }
+        if (isFocused) {
+            drawCircle(color = focusColor, radius = 20.dp.toPx(), style = Stroke(width = 3.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun MapLegend(unitSystem: UnitSystem) {
+    val ringColor = MaterialTheme.colorScheme.outline
+    val entries = listOf(
+        "${CirqueUnits.formatSnow(STORM_CM, unitSystem, decimals = 0)}+" to pinColor(STORM_CM),
+        "${CirqueUnits.formatSnow(MODERATE_CM, unitSystem, decimals = 0)}+" to pinColor(MODERATE_CM),
+        "Less" to pinColor(TRACE_CM * 2),
+        "No snow" to pinColor(0.0),
+        "No forecast" to null,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "24h snow", style = MaterialTheme.typography.labelSmall)
+        entries.forEach { (label, color) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Canvas(modifier = Modifier.size(10.dp)) {
+                    if (color != null) {
+                        drawCircle(color)
+                    } else {
+                        val stroke = 2.dp.toPx()
+                        drawCircle(ringColor, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))
+                    }
+                }
+                Text(text = label, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/** The same resorts as the map, for anyone who would rather not hunt for pins. */
+@Composable
+private fun ResortList(
+    resorts: List<Resort>,
+    leaderBySlug: Map<String, CompareResortItem>,
+    unitSystem: UnitSystem,
+    missingText: String,
+    now: Long,
+    onSelectResort: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("map_resort_list"),
+        // Clear of the buttons in the top corner.
+        contentPadding = PaddingValues(top = 56.dp, bottom = 8.dp),
+    ) {
+        items(resorts.sortedBy { it.name }, key = { it.slug }) { resort ->
+            val leader = leaderBySlug[resort.slug]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectResort(resort.slug) }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = resort.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = leader?.let {
+                        listOfNotNull(
+                            "24h ${CirqueUnits.formatSnowRange(it.snow24h, unitSystem)}",
+                            RankingStatus.oldText(it, now),
+                        ).joinToString(" · ")
+                    } ?: missingText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -341,18 +592,20 @@ private fun MapEmptyState(
 
 /**
  * Snow data for the map pins. The dashboard covers the whole catalog while `/v1/compare`
- * returns only featured or saved resorts, so dashboard rows win and compare rows only
- * fill in resorts the dashboard lacks.
+ * returns only featured or saved resorts. For a resort in both, the newer forecast wins,
+ * and the dashboard row when neither is newer.
  */
 internal fun mergeMapLeaders(
     dashboardLeaders: List<CompareResortItem>,
     compareItems: List<CompareResortItem>,
-): List<CompareResortItem> {
-    val dashboardSlugs = dashboardLeaders.map { it.slug }.toSet()
-    return dashboardLeaders + compareItems.filter { it.slug !in dashboardSlugs }
-}
+): List<CompareResortItem> =
+    (dashboardLeaders + compareItems).groupBy { it.slug }.values.map(::newestForecast)
 
 private const val ALL_REGIONS = "All"
+private const val STORM_CM = 15.0
+private const val MODERATE_CM = 5.0
+private const val TRACE_CM = 0.5
+private val PIN_TARGET = 48.dp
 
 private data class GeoBounds(
     val minLon: Double,

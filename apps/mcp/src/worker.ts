@@ -1,5 +1,5 @@
 import { createMcpHandler } from "agents/mcp/server";
-import { createCirqueServer } from "./server";
+import { apiOrigin, createCirqueServer } from "./server";
 
 type Env = {
   CIRQUE_API_ORIGIN?: string;
@@ -54,6 +54,17 @@ export default {
     if (request.method !== "POST") return error(405, "Use MCP Streamable HTTP POST", { Allow: "POST" });
     if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
       return error(415, "Use application/json");
+    }
+
+    // A misconfigured origin otherwise fails inside the MCP handler on every request as an opaque
+    // JSON-RPC internal error. Fail once, before any quota is spent, with a log an operator can act on.
+    try {
+      apiOrigin(env.CIRQUE_API_ORIGIN);
+    } catch (err) {
+      console.error("[cirque:mcp] invalid CIRQUE_API_ORIGIN", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return error(500, "Server is misconfigured");
     }
 
     // Only trust Cloudflare's edge-populated client address. The local shared key keeps

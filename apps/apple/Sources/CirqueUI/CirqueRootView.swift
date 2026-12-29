@@ -129,9 +129,12 @@ private enum ScreenshotTourGate {
 
 public struct CirqueRootView: View {
     @State private var store: ResortStore
-    @State private var selectedSection: CirqueSection? = .dashboard
-    @State private var activeTab: CirqueSection = .dashboard
+    /// Shared by the compact tabs and the regular sidebar, so resizing keeps the current screen.
+    @State private var selectedSection: CirqueSection = .dashboard
+    @State private var screen = CirqueScreenState()
     @State private var activeMoreSheet: CirqueMoreDestination?
+    /// macOS shows Accuracy inline in the detail column; a sheet would clip it and dim the window.
+    @State private var showsAccuracyDetail = false
     @State private var hasLoaded = false
     /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
     @State private var pendingLinkSlug: String?
@@ -150,12 +153,15 @@ public struct CirqueRootView: View {
             switch target {
             case .section(let section, let focusCharts):
                 _selectedSection = State(initialValue: section)
-                _activeTab = State(initialValue: section)
                 self.initialFocusCharts = focusCharts
             case .sheet(let destination):
                 _selectedSection = State(initialValue: .dashboard)
-                _activeTab = State(initialValue: .dashboard)
+                #if os(macOS)
+                _showsAccuracyDetail = State(initialValue: destination == .accuracy)
+                _activeMoreSheet = State(initialValue: destination == .accuracy ? nil : destination)
+                #else
                 _activeMoreSheet = State(initialValue: destination)
+                #endif
                 self.initialFocusCharts = false
             }
         } else {
@@ -174,18 +180,6 @@ public struct CirqueRootView: View {
                 splitNavigationView
             }
             #endif
-        }
-        // Compact tabs and the regular sidebar keep separate selection state; mirror them
-        // so rotating or resizing does not drop the user back on the dashboard.
-        .onChange(of: activeTab) { _, newValue in
-            if selectedSection != newValue {
-                selectedSection = newValue
-            }
-        }
-        .onChange(of: selectedSection) { _, newValue in
-            if let newValue, activeTab != newValue {
-                activeTab = newValue
-            }
         }
         .task {
             guard !hasLoaded else { return }
@@ -225,15 +219,15 @@ public struct CirqueRootView: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") {
-                            activeMoreSheet = nil
-                        }
+                        sheetDoneButton
                     }
                 }
             }
+            .cirqueToolbarVerticalBehaviorDisabled(destination == .accuracy)
             #if os(macOS)
             .frame(minWidth: 640, minHeight: 520)
             #endif
+            .cirqueFormSheet()
         }
         #if os(iOS)
         .modifier(StormActivityModifier(store: store))
@@ -258,6 +252,7 @@ public struct CirqueRootView: View {
         for (index, screen) in options.tour.enumerated() {
             ScreenshotTourGate.activateOwnWindow()
             activeMoreSheet = nil
+            showsAccuracyDetail = false
             switch screen {
             case .forecast:
                 selectedSection = .forecast
@@ -270,7 +265,7 @@ public struct CirqueRootView: View {
             case .compare:
                 selectedSection = .compare
             case .accuracy:
-                activeMoreSheet = .accuracy
+                openAccuracy()
             }
             try? await Task.sleep(for: .seconds(options.interval))
             guard !Task.isCancelled else { return }
@@ -289,6 +284,14 @@ public struct CirqueRootView: View {
         }
     }
 
+    private func openAccuracy() {
+        #if os(macOS)
+        showsAccuracyDetail = true
+        #else
+        activeMoreSheet = .accuracy
+        #endif
+    }
+
     private func openResort(_ slug: String) {
         guard store.resorts.contains(where: { $0.slug == slug }) else {
             pendingLinkSlug = slug
@@ -296,19 +299,19 @@ public struct CirqueRootView: View {
         }
         pendingLinkSlug = nil
         activeMoreSheet = nil
-        activeTab = .forecast
+        showsAccuracyDetail = false
         selectedSection = .forecast
         Task { await store.selectResort(slug) }
     }
 
     #if !os(macOS)
     private var compactTabView: some View {
-        TabView(selection: $activeTab) {
+        TabView(selection: $selectedSection) {
             Tab(CirqueSection.dashboard.title, systemImage: CirqueSection.dashboard.systemImage, value: CirqueSection.dashboard) {
                 NavigationStack {
                     DashboardView(store: store) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -318,7 +321,7 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.forecast.title, systemImage: CirqueSection.forecast.systemImage, value: CirqueSection.forecast) {
                 NavigationStack {
-                    ResortDetailView(store: store, initialFocusCharts: initialFocusCharts)
+                    ResortDetailView(store: store, screen: screen, initialFocusCharts: initialFocusCharts)
                         .toolbar { sharedToolbarContent }
                         .searchable(text: $store.searchQuery, prompt: "Search any mountain...")
                         .searchSuggestions {
@@ -347,9 +350,9 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.map.title, systemImage: CirqueSection.map.systemImage, value: CirqueSection.map) {
                 NavigationStack {
-                    ResortMapView(store: store) { slug in
+                    ResortMapView(store: store, screen: screen) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -359,9 +362,9 @@ public struct CirqueRootView: View {
 
             Tab(CirqueSection.compare.title, systemImage: CirqueSection.compare.systemImage, value: CirqueSection.compare) {
                 NavigationStack {
-                    CompareView(store: store) { slug in
+                    CompareView(store: store, screen: screen) { slug in
                         Task {
-                            activeTab = .forecast
+                            selectedSection = .forecast
                             await store.selectResort(slug)
                         }
                     }
@@ -371,12 +374,28 @@ public struct CirqueRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .cirqueLiquidTabBar()
+        .cirquePrefersTabBarInVerticalBar()
     }
     #endif
 
+    /// The sidebar can clear its selection as it appears, which must not lose the current screen.
+    private var sidebarSelection: Binding<CirqueSection?> {
+        Binding(
+            get: { showsAccuracyDetail ? nil : selectedSection },
+            set: { newValue in
+                if let newValue {
+                    selectedSection = newValue
+                    showsAccuracyDetail = false
+                }
+            }
+        )
+    }
+
     private var splitNavigationView: some View {
+        // Visibility stays automatic: asking for all columns opens the sidebar over the content
+        // when iPhone Duo is unfolded in portrait.
         NavigationSplitView {
-            List(selection: $selectedSection) {
+            List(selection: sidebarSelection) {
                 Section("Views") {
                     ForEach(CirqueSection.allCases) { section in
                         NavigationLink(value: section) {
@@ -387,13 +406,14 @@ public struct CirqueRootView: View {
 
                 Section("Tools") {
                     Button {
-                        activeMoreSheet = .accuracy
+                        openAccuracy()
                     } label: {
                         Label("Accuracy & Verification", systemImage: "chart.xyaxis.line")
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .buttonStyle(.plain)
+                    .listRowBackground(showsAccuracyDetail ? Color.accentColor.opacity(0.14) : Color.clear)
 
                     Button {
                         activeMoreSheet = .alerts
@@ -422,6 +442,7 @@ public struct CirqueRootView: View {
                         } else {
                             ForEach(results) { result in
                                 Button {
+                                    showsAccuracyDetail = false
                                     selectedSection = .forecast
                                     Task {
                                         await store.selectSearchResult(result)
@@ -464,11 +485,20 @@ public struct CirqueRootView: View {
             .navigationTitle("Cirque")
             #if os(macOS)
             .navigationSplitViewColumnWidth(min: 220, ideal: 250)
+            #else
+            // No maximum: a folded display can widen the sidebar to meet the fold.
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320)
             #endif
         } detail: {
             NavigationStack {
-                detailContent(for: selectedSection ?? .forecast)
-                    .toolbar { sharedToolbarContent }
+                Group {
+                    if showsAccuracyDetail {
+                        AccuracyView(store: store)
+                    } else {
+                        detailContent(for: selectedSection)
+                    }
+                }
+                .toolbar { sharedToolbarContent }
             }
         }
     }
@@ -486,12 +516,14 @@ public struct CirqueRootView: View {
         case .forecast:
             ResortDetailView(
                 store: store,
+                screen: screen,
                 initialFocusCharts: initialFocusCharts,
                 scrollRequest: detailScrollRequest
             )
         case .map:
             ResortMapView(
                 store: store,
+                screen: screen,
                 screenshotRegion: screenshotOptions.tour.contains(.map) ? screenshotOptions.mapRegion : nil
             ) { slug in
                 Task {
@@ -500,7 +532,7 @@ public struct CirqueRootView: View {
                 }
             }
         case .compare:
-            CompareView(store: store) { slug in
+            CompareView(store: store, screen: screen) { slug in
                 Task {
                     selectedSection = .forecast
                     await store.selectResort(slug)
@@ -510,9 +542,10 @@ public struct CirqueRootView: View {
     }
 
     private func resortSidebarRow(_ resort: Resort) -> some View {
-        let isSelected = store.activePointLocation == nil && resort.slug == store.selectedResortSlug
+        let isSelected = !showsAccuracyDetail && store.activePointLocation == nil && resort.slug == store.selectedResortSlug
 
         return Button {
+            showsAccuracyDetail = false
             selectedSection = .forecast
             Task {
                 await store.selectResort(resort.slug)
@@ -576,51 +609,93 @@ public struct CirqueRootView: View {
         )
     }
 
+    @ViewBuilder
+    private var sheetDoneButton: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            Button("Done", systemImage: "xmark") {
+                activeMoreSheet = nil
+            }
+        } else {
+            Button("Done") {
+                activeMoreSheet = nil
+            }
+        }
+        #else
+        Button("Done") {
+            activeMoreSheet = nil
+        }
+        #endif
+    }
+
     @ToolbarContentBuilder
     private var sharedToolbarContent: some ToolbarContent {
+        #if os(iOS)
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            ToolbarItem(placement: .topBarTrailing) {
+                sharedOptionsMenu
+            }
+            .visibilityPriority(.high)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                sharedOptionsMenu
+            }
+        }
+        #else
+        ToolbarItem(placement: .topBarTrailing) {
+            sharedOptionsMenu
+        }
+        #endif
+        #else
         ToolbarItem(placement: .automatic) {
-            Menu {
-                Picker("Units", selection: $store.unitSystem) {
-                    ForEach(UnitSystem.allCases) { unit in
-                        Text(unit.title).tag(unit)
-                    }
+            sharedOptionsMenu
+        }
+        #endif
+    }
+
+    private var sharedOptionsMenu: some View {
+        Menu {
+            Picker("Units", selection: $store.unitSystem) {
+                ForEach(UnitSystem.allCases) { unit in
+                    Text(unit.title).tag(unit)
                 }
+            }
+            Divider()
+            Button {
+                openAccuracy()
+            } label: {
+                Label("Model Accuracy", systemImage: "chart.xyaxis.line")
+            }
+            Button {
+                activeMoreSheet = .alerts
+            } label: {
+                if store.alertMatches.isEmpty {
+                    Label("Powder Alerts", systemImage: "bell.badge")
+                } else {
+                    Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
+                }
+            }
+            if !store.resorts.isEmpty {
                 Divider()
-                Button {
-                    activeMoreSheet = .accuracy
-                } label: {
-                    Label("Model Accuracy", systemImage: "chart.xyaxis.line")
-                }
-                Button {
-                    activeMoreSheet = .alerts
-                } label: {
-                    if store.alertMatches.isEmpty {
-                        Label("Powder Alerts", systemImage: "bell.badge")
-                    } else {
-                        Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
-                    }
-                }
-                if !store.resorts.isEmpty {
-                    Divider()
-                    Menu("Switch Resort") {
-                        ForEach(ResortMacroRegion.allCases) { macroRegion in
-                            let regionResorts = store.resorts.filter {
-                                ResortMacroRegion.classify($0) == macroRegion
-                            }
-                            if !regionResorts.isEmpty {
-                                Menu(macroRegion.rawValue) {
-                                    ForEach(regionResorts) { resort in
-                                        Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
-                                    }
+                Menu("Switch Resort") {
+                    ForEach(ResortMacroRegion.allCases) { macroRegion in
+                        let regionResorts = store.resorts.filter {
+                            ResortMacroRegion.classify($0) == macroRegion
+                        }
+                        if !regionResorts.isEmpty {
+                            Menu(macroRegion.rawValue) {
+                                ForEach(regionResorts) { resort in
+                                    Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
                                 }
                             }
                         }
                     }
                 }
-            } label: {
-                Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
             }
-            .accessibilityHint("Units, model accuracy, powder alerts and resort options")
+        } label: {
+            Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
         }
+        .accessibilityHint("Units, model accuracy, powder alerts and resort options")
     }
 }

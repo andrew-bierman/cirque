@@ -192,3 +192,22 @@ async def test_fetch_multi_model_and_offline_forecast_use_regional_routing() -> 
     fc = await generate_resort_forecast(whistler, offline=True)
     assert "msc_gem" in fc.provenance.models_used
     assert "noaa_hrrr" not in fc.provenance.models_used
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon"),
+    [(60.97, -149.10), (19.82, -155.47)],
+    ids=["alaska", "hawaii"],
+)
+def test_us_resorts_outside_conus_do_not_use_conus_only_models(lat: float, lon: float) -> None:
+    # HRRR/NBM CONUS grids have no data there; weather-core requires the CONUS box for US routing
+    ids = [s.open_meteo_id for s in select_models_for_resort(lat, lon, country="US")]
+    assert "ncep_hrrr_conus" not in ids
+    assert "ncep_nbm_conus" not in ids
+    assert ids == [s.open_meteo_id for s in select_models_for_resort(lat, lon, country="CL")]
+
+
+def test_us_resort_inside_conus_still_uses_conus_models() -> None:
+    ids = [s.open_meteo_id for s in select_models_for_resort(40.5885, -111.638, country="US")]
+    assert "ncep_hrrr_conus" in ids
+    assert "ncep_nbm_conus" in ids

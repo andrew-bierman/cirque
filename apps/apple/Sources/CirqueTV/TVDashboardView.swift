@@ -42,6 +42,13 @@ struct TVDashboardView: View {
                             }
                         }
 
+                        let missing = store.dashboardResortsWithoutForecast
+                        if !missing.isEmpty {
+                            Text("No current forecast: \(missing.map(\.name).joined(separator: ", "))")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+
                         if !model.regions.isEmpty {
                             Text("All Resorts")
                                 .font(.title2)
@@ -301,6 +308,11 @@ private struct TVForecastCard: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                if let oldText = entry.forecast.flatMap({ RankingStatus.oldText($0, now: Date()) }) {
+                    Label(oldText, systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)

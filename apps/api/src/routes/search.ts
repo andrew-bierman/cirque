@@ -9,6 +9,9 @@ import type { RuntimeDeps } from "../types";
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
 const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
+// A curated-only answer given because geocoding failed is a degraded result; caching it would
+// hide global matches for the whole edge TTL after a transient upstream blip.
+const DEGRADED_CACHE_CONTROL = "no-store";
 const MAX_SEARCH_QUERY_LENGTH = 100;
 
 interface OpenMeteoGeocodingResult {
@@ -24,6 +27,14 @@ interface OpenMeteoGeocodingResult {
 
 interface OpenMeteoGeocodingPayload {
   results?: OpenMeteoGeocodingResult[];
+}
+
+/** First value that is a non-blank string. Open-Meteo sends `""` as often as it omits a field. */
+function firstText(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
 }
 
 function isDuplicateLocation(
@@ -60,16 +71,16 @@ export function createSearchRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/search",
     async ({ query, set }) => {
-      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
-
       const q = (query.q ?? "").trim();
-      if (!q) {
-        return [] as SearchLocationResult[];
-      }
+      // An error must never be edge-cached, so the cache header waits until the query is valid
       if (q.length > MAX_SEARCH_QUERY_LENGTH) {
         return status(400, {
           error: `Invalid 'q' parameter (max ${MAX_SEARCH_QUERY_LENGTH} characters)`,
         });
+      }
+      set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
+      if (!q) {
+        return [] as SearchLocationResult[];
       }
 
       const queryLower = q.toLowerCase();
@@ -110,23 +121,31 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         });
 
         if (!response.ok) {
+          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
           return results;
         }
 
         const payload = (await response.json()) as OpenMeteoGeocodingPayload;
-        if (!Array.isArray(payload?.results)) {
+        // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
+        if (payload === null || typeof payload !== "object") {
+          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
+          return results;
+        }
+        if (!Array.isArray(payload.results)) {
           return results;
         }
 
         for (const item of payload.results) {
+          // One malformed entry must not throw out of the loop and drop every valid global match.
+          if (!item || typeof item !== "object") continue;
           const parsed = SearchLocationResultSchema.safeParse({
-            name: item.name,
-            region: item.admin1 ?? item.country ?? "Global",
-            country: item.country_code ?? "",
+            name: firstText(item.name),
+            region: firstText(item.admin1, item.country) ?? "Global",
+            country: firstText(item.country_code) ?? "",
             latitude: item.latitude,
             longitude: item.longitude,
             elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
-            timezone: typeof item.timezone === "string" && item.timezone ? item.timezone : "UTC",
+            timezone: firstText(item.timezone) ?? "UTC",
             isCurated: false,
           });
 
@@ -137,6 +156,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         }
       } catch {
         // Return curated matches gracefully if geocoding fails or times out
+        set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
       }
 
       return results;

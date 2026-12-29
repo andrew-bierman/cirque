@@ -7,7 +7,7 @@ quantizes it to a coarse palette and fails when one color dominates or the
 luminance barely varies.
 
 Usage:
-  check_screenshot_quality.py [--slide map] [--preset auto|raw-ios|raw-macos|
+  check_screenshot_quality.py [--slide map] [--preset auto|raw-ios|raw-ipad|raw-macos|
       framed-ios|framed-macos] [--region x0,y0,x1,y1] FILE...
   check_screenshot_quality.py --stable PREV CUR [--preset ...]
       exit 0 only if CUR is non-blank and nearly identical to PREV.
@@ -39,6 +39,8 @@ PRESETS: dict[str, tuple[float, float, float, float]] = {
     "framed-ios": (0.14, 0.38, 0.86, 0.86),
     "raw-macos": (0.33, 0.25, 0.97, 0.92),
     "raw-ios": (0.02, 0.38, 0.98, 0.86),
+    # Portrait iPad: the sidebar takes the left third and would hide a blank map.
+    "raw-ipad": (0.33, 0.25, 0.97, 0.86),
 }
 # Per-slide region tables; only 'map' is checked today.
 SLIDE_PRESETS = {"map": PRESETS}

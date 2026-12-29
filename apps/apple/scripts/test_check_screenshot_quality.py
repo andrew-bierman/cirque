@@ -89,6 +89,23 @@ class CheckerTests(unittest.TestCase):
         img.putdata(data)
         return img
 
+    def _ipad(self, map_pixel):
+        img = Image.new("RGB", (516, 688), (242, 242, 247))
+        for x in range(161, 516):
+            for y in range(41, 688):
+                img.putpixel((x, y), map_pixel(x, y))
+        return img
+
+    def test_blank_ipad_map_beside_a_sidebar_rejected(self):
+        blank, reason, m = c.is_blank_map(self._ipad(lambda x, y: (80, 80, 80)), c.PRESETS["raw-ipad"])
+        self.assertTrue(blank, f"{reason} {m}")
+
+    def test_rendered_ipad_map_beside_a_sidebar_accepted(self):
+        rnd = random.Random(4)
+        img = self._ipad(lambda x, y: (rnd.randrange(120), rnd.randrange(140), rnd.randrange(100)))
+        blank, reason, m = c.is_blank_map(img, c.PRESETS["raw-ipad"])
+        self.assertFalse(blank, f"{reason} {m}")
+
     def test_dark_textured_map_accepted(self):
         img = self._dark_textured(noise=12)
         blank, reason, m = c.is_blank_map(img, c.PRESETS["raw-ios"])
