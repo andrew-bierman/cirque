@@ -1,5 +1,6 @@
+import { resolveTabNavigationIndex } from "@/lib/a11y";
 import { cn } from "@/lib/utils";
-import { type HTMLAttributes, createContext, useContext, useMemo } from "react";
+import { type HTMLAttributes, type KeyboardEvent, createContext, useContext, useMemo } from "react";
 
 interface TabsContextValue {
   value: string;
@@ -22,10 +23,36 @@ export function Tabs({ value, onValueChange, className, ...props }: TabsProps) {
   );
 }
 
-export function TabsList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function TabsList({ className, onKeyDown, ...props }: HTMLAttributes<HTMLDivElement>) {
+  const ctx = useContext(TabsContext);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(event);
+    if (event.defaultPrevented || !ctx) return;
+
+    const tabs = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([disabled])'),
+    );
+    if (tabs.length === 0) return;
+
+    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIndex = resolveTabNavigationIndex(event.key, currentIndex, tabs.length);
+    if (nextIndex === null) return;
+
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+    nextTab.focus();
+    const nextValue = nextTab.dataset.tabValue;
+    if (nextValue !== undefined) {
+      ctx.onValueChange(nextValue);
+    }
+  };
+
   return (
     <div
       role="tablist"
+      onKeyDown={handleKeyDown}
       className={cn(
         "cirque-glass-pill glass-surface inline-flex items-center gap-1 rounded-xl p-1",
         className,
@@ -51,10 +78,12 @@ export function TabsTrigger({ value, className, disabled, ...props }: TabsTrigge
       type="button"
       role="tab"
       aria-selected={active}
+      tabIndex={active ? 0 : -1}
+      data-tab-value={value}
       disabled={disabled}
       onClick={() => ctx.onValueChange(value)}
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all cursor-pointer whitespace-nowrap",
+        "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
         active ? "bg-surface-elevated text-ink shadow-xs" : "text-ink-muted hover:text-ink",
         className,
       )}

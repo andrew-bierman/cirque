@@ -211,15 +211,35 @@ function ResearchPage() {
           <div
             role="tablist"
             aria-label="Research reading format"
+            onKeyDown={(event) => {
+              const tabs: Array<{ id: ResearchTab; domId: string }> = [
+                { id: "paper", domId: "research-tab-paper" },
+                { id: "overview", domId: "research-tab-overview" },
+              ];
+              const currentIdx = activeTab === "paper" ? 0 : 1;
+              let nextIdx: number | null = null;
+              if (event.key === "ArrowRight") nextIdx = (currentIdx + 1) % tabs.length;
+              else if (event.key === "ArrowLeft") nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+              else if (event.key === "Home") nextIdx = 0;
+              else if (event.key === "End") nextIdx = tabs.length - 1;
+              if (nextIdx === null) return;
+              event.preventDefault();
+              const target = tabs[nextIdx]!;
+              setActiveTab(target.id);
+              document.getElementById(target.domId)?.focus();
+            }}
             className="inline-flex shrink-0 rounded-xl border border-border bg-surface-subtle p-1"
           >
             <button
+              id="research-tab-paper"
               type="button"
               role="tab"
               aria-selected={activeTab === "paper"}
+              aria-controls="research-tabpanel"
+              tabIndex={activeTab === "paper" ? 0 : -1}
               onClick={() => setActiveTab("paper")}
               className={cn(
-                "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                "flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
                 activeTab === "paper"
                   ? "bg-surface text-ink shadow-2xs"
                   : "text-ink-secondary hover:text-ink",
@@ -229,12 +249,15 @@ function ResearchPage() {
               Technical Paper
             </button>
             <button
+              id="research-tab-overview"
               type="button"
               role="tab"
               aria-selected={activeTab === "overview"}
+              aria-controls="research-tabpanel"
+              tabIndex={activeTab === "overview" ? 0 : -1}
               onClick={() => setActiveTab("overview")}
               className={cn(
-                "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                "flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
                 activeTab === "overview"
                   ? "bg-surface text-ink shadow-2xs"
                   : "text-ink-secondary hover:text-ink",
@@ -281,7 +304,12 @@ function ResearchPage() {
           </a>
         </div>
 
-        <article className="space-y-4 rounded-2xl border border-border bg-surface/80 p-5 shadow-xs sm:p-8">
+        <article
+          id="research-tabpanel"
+          role="tabpanel"
+          aria-labelledby={activeTab === "paper" ? "research-tab-paper" : "research-tab-overview"}
+          className="space-y-4 rounded-2xl border border-border bg-surface/80 p-5 shadow-xs sm:p-8"
+        >
           <Markdown
             remarkPlugins={[remarkGfm]}
             components={RESEARCH_MARKDOWN_COMPONENTS}
