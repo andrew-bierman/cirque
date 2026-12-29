@@ -1,6 +1,7 @@
 package com.biermancollective.cirque.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -20,6 +22,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,11 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.PowderAlertPreset
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.util.CirqueUnits
@@ -205,11 +211,19 @@ private fun TriggeredAlertCard(
     unitSystem: UnitSystem,
     onClick: () -> Unit,
 ) {
+    val snowText = CirqueUnits.formatSnow(item.snow24h.p50Cm, unitSystem)
+    val scoreText = formatScore(item.powderScore)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("powder_alert_match_${item.slug}")
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildString {
+                    append("Triggered alert for ${item.name}: $snowText in 24 hours, powder score $scoreText")
+                    if (oldText != null) append(", $oldText")
+                }
+            },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
         ),
@@ -221,8 +235,7 @@ private fun TriggeredAlertCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "${CirqueUnits.formatSnow(item.snow24h.p50Cm, unitSystem)} / 24h • " +
-                    "Score ${formatScore(item.powderScore)}",
+                text = "$snowText / 24h • Score $scoreText",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (oldText != null) {
@@ -246,7 +259,11 @@ private fun PowderAlertRuleCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
+            ) {
                 Text(text = name, style = MaterialTheme.typography.titleSmall)
                 Text(
                     text = "≥ ${CirqueUnits.formatSnow(rule.minSnow24hCm, unitSystem)} / 24h • " +
@@ -278,18 +295,64 @@ private fun AddPowderAlertCard(
     var minSnowCm by rememberSaveable { mutableStateOf(PowderAlertRule.DEFAULT_MIN_SNOW_24H_CM) }
     var minScore by rememberSaveable { mutableStateOf(PowderAlertRule.DEFAULT_MIN_POWDER_SCORE) }
     var isMenuOpen by remember { mutableStateOf(false) }
+    val selectedResortLabel = resorts.firstOrNull { it.slug == resortSlug }?.name ?: ANY_RESORT_LABEL
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(
+                text = "Storm Presets",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PowderAlertPreset.entries.forEach { preset ->
+                    val isActive = preset.matches(minSnowCm, minScore)
+                    val presetSummary = preset.summary(unitSystem)
+                    FilterChip(
+                        selected = isActive,
+                        onClick = {
+                            minSnowCm = preset.minSnow24hCm
+                            minScore = preset.minPowderScore
+                        },
+                        modifier = Modifier
+                            .testTag("powder_alert_preset_${preset.name.lowercase()}")
+                            .semantics {
+                                contentDescription = "${preset.title} preset: $presetSummary"
+                            },
+                        label = {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                Text(
+                                    text = preset.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = presetSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+
             Box {
                 OutlinedButton(
                     onClick = { isMenuOpen = true },
-                    modifier = Modifier.testTag("powder_alert_resort_picker"),
+                    modifier = Modifier
+                        .testTag("powder_alert_resort_picker")
+                        .semantics { contentDescription = "Target resort: $selectedResortLabel" },
                 ) {
-                    Text(resorts.firstOrNull { it.slug == resortSlug }?.name ?: ANY_RESORT_LABEL)
+                    Text(selectedResortLabel)
                 }
                 DropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
                     DropdownMenuItem(
@@ -311,8 +374,9 @@ private fun AddPowderAlertCard(
                 }
             }
 
+            val formattedSnow = CirqueUnits.formatSnow(minSnowCm, unitSystem)
             Text(
-                text = "Minimum 24h snow: ${CirqueUnits.formatSnow(minSnowCm, unitSystem)}",
+                text = "Minimum 24h snow: $formattedSnow",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Slider(
@@ -320,11 +384,15 @@ private fun AddPowderAlertCard(
                 onValueChange = { minSnowCm = snapToStep(it, SNOW_STEP_CM) },
                 valueRange = 5f..50f,
                 steps = 17,
-                modifier = Modifier.semantics { contentDescription = "Minimum 24h snow" },
+                modifier = Modifier.semantics {
+                    contentDescription = "Minimum 24h snow"
+                    stateDescription = formattedSnow
+                },
             )
 
+            val formattedScore = formatScore(minScore)
             Text(
-                text = "Minimum powder score: ${formatScore(minScore)}",
+                text = "Minimum powder score: $formattedScore",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Slider(
@@ -332,7 +400,10 @@ private fun AddPowderAlertCard(
                 onValueChange = { minScore = snapToStep(it, SCORE_STEP) },
                 valueRange = 5f..9.5f,
                 steps = 8,
-                modifier = Modifier.semantics { contentDescription = "Minimum powder score" },
+                modifier = Modifier.semantics {
+                    contentDescription = "Minimum powder score"
+                    stateDescription = "$formattedScore out of 10"
+                },
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

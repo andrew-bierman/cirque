@@ -1,8 +1,8 @@
 import { getResortBySlug } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { getOrFetchObservationsWithStatus } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const OBSERVATIONS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
@@ -13,7 +13,7 @@ export function createObservationsRouter(deps?: RuntimeDeps) {
     async ({ params, query, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
-        return status(404, { error: "Resort not found", slug: params.slug });
+        return errorResponse(set, 404, { error: "Resort not found", slug: params.slug });
       }
 
       const { env } = getRequestRuntime();

@@ -133,6 +133,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         set.headers["X-RateLimit-Limit"] = String(limit);
         set.headers["X-RateLimit-Remaining"] = String(result.remaining);
         if (!result.allowed) {
+          set.headers["Cache-Control"] = "no-store";
           set.headers["Retry-After"] = String(result.retryAfterSeconds);
           return status(429, {
             error: `Rate limit exceeded. Try again in ${result.retryAfterSeconds} seconds.`,
@@ -140,9 +141,9 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         }
       })
       .onError(({ code, error, path, set }) => {
+        set.headers["Cache-Control"] = "no-store";
         if (error instanceof ForecastUnavailableError) {
           const retryAfterSeconds = FORECAST_FAILURE_TTL_MS / 1000;
-          set.headers["Cache-Control"] = "no-store";
           set.headers["Retry-After"] = String(retryAfterSeconds);
           return status(503, {
             error: "forecast_unavailable",

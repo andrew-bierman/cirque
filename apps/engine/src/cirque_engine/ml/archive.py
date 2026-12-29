@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from cirque_engine.ml.tracking import atomic_write_text
+
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 
 DEFAULT_R2_BUCKET = "cirque-forecasts"
 DEFAULT_ARCHIVE_PREFIX = "ml-archive"
@@ -63,7 +68,13 @@ def stage_run_archive(
     prefix: str = DEFAULT_ARCHIVE_PREFIX,
 ) -> tuple[Path, ArchivedRunRecord]:
     """Stage a complete run bundle under ``<staging_root>/<prefix>/runs/<run_id>/``."""
-    r2_prefix = f"{prefix.strip('/')}/runs/{run_id}"
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
+        raise ValueError(
+            f"run_id {run_id!r} is not a safe directory name; use letters, digits, '.', '_' "
+            "and '-' only (must start with a letter or digit)"
+        )
+    clean_prefix = prefix.strip("/")
+    r2_prefix = f"{clean_prefix}/runs/{run_id}" if clean_prefix else f"runs/{run_id}"
     run_dir = staging_root / r2_prefix
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -101,9 +112,13 @@ def stage_run_archive(
         r2_prefix=r2_prefix,
         files=staged_files,
     )
-    (run_dir / "manifest.json").write_text(
-        json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8"
-    )
+    try:
+        manifest_text = json.dumps(record.to_dict(), indent=2, allow_nan=False) + "\n"
+    except ValueError as exc:
+        raise ValueError(
+            f"ArchivedRunRecord {run_id!r} contains a non-finite number: {exc}"
+        ) from exc
+    atomic_write_text(run_dir / "manifest.json", manifest_text)
     return run_dir, record
 
 

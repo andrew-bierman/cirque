@@ -6,13 +6,13 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 import { ForecastUnavailableError, type RegionalEdgeModels } from "@cirque/weather-core";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
 import { getCachedForecast } from "../storage/cache";
 import type { Env, RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const MAX_COMPARE_SLUGS = 15;
@@ -173,7 +173,7 @@ export function createCompareRouter(deps?: RuntimeDeps) {
       let resorts: Resort[];
       if (resolved) {
         if (resolved.matched.length === 0) {
-          return status(404, {
+          return errorResponse(set, 404, {
             error: "No matching resorts found for slugs",
             slugs: resolved.requested,
           });

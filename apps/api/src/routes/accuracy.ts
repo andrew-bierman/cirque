@@ -1,5 +1,5 @@
 import { getResortBySlug } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { z } from "zod";
 import {
   getLatestScorecard,
@@ -7,7 +7,7 @@ import {
   getVerificationLedger,
   listR2HistoricalArchive,
 } from "../storage/cache";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime } from "./runtime";
 
@@ -96,12 +96,12 @@ export function createAccuracyRouter() {
         const parsed = LedgerQuerySchema.safeParse(query);
         if (!parsed.success) {
           const message = parsed.error.issues[0]?.message ?? "Invalid ledger query parameters";
-          return status(400, { error: message });
+          return errorResponse(set, 400, { error: message });
         }
 
         const { resort, limit } = parsed.data;
         if (resort && !getResortBySlug(resort)) {
-          return status(404, { error: "Resort not found", resort });
+          return errorResponse(set, 404, { error: "Resort not found", slug: resort, resort });
         }
 
         const { env } = getRequestRuntime();
@@ -129,14 +129,16 @@ export function createAccuracyRouter() {
         const parsed = ArchiveQuerySchema.safeParse(query);
         if (!parsed.success) {
           const message = parsed.error.issues[0]?.message ?? "Invalid archive query parameters";
-          return status(400, { error: message });
+          return errorResponse(set, 400, { error: message });
         }
         const { kind, date, resort, limit } = parsed.data;
         if (resort && !date) {
-          return status(400, { error: "'date' is required when filtering archive by 'resort'" });
+          return errorResponse(set, 400, {
+            error: "'date' is required when filtering archive by 'resort'",
+          });
         }
         if (resort && !getResortBySlug(resort)) {
-          return status(404, { error: "Resort not found", resort });
+          return errorResponse(set, 404, { error: "Resort not found", slug: resort, resort });
         }
         const { env } = getRequestRuntime();
         const payload = await listR2HistoricalArchive(env, { kind, date, resort, limit });

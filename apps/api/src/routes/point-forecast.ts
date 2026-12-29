@@ -1,8 +1,8 @@
 import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
@@ -86,12 +86,12 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
     async ({ query, request, set }) => {
       const lat = parseBoundedNumber(query.lat, -90, 90);
       if (lat === null) {
-        return status(400, { error: "Invalid or missing 'lat' parameter (-90..90)" });
+        return errorResponse(set, 400, { error: "Invalid or missing 'lat' parameter (-90..90)" });
       }
 
       const lon = parseBoundedNumber(query.lon, -180, 180);
       if (lon === null) {
-        return status(400, { error: "Invalid or missing 'lon' parameter (-180..180)" });
+        return errorResponse(set, 400, { error: "Invalid or missing 'lon' parameter (-180..180)" });
       }
 
       const rawElevation = query.elevationM;
@@ -102,14 +102,14 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
       ) {
         const parsedElevation = parseBoundedNumber(rawElevation, -500, 9000);
         if (parsedElevation === null) {
-          return status(400, { error: "Invalid 'elevationM' parameter (-500..9000)" });
+          return errorResponse(set, 400, { error: "Invalid 'elevationM' parameter (-500..9000)" });
         }
         elevationM = parsedElevation;
       }
 
       const rawName = query.name?.trim();
       if (rawName !== undefined && rawName.length > MAX_POINT_NAME_LENGTH) {
-        return status(400, {
+        return errorResponse(set, 400, {
           error: `Invalid 'name' parameter (max ${MAX_POINT_NAME_LENGTH} characters)`,
         });
       }
@@ -117,7 +117,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
 
       const timezone = query.timezone?.trim() || "auto";
       if (!isValidTimezone(timezone)) {
-        return status(400, {
+        return errorResponse(set, 400, {
           error: "Invalid 'timezone' parameter (expected IANA timezone or 'auto')",
         });
       }
