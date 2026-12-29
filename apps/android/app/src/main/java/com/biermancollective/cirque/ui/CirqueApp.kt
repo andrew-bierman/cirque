@@ -1,5 +1,7 @@
 package com.biermancollective.cirque.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,12 +34,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.biermancollective.cirque.data.CirqueApiClient
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.evaluatePowderAlerts
 import com.biermancollective.cirque.model.mergeAlertResorts
 import com.biermancollective.cirque.ui.theme.CirqueTheme
+import com.biermancollective.cirque.util.ForecastShare
 import kotlinx.serialization.encodeToString
 
 enum class CirqueTab(val label: String, val icon: ImageVector) {
@@ -74,6 +78,7 @@ internal fun CirqueApp(
     pendingDeepLinkSlug: String? = null,
     onDeepLinkConsumed: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val unitSystem by viewModel.unitSystem.collectAsState()
     val themePreference by viewModel.themePreference.collectAsState()
     val seasonMode by viewModel.seasonMode.collectAsState()
@@ -185,6 +190,19 @@ internal fun CirqueApp(
     CirqueTheme(themePreference = themePreference) {
         if (showingForecast) {
             val activeSlug = forecastState.selectedResortSlug ?: activeForecastSlug
+            // Null for a point on the map, and for a slug that no known resort has.
+            val shareText = activeSlug?.let { slug ->
+                val name = forecastState.forecast?.resortName ?: resortNames[slug]
+                name?.let {
+                    ForecastShare.text(
+                        slug = slug,
+                        name = it,
+                        forecast = forecastState.forecast,
+                        band = forecastState.selectedBand,
+                        unitSystem = unitSystem,
+                    )
+                }
+            }
             ResortForecastScreen(
                 state = forecastState,
                 isSaved = activeSlug != null && activeSlug in savedSlugs,
@@ -195,6 +213,7 @@ internal fun CirqueApp(
                 onSelectBand = { viewModel.selectElevationBand(it) },
                 onToggleSave = activeSlug?.let { slug -> { viewModel.toggleSavedResort(slug) } },
                 onRetryTrackRecord = viewModel::retryTrackRecord,
+                onShare = shareText?.let { text -> { context.openShareSheet(text) } },
             )
         } else if (showingAlerts) {
             PowderAlertsScreen(
@@ -309,4 +328,11 @@ internal fun CirqueApp(
             }
         }
     }
+}
+
+private fun Context.openShareSheet(text: String) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, text)
+    startActivity(Intent.createChooser(send, null))
 }

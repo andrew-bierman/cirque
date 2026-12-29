@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +61,7 @@ fun ResortForecastScreen(
     onToggleSave: (() -> Unit)?,
     onRetryTrackRecord: () -> Unit = {},
     now: Long = rememberNow(),
+    onShare: (() -> Unit)? = null,
 ) {
     val status = state.forecastStatus(now)
     val activeAlerts = state.activeAlerts(now)
@@ -93,6 +95,11 @@ fun ResortForecastScreen(
                     }
                 },
                 actions = {
+                    if (onShare != null) {
+                        IconButton(onClick = onShare) {
+                            Icon(Icons.Default.Share, contentDescription = "Share forecast")
+                        }
+                    }
                     if (onToggleSave != null) {
                         IconButton(onClick = onToggleSave) {
                             Icon(
