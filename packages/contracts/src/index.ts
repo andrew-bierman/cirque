@@ -2,6 +2,8 @@ export * from "./resort";
 export * from "./forecast";
 export * from "./observations";
 export * from "./accuracy";
+export * from "./calendar-date";
+export * from "./track-record";
 export * from "./benchmarks";
 export * from "./alerts";
 export * from "./search";

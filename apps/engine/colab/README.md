@@ -19,6 +19,11 @@ Run multi-station joint quantile training and kilometer-scale mountain downscali
 - Benchmarks head-to-head against raw HRRR, ECMWF IFS, GFS, and NBM (`MAE`, `RMSE`, `Bias`, `CRPS`, `Brier >= 6"`, `Brier >= 12"`, `80% coverage`).
 - Exports compact `< 200 KB` JSON weights (`artifacts/edge_model_v3.json`) for zero-GPU edge inference and Cloudflare R2 deployment (`models/edge_model_v3.json`).
 
+### Phase 3.3: Cirque-3.3 Global & Multi-Horizon GPU Training + Causal Walk-Forward (`cirque_global_snow_v33_colab.ipynb` + `scripts/colab_train_global_v33.py`)
+- Aligns the Colab training and evaluation pipeline with `cirque#555` (terrain-cleared upper-air inversion lapse rate + real `temp700mbC` Edge ML input) and `cirque#559` (column-aware DGZ & Arctic cold-crystal compaction below `-18 °C`, warm-nose riming suppression, windward/leeward sub-grid orographic gradients, continuous cohesion-/aspect-aware summit wind scour, frontal-passage phase-consistent aggregation, NRCS-style SNOTEL `SNWD` ultrasonic despiking, and strictly causal walk-forward backtesting).
+- Trains 5-fold station-grouped 3-family (`CatBoost` + `LightGBM` + `XGBoost`) quantile residual teachers distilled into compact `< 300 KB` monotonic PyTorch Quantile MLPs (`cirque-3.3-global.json` and `cirque-3.3-global-mh.json`) with asymmetric Quintile Mondrian Conformal calibration (`alpha = 0.20`, heavy-tail `alpha = 0.12`).
+- Scores holdouts strictly causally with `MAE`, `CRPS`, `Winkler80`, `80% Coverage`, `Brier >= 6"`, `Brier >= 12"`, and paired CRPS z-score, generating 3-panel diagnostic plots (`v33_walkforward_diagnostics.png`).
+
 ### Phase 4: 1 km Spatial Downscaling (`earth2studio_downscale.py` / CorrDiff + TopoPyScale)
 - Target design (the script currently runs only the AIFS rollout, see below): pairs global/regional AI NWP (`AIFS`) with generative/topographic downscaling (**NVIDIA Earth2Studio CorrDiff / StormCast** and **TopoPyScale** sub-grid terrain lapse/radiation/wind downscaling) down to **1 km** resolution across mountain domains (`wasatch`, `tetons`, `coast_bc`, `mont_blanc`, `hokkaido`).
 - Generates elevation-band precipitation, wind-scour, and 2m temperature fields to feed high-resolution slope/aspect tiles and validate Cirque's operational point forecasts.

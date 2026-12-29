@@ -1,0 +1,20 @@
+# Local end-to-end tests only. It has no account, routes or real resource IDs, so it cannot reach
+# production, and it must never be deployed. Started by apps/web/playwright.stack.config.ts.
+name = "cirque-api-e2e"
+main = "tests/e2e/worker.ts"
+compatibility_date = "2025-03-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+[vars]
+ENVIRONMENT = "e2e"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cirque-e2e"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FORECAST_BUCKET"
+bucket_name = "cirque-e2e"

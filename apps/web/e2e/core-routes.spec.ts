@@ -141,7 +141,11 @@ test.describe("Core route behavior", () => {
     });
     await page.route("**/v1/resorts/alta/forecast", async (route) => {
       await released;
-      await route.fulfill({ json: getFixtureForecast("alta") });
+      const { provenance, ...forecast } = getFixtureForecast("alta");
+      // Sample data is what makes the header show its dot
+      await route.fulfill({
+        json: { ...forecast, provenance: { ...provenance, cacheStatus: "fallback" } },
+      });
     });
 
     const header = page.getByRole("banner");

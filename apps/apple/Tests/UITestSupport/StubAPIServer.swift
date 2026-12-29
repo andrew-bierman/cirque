@@ -43,6 +43,68 @@ final class StubAPIServer: Sendable {
     func stop() {
         listener.stop()
     }
+
+    /// Changes how one path answers from now on.
+    func set(_ path: String, _ behavior: StubBehavior) {
+        listener.set(path, behavior)
+    }
+
+    /// Answers with the track record fixture again after a failure.
+    func setTrackRecord() throws {
+        let body = try StubRoutes.fixture("track-record-alta", in: Bundle(for: StubAPIServer.self))
+        set("/v1/resorts/alta/track-record", .json(body))
+    }
+
+    /// Ranks these resorts, with Alta's snow for each. The fixture ranks only Alta.
+    func setRankedResorts(_ slugs: [String]) throws {
+        let bundle = Bundle(for: StubAPIServer.self)
+        let resorts = try JSONSerialization.jsonObject(with: StubRoutes.fixture("resorts", in: bundle))
+        let dashboard = try JSONSerialization.jsonObject(with: StubRoutes.fixture("dashboard", in: bundle))
+        guard let resorts = resorts as? [[String: Any]],
+              let row = ((dashboard as? [String: Any])?["leaders"] as? [[String: Any]])?.first else {
+            throw StubError.malformedFixture("resorts or dashboard")
+        }
+        let rows = resorts.filter { slugs.contains($0["slug"] as? String ?? "") }.map { resort in
+            var ranked = row
+            for key in ["slug", "name", "region", "country"] { ranked[key] = resort[key] }
+            return ranked
+        }
+        guard rows.count == slugs.count else { throw StubError.malformedFixture("resorts") }
+        set("/v1/compare", .json(try JSONSerialization.data(withJSONObject: rows)))
+    }
+
+    /// Serves Alta's forecast as another mountain's, or with another age or status.
+    func setForecast(
+        slug: String,
+        name: String,
+        bestWindow: String,
+        madeHoursAgo: Double = 0,
+        cacheStatus: String = "live",
+        delay: TimeInterval = 0
+    ) throws {
+        let body = try StubRoutes.fixture("forecast-alta", in: Bundle(for: StubAPIServer.self))
+        guard var object = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              var provenance = object["provenance"] as? [String: Any],
+              var briefing = object["briefing"] as? [String: Any] else {
+            throw StubError.malformedFixture("forecast-alta")
+        }
+        provenance["generatedAt"] = Date(timeIntervalSinceNow: -madeHoursAgo * 3600).formatted(.iso8601)
+        provenance["cacheStatus"] = cacheStatus
+        briefing["bestWindow"] = bestWindow
+        object["provenance"] = provenance
+        object["briefing"] = briefing
+        object["resortSlug"] = slug
+        object["resortName"] = name
+        let data = try JSONSerialization.data(withJSONObject: object)
+        set("/v1/resorts/\(slug)/forecast", .json(data, delay: delay))
+    }
+}
+
+enum StubBehavior: Sendable {
+    case json(Data, delay: TimeInterval = 0)
+    case fail(String)
+    /// Accepts the request and never answers.
+    case stall
 }
 
 // MARK: - Routes
@@ -76,13 +138,15 @@ private struct StubRoutes: Sendable {
 
     private let bodies: [String: Data]
 
-    init(bundle: Bundle) throws {
-        func fixture(_ name: String) throws -> Data {
-            guard let url = bundle.url(forResource: name, withExtension: "json") else {
-                throw StubAPIServer.StubError.missingFixture(name)
-            }
-            return try Data(contentsOf: url)
+    static func fixture(_ name: String, in bundle: Bundle) throws -> Data {
+        guard let url = bundle.url(forResource: name, withExtension: "json") else {
+            throw StubAPIServer.StubError.missingFixture(name)
         }
+        return try Data(contentsOf: url)
+    }
+
+    init(bundle: Bundle) throws {
+        func fixture(_ name: String) throws -> Data { try Self.fixture(name, in: bundle) }
 
         let dashboard = try fixture("dashboard")
         guard let object = try JSONSerialization.jsonObject(with: dashboard) as? [String: Any],
@@ -101,6 +165,7 @@ private struct StubRoutes: Sendable {
             "/v1/dashboard": dashboard,
             // Dashboard leaders and compare rows are the same contract type.
             "/v1/compare": try JSONSerialization.data(withJSONObject: leaders),
+            "/v1/resorts/alta/track-record": try fixture("track-record-alta"),
             "/v1/accuracy": try fixture("accuracy-scorecard"),
             "/v1/accuracy/live-summary": try fixture("live-verification-summary"),
             "/v1/travel/corridors/little-cottonwood-canyon": try fixture("travel-corridor-lcc"),
@@ -141,6 +206,7 @@ private final class StubListener: @unchecked Sendable {
     private var exchanges: [ObjectIdentifier: StubExchange] = [:]
     private var requests: [String] = []
     private var isStopped = false
+    private var behaviors: [String: StubBehavior] = [:]
 
     init(routes: StubRoutes) throws {
         self.routes = routes
@@ -151,6 +217,23 @@ private final class StubListener: @unchecked Sendable {
 
     var receivedRequests: [String] {
         queue.sync { requests }
+    }
+
+    func set(_ path: String, _ behavior: StubBehavior) {
+        queue.sync { behaviors[path] = behavior }
+    }
+
+    /// Nil for a request that is never answered.
+    private func reply(method: String, target: String) -> StubReply? {
+        requests.append("\(method) \(target)")
+        guard let path = URLComponents(string: target)?.path, let behavior = behaviors[path] else {
+            return StubReply(response: routes.response(method: method, target: target), delay: 0)
+        }
+        switch behavior {
+        case .json(let body, let delay): return StubReply(response: .ok(body), delay: delay)
+        case .fail(let status): return StubReply(response: .error(status), delay: 0)
+        case .stall: return nil
+        }
     }
 
     func start() throws -> UInt16 {
@@ -200,9 +283,10 @@ private final class StubListener: @unchecked Sendable {
         let exchange = StubExchange(
             connection: connection,
             respond: { [weak self] method, target in
-                guard let self else { return .error("503 Service Unavailable") }
-                self.requests.append("\(method) \(target)")
-                return self.routes.response(method: method, target: target)
+                guard let self else {
+                    return StubReply(response: .error("503 Service Unavailable"), delay: 0)
+                }
+                return self.reply(method: method, target: target)
             },
             onFinish: { [weak self] id in
                 self?.exchanges[id] = nil
@@ -213,6 +297,11 @@ private final class StubListener: @unchecked Sendable {
     }
 }
 
+private struct StubReply: Sendable {
+    let response: StubResponse
+    let delay: TimeInterval
+}
+
 /// One connection: reads one request, writes one response, closes.
 /// Unchecked because everything after `init` runs on the listener's queue.
 private final class StubExchange: @unchecked Sendable {
@@ -220,13 +309,14 @@ private final class StubExchange: @unchecked Sendable {
     private static let headerTerminator = Data("\r\n\r\n".utf8)
 
     private let connection: NWConnection
-    private let respond: @Sendable (_ method: String, _ target: String) -> StubResponse
+    private let respond: @Sendable (_ method: String, _ target: String) -> StubReply?
     private let onFinish: @Sendable (ObjectIdentifier) -> Void
     private var received = Data()
+    private var queue: DispatchQueue?
 
     init(
         connection: NWConnection,
-        respond: @escaping @Sendable (_ method: String, _ target: String) -> StubResponse,
+        respond: @escaping @Sendable (_ method: String, _ target: String) -> StubReply?,
         onFinish: @escaping @Sendable (ObjectIdentifier) -> Void
     ) {
         self.connection = connection
@@ -235,6 +325,7 @@ private final class StubExchange: @unchecked Sendable {
     }
 
     func start(on queue: DispatchQueue) {
+        self.queue = queue
         connection.stateUpdateHandler = { [weak self] state in
             if case .failed = state { self?.finish() }
         }
@@ -253,7 +344,14 @@ private final class StubExchange: @unchecked Sendable {
             if let data { self.received.append(data) }
 
             if let end = self.received.range(of: Self.headerTerminator) {
-                self.send(self.response(toHeader: self.received[..<end.lowerBound]))
+                guard let reply = self.reply(toHeader: self.received[..<end.lowerBound]) else { return }
+                if reply.delay > 0 {
+                    self.queue?.asyncAfter(deadline: .now() + reply.delay) { [weak self] in
+                        self?.send(reply.response)
+                    }
+                } else {
+                    self.send(reply.response)
+                }
             } else if self.received.count > Self.maximumHeaderBytes {
                 self.send(.error("431 Request Header Fields Too Large"))
             } else if isComplete || error != nil {
@@ -264,11 +362,13 @@ private final class StubExchange: @unchecked Sendable {
         }
     }
 
-    private func response(toHeader header: Data) -> StubResponse {
+    private func reply(toHeader header: Data) -> StubReply? {
         let requestLine = String(decoding: header, as: UTF8.self)
             .components(separatedBy: "\r\n")[0]
             .split(separator: " ")
-        guard requestLine.count == 3 else { return .error("400 Bad Request") }
+        guard requestLine.count == 3 else {
+            return StubReply(response: .error("400 Bad Request"), delay: 0)
+        }
         return respond(String(requestLine[0]), String(requestLine[1]))
     }
 

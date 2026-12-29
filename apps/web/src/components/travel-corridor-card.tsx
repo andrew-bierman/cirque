@@ -12,13 +12,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Car, ExternalLink } from "lucide-react";
 
 function TravelCorridorBadges({ view }: { view: TravelCorridorViewModel }) {
-  if (!view.traction && !view.closure) {
+  if (!view.traction && !view.closure && !view.alertBadge) {
     return null;
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
       {view.traction && <Badge variant={view.traction.variant}>{view.traction.label}</Badge>}
       {view.closure && <Badge variant={view.closure.variant}>{view.closure.label}</Badge>}
+      {view.alertBadge && <Badge variant={view.alertBadge.variant}>{view.alertBadge.label}</Badge>}
       {view.showSampledScope && (
         <span className="text-ink-muted">Sampled checkpoints only</span>
       )}
@@ -37,7 +38,7 @@ function TravelCorridorObservations({
   return (
     <ul className="space-y-1 text-ink-secondary">
       {observations.map((obs) => (
-        <li key={`${obs.segment}-${obs.condition}`}>
+        <li key={`${obs.segment}-${obs.condition}-${obs.restriction ?? ""}-${obs.updatedAt ?? ""}`}>
           <span className="font-medium text-ink">{obs.segment}:</span> {obs.condition}
           {obs.restriction ? ` (${obs.restriction})` : ""}
         </li>
@@ -83,19 +84,19 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
             <Car className="h-4 w-4 text-glacier" aria-hidden="true" />
-            <span>
-              Ski-Access Road Status — {view.roadway} {view.corridorName}
-            </span>
+            <span>Ski-Access Road Status — {view.corridorHeading}</span>
           </CardTitle>
-          <a
-            href={view.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-glacier hover:underline"
-          >
-            Official Agency Feed
-            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-          </a>
+          {view.sourceUrl && (
+            <a
+              href={view.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-glacier hover:underline"
+            >
+              Official Agency Feed
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-3 text-xs">

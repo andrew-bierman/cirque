@@ -1,7 +1,9 @@
 import type { ForecastResponse, ObservationsResponse, Resort } from "@cirque/contracts";
 import {
   ForecastUnavailableError,
+  type OnlineCalibrationProfile,
   type RegionalEdgeModels,
+  hasSnotelStation,
   loadEdgeModelsForCountry,
   withRecentReadingsOnly,
 } from "@cirque/weather-core";
@@ -10,6 +12,7 @@ import {
   getCachedObservations,
   getKeptForecast,
   getLastRealForecast,
+  getResortCalibrationProfile,
   getSavedObservations,
   hasRecentForecastFailure,
   keepLastForecast,
@@ -41,6 +44,7 @@ export async function getOrFetchForecast(
     edgeModels?: RegionalEdgeModels;
     edgeModelsByCountry?: Map<string, Promise<RegionalEdgeModels>>;
     resolveEdgeModels?: () => Promise<RegionalEdgeModels | undefined>;
+    calibration?: OnlineCalibrationProfile | null;
     cacheKey?: string;
     recordRun?: boolean;
     persistToR2?: boolean;
@@ -84,11 +88,19 @@ export async function getOrFetchForecast(
     resolvedEdgeModels = pending;
   }
 
+  const resolvedCalibration: OnlineCalibrationProfile | undefined =
+    options?.calibration !== undefined
+      ? (options.calibration ?? undefined)
+      : env.DB && !isSyntheticPoint && hasSnotelStation(resort)
+        ? await getResortCalibrationProfile(env, resort.slug)
+        : undefined;
+
   let forecast: ForecastResponse;
   try {
     forecast = await generateResortForecast(resort, env, {
       fetchFn: options?.fetchFn,
       edgeModels: resolvedEdgeModels,
+      calibration: resolvedCalibration,
     });
   } catch (error) {
     if (!(error instanceof ForecastUnavailableError)) throw error;

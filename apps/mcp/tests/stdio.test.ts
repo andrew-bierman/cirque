@@ -284,7 +284,7 @@ afterAll(async () => {
   await api?.stop(true);
 });
 
-test("stdio negotiates and lists all eleven read-only tools", async () => {
+test("stdio negotiates and lists all twelve read-only tools", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual([
     "compare_resorts",
@@ -294,6 +294,7 @@ test("stdio negotiates and lists all eleven read-only tools", async () => {
     "get_resort_alerts",
     "get_resort_forecast",
     "get_resort_observations",
+    "get_resort_track_record",
     "get_snow_dashboard",
     "get_travel_corridor",
     "list_travel_corridors",
@@ -859,6 +860,69 @@ test("evaluate_powder_alerts applies the shared powder alert semantics to compar
     const down = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules: [{}] } });
     expect(down.isError).toBe(true);
     expect(down.structuredContent).toMatchObject({ status: "unknown", reason: "upstream_unavailable" });
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
+test("evaluate_powder_alerts compares every scoped resort across requests and fails closed", async () => {
+  const entry = (slug: string) => ({
+    slug,
+    name: slug,
+    snow24h: { p10Cm: 0, p50Cm: 30, p90Cm: 60 },
+    powderScore: 9,
+  });
+  const rules = Array.from({ length: 16 }, (_, i) => ({
+    id: `rule-${i + 1}`,
+    resortSlug: `resort-${i + 1}`,
+  }));
+  const slugsOf = (req: Request) =>
+    (new URL(req.url).searchParams.get("slugs") ?? "").split(",").filter(Boolean);
+  const requested: string[][] = [];
+  routeOverrides.clear();
+  routeOverrides.set("/v1/compare", (req) => {
+    requested.push(slugsOf(req));
+    return Response.json(slugsOf(req).map(entry));
+  });
+  try {
+    const res = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules } });
+    expect(res.isError).toBeFalsy();
+    // Rules scoped to more resorts than one compare request allows must all be compared.
+    expect(requested).toEqual([
+      rules.slice(0, 15).map((rule) => rule.resortSlug),
+      ["resort-16"],
+    ]);
+    const { data, source } = res.structuredContent as {
+      data: { evaluated: number; matches: Array<{ slug: string; matchedRuleIds: string[] }> };
+      source: { urls: string[]; retrievedAt: string };
+    };
+    expect(data.evaluated).toBe(16);
+    expect(data.matches).toHaveLength(16);
+    expect(data.matches.at(-1)).toMatchObject({ slug: "resort-16", matchedRuleIds: ["rule-16"] });
+    expect(source.urls).toHaveLength(2);
+
+    // One failed request must fail the call rather than answer for only part of the rules.
+    routeOverrides.set("/v1/compare", (req) =>
+      slugsOf(req).includes("resort-16")
+        ? new Response("upstream error", { status: 503 })
+        : Response.json(slugsOf(req).map(entry)),
+    );
+    const partial = await client.callTool({ name: "evaluate_powder_alerts", arguments: { rules } });
+    expect(partial.isError).toBe(true);
+    expect(partial.structuredContent).toMatchObject({ status: "unknown", reason: "upstream_unavailable" });
+  } finally {
+    routeOverrides.clear();
+  }
+});
+
+test("get_resort_track_record refuses a record that does not say what it was compared with", async () => {
+  const record = { resortSlug: "alta", headline: "3 of 4 snow days landed in the forecast range.", days: [] };
+  routeOverrides.set("/v1/resorts/alta/track-record", () => Response.json(record));
+  try {
+    const result = await client.callTool({ name: "get_resort_track_record", arguments: { resort: "alta" } });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ status: "unknown", reason: "invalid_response" });
+    expect(JSON.stringify(result)).not.toContain("3 of 4");
   } finally {
     routeOverrides.clear();
   }

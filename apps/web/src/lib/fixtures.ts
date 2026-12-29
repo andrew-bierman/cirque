@@ -18,6 +18,8 @@ import {
   getResortBySlug,
 } from "@cirque/contracts";
 
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
 interface StormProfile {
   snow24hMidCm: number;
   snow48hMidCm: number;
@@ -522,12 +524,12 @@ export function getFixtureForecast(slug: string): ForecastResponse {
     },
     models: buildModels(profile),
     provenance: {
-      generatedAt: "2026-12-10T04:45:00Z",
+      generatedAt: hoursFromNow(-0.5),
       engineVersion: "cirque-engine/0.1.0",
       mlModelVersion: "slr-lgbm-v1.2 + bias-rf-v1.1",
       modelsUsed: ["ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"],
       dataSources: ["Open-Meteo", "USDA NRCS SNOTEL", "NWS Weather.gov"],
-      cacheStatus: "fallback",
+      cacheStatus: "hit",
     },
   };
 }
@@ -541,7 +543,7 @@ export function getFixtureObservations(slug: string): ObservationsResponse {
     stationName: st.name,
     network: st.network,
     elevationM: st.elevationM,
-    observedAt: "2026-12-10T04:00:00Z",
+    observedAt: hoursFromNow(-1),
     snowDepthCm: Math.round(168 + idx * 24 + profile.snow7dMidCm * 0.4),
     sweMm: Math.round(395 + idx * 55),
     snow24hCm: Math.round(profile.snow24hMidCm * (0.45 + idx * 0.12)),
@@ -554,7 +556,7 @@ export function getFixtureObservations(slug: string): ObservationsResponse {
     resortSlug: resort.slug,
     resortName: resort.name,
     stations,
-    updatedAt: "2026-12-10T04:00:00Z",
+    updatedAt: hoursFromNow(-1),
   };
 }
 
@@ -588,6 +590,7 @@ export function getFixtureCompare(): CompareResortItem[] {
       confidencePct: profile.agreementPct,
       currentTempC: profile.tempMidC,
       windHoldRisk: profile.windHoldRisk,
+      generatedAt: hoursFromNow(-0.5),
     };
   });
 }
@@ -611,7 +614,7 @@ export function getFixtureDashboard(): DashboardResponse {
     : "No resorts tracked.";
 
   return {
-    generatedAt: "2026-12-10T04:00:00Z",
+    generatedAt: hoursFromNow(-1),
     engineVersion: "0.8.4-fixture",
     mlModelVersion: "cirque-slr-v1",
     leaders,
@@ -630,7 +633,7 @@ export function getFixtureAccuracy(): AccuracyScorecard {
     evaluationPeriod: "2021–2025 Winters (Strict Chronological Holdout)",
     referenceStation: "Atwater (LCC) 1308:UT:SNTL & Snowbird 766:UT:SNTL",
     region: "Utah Wasatch",
-    updatedAt: "2026-12-10T04:00:00Z",
+    updatedAt: hoursFromNow(-1),
     models: [
       {
         modelId: "cirque_ml_v1",
@@ -922,12 +925,12 @@ export function getFixturePointForecast(loc: SearchLocationResult): ForecastResp
     },
     models: buildModels(profile),
     provenance: {
-      generatedAt: "2026-12-10T04:45:00Z",
+      generatedAt: hoursFromNow(-0.5),
       engineVersion: "cirque-engine/0.1.0",
       mlModelVersion: "slr-lgbm-v1.2 + bias-rf-v1.1",
       modelsUsed: ["ecmwf_ifs", "noaa_gfs"],
       dataSources: ["Open-Meteo Point Grid"],
-      cacheStatus: "fallback",
+      cacheStatus: "hit",
     },
   };
 }
@@ -942,8 +945,8 @@ const FIXTURE_ALERTS_BY_SLUG: Record<string, WeatherAlert[]> = {
         "Winter Storm Warning in effect for Wasatch Mountains above 7,500 ft until Thu 11:00 AM MST",
       description:
         "Heavy orographic snow expected in Little Cottonwood Canyon. Total snow accumulations of 12 to 20 inches, with locally higher amounts up to 24 inches at upper elevations. Wind gusts up to 45 mph over exposed ridgelines may create blowing snow and reduced visibility.",
-      startsAt: "2026-12-10T04:00:00Z",
-      expiresAt: "2026-12-11T18:00:00Z",
+      startsAt: hoursFromNow(-1),
+      expiresAt: hoursFromNow(30),
       source: "NOAA NWS Salt Lake City",
     },
   ],
@@ -956,8 +959,8 @@ const FIXTURE_ALERTS_BY_SLUG: Record<string, WeatherAlert[]> = {
         "Winter Storm Warning in effect for Wasatch Mountains above 7,500 ft until Thu 11:00 AM MST",
       description:
         "Heavy snow and blowing snow across Little Cottonwood Canyon. Expect rapid accumulation overnight with peak snowfall rates near 2 inches per hour and gusty southwest-to-northwest ridge winds.",
-      startsAt: "2026-12-10T04:00:00Z",
-      expiresAt: "2026-12-11T18:00:00Z",
+      startsAt: hoursFromNow(-1),
+      expiresAt: hoursFromNow(30),
       source: "NOAA NWS Salt Lake City",
     },
   ],
@@ -969,8 +972,8 @@ const FIXTURE_ALERTS_BY_SLUG: Record<string, WeatherAlert[]> = {
       headline: "High Wind Advisory for Teton Range ridgetops through Thu morning",
       description:
         "Southwest winds 25 to 35 mph with gusts up to 55 mph across Rendezvous Mountain and upper bowls. Expect wind-drifted snow on leeward east-facing aspects.",
-      startsAt: "2026-12-10T03:00:00Z",
-      expiresAt: "2026-12-11T14:00:00Z",
+      startsAt: hoursFromNow(-1),
+      expiresAt: hoursFromNow(30),
       source: "NOAA NWS Riverton",
     },
   ],
@@ -982,6 +985,7 @@ export function getFixtureAlerts(slug: string): AlertsResponse {
     resortSlug: resort.slug,
     resortName: resort.name,
     alerts: FIXTURE_ALERTS_BY_SLUG[slug] ?? [],
-    updatedAt: "2026-12-10T04:45:00Z",
+    updatedAt: hoursFromNow(-0.1),
+    status: "current",
   };
 }

@@ -20,8 +20,8 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   outline: "bg-transparent text-ink-secondary border-border-strong",
   glacier: "bg-glacier-soft text-glacier border-glacier/20",
   alpine: "bg-alpine/12 text-alpine border-alpine/25",
-  amber: "bg-amber/12 text-amber border-amber/25",
-  rose: "bg-rose/12 text-rose border-rose/25",
+  amber: "bg-amber/12 text-amber-ink border-amber/25",
+  rose: "bg-rose/12 text-rose-ink border-rose/25",
 };
 
 export function Badge({ className, variant = "secondary", ...props }: BadgeProps) {

@@ -51,6 +51,13 @@ export function buildForecastBriefingSpec(
     type: "KeyValueList",
     props: {
       items: [
+        {
+          label: "Forecast Made",
+          value:
+            forecast.provenance.cacheStatus === "stale"
+              ? `${forecast.provenance.generatedAt} (old: weather models could not be reached since)`
+              : forecast.provenance.generatedAt,
+        },
         { label: "Headline", value: forecast.briefing.headline },
         { label: "Best Window", value: forecast.briefing.bestWindow },
         { label: "Wind Hold Risk", value: forecast.briefing.windHoldRisk },

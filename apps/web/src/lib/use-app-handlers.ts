@@ -203,7 +203,7 @@ export function useAppHandlers({
       latitude: mountain.latitude,
       longitude: mountain.longitude,
       elevationM: mountain.elevationM,
-      timezone: mountain.timezone ?? "UTC",
+      timezone: mountain.timezone ?? "auto",
       isCurated: false,
     });
   };

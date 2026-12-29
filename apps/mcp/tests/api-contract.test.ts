@@ -7,13 +7,14 @@ import { clearInMemoryCaches, putCachedAlerts } from "../../api/src/storage/cach
 import { createCirqueServer } from "../src/server";
 
 /** These tools run against the real Cirque API app. Only the third-party feeds are stubbed. */
-type Feed = "open-meteo" | "nws" | "snotel";
+type Feed = "open-meteo" | "nws" | "snotel" | "caltrans";
 type Feeds = Partial<Record<Feed, (url: URL) => Response>>;
 
 const FEED_HOSTS: Record<string, Feed> = {
   "api.open-meteo.com": "open-meteo",
   "api.weather.gov": "nws",
   "wcc.sc.egov.usda.gov": "snotel",
+  "cwwp2.dot.ca.gov": "caltrans",
 };
 const NOW = Date.UTC(2026, 11, 19, 12);
 const HOUR_MS = 3_600_000;
@@ -34,13 +35,19 @@ function createBucket() {
   return {
     get: async (key: string) => {
       const raw = store.get(key);
-      return raw === undefined ? null : { json: async () => JSON.parse(raw) };
+      return raw === undefined
+        ? null
+        : {
+            size: new TextEncoder().encode(raw).byteLength,
+            uploaded: new Date(Date.now()),
+            json: async () => JSON.parse(raw),
+          };
     },
     put: async (key: string, value: string) => void store.set(key, value),
   } as never;
 }
 
-async function callTool(name: string, args: Record<string, unknown>, feeds: Feeds, bucket = createBucket()) {
+async function callTool(name: string, args: Record<string, unknown>, feeds: Feeds, bucket = createBucket(), db?: D1Database) {
   const app = createApp({
     fetchFn: async (input) => {
       const url = new URL(String(input));
@@ -50,7 +57,7 @@ async function callTool(name: string, args: Record<string, unknown>, feeds: Feed
     },
   });
   const server = createCirqueServer("http://localhost", ((input: URL, init?: RequestInit) =>
-    app.fetch(new Request(input, init), { FORECAST_BUCKET: bucket })) as typeof fetch);
+    app.fetch(new Request(input, init), { FORECAST_BUCKET: bucket, DB: db })) as typeof fetch);
   const client = new Client({ name: "cirque-api-contract", version: "0.1.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -212,4 +219,87 @@ test("observations tool turns unreported values into null and names silent stati
     { stationId: "766:UT:SNTL", snowDepthCm: 203.2, snow24hCm: null, tempC: null, sweMm: null },
   ]);
   expect(content.data?.unavailableStations).toHaveLength(1);
+});
+
+test("track record tool passes on the result and what it was compared with", async () => {
+  // Rows as D1 returns them: issued at, low, expected, high, fallen
+  const rows = Array.from({ length: 6 }, (_, day) => [
+    new Date(Date.UTC(2026, 11, 27 + day, 21)).toISOString(), 5, 10, 20, day === 0 ? 40 : 12,
+  ]);
+  const db = { prepare: () => ({ bind: () => ({ raw: async () => rows }) }) } as unknown as D1Database;
+  const { isError, content } = await callTool("get_resort_track_record", { resort: "niseko" }, {}, undefined, db);
+  expect(isError).toBe(false);
+  expect(content.data).toMatchObject({
+    truth: "model_analysis",
+    truthNote: expect.stringContaining("It is not a measurement."),
+    headline: "5 of 6 snow days landed in the forecast range.",
+    score: { snowDays: 6, inRange: 5 },
+  });
+  expect(content.data?.days).toHaveLength(6);
+});
+
+test("track record tool reports an unreadable record, not an empty one", async () => {
+  const { isError, content } = await callTool("get_resort_track_record", { resort: "alta" }, {});
+  expect(isError).toBe(true);
+  expect(content.reason).toBe("track_record_unavailable");
+  expect(content.data).toBeUndefined();
+});
+
+test("travel corridor tools list all corridors and surface NWS alerts without implying an all-clear", async () => {
+  const listed = await callTool("list_travel_corridors", {}, {});
+  expect(listed.isError).toBe(false);
+  const corridorIds = (listed.content.data?.corridors as Array<{ id: string }> | undefined)?.map((c) => c.id);
+  expect(corridorIds).toEqual([
+    "donner-pass-i80",
+    "little-cottonwood-canyon",
+    "big-cottonwood-canyon",
+    "i-70-vail-pass",
+  ]);
+
+  const activeFeeds: Feeds = {
+    nws: (url) =>
+      Response.json({
+        updated: iso(0),
+        features: [
+          {
+            properties: {
+              id: `urn:oid:mcp:${url.searchParams.get("zone")}`,
+              headline: `Winter Storm Warning (${url.searchParams.get("zone")})`,
+              sent: iso(-1),
+              expires: iso(6),
+            },
+          },
+        ],
+      }),
+    caltrans: () => Response.json({ data: [] }),
+  };
+
+  const vail = await callTool("get_travel_corridor", { corridor: "i-70-vail-pass" }, activeFeeds);
+  expect(vail.isError).toBe(false);
+  expect(vail.content.data?.alerts).toMatchObject({
+    status: "reported",
+    items: [{ message: "Winter Storm Warning (COZ034)" }],
+  });
+  expect(vail.content.data?.road).toMatchObject({
+    status: "unknown",
+    reason: expect.stringMatching(/not clear or open/i),
+  });
+
+  const donner = await callTool("get_travel_corridor", { corridor: "donner-pass-i80" }, activeFeeds);
+  expect(donner.isError).toBe(false);
+  expect(donner.content.data?.alerts).toMatchObject({
+    status: "reported",
+    items: [{ message: "Winter Storm Warning (CAZ072,CAZ133)" }],
+  });
+
+  const emptyDonner = await callTool(
+    "get_travel_corridor",
+    { corridor: "donner-pass-i80" },
+    { nws: () => Response.json({ updated: iso(0), features: [] }), caltrans: () => Response.json({ data: [] }) },
+  );
+  expect(emptyDonner.isError).toBe(false);
+  expect(emptyDonner.content.data?.alerts).toMatchObject({
+    status: "unknown",
+    reason: expect.stringMatching(/not confirmed clear/i),
+  });
 });

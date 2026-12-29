@@ -8,8 +8,14 @@ import {
 import { Elysia, status, t } from "elysia";
 import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
 import type { RuntimeDeps } from "../types";
-import { MAX_COMPARE_SLUGS, fetchCompareForecasts, resolveResortsFromSlugs } from "./compare";
+import {
+  MAX_COMPARE_SLUGS,
+  MAX_SLUGS_QUERY_LENGTH,
+  fetchCompareForecasts,
+  resolveResortsFromSlugs,
+} from "./compare";
 import { respondWithConditionalJson } from "./http-cache";
+import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 import { resolveEngineVersion } from "../version";
 
@@ -17,9 +23,11 @@ const DEFAULT_DASHBOARD_LIMIT = 20;
 const ACTIVE_STORM_THRESHOLD_CM = 15;
 export const DASHBOARD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=900";
 
-function parseDashboardLimit(raw: string | number | undefined): number {
-  if (raw === undefined || raw === "") return DEFAULT_DASHBOARD_LIMIT;
-  const parsed = typeof raw === "number" ? raw : Number(raw);
+export function parseDashboardLimit(raw: string | number | undefined): number {
+  if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+    return DEFAULT_DASHBOARD_LIMIT;
+  }
+  const parsed = parseDecimalNumber(raw);
   if (!Number.isFinite(parsed)) return DEFAULT_DASHBOARD_LIMIT;
   return Math.round(clamp(parsed, 1, RESORTS_CATALOG.length));
 }
@@ -66,11 +74,19 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       }
 
       // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const { items, unavailableSlugs, complete } = await fetchCompareForecasts(resorts, env, {
+      const {
+        items,
+        unavailableSlugs: failedSlugs,
+        complete: forecastsComplete,
+      } = await fetchCompareForecasts(resorts, env, {
         refresh: false,
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
+      const unknownSlugs = resolved?.unknown ?? [];
+      const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+      // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
+      const complete = forecastsComplete && unknownSlugs.length === 0;
       const generatedAt = items.reduce(
         (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
         items[0]?.generatedAt ?? new Date().toISOString(),
@@ -119,7 +135,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
     },
     {
       query: t.Object({
-        slugs: t.Optional(t.String({ maxLength: 1000 })),
+        slugs: t.Optional(t.String({ maxLength: MAX_SLUGS_QUERY_LENGTH })),
         limit: t.Optional(t.Union([t.String(), t.Number()])),
         refresh: t.Optional(
           t.Union([t.String(), t.Boolean()], {
@@ -130,7 +146,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       detail: {
         summary: "Ranked snowfall dashboard",
         description:
-          "Resorts with no current forecast are left out of `leaders` and all totals and listed in `unavailableSlugs`. 503 `forecast_unavailable` when every resort fails.",
+          "Resorts with no current forecast, and requested slugs that match no tracked resort, are left out of `leaders` and all totals and listed in `unavailableSlugs`. 503 `forecast_unavailable` when every resort fails.",
       },
     },
   );

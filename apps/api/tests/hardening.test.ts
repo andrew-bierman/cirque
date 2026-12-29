@@ -20,7 +20,10 @@ import { DASHBOARD_CACHE_CONTROL } from "../src/routes/dashboard";
 import { EDGE_SW_CACHE_CONTROL } from "../src/routes/http-cache";
 import { buildPointForecastCacheKey } from "../src/routes/point-forecast";
 import { createScopedTtlCache, runWithRequestRuntime } from "../src/routes/runtime";
-import { CALTRANS_CHAIN_FEED } from "../src/services/travel-caltrans";
+import {
+  CALTRANS_CHAIN_FEED,
+  NWS_DONNER_ALERTS_FEED,
+} from "../src/services/travel-caltrans";
 import type { TravelResult } from "../src/services/travel-status";
 import {
   NWS_UTZ111_ALERTS_FEED,
@@ -508,7 +511,13 @@ describe("@cirque/api hardening (#406)", () => {
     const deferredFetches: Array<(res: Response) => void> = [];
 
     const fetchFn: FetcherLike = (input) => {
-      expect(String(input)).toBe(CALTRANS_CHAIN_FEED);
+      const url = String(input);
+      if (url === NWS_DONNER_ALERTS_FEED) {
+        return Promise.resolve(
+          Response.json({ updated: new Date(nowMs).toISOString(), features: [] }),
+        );
+      }
+      expect(url).toBe(CALTRANS_CHAIN_FEED);
       return new Promise<Response>((resolve) => {
         deferredFetches.push(resolve);
       });

@@ -55,6 +55,11 @@ export function convertSnowNumber(cm: number, unit: UnitSystem): number {
 /** Placeholder rendered for missing or non-finite measurements. */
 export const MISSING_VALUE_LABEL = "—";
 
+/** `null` and `undefined` would otherwise coerce to 0 and render a plausible-looking reading. */
+function isMissingNumber(value: number | null | undefined): boolean {
+  return value == null || !Number.isFinite(value);
+}
+
 /** Strips the sign from a fixed-point string that rounds to zero ("-0.0" → "0.0"). */
 function normalizeNegativeZero(fixed: string): string {
   return fixed.startsWith("-") && Number(fixed) === 0 ? fixed.slice(1) : fixed;
@@ -123,7 +128,7 @@ export function formatSnowRange(range: SnowRange, unit: UnitSystem): string {
 
 export function formatTemp(c: number, unit: UnitSystem): string {
   // `null` would otherwise coerce to 0 °C and render a plausible-looking "32°F".
-  if (c == null || !Number.isFinite(c)) {
+  if (isMissingNumber(c)) {
     return MISSING_VALUE_LABEL;
   }
   const value = unit === "imperial" ? Math.round(cToF(c)) : Math.round(c);
@@ -131,14 +136,20 @@ export function formatTemp(c: number, unit: UnitSystem): string {
 }
 
 export function formatWind(kph: number, unit: UnitSystem): string {
+  if (isMissingNumber(kph)) {
+    return MISSING_VALUE_LABEL;
+  }
   const value = unit === "imperial" ? Math.round(kphToMph(kph)) : Math.round(kph);
   return `${value} ${windUnitLabel(unit)}`;
 }
 
 export function formatElevation(m: number, unit: UnitSystem, exactFt?: number): string {
   if (unit === "imperial") {
-    const ft = exactFt !== undefined ? Math.round(exactFt) : Math.round(mToFt(m));
-    return `${ft.toLocaleString("en-US")} ft`;
+    const ft = isMissingNumber(exactFt) ? (isMissingNumber(m) ? null : mToFt(m)) : exactFt;
+    return ft == null ? MISSING_VALUE_LABEL : `${Math.round(ft).toLocaleString("en-US")} ft`;
+  }
+  if (isMissingNumber(m)) {
+    return MISSING_VALUE_LABEL;
   }
   return `${Math.round(m).toLocaleString("en-US")} m`;
 }

@@ -108,8 +108,7 @@ export function App({
               <>
                 <span>Sources: {forecast.provenance.dataSources.join(" • ")}</span>
                 <span>
-                  {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion} • cache:{" "}
-                  {forecast.provenance.cacheStatus}
+                  {forecast.provenance.engineVersion} • {forecast.provenance.mlModelVersion}
                 </span>
               </>
             ) : undefined
