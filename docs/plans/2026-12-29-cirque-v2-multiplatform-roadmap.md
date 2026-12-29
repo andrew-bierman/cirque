@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 40-resort forecast & elevation bands | Shipped (storm-wave timeline + elevation bands) | Shipped (iOS/iPadOS/macOS) | Expanding (`#741` elevation-band parity) | Expanding (`#750` schema parity) |
 | Conditional ETag/304 caching | Shipped + in-flight coalescing | Shipped (128-entry actor LRU) | Shipped (128-entry synchronized LRU) | Shipped (`apps/mcp`) |
-| Travel corridors (UDOT/CDOT/Caltrans/WSDOT) | Shipped | Shipped (`TravelCorridorCard`) | Shipped + accessibility hardening | Expanding (`#750`) |
+| Travel corridors (UDOT/CDOT/Caltrans) | Shipped | Shipped (`TravelCorridorCard`) | Shipped + accessibility hardening | Expanding (`#750`) |
 | Storm-alert rules & presets | Shipped (`powder-alerts`) | Shipped (`PowderAlertNotifications`) | Expanding (`#741` rule presets) | Read-only alerts tool |
 | Ambient / glance surfaces | Keyboard shortcuts + Spotlight | Expanding (`#747` tvOS stormboard, watchOS Smart Stack, Lock Screen widgets, `#754` AppIntents) | Deferred: Android Wear/Widgets post-Play launch | VS Code / Cursor / Claude / Gemini / OpenAI / xAI |
 | Store distribution | Cloudflare Workers (live) | App Store live (`id6845799056`) | Deferred on Bierman Collective Play Console account (`#409`) | Registry & extension packages |
