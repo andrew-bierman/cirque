@@ -1,3 +1,4 @@
+import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { ChartDataTable } from "@/components/chart-data-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -288,14 +289,25 @@ function DensitySlrChartCanvas({
     CartesianGrid,
     ComposedChart,
     Line,
+    ReferenceLine,
     ResponsiveContainer,
     Tooltip,
     XAxis,
     YAxis,
   } = use(loadRecharts());
 
+  const points: ScrubPoint[] = useMemo(
+    () =>
+      densityData.map((d) => ({
+        label: d.label,
+        readout: `${d.label}: ${formatSnow(d.rawSnowCm, unit, { decimals: 1 })} snow, ${formatSwe(d.rawPrecipMm, unit)} liquid, ratio ${formatSlr(d.rawSlr)}`,
+      })),
+    [densityData, unit],
+  );
+
   return (
-    <div role="img" aria-label={summary} className="h-full w-full">
+    <ChartScrub summary={summary} points={points}>
+      {(activeLabel) => (
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart
           data={densityData}
@@ -358,9 +370,13 @@ function DensitySlrChartCanvas({
           connectNulls={false}
           isAnimationActive={false}
         />
+        {activeLabel !== null && (
+          <ReferenceLine yAxisId="swe" x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
+        )}
       </ComposedChart>
     </ResponsiveContainer>
-    </div>
+      )}
+    </ChartScrub>
   );
 }
 

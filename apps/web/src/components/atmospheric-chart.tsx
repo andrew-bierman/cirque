@@ -1,4 +1,5 @@
 import { ChartDataTable } from "@/components/chart-data-table";
+import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -164,8 +165,21 @@ function AtmosphericChartCanvas({
     YAxis,
   } = use(loadRecharts());
 
+  const points: ScrubPoint[] = useMemo(
+    () =>
+      data.map((d) => ({
+        label: d.label,
+        readout:
+          mode === "temp"
+            ? `${d.label}: ${formatTemp(d.rawTempC, unit)} air, ${formatTemp(d.rawApparentTempC, unit)} wind chill, freezing level ${formatElevation(d.freezingLevelM, unit)}`
+            : `${d.label}: wind ${formatWind(d.rawWindKph, unit)}, gusts ${formatWind(d.rawWindGustKph, unit)}`,
+      })),
+    [data, mode, unit],
+  );
+
   return (
-    <div role="img" aria-label={summary} className="h-full w-full">
+    <ChartScrub summary={summary} points={points}>
+      {(activeLabel) => (
       <ResponsiveContainer width="100%" height="100%">
       <ComposedChart data={data} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
         <defs>
@@ -313,9 +327,13 @@ function AtmosphericChartCanvas({
             }}
           />
         )}
+        {activeLabel !== null && (
+          <ReferenceLine yAxisId="left" x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
+        )}
       </ComposedChart>
     </ResponsiveContainer>
-    </div>
+      )}
+    </ChartScrub>
   );
 }
 

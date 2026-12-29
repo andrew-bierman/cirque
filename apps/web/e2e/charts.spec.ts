@@ -74,7 +74,9 @@ test.describe("charts without sight", () => {
       await expect(table.locator("tbody tr")).toHaveCount(rows);
       const total = await table.locator("tbody tr").last().locator("td").nth(3).innerText();
       await expect(
-        page.getByRole("img", { name: `Snowfall over the next ${name}: ${total} in expected` }),
+        page.getByRole("group", {
+          name: new RegExp(`^Snowfall over the next ${name}: ${total} in expected`),
+        }),
       ).toBeVisible();
     }
 
@@ -129,7 +131,9 @@ test.describe("charts without sight", () => {
           await openTab(page, name);
           for (const title of tables) await openTable(page, title);
           // The drawing inside a labelled chart is part of it, not a second image
-          const charts = page.getByRole("tabpanel").locator('[role="img"]:has(.recharts-wrapper)');
+          const charts = page.getByRole("tabpanel").locator(
+            ':is([role="img"], [aria-roledescription="interactive chart"]):has(.recharts-wrapper)',
+          );
           for (const title of tables) {
             await page.getByRole("table", { name: title, exact: true }).scrollIntoViewIfNeeded();
           }
