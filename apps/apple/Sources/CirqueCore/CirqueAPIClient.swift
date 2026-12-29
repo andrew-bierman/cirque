@@ -39,6 +39,17 @@ public actor CirqueAPIClient {
     public let baseURL: URL
     private let session: URLSession
     private let decoder: JSONDecoder
+    private static let maxETagCacheEntries = 128
+
+    private struct CachedConditionalResponse {
+        let etag: String
+        let data: Data
+        let response: HTTPURLResponse
+        var lastUsedOrder: UInt64
+    }
+
+    private var etagCache: [URL: CachedConditionalResponse] = [:]
+    private var etagCacheOrder: UInt64 = 0
 
     public init(baseURL: URL = CirqueAPIClient.defaultBaseURL, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -226,10 +237,29 @@ public actor CirqueAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 25
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let cached = etagCache[url] {
+            request.setValue(cached.etag, forHTTPHeaderField: "If-None-Match")
+        }
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw CirqueAPIError.invalidResponse
+        }
+        if http.statusCode == 304, let cached = etagCache[url] {
+            etagCacheOrder += 1
+            let nextETag = http.value(forHTTPHeaderField: "ETag")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedETag = (nextETag?.isEmpty == false ? nextETag : nil) ?? cached.etag
+            let resolvedResponse = http.value(forHTTPHeaderField: "X-Cirque-Unavailable-Slugs") != nil
+                ? http
+                : cached.response
+            etagCache[url] = CachedConditionalResponse(
+                etag: resolvedETag,
+                data: cached.data,
+                response: resolvedResponse,
+                lastUsedOrder: etagCacheOrder
+            )
+            return (cached.data, resolvedResponse)
         }
         guard (200 ..< 300).contains(http.statusCode) else {
             if http.statusCode == 503, let reason = try? decoder.decode(UnavailableBody.self, from: data) {
@@ -238,7 +268,34 @@ public actor CirqueAPIClient {
             let snippet = String(data: data.prefix(256), encoding: .utf8) ?? ""
             throw CirqueAPIError.httpStatus(http.statusCode, snippet)
         }
+        if let rawETag = http.value(forHTTPHeaderField: "ETag")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawETag.isEmpty,
+           !data.isEmpty {
+            storeConditionalResponse(url: url, etag: rawETag, data: data, response: http)
+        } else {
+            etagCache.removeValue(forKey: url)
+        }
         return (data, http)
+    }
+
+    private func storeConditionalResponse(
+        url: URL,
+        etag: String,
+        data: Data,
+        response: HTTPURLResponse
+    ) {
+        etagCacheOrder += 1
+        etagCache[url] = CachedConditionalResponse(
+            etag: etag,
+            data: data,
+            response: response,
+            lastUsedOrder: etagCacheOrder
+        )
+        if etagCache.count > Self.maxETagCacheEntries,
+           let lruKey = etagCache.min(by: { $0.value.lastUsedOrder < $1.value.lastUsedOrder })?.key {
+            etagCache.removeValue(forKey: lruKey)
+        }
     }
 
     /// The 503 body the API sends when it is up but a source it needs is not.
