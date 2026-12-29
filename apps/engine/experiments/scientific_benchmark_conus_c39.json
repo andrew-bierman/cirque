@@ -1,0 +1,41 @@
+{
+  "generated_at": "2026-12-29T05:51:04.867597+00:00",
+  "edges": [
+    4.0,
+    10.0,
+    18.0,
+    30.0,
+    50.0
+  ],
+  "heavy_alpha": 0.08,
+  "artifact_kb": 336.36,
+  "promote": true,
+  "cirque_3_8_conus": {
+    "n": 11654,
+    "crps_cm": 2.6905,
+    "mae_cm": 4.2841,
+    "rmse_cm": 6.5865,
+    "bias_cm": -1.1036,
+    "brier_6in": 0.1154,
+    "brier_12in": 0.024,
+    "coverage_80pct": 0.802,
+    "heavy_ge30cm_cov": 0.4512
+  },
+  "cirque_3_9_conus": {
+    "n": 11654,
+    "crps_cm": 2.6881,
+    "mae_cm": 4.2841,
+    "rmse_cm": 6.5865,
+    "bias_cm": -1.1036,
+    "brier_6in": 0.1154,
+    "brier_12in": 0.0241,
+    "coverage_80pct": 0.7972,
+    "heavy_ge30cm_cov": 0.4037,
+    "dm_vs_c38": {
+      "dm_stat": -1.0823,
+      "p_value": 0.2806868725484902,
+      "mean_diff": -0.0056,
+      "n_days": 169
+    }
+  }
+}
