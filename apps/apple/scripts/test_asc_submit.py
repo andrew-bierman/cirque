@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s apps/apple/scripts -p 'test_*.py'
 
 from __future__ import annotations
 
+import json
 import struct
 import sys
 import tempfile
@@ -121,6 +122,20 @@ class NextBuildNumberTest(unittest.TestCase):
 
     def test_handles_empty_builds(self) -> None:
         self.assertEqual(asc_submit.next_build_number({"data": []}, min_build=24), "24")
+
+
+class ListingCopyTest(unittest.TestCase):
+    def test_whats_new_within_limit_and_platform_neutral(self) -> None:
+        self.assertLessEqual(len(asc_submit.WHATS_NEW), 4000)
+        lowered = asc_submit.WHATS_NEW.lower()
+        for banned in ("radar", "watch", "widget", "live activit", "push"):
+            self.assertNotIn(banned, lowered)
+
+    def test_listing_character_limits(self) -> None:
+        self.assertLessEqual(len(asc_submit.PROMOTIONAL_TEXT), 170)
+        self.assertLessEqual(len(asc_submit.KEYWORDS), 100)
+        self.assertLessEqual(len(asc_submit.SUBTITLE), 30)
+        self.assertLessEqual(len(asc_submit.DESCRIPTION), 4000)
 
 
 def write_png(path: Path, width: int, height: int) -> None:
@@ -245,6 +260,19 @@ class AllowedSizesTest(unittest.TestCase):
 
     def test_ipad_keeps_single_size(self) -> None:
         self.assertEqual(asc_submit.allowed_screenshot_sizes()["ipad-13"], ((2064, 2752),))
+
+
+class MacCaptionOverrideTest(unittest.TestCase):
+    def test_mac_map_subtitle_override_is_honest_and_not_longer_than_existing(self) -> None:
+        spec = json.loads(asc_submit.SCREENSHOT_SETTINGS_PATH.read_text(encoding="utf-8"))
+        subtitle = spec["target_overrides"]["macos"]["map"]["subtitle"]
+        self.assertIn("Alta, Snowbird, Brighton", subtitle)
+        for banned in ("real-time", "radar", "world"):
+            self.assertNotIn(banned, subtitle.lower())
+        self.assertLessEqual(len(subtitle), max(len(s["subtitle"]) for s in spec["slides"]) + 5)  # wraps to two lines like the others
+        self.assertTrue(any(s["id"] == "map" for s in spec["slides"]))
+        for slide in spec["slides"]:
+            self.assertNotIn("real-time", slide["subtitle"].lower())
 
 
 class FakeClient:
