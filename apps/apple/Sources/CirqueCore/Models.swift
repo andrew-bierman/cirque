@@ -222,26 +222,7 @@ public struct HourlyPoint: Codable, Sendable, Equatable, Hashable, Identifiable 
     public var id: String { time }
 
     public var parsedDate: Date? {
-        if let iso = try? Date.ISO8601FormatStyle().parse(time) {
-            return iso
-        }
-        if let isoFractional = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) {
-            return isoFractional
-        }
-        let openMeteoSecond = Date.ParseStrategy(
-            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            locale: Locale(identifier: "en_US_POSIX"),
-            timeZone: .current
-        )
-        if let parsed = try? Date(time, strategy: openMeteoSecond) {
-            return parsed
-        }
-        let openMeteoMinute = Date.ParseStrategy(
-            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-            locale: Locale(identifier: "en_US_POSIX"),
-            timeZone: .current
-        )
-        return try? Date(time, strategy: openMeteoMinute)
+        CirqueTime.hourlyDate(from: time)
     }
 
     public init(
@@ -1299,39 +1280,42 @@ public enum CirqueFixtures: Sendable {
         return try Data(contentsOf: url)
     }
 
+    private static let decoderLock = NSLock()
+    nonisolated(unsafe) private static let decoder = JSONDecoder()
+
+    private static func decodeFixture<T: Decodable>(_ type: T.Type, named name: String) throws -> T {
+        let data = try loadData(named: name)
+        return try decoderLock.withLock {
+            try decoder.decode(type, from: data)
+        }
+    }
+
     public static func loadResorts() throws -> [Resort] {
-        let data = try loadData(named: "resorts")
-        return try JSONDecoder().decode([Resort].self, from: data)
+        try decodeFixture([Resort].self, named: "resorts")
     }
 
     public static func loadAltaForecast() throws -> ForecastResponse {
-        let data = try loadData(named: "forecast-alta")
-        return try JSONDecoder().decode(ForecastResponse.self, from: data)
+        try decodeFixture(ForecastResponse.self, named: "forecast-alta")
     }
 
     public static func loadEnrichedAltaForecast() throws -> ForecastResponse {
-        let data = try loadData(named: "forecast-alta-enriched")
-        return try JSONDecoder().decode(ForecastResponse.self, from: data)
+        try decodeFixture(ForecastResponse.self, named: "forecast-alta-enriched")
     }
 
     public static func loadAccuracyScorecard() throws -> AccuracyScorecard {
-        let data = try loadData(named: "accuracy-scorecard")
-        return try JSONDecoder().decode(AccuracyScorecard.self, from: data)
+        try decodeFixture(AccuracyScorecard.self, named: "accuracy-scorecard")
     }
 
     public static func loadDashboard() throws -> DashboardResponse {
-        let data = try loadData(named: "dashboard")
-        return try JSONDecoder().decode(DashboardResponse.self, from: data)
+        try decodeFixture(DashboardResponse.self, named: "dashboard")
     }
 
     public static func loadTrackRecord() throws -> TrackRecordResponse {
-        let data = try loadData(named: "track-record-alta")
-        return try JSONDecoder().decode(TrackRecordResponse.self, from: data)
+        try decodeFixture(TrackRecordResponse.self, named: "track-record-alta")
     }
 
     public static func loadLiveVerificationSummary() throws -> LiveVerificationSummary {
-        let data = try loadData(named: "live-verification-summary")
-        return try JSONDecoder().decode(LiveVerificationSummary.self, from: data)
+        try decodeFixture(LiveVerificationSummary.self, named: "live-verification-summary")
     }
 
     public static func sampleObservations(for resort: Resort) -> ObservationsResponse {

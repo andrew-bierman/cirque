@@ -7,10 +7,161 @@ public let unknownValueText = "—"
 public enum CirqueTime {
     private static let hour: TimeInterval = 3600
     private static let day: TimeInterval = 24 * hour
+    private static let isoStyle = Date.ISO8601FormatStyle()
+    private static let isoFractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoDateCache = ParsedDateCache(countLimit: 1024)
+    private static let hourlyDateCache = ParsedDateCache(countLimit: 2048)
 
     public static func date(from text: String) -> Date? {
-        (try? Date.ISO8601FormatStyle().parse(text))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+        if let cached = isoDateCache.value(forKey: text) {
+            return cached
+        }
+        let parsed = parseISO8601(text)
+        isoDateCache.set(parsed, forKey: text)
+        return parsed
+    }
+
+    /// Parses API hourly timestamps, supporting both ISO-8601 with timezone and Open-Meteo local
+    /// `YYYY-MM-DDTHH:MM(:SS)` strings, with bounded caching to avoid per-frame re-parsing.
+    public static func hourlyDate(from text: String, timeZone: TimeZone = .current) -> Date? {
+        if hasExplicitTimeZone(text) {
+            return date(from: text)
+        }
+        let cacheKey = "\(timeZone.identifier)|\(text)"
+        if let cached = hourlyDateCache.value(forKey: cacheKey) {
+            return cached
+        }
+        let parsed = parseLocalHourlyTimestamp(text, timeZone: timeZone) ?? parseISO8601(text)
+        hourlyDateCache.set(parsed, forKey: cacheKey)
+        return parsed
+    }
+
+    private static func parseISO8601(_ text: String) -> Date? {
+        if text.contains(".") {
+            return (try? isoFractionalStyle.parse(text)) ?? (try? isoStyle.parse(text))
+        }
+        return (try? isoStyle.parse(text)) ?? (try? isoFractionalStyle.parse(text))
+    }
+
+    private static func hasExplicitTimeZone(_ text: String) -> Bool {
+        if text.hasSuffix("Z") || text.hasSuffix("z") {
+            return true
+        }
+        guard let tIndex = text.firstIndex(of: "T") ?? text.firstIndex(of: "t") else {
+            return false
+        }
+        let timePart = text[text.index(after: tIndex)...]
+        return timePart.contains("+") || timePart.contains("-")
+    }
+
+    private static func parseLocalHourlyTimestamp(_ text: String, timeZone: TimeZone) -> Date? {
+        let bytes = Array(text.utf8)
+        let hasSeconds: Bool
+        if bytes.count == 16 {
+            hasSeconds = false
+        } else if bytes.count == 19 {
+            hasSeconds = true
+        } else {
+            return nil
+        }
+
+        // Validate separators: YYYY-MM-DDTHH:MM(:SS)
+        guard bytes[4] == 45, bytes[7] == 45, (bytes[10] == 84 || bytes[10] == 116), bytes[13] == 58 else {
+            return nil
+        }
+        if hasSeconds, bytes[16] != 58 {
+            return nil
+        }
+
+        guard let year = parseDigits(bytes, start: 0, count: 4),
+              let month = parseDigits(bytes, start: 5, count: 2),
+              let day = parseDigits(bytes, start: 8, count: 2),
+              let hour = parseDigits(bytes, start: 11, count: 2),
+              let minute = parseDigits(bytes, start: 14, count: 2)
+        else {
+            return nil
+        }
+        let second: Int
+        if hasSeconds {
+            guard let parsedSecond = parseDigits(bytes, start: 17, count: 2) else {
+                return nil
+            }
+            second = parsedSecond
+        } else {
+            second = 0
+        }
+
+        guard (1...12).contains(month),
+              (1...31).contains(day),
+              (0...23).contains(hour),
+              (0...59).contains(minute),
+              (0...59).contains(second)
+        else {
+            return nil
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var components = DateComponents()
+        components.calendar = calendar
+        components.timeZone = timeZone
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        components.second = second
+
+        guard let date = calendar.date(from: components) else {
+            return nil
+        }
+        let resolved = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        guard resolved.year == year,
+              resolved.month == month,
+              resolved.day == day,
+              resolved.hour == hour,
+              resolved.minute == minute,
+              resolved.second == second
+        else {
+            return nil
+        }
+        return date
+    }
+
+    private static func parseDigits(_ bytes: [UInt8], start: Int, count: Int) -> Int? {
+        var value = 0
+        for index in start..<(start + count) {
+            let byte = bytes[index]
+            guard byte >= 48 && byte <= 57 else { return nil }
+            value = value * 10 + Int(byte - 48)
+        }
+        return value
+    }
+
+    private final class CachedDateBox: NSObject {
+        let date: Date?
+        init(_ date: Date?) {
+            self.date = date
+        }
+    }
+
+    private final class ParsedDateCache: @unchecked Sendable {
+        private let cache = NSCache<NSString, CachedDateBox>()
+
+        init(countLimit: Int) {
+            cache.countLimit = countLimit
+        }
+
+        func value(forKey key: String) -> Date?? {
+            guard let box = cache.object(forKey: key as NSString) else {
+                return nil
+            }
+            return .some(box.date)
+        }
+
+        func set(_ date: Date?, forKey key: String) {
+            cache.setObject(CachedDateBox(date), forKey: key as NSString)
+        }
     }
 
     /// "12 min", "5 h" or "3 days". A date in the future comes from a clock change and counts as now.
