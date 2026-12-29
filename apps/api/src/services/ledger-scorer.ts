@@ -305,6 +305,28 @@ export async function scoreClosedLedgerEntries(
     try {
       const scores = resort ? await scoreResortRows(resort, rows, now, fetchFn) : [];
       await saveScores(db, scores);
+      if (env.FORECAST_BUCKET && scores.length > 0) {
+        const datePrefix = now.toISOString().slice(0, 10);
+        const batchKey = now.toISOString().replace(/[:.]/g, "-");
+        const archiveKey = `archive/verification/${datePrefix}/${resortSlug}/${batchKey}.json`;
+        try {
+          await env.FORECAST_BUCKET.put(
+            archiveKey,
+            JSON.stringify({
+              resortSlug,
+              scoredAt: now.toISOString(),
+              scores,
+            }),
+            { httpMetadata: { contentType: "application/json" } },
+          );
+        } catch (archiveError) {
+          console.warn("[ledger-scorer] r2 archive failed", {
+            resortSlug,
+            key: archiveKey,
+            error: archiveError instanceof Error ? archiveError.message : String(archiveError),
+          });
+        }
+      }
       scored += scores.length;
       skipped += rows.length - scores.length;
     } catch (error) {
