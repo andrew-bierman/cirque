@@ -145,6 +145,13 @@ export function KeyboardShortcuts() {
             <Kbd>s</Kbd>
           </li>
           <li className="flex items-center justify-between gap-4 text-sm">
+            <span className="text-ink-secondary">Charts: inspect points (focus first)</span>
+            <span className="flex items-center gap-1">
+              <Kbd>←</Kbd>
+              <Kbd>→</Kbd>
+            </span>
+          </li>
+          <li className="flex items-center justify-between gap-4 text-sm">
             <span className="text-ink-secondary">Quick search (anywhere)</span>
             <span className="flex items-center gap-1">
               <Kbd>⌘/Ctrl</Kbd>

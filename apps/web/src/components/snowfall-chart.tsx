@@ -1,4 +1,5 @@
 import { ChartDataTable } from "@/components/chart-data-table";
+import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -77,8 +78,18 @@ function SnowfallChartCanvas({
     YAxis,
   } = use(loadRecharts());
 
+  const points: ScrubPoint[] = useMemo(
+    () =>
+      data.map((d) => ({
+        label: d.label,
+        readout: `${d.label}: ${d.p50} ${snowLabel} expected (p10–p90 ${d.p10}–${d.p90}), ${d.cumulative} ${snowLabel} cumulative, snow line ${d.snowLine.toLocaleString("en-US")} ${elevLabel}`,
+      })),
+    [data, snowLabel, elevLabel],
+  );
+
   return (
-    <div role="img" aria-label={summary} className="h-[260px] w-full">
+    <ChartScrub summary={summary} points={points} className="h-[260px] w-full">
+      {(activeLabel) => (
       <ResponsiveContainer width="100%" height={260}>
       <ComposedChart data={data} margin={{ top: 10, right: 4, left: -16, bottom: 0 }}>
         <defs>
@@ -199,9 +210,13 @@ function SnowfallChartCanvas({
           strokeDasharray="4 4"
           strokeOpacity={0.55}
         />
+        {activeLabel !== null && (
+          <ReferenceLine yAxisId="snow" x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
+        )}
       </ComposedChart>
       </ResponsiveContainer>
-    </div>
+      )}
+    </ChartScrub>
   );
 }
 
