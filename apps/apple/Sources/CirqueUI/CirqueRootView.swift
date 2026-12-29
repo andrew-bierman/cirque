@@ -109,6 +109,8 @@ public struct CirqueRootView: View {
     @State private var selectedSection: CirqueSection = .dashboard
     @State private var screen = CirqueScreenState()
     @State private var activeMoreSheet: CirqueMoreDestination?
+    /// macOS shows Accuracy inline in the detail column; a sheet would clip it and dim the window.
+    @State private var showsAccuracyDetail = false
     @State private var hasLoaded = false
     /// A link that arrived before the live catalog, which can list resorts the bundled one lacks.
     @State private var pendingLinkSlug: String?
@@ -127,7 +129,12 @@ public struct CirqueRootView: View {
                 self.initialFocusCharts = focusCharts
             case .sheet(let destination):
                 _selectedSection = State(initialValue: .dashboard)
+                #if os(macOS)
+                _showsAccuracyDetail = State(initialValue: destination == .accuracy)
+                _activeMoreSheet = State(initialValue: destination == .accuracy ? nil : destination)
+                #else
                 _activeMoreSheet = State(initialValue: destination)
+                #endif
                 self.initialFocusCharts = false
             }
         } else {
@@ -197,6 +204,14 @@ public struct CirqueRootView: View {
         #endif
     }
 
+    private func openAccuracy() {
+        #if os(macOS)
+        showsAccuracyDetail = true
+        #else
+        activeMoreSheet = .accuracy
+        #endif
+    }
+
     private func openResort(_ slug: String) {
         guard store.resorts.contains(where: { $0.slug == slug }) else {
             pendingLinkSlug = slug
@@ -204,6 +219,7 @@ public struct CirqueRootView: View {
         }
         pendingLinkSlug = nil
         activeMoreSheet = nil
+        showsAccuracyDetail = false
         selectedSection = .forecast
         Task { await store.selectResort(slug) }
     }
@@ -285,10 +301,11 @@ public struct CirqueRootView: View {
     /// The sidebar can clear its selection as it appears, which must not lose the current screen.
     private var sidebarSelection: Binding<CirqueSection?> {
         Binding(
-            get: { selectedSection },
+            get: { showsAccuracyDetail ? nil : selectedSection },
             set: { newValue in
                 if let newValue {
                     selectedSection = newValue
+                    showsAccuracyDetail = false
                 }
             }
         )
@@ -309,13 +326,14 @@ public struct CirqueRootView: View {
 
                 Section("Tools") {
                     Button {
-                        activeMoreSheet = .accuracy
+                        openAccuracy()
                     } label: {
                         Label("Accuracy & Verification", systemImage: "chart.xyaxis.line")
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .buttonStyle(.plain)
+                    .listRowBackground(showsAccuracyDetail ? Color.accentColor.opacity(0.14) : Color.clear)
 
                     Button {
                         activeMoreSheet = .alerts
@@ -344,6 +362,7 @@ public struct CirqueRootView: View {
                         } else {
                             ForEach(results) { result in
                                 Button {
+                                    showsAccuracyDetail = false
                                     selectedSection = .forecast
                                     Task {
                                         await store.selectSearchResult(result)
@@ -392,8 +411,14 @@ public struct CirqueRootView: View {
             #endif
         } detail: {
             NavigationStack {
-                detailContent(for: selectedSection)
-                    .toolbar { sharedToolbarContent }
+                Group {
+                    if showsAccuracyDetail {
+                        AccuracyView(store: store)
+                    } else {
+                        detailContent(for: selectedSection)
+                    }
+                }
+                .toolbar { sharedToolbarContent }
             }
         }
     }
@@ -428,9 +453,10 @@ public struct CirqueRootView: View {
     }
 
     private func resortSidebarRow(_ resort: Resort) -> some View {
-        let isSelected = store.activePointLocation == nil && resort.slug == store.selectedResortSlug
+        let isSelected = !showsAccuracyDetail && store.activePointLocation == nil && resort.slug == store.selectedResortSlug
 
         return Button {
+            showsAccuracyDetail = false
             selectedSection = .forecast
             Task {
                 await store.selectResort(resort.slug)
@@ -548,7 +574,7 @@ public struct CirqueRootView: View {
             }
             Divider()
             Button {
-                activeMoreSheet = .accuracy
+                openAccuracy()
             } label: {
                 Label("Model Accuracy", systemImage: "chart.xyaxis.line")
             }
