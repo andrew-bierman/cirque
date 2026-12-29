@@ -1,6 +1,6 @@
 {
   "name": "@cirque/weather-core",
-  "version": "1.36.8",
+  "version": "1.36.9",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
