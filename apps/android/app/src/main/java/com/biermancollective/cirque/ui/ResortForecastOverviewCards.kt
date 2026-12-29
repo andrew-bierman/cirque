@@ -62,6 +62,7 @@ internal fun ElevationBandSelector(
                 selected = selectedBand == band,
                 onClick = { onSelectBand(band) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = bands.size),
+                modifier = Modifier.semantics { contentDescription = "${band.label} elevation band" },
             ) {
                 Text(band.label)
             }
@@ -167,7 +168,7 @@ private fun MetricTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 2.dp,
     ) {

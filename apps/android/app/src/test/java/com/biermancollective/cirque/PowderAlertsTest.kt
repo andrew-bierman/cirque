@@ -1,11 +1,13 @@
 package com.biermancollective.cirque
 
 import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.PowderAlertPreset
 import com.biermancollective.cirque.model.PowderAlertRule
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.evaluatePowderAlerts
 import com.biermancollective.cirque.model.mergeAlertResorts
 import com.biermancollective.cirque.model.sanitizePowderAlertRules
+import com.biermancollective.cirque.util.UnitSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -113,5 +115,22 @@ class PowderAlertsTest {
         )
         assertEquals(listOf("a", "b"), kept.map { it.id })
         assertEquals(listOf(200.0, 200.0), kept.map { it.minSnow24hCm })
+    }
+
+    @Test
+    fun presetsFormatSummariesMatchThresholdsAndBuildValidRules() {
+        assertEquals(4, PowderAlertPreset.entries.size)
+        assertTrue(PowderAlertPreset.POWDER_DAY.matches(15.0, 7.5))
+        assertFalse(PowderAlertPreset.DEEP_STORM.matches(15.0, 7.5))
+        assertEquals("≥ 30 cm • 8.5+", PowderAlertPreset.DEEP_STORM.summary(UnitSystem.METRIC))
+        assertEquals("≥ 12\" • 8.5+", PowderAlertPreset.DEEP_STORM.summary(UnitSystem.IMPERIAL))
+
+        PowderAlertPreset.entries.forEach { preset ->
+            val rule = preset.toRule(id = "preset-${preset.name}", resortSlug = "alta")
+            assertTrue(rule.isValid())
+            assertEquals(preset.minSnow24hCm, rule.minSnow24hCm, 0.0)
+            assertEquals(preset.minPowderScore, rule.minPowderScore, 0.0)
+            assertEquals("alta", rule.resortSlug)
+        }
     }
 }

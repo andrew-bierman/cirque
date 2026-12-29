@@ -1267,5 +1267,69 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("No current forecast").assertExists()
     }
 
+    @Test
+    fun powderAlertsScreenSelectingStormPresetUpdatesThresholdsAndSavesRule() {
+        val added = mutableListOf<PowderAlertRule>()
+        setPowderAlertsScreen(
+            rules = emptyList(),
+            unitSystem = UnitSystem.METRIC,
+            onAddRule = { added += it },
+        )
+        val list = composeRule.onNodeWithTag("powder_alerts_screen")
+
+        composeRule.onNodeWithText("Add alert").performClick()
+        list.performScrollToNode(hasTestTag("powder_alert_preset_deep_storm"))
+        composeRule.onNodeWithTag("powder_alert_preset_deep_storm")
+            .assertIsDisplayed()
+            .performClick()
+
+        list.performScrollToNode(hasText("Minimum 24h snow: 30.0 cm"))
+        composeRule.onNodeWithText("Minimum 24h snow: 30.0 cm").assertIsDisplayed()
+        composeRule.onNodeWithText("Minimum powder score: 8.5").assertIsDisplayed()
+
+        list.performScrollToNode(hasText("Save alert"))
+        composeRule.onNodeWithText("Save alert").performClick()
+
+        assertEquals(1, added.size)
+        assertEquals(30.0, added.single().minSnow24hCm, 0.0)
+        assertEquals(8.5, added.single().minPowderScore, 0.0)
+    }
+
+    @Test
+    fun forecastScreenShowsElevationBandBreakdownAndSelectsBand() {
+        var selectedBand: ElevationBandKey? = null
+        setForecastScreen(
+            state = ForecastUiState(
+                selectedResortSlug = "alta",
+                forecast = altaForecast(),
+                selectedBand = ElevationBandKey.MID,
+            ),
+            onSelectBand = { selectedBand = it },
+        )
+
+        firstList().performScrollToNode(hasTestTag("elevation_band_breakdown"))
+        composeRule.onNodeWithText("Elevation Snow Breakdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("band_breakdown_base").assertIsDisplayed()
+        composeRule.onNodeWithTag("band_breakdown_mid").assertIsSelected()
+        composeRule.onNodeWithTag("band_breakdown_summit")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(ElevationBandKey.SUMMIT, selectedBand)
+    }
+
+    @Test
+    fun mountainsScreenExposesSearchAccessibilityDescription() {
+        setMountainsScreen(
+            state = MountainsUiState(
+                resorts = fixtureResorts().take(2),
+                dashboard = fixtureDashboard(),
+            ),
+        )
+
+        composeRule.onNodeWithContentDescription("Search ski resorts or mountain peaks")
+            .assertIsDisplayed()
+    }
+
     // endregion
 }

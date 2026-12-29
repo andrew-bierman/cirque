@@ -1,7 +1,58 @@
 package com.biermancollective.cirque.model
 
 import com.biermancollective.cirque.util.CirqueTime
+import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.serialization.Serializable
+import java.util.Locale
+import java.util.UUID
+
+/** Curated one-tap storm alert presets matching Apple's `PowderAlertPreset`. */
+enum class PowderAlertPreset(
+    val title: String,
+    val minSnow24hCm: Double,
+    val minPowderScore: Double,
+) {
+    POWDER_DAY(
+        title = "Powder Day",
+        minSnow24hCm = 15.0,
+        minPowderScore = 7.5,
+    ),
+    DEEP_STORM(
+        title = "Deep Storm",
+        minSnow24hCm = 30.0,
+        minPowderScore = 8.5,
+    ),
+    SUMMIT_WATCH(
+        title = "Summit Watch",
+        minSnow24hCm = 20.0,
+        minPowderScore = 8.0,
+    ),
+    FRESH_REFILL(
+        title = "Fresh Refill",
+        minSnow24hCm = 7.5,
+        minPowderScore = 6.5,
+    ),
+    ;
+
+    fun summary(unitSystem: UnitSystem): String {
+        val snow = CirqueUnits.formatSnow(minSnow24hCm, unitSystem, decimals = 0)
+        return "≥ $snow • ${String.format(Locale.US, "%.1f", minPowderScore)}+"
+    }
+
+    fun matches(minSnow24hCm: Double, minPowderScore: Double): Boolean =
+        this.minSnow24hCm == minSnow24hCm && this.minPowderScore == minPowderScore
+
+    fun toRule(
+        id: String = UUID.randomUUID().toString(),
+        resortSlug: String? = null,
+    ): PowderAlertRule = PowderAlertRule(
+        id = id,
+        resortSlug = resortSlug,
+        minSnow24hCm = minSnow24hCm,
+        minPowderScore = minPowderScore,
+    )
+}
 
 /** Mirrors `PowderAlertRuleSchema` in `packages/contracts`; evaluated against mid-mountain forecasts. */
 @Serializable

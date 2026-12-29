@@ -3,11 +3,13 @@ package com.biermancollective.cirque.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -19,27 +21,165 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.BandForecast
 import com.biermancollective.cirque.model.DailySummary
+import com.biermancollective.cirque.model.ElevationBandKey
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
+import com.biermancollective.cirque.util.BandPhaseStatus
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.ElevationBandBreakdown
 import com.biermancollective.cirque.util.SnowUncertaintySummary
 import com.biermancollective.cirque.util.TravelVisibility
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
 import kotlin.math.roundToInt
+
+@Composable
+internal fun ElevationBandBreakdownCard(
+    forecast: ForecastResponse,
+    selectedBand: ElevationBandKey,
+    unitSystem: UnitSystem,
+    onSelectBand: (ElevationBandKey) -> Unit,
+) {
+    val rows = remember(forecast) { ElevationBandBreakdown.derive(forecast) }
+    val snowLineM = remember(forecast) { ElevationBandBreakdown.activeSnowLineM(forecast) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("elevation_band_breakdown"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Elevation Snow Breakdown",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (snowLineM != null) {
+                    Text(
+                        text = "Snow line ${CirqueUnits.formatElevation(snowLineM, unitSystem)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            rows.forEach { row ->
+                val isSelected = row.bandKey == selectedBand
+                val elevationText = CirqueUnits.formatElevation(row.elevationM, unitSystem)
+                val snow24hText = CirqueUnits.formatSnow(row.snow24h.p50Cm, unitSystem)
+                val snow7dText = CirqueUnits.formatSnow(row.snow7d.p50Cm, unitSystem, decimals = 0)
+                val tempText = CirqueUnits.formatTemp(row.currentTempC, unitSystem)
+                val slrText = "${String.format(Locale.US, "%.0f", row.avgSlr24h)}:1 SLR"
+                val phaseColor = when (row.phaseStatus) {
+                    BandPhaseStatus.SNOW -> MaterialTheme.colorScheme.primary
+                    BandPhaseStatus.SNOW_LINE -> MaterialTheme.colorScheme.tertiary
+                    BandPhaseStatus.MIX_RISK -> MaterialTheme.colorScheme.error
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("band_breakdown_${row.bandKey.name.lowercase()}")
+                        .clickable { onSelectBand(row.bandKey) }
+                        .semantics(mergeDescendants = true) {
+                            selected = isSelected
+                            contentDescription = "${row.label} at $elevationText: " +
+                                "24h $snow24hText, 7d $snow7dText, $tempText, $slrText, ${row.phaseStatus.label}"
+                        },
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                    } else {
+                        null
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${row.label} • $elevationText",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "$snow24hText (24h)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { row.relativeSnow24hPct / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clearAndSetSemantics {},
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "$tempText • $slrText • 7d $snow7dText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = row.phaseStatus.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = phaseColor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun TravelCorridorCard(data: TravelCorridorResponse) {
@@ -157,7 +297,11 @@ internal fun DailyForecastCard(
     day: DailySummary,
     unitSystem: UnitSystem,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+    ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -205,7 +349,10 @@ internal fun ModelsAndPhysicsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand),
+                    .clickable(onClick = onToggleExpand)
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

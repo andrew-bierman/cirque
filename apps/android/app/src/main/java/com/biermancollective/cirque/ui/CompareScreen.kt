@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
@@ -76,11 +78,13 @@ fun CompareScreen(
                             selected = !state.savedOnly,
                             onClick = { onToggleSavedOnly(false) },
                             label = { Text("All Featured") },
+                            modifier = Modifier.semantics { contentDescription = "Show all featured resorts" },
                         )
                         FilterChip(
                             selected = state.savedOnly,
                             onClick = { onToggleSavedOnly(true) },
                             label = { Text("Saved (${savedSlugs.size})") },
+                            modifier = Modifier.semantics { contentDescription = "Show saved resorts only, ${savedSlugs.size} saved" },
                         )
                     }
 
@@ -95,6 +99,7 @@ fun CompareScreen(
                                 selected = state.sortBy == sort,
                                 onClick = { onSelectSort(sort) },
                                 label = { Text(sort.label) },
+                                modifier = Modifier.semantics { contentDescription = "Sort by ${sort.label}" },
                             )
                         }
                     }
@@ -215,10 +220,18 @@ private fun CompareResortCard(
     unitSystem: UnitSystem,
     onClick: () -> Unit,
 ) {
+    val scoreText = String.format(Locale.US, "%.1f", item.powderScore)
+    val snow24hText = CirqueUnits.formatSnowRange(item.snow24h, unitSystem)
+    val snow7dText = CirqueUnits.formatSnowRange(item.snow7d, unitSystem)
+    val tempText = CirqueUnits.formatTemp(item.currentTempC, unitSystem)
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${item.name}, ${item.region}, powder score $scoreText, " +
+                    "24h $snow24hText, 7d $snow7dText, temp $tempText"
+            },
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
