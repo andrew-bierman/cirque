@@ -1330,3 +1330,76 @@ export async function runD1WalkForwardBacktest(
     return runWalkForwardCalibrationBacktest([], options);
   }
 }
+
+export interface R2ArchiveEntry {
+  key: string;
+  size: number;
+  uploadedAt: string | null;
+}
+
+export interface R2ArchiveIndexResponse {
+  kind: "forecasts" | "verification";
+  prefix: string;
+  entries: R2ArchiveEntry[];
+  truncated: boolean;
+}
+
+/**
+ * Lists archived NWP forecast runs or scored verification batches in R2 under
+ * `archive/{forecasts|verification}/[YYYY-MM-DD/[resort/]]`.
+ */
+export async function listR2HistoricalArchive(
+  env: Env,
+  options?: {
+    kind?: "forecasts" | "verification";
+    date?: string;
+    resort?: string;
+    limit?: number;
+  },
+): Promise<R2ArchiveIndexResponse> {
+  const kind = options?.kind ?? "forecasts";
+  const parts: string[] = ["archive", kind];
+  if (options?.date) {
+    parts.push(options.date);
+    if (options.resort) {
+      parts.push(options.resort);
+    }
+  }
+  const prefix = `${parts.join("/")}/`;
+  const limit = Math.min(200, Math.max(1, Math.floor(options?.limit ?? 50)));
+
+  const bucket = env.FORECAST_BUCKET as
+    | {
+        list?: (opts: {
+          prefix: string;
+          limit: number;
+        }) => Promise<{
+          objects?: Array<{ key: string; size?: number; uploaded?: Date }>;
+          truncated?: boolean;
+        }>;
+      }
+    | undefined;
+
+  if (!bucket || typeof bucket.list !== "function") {
+    return { kind, prefix, entries: [], truncated: false };
+  }
+
+  try {
+    const listed = await bucket.list({ prefix, limit });
+    const entries: R2ArchiveEntry[] = (listed.objects ?? []).map((obj) => ({
+      key: obj.key,
+      size: obj.size ?? 0,
+      uploadedAt:
+        obj.uploaded instanceof Date ? obj.uploaded.toISOString() : null,
+    }));
+    return {
+      kind,
+      prefix,
+      entries,
+      truncated: Boolean(listed.truncated),
+    };
+  } catch (error) {
+    warnStorageFailure("r2.list_archive", error, { prefix });
+    return { kind, prefix, entries: [], truncated: false };
+  }
+}
