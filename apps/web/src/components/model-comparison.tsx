@@ -30,8 +30,10 @@ interface ModelChartDatum {
   provider: string;
   snow24h: number;
   snow48h: number;
+  snow7d: number;
   raw24hCm: number;
   raw48hCm: number;
+  raw7dCm: number;
 }
 
 interface ModelTooltipProps {
@@ -92,6 +94,13 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
           </span>
           <span className="font-semibold text-ink">{formatSnow(datum.raw48hCm, unit)}</span>
         </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+            <span className="h-2 w-2 rounded-xs bg-alpine" />
+            7d Snow
+          </span>
+          <span className="font-semibold text-ink">{formatSnow(datum.raw7dCm, unit)}</span>
+        </div>
       </div>
     </div>
   );
@@ -99,17 +108,12 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
 
 function ModelSpreadChartCanvas({
   chartData,
+  horizon,
   unit,
   summary,
 }: {
-  chartData: Array<{
-    shortName: string;
-    displayName: string;
-    snow24h: number;
-    snow48h: number;
-    raw24hCm: number;
-    raw48hCm: number;
-  }>;
+  chartData: ModelChartDatum[];
+  horizon: HorizonKey;
   unit: UnitSystem;
   summary: string;
 }) {
@@ -149,22 +153,35 @@ function ModelSpreadChartCanvas({
           cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
           content={<ModelSpreadTooltip unit={unit} />}
         />
-        <Bar
-          dataKey="snow24h"
-          name="24h"
-          fill="var(--cirque-glacier)"
-          radius={[4, 4, 0, 0]}
-          maxBarSize={22}
-          isAnimationActive={false}
-        />
-        <Bar
-          dataKey="snow48h"
-          name="48h"
-          fill="var(--cirque-powder)"
-          radius={[4, 4, 0, 0]}
-          maxBarSize={22}
-          isAnimationActive={false}
-        />
+        {horizon === "7d" ? (
+          <Bar
+            dataKey="snow7d"
+            name="7d"
+            fill="var(--cirque-alpine)"
+            radius={[4, 4, 0, 0]}
+            maxBarSize={28}
+            isAnimationActive={false}
+          />
+        ) : (
+          <>
+            <Bar
+              dataKey="snow24h"
+              name="24h"
+              fill="var(--cirque-glacier)"
+              radius={[4, 4, 0, 0]}
+              maxBarSize={22}
+              isAnimationActive={false}
+            />
+            <Bar
+              dataKey="snow48h"
+              name="48h"
+              fill="var(--cirque-powder)"
+              radius={[4, 4, 0, 0]}
+              maxBarSize={22}
+              isAnimationActive={false}
+            />
+          </>
+        )}
       </BarChart>
     </ResponsiveContainer>
     </div>
@@ -189,10 +206,16 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
       provider: model.provider,
       snow24h: convertSnow(model.snow24hCm),
       snow48h: convertSnow(model.snow48hCm),
+      snow7d: convertSnow(model.snow7dCm),
       raw24hCm: model.snow24hCm,
       raw48hCm: model.snow48hCm,
+      raw7dCm: model.snow7dCm,
     }));
   }, [models, unit]);
+
+  const horizonValues = models.map((m) => getHorizonValue(m, horizon));
+  const minHorizonCm = horizonValues.length > 0 ? Math.min(...horizonValues) : 0;
+  const maxHorizonCm = horizonValues.length > 0 ? Math.max(...horizonValues) : 0;
 
   const text = useMemo(() => describeModels(chartData, unit), [chartData, unit]);
 
@@ -222,23 +245,44 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
 
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-          <span>24h vs. 48h model spread ({snowLabel})</span>
+          <span>
+            {horizon === "7d" ? `7d model spread (${snowLabel})` : `24h vs. 48h model spread (${snowLabel})`}
+            {models.length >= 2 && (
+              <span className="ml-2 text-ink-secondary tabular-nums">
+                ({formatSnow(minHorizonCm, unit)}–{formatSnow(maxHorizonCm, unit)})
+              </span>
+            )}
+          </span>
           <div className="flex items-center gap-4">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
-              24h
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
-              48h
-            </span>
+            {horizon === "7d" ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
+                7d
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+                  24h
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
+                  48h
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         <div ref={chartContainerRef} className="h-[208px] w-full">
           {chartReady ? (
             <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-              <ModelSpreadChartCanvas chartData={chartData} unit={unit} summary={text.summary} />
+              <ModelSpreadChartCanvas
+                chartData={chartData}
+                horizon={horizon}
+                unit={unit}
+                summary={text.summary}
+              />
             </Suspense>
           ) : (
             <Skeleton className="h-full w-full rounded-xl" />
