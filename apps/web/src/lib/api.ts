@@ -166,6 +166,54 @@ async function extractErrorMessage(res: Response): Promise<string> {
   return fallback;
 }
 
+const MAX_ETAG_CACHE_ENTRIES = 64;
+
+interface EtagCacheEntry {
+  etag: string;
+  data: unknown;
+  unavailableSlugs?: string[];
+}
+
+let apiEtagCaches = new WeakMap<object, Map<string, EtagCacheEntry>>();
+let apiInFlightGets = new WeakMap<object, Map<string, Promise<ApiResult<unknown>>>>();
+
+export function clearApiClientCache(): void {
+  apiEtagCaches = new WeakMap();
+  apiInFlightGets = new WeakMap();
+}
+
+function getScopedStore<T>(store: WeakMap<object, Map<string, T>>, scope: object): Map<string, T> {
+  let map = store.get(scope);
+  if (!map) {
+    map = new Map();
+    store.set(scope, map);
+  }
+  return map;
+}
+
+function setBoundedEtagEntry(cache: Map<string, EtagCacheEntry>, url: string, entry: EtagCacheEntry): void {
+  cache.delete(url);
+  while (cache.size >= MAX_ETAG_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(url, entry);
+}
+
+function hasNoStoreDirective(cacheControl: string | null): boolean {
+  if (!cacheControl) return false;
+  return cacheControl
+    .toLowerCase()
+    .split(",")
+    .some((part) => part.trim() === "no-store");
+}
+
+function parseUnavailableSlugs(headers: Headers): string[] | undefined {
+  const slugs = headers.get(UNAVAILABLE_SLUGS_HEADER)?.split(",").filter(Boolean);
+  return slugs?.length ? slugs : undefined;
+}
+
 export async function requestJson<T>(
   path: string,
   options: FetchClientOptions & { fallback?: () => T } = {},
@@ -176,36 +224,101 @@ export async function requestJson<T>(
   const url = buildApiUrl(path, baseUrl);
   const fetchFn = options.fetchImpl ?? fetch;
   const canFallback = options.allowFixtureFallback ?? !isProd;
+  const etagCache = getScopedStore(apiEtagCaches, fetchFn);
+  const canCoalesce = options.signal === undefined;
 
-  let response: Response;
-  try {
-    response = await fetchFn(url, {
-      headers: { Accept: "application/json" },
-      signal: options.signal,
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw err;
+  const execute = async (): Promise<ApiResult<T>> => {
+    const cached = etagCache.get(url);
+    const headers: Record<string, string> = cached
+      ? { Accept: "application/json", "If-None-Match": cached.etag }
+      : { Accept: "application/json" };
+
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        headers,
+        signal: options.signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      if (canFallback && options.fallback) {
+        return { data: options.fallback(), fromFallback: true };
+      }
+      const reason = err instanceof Error ? err.message : "Network request failed";
+      throw new ApiError(reason, { status: 0, url, isNetworkError: true });
     }
-    if (canFallback && options.fallback) {
-      return { data: options.fallback(), fromFallback: true };
+
+    if (response.status === 304) {
+      if (!cached) {
+        throw new ApiError("Received 304 Not Modified without a cached response", {
+          status: 304,
+          url,
+          isNetworkError: false,
+        });
+      }
+      const refreshedEtag = response.headers.get("ETag")?.trim() || cached.etag;
+      const refreshedSlugs =
+        response.headers.get(UNAVAILABLE_SLUGS_HEADER) !== null
+          ? parseUnavailableSlugs(response.headers)
+          : cached.unavailableSlugs;
+      if (hasNoStoreDirective(response.headers.get("Cache-Control"))) {
+        etagCache.delete(url);
+      } else {
+        setBoundedEtagEntry(etagCache, url, {
+          etag: refreshedEtag,
+          data: cached.data,
+          unavailableSlugs: refreshedSlugs,
+        });
+      }
+      return {
+        data: cached.data as T,
+        fromFallback: false,
+        ...(refreshedSlugs?.length ? { unavailableSlugs: refreshedSlugs } : {}),
+      };
     }
-    const reason = err instanceof Error ? err.message : "Network request failed";
-    throw new ApiError(reason, { status: 0, url, isNetworkError: true });
+
+    if (!response.ok) {
+      const message = await extractErrorMessage(response);
+      throw new ApiError(message, {
+        status: response.status,
+        url,
+        isNetworkError: false,
+      });
+    }
+
+    const data = (await response.json()) as T;
+    const unavailableSlugs = parseUnavailableSlugs(response.headers);
+    const etag = response.headers.get("ETag")?.trim();
+    const noStore = hasNoStoreDirective(response.headers.get("Cache-Control"));
+    if (etag && !noStore) {
+      setBoundedEtagEntry(etagCache, url, { etag, data, unavailableSlugs });
+    } else if (noStore) {
+      etagCache.delete(url);
+    }
+
+    return { data, fromFallback: false, ...(unavailableSlugs?.length ? { unavailableSlugs } : {}) };
+  };
+
+  if (!canCoalesce) {
+    return execute();
   }
 
-  if (!response.ok) {
-    const message = await extractErrorMessage(response);
-    throw new ApiError(message, {
-      status: response.status,
-      url,
-      isNetworkError: false,
-    });
+  const inFlight = getScopedStore(apiInFlightGets, fetchFn);
+  const coalesceKey = `${canFallback && options.fallback ? "fb" : "strict"}:${url}`;
+  const existing = inFlight.get(coalesceKey);
+  if (existing) {
+    return existing as Promise<ApiResult<T>>;
   }
 
-  const data = (await response.json()) as T;
-  const unavailableSlugs = response.headers.get(UNAVAILABLE_SLUGS_HEADER)?.split(",").filter(Boolean);
-  return { data, fromFallback: false, ...(unavailableSlugs?.length ? { unavailableSlugs } : {}) };
+  const promise = execute().finally(() => {
+    if (inFlight.get(coalesceKey) === promise) {
+      inFlight.delete(coalesceKey);
+    }
+  });
+  inFlight.set(coalesceKey, promise as Promise<ApiResult<unknown>>);
+  return promise;
 }
 
 export async function fetchResorts(options?: FetchClientOptions): Promise<ApiResult<Resort[]>> {
