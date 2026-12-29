@@ -1,6 +1,9 @@
 name: TestFlight Release
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       platform:
@@ -13,22 +16,197 @@ on:
           - macos
           - both
       build_number:
-        description: Optional CFBundleVersion override (defaults to GitHub run number)
+        description: Optional CFBundleVersion override (defaults to ASC max build + 1)
         required: false
         type: string
-  push:
-    branches: [main]
-    paths:
-      - "apps/apple/**"
-      - ".github/workflows/testflight.yml"
+      force_upload:
+        description: Bypass 60m upload cooldown and already-uploaded guards
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  upload-guard:
+    name: Check ASC Upload Cooldown & Idempotency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      upload_ios: ${{ steps.guard.outputs.upload_ios }}
+      upload_macos: ${{ steps.guard.outputs.upload_macos }}
+      should_run: ${{ steps.guard.outputs.should_run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Evaluate per-platform 60m cooldown and already-uploaded guards
+        id: guard
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          BUNDLE_ID: com.biermancollective.cirque.app
+          REQUESTED_PLATFORM: ${{ inputs.platform || 'both' }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number || '' }}
+          FORCE_UPLOAD: ${{ inputs.force_upload == true }}
+          COOLDOWN_MINUTES: "60"
+        run: |
+          set -euo pipefail
+          for var in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_BASE64; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+          uv run --no-project --with pyjwt --with cryptography python3 - <<'PY'
+          import base64, json, os, re, time, urllib.parse, urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import jwt
+
+          key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"].strip()
+          issuer_id = os.environ["APP_STORE_CONNECT_ISSUER_ID"].strip()
+          key_pem = base64.b64decode("".join(os.environ["APP_STORE_CONNECT_API_KEY_BASE64"].split()))
+          bundle_id = os.environ["BUNDLE_ID"]
+          requested_platform = (os.environ.get("REQUESTED_PLATFORM") or "both").strip().lower()
+          input_build = (os.environ.get("INPUT_BUILD_NUMBER") or "").strip()
+          force_upload = (os.environ.get("FORCE_UPLOAD") or "").strip().lower() == "true"
+          cooldown_minutes = int(os.environ.get("COOLDOWN_MINUTES") or "60")
+
+          marketing_version = ""
+          project_yml = Path("apps/apple/project.yml")
+          if project_yml.is_file():
+              m = re.search(r'^\s*MARKETING_VERSION:\s*["\']?([^"\'\s#]+)["\']?', project_yml.read_text(), re.M)
+              if m:
+                  marketing_version = m.group(1).strip()
+
+          def parse_iso8601(raw: str | None) -> datetime | None:
+              if not raw:
+                  return None
+              text = raw.strip()
+              if not text:
+                  return None
+              if text.endswith("Z"):
+                  text = text[:-1] + "+00:00"
+              try:
+                  dt = datetime.fromisoformat(text)
+              except ValueError:
+                  return None
+              return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+          now = int(time.time())
+          now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+          token = jwt.encode(
+              {"iss": issuer_id, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+              key_pem,
+              algorithm="ES256",
+              headers={"kid": key_id},
+          )
+
+          def get_json(url: str) -> dict:
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          apps_resp = get_json(
+              f"https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]={urllib.parse.quote(bundle_id)}"
+          )
+          app = next(
+              (a for a in apps_resp.get("data", []) if (a.get("attributes") or {}).get("bundleId") == bundle_id),
+              None,
+          )
+          if not app:
+              raise SystemExit(f"App {bundle_id} not found in App Store Connect")
+
+          builds_by_platform: dict[str, set[str]] = {"IOS": set(), "MAC_OS": set()}
+          versions_by_platform: dict[str, set[str]] = {"IOS": set(), "MAC_OS": set()}
+          latest_by_platform: dict[str, datetime] = {}
+
+          next_url = (
+              f"https://api.appstoreconnect.apple.com/v1/builds"
+              f"?filter[app]={app['id']}&include=preReleaseVersion&limit=200"
+          )
+          while next_url:
+              resp = get_json(next_url)
+              prv_info = {
+                  item["id"]: (
+                      str((item.get("attributes") or {}).get("platform") or "").upper(),
+                      str((item.get("attributes") or {}).get("version") or "").strip(),
+                  )
+                  for item in resp.get("included", [])
+                  if item.get("type") == "preReleaseVersions" and item.get("id")
+              }
+              for b in resp.get("data", []):
+                  attrs = b.get("attributes") or {}
+                  b_num = str(attrs.get("version") or "").strip()
+                  rel_id = (((b.get("relationships") or {}).get("preReleaseVersion") or {}).get("data") or {}).get("id")
+                  plat, mv = prv_info.get(rel_id, ("", ""))
+                  if plat in builds_by_platform:
+                      if b_num:
+                          builds_by_platform[plat].add(b_num)
+                      if mv:
+                          versions_by_platform[plat].add(mv)
+                      uploaded_at = parse_iso8601(attrs.get("uploadedDate"))
+                      if uploaded_at and (plat not in latest_by_platform or uploaded_at > latest_by_platform[plat]):
+                          latest_by_platform[plat] = uploaded_at
+              next_url = (resp.get("links") or {}).get("next")
+
+          decisions: dict[str, bool] = {}
+          for plat_key, asc_plat in (("ios", "IOS"), ("macos", "MAC_OS")):
+              if requested_platform not in ("both", plat_key):
+                  decisions[plat_key] = False
+                  continue
+              if force_upload:
+                  print(f"::notice::force_upload=true; uploading {plat_key}.")
+                  decisions[plat_key] = True
+                  continue
+              if input_build and input_build in builds_by_platform[asc_plat]:
+                  print(f"::notice::Build {input_build} for {plat_key} is already in App Store Connect; skipping upload.")
+                  decisions[plat_key] = False
+                  continue
+              if not input_build and marketing_version and marketing_version in versions_by_platform[asc_plat]:
+                  print(
+                      f"::notice::Version {marketing_version} for {plat_key} is already in App Store Connect; "
+                      f"skipping upload (pass force_upload=true to upload another build)."
+                  )
+                  decisions[plat_key] = False
+                  continue
+              latest = latest_by_platform.get(asc_plat)
+              if cooldown_minutes > 0 and latest is not None:
+                  elapsed = (now_dt - latest).total_seconds()
+                  if 0 <= elapsed < cooldown_minutes * 60:
+                      elapsed_m = int(elapsed // 60)
+                      wait_m = max(1, int((cooldown_minutes * 60 - elapsed + 59) // 60))
+                      print(
+                          f"::notice::Cooldown active for {plat_key}: last build uploaded {elapsed_m}m ago "
+                          f"({latest.isoformat()}); wait {wait_m}m or dispatch with force_upload=true."
+                      )
+                      decisions[plat_key] = False
+                      continue
+              decisions[plat_key] = True
+
+          should_run = any(decisions.values())
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"upload_ios={'true' if decisions['ios'] else 'false'}\n")
+              out.write(f"upload_macos={'true' if decisions['macos'] else 'false'}\n")
+              out.write(f"should_run={'true' if should_run else 'false'}\n")
+          PY
+
   testflight:
     name: Archive & Upload to TestFlight
+    needs: upload-guard
+    if: needs.upload-guard.outputs.should_run == 'true'
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -122,7 +300,7 @@ jobs:
         run: xcodegen generate --spec apps/apple/project.yml
 
       - name: Archive & upload iOS build to TestFlight
-        if: ${{ github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'both' }}
+        if: ${{ needs.upload-guard.outputs.upload_ios == 'true' }}
         env:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -155,7 +333,7 @@ jobs:
             -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
 
       - name: Archive & upload macOS build to TestFlight
-        if: ${{ github.event_name == 'push' || inputs.platform == 'macos' || inputs.platform == 'both' }}
+        if: ${{ needs.upload-guard.outputs.upload_macos == 'true' }}
         env:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
