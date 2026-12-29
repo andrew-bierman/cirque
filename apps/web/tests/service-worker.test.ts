@@ -430,6 +430,19 @@ describe("the warm message", () => {
     expect(entries.has(`${ORIGIN}/assets/old-0.js`)).toBe(false);
   });
 
+  test("does not save again the files that are in no danger of being removed", async () => {
+    const worker = startWorker({ fetch: answer });
+    for (let index = 0; index < 149; index += 1) {
+      await worker.request(`/assets/old-${index}.js`).settle();
+    }
+    await worker.request("/assets/in-use.js").settle();
+    const { entries } = worker.caches.get(ASSETS);
+    const orderBefore = [...entries.keys()];
+    // Both are among the 75 saved last. Saving one again would move it to the end.
+    await warm(worker, [`${ORIGIN}/assets/old-100.js`, `${ORIGIN}/assets/in-use.js`]);
+    expect([...entries.keys()]).toEqual(orderBefore);
+  });
+
   test("any other message is ignored", async () => {
     const worker = startWorker();
     for (const data of [undefined, "warm", { type: "warm" }, { type: "other", files: [] }]) {
