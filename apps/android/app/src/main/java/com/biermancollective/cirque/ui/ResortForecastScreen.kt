@@ -81,6 +81,7 @@ import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.SnowUncertaintySummary
 import com.biermancollective.cirque.util.TravelVisibility
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
@@ -782,13 +783,22 @@ private fun ModelsAndPhysicsCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    val uncertainty = SnowUncertaintySummary.from(band.snow24h, forecast.briefing.modelAgreementPct)
+                    val probSuffix = buildList {
+                        if (uncertainty.prob6InPct >= 10) add("6\"+ ${uncertainty.prob6InPct}%")
+                        if (uncertainty.prob12InPct >= 10) add("12\"+ ${uncertainty.prob12InPct}%")
+                    }.joinToString(" • ")
                     Text(
                         text = "Models & Physics",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Model agreement ${forecast.briefing.modelAgreementPct.roundToInt()}% • Avg SLR ${String.format(Locale.US, "%.0f:1", band.avgSlr24h)}",
+                        text = buildString {
+                            append("${uncertainty.confidenceTier.label} • ${forecast.briefing.modelAgreementPct.roundToInt()}% agree")
+                            if (probSuffix.isNotEmpty()) append(" • $probSuffix")
+                            append(" • Avg SLR ${String.format(Locale.US, "%.0f:1", band.avgSlr24h)}")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
