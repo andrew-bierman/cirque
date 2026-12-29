@@ -49,12 +49,18 @@ enum class CirqueTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun CirqueApp(viewModel: CirqueViewModel = viewModel()) {
+fun CirqueApp(
+    viewModel: CirqueViewModel = viewModel(),
+    pendingDeepLinkSlug: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     CirqueApp(
         viewModel = viewModel,
         initialShowingForecast = false,
         initialForecastSlug = null,
         initialPointForecastJson = null,
+        pendingDeepLinkSlug = pendingDeepLinkSlug,
+        onDeepLinkConsumed = onDeepLinkConsumed,
     )
 }
 
@@ -65,6 +71,8 @@ internal fun CirqueApp(
     initialShowingForecast: Boolean,
     initialForecastSlug: String?,
     initialPointForecastJson: String?,
+    pendingDeepLinkSlug: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
 ) {
     val unitSystem by viewModel.unitSystem.collectAsState()
     val themePreference by viewModel.themePreference.collectAsState()
@@ -154,6 +162,15 @@ internal fun CirqueApp(
                     showingForecast = false
                 }
             }
+        }
+    }
+
+    // After the restore effect above, so a new link wins over a forecast restored with the screen.
+    LaunchedEffect(pendingDeepLinkSlug) {
+        if (pendingDeepLinkSlug != null) {
+            openResort(pendingDeepLinkSlug)
+            showingAlerts = false
+            onDeepLinkConsumed()
         }
     }
 
