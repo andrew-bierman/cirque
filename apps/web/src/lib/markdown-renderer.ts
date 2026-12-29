@@ -3,7 +3,11 @@ export type DocBlock =
   | { type: "paragraph"; text: string }
   | { type: "list"; items: readonly string[] }
   | { type: "kv"; items: ReadonlyArray<{ label: string; value: string }> }
-  | { type: "table"; headers: readonly string[]; rows: ReadonlyArray<readonly string[]> }
+  | {
+      type: "table";
+      headers: readonly string[];
+      rows: ReadonlyArray<readonly string[]>;
+    }
   | { type: "code"; language?: string; content: string }
   | { type: "raw"; markdown: string };
 
@@ -21,6 +25,16 @@ function escapeTableCell(cell: string): string {
   return cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
 }
 
+function codeFenceFor(content: string): string {
+  let maxRun = 0;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) {
+      maxRun = match[0].length;
+    }
+  }
+  return "`".repeat(Math.max(3, maxRun + 1));
+}
+
 function renderBlock(block: DocBlock): string {
   switch (block.type) {
     case "heading": {
@@ -30,24 +44,32 @@ function renderBlock(block: DocBlock): string {
     case "paragraph":
       return block.text.trim();
     case "list":
-      return block.items.length > 0 ? block.items.map((item) => `- ${item}`).join("\n") : "";
+      return block.items.length > 0
+        ? block.items.map((item) => `- ${item}`).join("\n")
+        : "";
     case "kv":
       return block.items.length > 0
-        ? block.items.map(({ label, value }) => `- **${label}:** ${value}`).join("\n")
+        ? block.items
+            .map(({ label, value }) => `- **${label}:** ${value}`)
+            .join("\n")
         : "";
     case "table": {
       if (block.headers.length === 0) return "";
       const headerRow = `| ${block.headers.map(escapeTableCell).join(" | ")} |`;
       const sepRow = `| ${block.headers.map(() => "---").join(" | ")} |`;
       const bodyRows = block.rows.map((row) => {
-        const padded = block.headers.map((_, idx) => escapeTableCell(row[idx] ?? ""));
+        const padded = block.headers.map((_, idx) =>
+          escapeTableCell(row[idx] ?? ""),
+        );
         return `| ${padded.join(" | ")} |`;
       });
       return [headerRow, sepRow, ...bodyRows].join("\n");
     }
     case "code": {
       const lang = block.language ?? "";
-      return `\`\`\`${lang}\n${block.content.trimEnd()}\n\`\`\``;
+      const content = block.content.trimEnd();
+      const fence = codeFenceFor(content);
+      return `${fence}${lang}\n${content}\n${fence}`;
     }
     case "raw":
       return block.markdown.trim();

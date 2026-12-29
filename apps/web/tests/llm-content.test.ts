@@ -38,11 +38,48 @@ describe("markdown-renderer", () => {
     expect(md).toContain("| Alta \\| Little Cottonwood | Deep powder |");
     expect(md).toContain("- First");
   });
+
+  test("expands code fences past nested backticks and handles ragged rows and empty blocks", () => {
+    const md = renderMarkdownDocument({
+      path: "/edge",
+      canonicalUrl: "https://cirque.ski/edge",
+      title: "Edge Cases",
+      description: "Edge",
+      blocks: [
+        { type: "heading", level: 3, text: "  Nested Code  " },
+        {
+          type: "code",
+          language: "md",
+          content: "Before\n```ts\nconst x = 1;\n```\nAfter",
+        },
+        { type: "list", items: [] },
+        { type: "kv", items: [] },
+        { type: "table", headers: [], rows: [["ignored"]] },
+        {
+          type: "table",
+          headers: ["Col A", "Col B"],
+          rows: [["Line 1\nLine 2"]],
+        },
+        { type: "raw", markdown: "  > Quoted note  " },
+      ],
+      data: {},
+    });
+
+    expect(md).toContain("### Nested Code");
+    expect(md).toContain(
+      "````md\nBefore\n```ts\nconst x = 1;\n```\nAfter\n````",
+    );
+    expect(md).toContain("| Line 1 Line 2 |  |");
+    expect(md).toContain("> Quoted note");
+  });
 });
 
 describe("llm-content negotiation and markdown/json generation", () => {
   test("normalizes .md and .json suffixes and index routes", () => {
-    expect(normalizePagePath("/index.md")).toEqual({ pagePath: "/", explicitFormat: "md" });
+    expect(normalizePagePath("/index.md")).toEqual({
+      pagePath: "/",
+      explicitFormat: "md",
+    });
     expect(normalizePagePath("/research.json")).toEqual({
       pagePath: "/research",
       explicitFormat: "json",
@@ -51,13 +88,18 @@ describe("llm-content negotiation and markdown/json generation", () => {
       pagePath: "/forecast/alta",
       explicitFormat: "md",
     });
-    expect(normalizePagePath("/about/")).toEqual({ pagePath: "/about", explicitFormat: null });
+    expect(normalizePagePath("/about/")).toEqual({
+      pagePath: "/about",
+      explicitFormat: null,
+    });
   });
 
   test("negotiates Accept header preference without overriding HTML browsers", () => {
     expect(negotiateAcceptFormat("text/markdown")).toBe("md");
     expect(negotiateAcceptFormat("application/json")).toBe("json");
-    expect(negotiateAcceptFormat("text/html,application/xhtml+xml,application/json")).toBeNull();
+    expect(
+      negotiateAcceptFormat("text/html,application/xhtml+xml,application/json"),
+    ).toBeNull();
   });
 
   test("checks eligible routes and excludes static assets", () => {
@@ -91,7 +133,9 @@ describe("llm-content negotiation and markdown/json generation", () => {
     expect(homeDoc?.markdown).not.toContain("2× closer");
 
     const mapDoc = await buildLlmPageDocument("/map");
-    expect(mapDoc?.markdown).toContain("| Slug | Resort | Region | Country | Summit (m) |");
+    expect(mapDoc?.markdown).toContain(
+      "| Slug | Resort | Region | Country | Summit (m) |",
+    );
 
     const indexTxt = buildLlmsTxtIndex();
     expect(indexTxt).toContain("/research.md");
@@ -110,7 +154,10 @@ describe("llm-content negotiation and markdown/json generation", () => {
       })) as unknown as typeof fetch;
 
     try {
-      const doc = await buildLlmPageDocument("/forecast/alta", "https://api.cirque.ski");
+      const doc = await buildLlmPageDocument(
+        "/forecast/alta",
+        "https://api.cirque.ski",
+      );
       expect(doc).not.toBeNull();
       expect(doc?.markdown).toContain("## Elevation Bands");
       expect(doc?.markdown).toContain("| Band | Elevation (m) | 24h Snow |");
