@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cirque_engine.ml.archive import (
     DEFAULT_R2_BUCKET,
+    load_cloudflare_env,
     r2_credentials_available,
     stage_run_archive,
     upload_staged_dir_to_r2,
@@ -40,6 +41,7 @@ def main() -> None:
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    load_cloudflare_env()
 
     bench = json.loads(args.benchmark.read_text(encoding="utf-8"))
     run_dir, record = stage_run_archive(

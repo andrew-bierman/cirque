@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import shutil
+import urllib.parse
+import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -105,13 +107,35 @@ def stage_run_archive(
     return run_dir, record
 
 
+def load_cloudflare_env(env_path: Path | None = None) -> None:
+    """Load CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID from ~/.cloudflare-env if unset."""
+    path = env_path or (Path.home() / ".cloudflare-env")
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key in {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} and not os.environ.get(key):
+            os.environ[key] = val
+
+
 def r2_credentials_available() -> bool:
-    """Return True if S3-compatible Cloudflare R2 credentials are present in env."""
-    return bool(
+    """Return True if Cloudflare R2 REST or S3-compatible credentials are present in env."""
+    rest_ok = bool(
+        os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    )
+    s3_ok = bool(
         os.environ.get("R2_ACCOUNT_ID")
         and os.environ.get("R2_ACCESS_KEY_ID")
         and os.environ.get("R2_SECRET_ACCESS_KEY")
     )
+    return rest_ok or s3_ok
 
 
 def upload_staged_dir_to_r2(
@@ -127,8 +151,36 @@ def upload_staged_dir_to_r2(
         return keys
     if not r2_credentials_available():
         raise RuntimeError(
-            "Missing R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, or R2_SECRET_ACCESS_KEY in environment."
+            "Missing CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID or R2 S3 credentials."
         )
+
+    token = os.environ.get("CLOUDFLARE_API_TOKEN")
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    if token and account_id:
+        for path in sorted(run_dir.iterdir()):
+            if not path.is_file():
+                continue
+            key = f"{r2_prefix.strip('/')}/{path.name}"
+            encoded_key = urllib.parse.quote(key, safe="/")
+            url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+                f"/r2/buckets/{bucket}/objects/{encoded_key}"
+            )
+            ctype = "application/json" if path.suffix == ".json" else "application/octet-stream"
+            req = urllib.request.Request(
+                url,
+                data=path.read_bytes(),
+                method="PUT",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": ctype,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                if resp.status not in (200, 201):
+                    raise RuntimeError(f"R2 upload failed for {key}: HTTP {resp.status}")
+        return keys
+
     import boto3
 
     endpoint = f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
