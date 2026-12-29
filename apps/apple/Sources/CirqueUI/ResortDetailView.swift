@@ -325,6 +325,11 @@ public struct ResortDetailView: View {
                 snowStatCard(title: "7d", range: band.snow7d, highlight: false)
             }
 
+            SnowUncertaintySummaryView(
+                range: band.snow24h,
+                modelAgreementPct: forecast.briefing.modelAgreementPct
+            )
+
             HStack(spacing: 16) {
                 HStack(spacing: 4) {
                     Image(systemName: "thermometer.snowflake")

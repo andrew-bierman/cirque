@@ -6,3 +6,4 @@ export * from "./calibration";
 export * from "./backtest";
 export * from "./forecast";
 export * from "./track-record";
+export * from "./uncertainty";

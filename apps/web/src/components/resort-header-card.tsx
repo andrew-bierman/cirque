@@ -1,4 +1,5 @@
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
+import { SnowUncertaintyRow } from "@/components/snow-uncertainty-row";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import {
@@ -31,6 +32,7 @@ import type {
   SnotelObservation,
   TrailCondition,
 } from "@cirque/contracts";
+import { summarizeSnowUncertainty } from "@/lib/uncertainty";
 import { useAtomValue } from "jotai";
 import { CloudLightning, Mountain, Radio, Snowflake, Wind } from "lucide-react";
 
@@ -112,6 +114,11 @@ export function ResortHeroCard({
   const summer = activeSeason === "summer" ? bandForecast.summerMetrics : undefined;
   const today = bandForecast.daily[0];
   const primaryObs = pickPrimaryObservation(observations);
+  const uncertainty24h = summarizeSnowUncertainty(
+    bandForecast.snow24h,
+    forecast.briefing.modelAgreementPct,
+    forecast.models,
+  );
 
   return (
     <Card className="rounded-3xl">
@@ -273,6 +280,7 @@ export function ResortHeroCard({
                 <p className="text-xs text-ink-muted tabular-nums">
                   {formatSnowInterval(bandForecast.snow24h, unit)} likely range
                 </p>
+                <SnowUncertaintyRow uncertainty={uncertainty24h} />
               </div>
 
               <p className="text-xs text-ink-secondary tabular-nums">
