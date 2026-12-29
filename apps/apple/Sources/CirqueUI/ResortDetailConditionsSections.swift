@@ -105,7 +105,7 @@ extension ResortDetailView {
         return store.isLoading ? "Loading station readings…" : "Station readings could not be loaded."
     }
 
-    private func snow24hText(_ station: SnotelObservation) -> String {
+    func snow24hText(_ station: SnotelObservation) -> String {
         station.text(.snow24hCm) { store.formatSnow($0) }
     }
 
@@ -113,7 +113,7 @@ extension ResortDetailView {
         station.text(.sweMm) { "\(Int($0.rounded())) mm" }
     }
 
-    private func spokenStationText(_ station: SnotelObservation) -> String {
+    func spokenStationText(_ station: SnotelObservation) -> String {
         let past24h = station.spokenText(.snow24hCm) { store.formatSnow($0) }
         return "Past 24h: \(past24h). Base: \(store.formatSnow(station.snowDepthCm))"
     }
