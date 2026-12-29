@@ -232,3 +232,52 @@ struct WatchDetailLoadTests {
         #expect(load.hasFinished("vail"))
     }
 }
+
+@Suite("Watch resort storm summary")
+struct WatchResortStormSummaryTests {
+    @Test("Formats briefing units, powder score, and weather alert severity")
+    func stormSummaryFormatsUnitsAndAlerts() throws {
+        let forecast = try CirqueFixtures.loadAltaForecast()
+        let severe = WeatherAlert(
+            id: "nws-1",
+            event: "Winter Storm Warning",
+            severity: .severe,
+            headline: "Heavy snow above 2,400 m",
+            description: "18 to 30 inches expected.",
+            startsAt: "2026-12-10T05:00:00Z",
+            expiresAt: "2026-12-11T12:00:00Z",
+            source: "NWS"
+        )
+        let moderate = WeatherAlert(
+            id: "nws-2",
+            event: "Wind Advisory",
+            severity: .moderate,
+            headline: "Gusty ridge winds",
+            description: "Gusts up to 50 mph.",
+            startsAt: "2026-12-10T05:00:00Z",
+            expiresAt: "2026-12-11T12:00:00Z",
+            source: "NWS"
+        )
+
+        let summary = WatchResortStormSummary(
+            forecast: forecast,
+            band: .summit,
+            activeAlerts: [severe],
+            unitSystem: .imperial
+        )
+        #expect(summary.powderScoreText.hasSuffix(" / 10"))
+        #expect(!summary.snowQualityText.isEmpty)
+        #expect(summary.hasSevereAlert)
+        #expect(summary.activeAlerts.count == 1)
+        #expect(summary.formattedHeadline == CirqueUnits.formatText(forecast.briefing.headline, unit: .imperial))
+
+        let moderateSummary = WatchResortStormSummary(
+            forecast: forecast,
+            band: .mid,
+            activeAlerts: [moderate],
+            unitSystem: .metric
+        )
+        #expect(!moderateSummary.hasSevereAlert)
+        #expect(moderateSummary.formattedHeadline == forecast.briefing.headline)
+    }
+}

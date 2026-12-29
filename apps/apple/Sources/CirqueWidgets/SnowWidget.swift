@@ -103,8 +103,15 @@ struct SnowWidgetEntryView: View {
             accessoryRectangularView
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(combinedLabel)
+        #if !os(watchOS)
+        case .systemLarge:
+            largeView
         case .systemMedium:
             mediumView
+        #else
+        case .systemMedium:
+            mediumView
+        #endif
         default:
             smallView
                 .accessibilityElement(children: .ignore)
@@ -131,6 +138,7 @@ struct SnowWidgetEntryView: View {
             Spacer()
             Text(model.snow24hText())
                 .font(.system(.title, design: .rounded, weight: .bold))
+                .monospacedDigit()
                 .foregroundStyle(highlight)
                 .widgetAccentable()
             Text(["24h", model.band.title, ageText].compactMap(\.self).joined(separator: " • "))
@@ -175,13 +183,165 @@ struct SnowWidgetEntryView: View {
                     .foregroundStyle(.secondary)
                 Text(model.snow24hText())
                     .font(.title2.weight(.bold))
+                    .monospacedDigit()
                     .foregroundStyle(highlight)
                     .widgetAccentable()
                 Text("48h: \(model.snow48hText())")
                     .font(.caption.weight(.medium))
+                    .monospacedDigit()
             }
         }
     }
+
+    #if !os(watchOS)
+    private var largeView: some View {
+        let subtitleParts = [model.band.title, model.resort.region, ageText ?? ""]
+            .filter { !$0.isEmpty }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.resort.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(subtitleParts.joined(separator: " • "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if model.report?.powderDayAlert == true {
+                    Label("Powder Alert", systemImage: "snowflake")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(highlight.opacity(0.16), in: Capsule())
+                        .foregroundStyle(highlight)
+                        .widgetAccentable()
+                } else {
+                    Image(systemName: statusSymbol)
+                        .font(.subheadline)
+                        .foregroundStyle(highlight)
+                        .widgetAccentable()
+                }
+            }
+
+            HStack(spacing: 10) {
+                largeSnowColumn(
+                    title: "24h",
+                    value: model.snow24hText(),
+                    range: model.snowRangeText(model.report?.snow24h),
+                    emphasized: true
+                )
+                largeSnowColumn(
+                    title: "48h",
+                    value: model.snow48hText(),
+                    range: model.snowRangeText(model.report?.snow48h),
+                    emphasized: false
+                )
+                largeSnowColumn(
+                    title: "7d",
+                    value: model.snow7dText(decimals: 0),
+                    range: model.snowRangeText(model.report?.snow7d),
+                    emphasized: false
+                )
+            }
+
+            if let report = model.report {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Powder Score")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(scoreText(prefix: "", suffix: "/10").trimmingCharacters(in: .whitespaces))
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                    }
+                    Gauge(value: min(10.0, max(0.0, report.powderScore)), in: 0...10) {
+                        EmptyView()
+                    }
+                    .gaugeStyle(.linearCapacity)
+                    .tint(highlight)
+                    .widgetAccentable()
+                    .accessibilityHidden(true)
+                }
+
+                HStack(spacing: 12) {
+                    Label(model.tempText(), systemImage: "thermometer.snowflake")
+                    Label(model.windText(), systemImage: "wind")
+                    Spacer(minLength: 4)
+                    if let windWarning = model.windHoldWarning {
+                        Label(windWarning, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(renderingMode == .fullColor ? windHoldColor(report.windHoldRisk) : .primary)
+                            .lineLimit(1)
+                    } else {
+                        Text("Wind hold: Low")
+                            .foregroundStyle(renderingMode == .fullColor ? .green : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .font(.caption.weight(.medium).monospacedDigit())
+
+                Divider()
+
+                Text(report.headline)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                if let bestWindow = model.bestWindowText {
+                    Label("Best window: \(bestWindow)", systemImage: "clock")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Spacer()
+                Label("No recent forecast could be loaded. Trying again soon.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+    }
+
+    private func largeSnowColumn(
+        title: String,
+        value: String,
+        range: String,
+        emphasized: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.title3, design: .rounded, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(emphasized ? highlight : .primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .widgetAccentable(emphasized)
+            Text(range)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func windHoldColor(_ risk: WindHoldRisk) -> Color {
+        switch risk {
+        case .low: .green
+        case .moderate: .orange
+        case .high: .red
+        }
+    }
+    #endif
 
     private var accessoryRectangularView: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -242,13 +402,13 @@ struct CirqueSnowWidget: Widget {
             SnowWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("Cirque Snow Report")
-        .description("Live 24h & 48h consensus snowfall and powder score.")
+        .description("Live 24h, 48h & 7d consensus snowfall, powder score, and storm briefing.")
         #if os(watchOS)
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
         #elseif os(iOS)
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
         #else
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         #endif
     }
 }

@@ -35,7 +35,18 @@ private struct ResortMapPin: Identifiable, Sendable {
     }
 }
 
+private struct ResolvedMapPins {
+    let pins: [ResortMapPin]
+    let isSnowDataUnavailable: Bool
+}
+
 public struct ResortMapView: View {
+    private static let southernHemisphereCountries: Set<String> = ["CL", "AR", "NZ", "AU"]
+    private static let europeCountries: Set<String> = [
+        "FR", "AT", "CH", "IT", "SE", "NO", "DE", "ES", "AD", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"
+    ]
+    private static let northAmericaCountries: Set<String> = ["US", "CA", "MX", "USA", "CANADA"]
+
     @Bindable private var store: ResortStore
     @State private var preset: MapCameraPreset
     @Bindable private var screen: CirqueScreenState
@@ -64,12 +75,20 @@ public struct ResortMapView: View {
         store.activePointLocation == nil ? store.selectedResortSlug : nil
     }
 
-    private var allPins: [ResortMapPin] {
+    /// Resolves map pins, visibility, and snow availability in a single pass per render.
+    private func resolveMapPins() -> ResolvedMapPins {
+        let horizon = screen.mapHorizon
+        let selectedSlug = selectedPinSlug
         let compareBySlug = Dictionary(store.compareItems.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
-        return store.resorts.map { resort -> ResortMapPin in
+        var allPins: [ResortMapPin] = []
+        allPins.reserveCapacity(store.resorts.count)
+        var candidates: [MapPinCandidate] = []
+        candidates.reserveCapacity(store.resorts.count)
+
+        for resort in store.resorts {
             let compare = compareBySlug[resort.slug]
             let forecastBand = store.forecasts[resort.slug]?.bands[store.selectedBand]
-            return ResortMapPin(
+            let pin = ResortMapPin(
                 resort: resort,
                 compareItem: compare,
                 snow24hCm: compare?.snow24h.p50Cm ?? forecastBand?.snow24h.p50Cm,
@@ -77,38 +96,69 @@ public struct ResortMapView: View {
                 snow7dCm: compare?.snow7d.p50Cm ?? forecastBand?.snow7d.p50Cm,
                 powderScore: compare?.powderScore ?? forecastBand?.powderScore
             )
+            allPins.append(pin)
+            candidates.append(MapPinCandidate(slug: resort.slug, snowCm: pin.snowCm(for: horizon)))
         }
-    }
 
-    private var candidates: [MapPinCandidate] {
-        allPins.map { MapPinCandidate(slug: $0.resort.slug, snowCm: $0.snowCm(for: screen.mapHorizon)) }
-    }
-
-    private var pins: [ResortMapPin] {
         // Plot only resorts with snow data for this horizon (like web); keep the selection.
-        let visible = Set(MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: selectedPinSlug))
-        let shown = allPins.filter { visible.contains($0.resort.slug) }
+        let visible = Set(MapPinSelection.visibleSlugs(candidates: candidates, selectedSlug: selectedSlug))
+        var orderedPins: [ResortMapPin] = []
+        orderedPins.reserveCapacity(visible.count)
+        var selectedPin: ResortMapPin?
+        for pin in allPins where visible.contains(pin.resort.slug) {
+            if pin.resort.slug == selectedSlug {
+                selectedPin = pin
+            } else {
+                orderedPins.append(pin)
+            }
+        }
         // Draw the selected pin last so it sits on top of neighbours.
-        return shown.filter { $0.resort.slug != selectedPinSlug } + shown.filter { $0.resort.slug == selectedPinSlug }
+        if let selectedPin {
+            orderedPins.append(selectedPin)
+        }
+
+        return ResolvedMapPins(
+            pins: orderedPins,
+            isSnowDataUnavailable: MapPinSelection.isSnowDataUnavailable(
+                candidates: candidates,
+                selectedSlug: selectedSlug
+            )
+        )
     }
 
     public var body: some View {
+        let resolved = resolveMapPins()
+        let now = Date()
+        let horizon = screen.mapHorizon
+        let selectedSlug = selectedPinSlug
+        let usesCompact = MapPinSelection.usesCompactPins(latitudeDelta: latitudeDelta)
+
         Map(position: $cameraPosition) {
-            ForEach(pins) { pin in
-                if let snowCm = pin.snowCm(for: screen.mapHorizon), snowCm >= 1.0 {
+            ForEach(resolved.pins) { pin in
+                if let snowCm = pin.snowCm(for: horizon), snowCm >= 1.0 {
                     let radius = min(26000.0, max(4000.0, snowCm * 450.0))
                     MapCircle(center: pin.coordinate, radius: radius)
                         .foregroundStyle(pinColor(for: pin.powderScore).opacity(0.22))
                         .stroke(pinColor(for: pin.powderScore).opacity(0.6), lineWidth: 1.2)
                 }
                 Annotation(pin.resort.name, coordinate: pin.coordinate, anchor: .bottom) {
+                    let isSelected = pin.resort.slug == selectedSlug
+                    let snowText = pinSnowText(pin, horizon: horizon)
                     Button {
                         onSelectResort?(pin.resort.slug)
                     } label: {
-                        pinBadge(for: pin)
+                        ResortMapPinBadge(
+                            resortName: pin.resort.name,
+                            snowText: snowText,
+                            scoreText: pin.powderScore.map { String(format: "%.1f", $0) },
+                            scoreColor: powderScoreColor(pin.powderScore),
+                            isSelected: isSelected,
+                            isCompact: usesCompact && !isSelected
+                        )
+                        .equatable()
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(pin.resort.name), \(screen.mapHorizon.rawValue) snow \(spokenPinSnow(pin))")
+                    .accessibilityLabel("\(pin.resort.name), \(horizon.rawValue) snow \(spokenPinSnow(pin, horizon: horizon, snowText: snowText, now: now))")
                     .accessibilityIdentifier("map-pin-\(pin.resort.slug)")
                 }
             }
@@ -150,7 +200,7 @@ public struct ResortMapView: View {
         }
         // An inset (not an overlay) so MapKit lifts its legal label and controls clear of the legend.
         .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
-            mapLegend
+            mapLegend(isSnowDataUnavailable: resolved.isSnowDataUnavailable, now: now)
         }
         .onAppear {
             if screenshotRegion == nil, screen.mapFocusID == focusID, let region = screen.mapRegion {
@@ -195,20 +245,20 @@ public struct ResortMapView: View {
         )
     }
 
-    private var mapLegend: some View {
+    private func mapLegend(isSnowDataUnavailable: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
             Text("\(screen.mapHorizon.rawValue) snowfall")
             if store.isCompareSample {
                 Text("Sample data, not a forecast")
-            } else if let ageText = RankingStatus.ageText(store.compareItems, now: Date()) {
+            } else if let ageText = RankingStatus.ageText(store.compareItems, now: now) {
                 Text(ageText)
             }
             if !store.compareResortsWithoutForecast.isEmpty {
                 Text("No current forecast: \(store.compareResortsWithoutForecast.map(\.name).joined(separator: ", "))")
                     .lineLimit(2)
             }
-            if MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: selectedPinSlug) {
+            if isSnowDataUnavailable {
                 Label("Snow totals unavailable", systemImage: "snowflake.slash")
                     .accessibilityElement(children: .combine)
             }
@@ -243,55 +293,21 @@ public struct ResortMapView: View {
         }
     }
 
-    private func pinBadge(for pin: ResortMapPin) -> some View {
-        let isSelected = store.activePointLocation == nil && pin.resort.slug == store.selectedResortSlug
-        let scoreColor = powderScoreColor(pin.powderScore)
-        let compact = MapPinSelection.usesCompactPins(latitudeDelta: latitudeDelta) && !isSelected
-
-        return VStack(spacing: 3) {
-            // Name sits above the badge: MapKit stacks southern pins on top, so a
-            // label below the badge gets covered by a neighbouring resort's pin.
-            if isSelected {
-                Text(pin.resort.name)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .cirqueGlassSurface(in: Capsule())
-            }
-            HStack(spacing: 4) {
-                Image(systemName: "snowflake")
-                    .font(.caption2.weight(.bold))
-                Text(pinSnowText(pin))
-                    .font(.caption.weight(.bold))
-                if !compact, let score = pin.powderScore {
-                    Text(String(format: "%.1f", score))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.black.opacity(0.22), in: Capsule())
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(scoreColor, in: Capsule())
-        }
-        // Small pins still get the standard touch target. The badge stays at the coordinate.
-        .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
-        .contentShape(Rectangle())
-    }
-
-    private func pinSnowText(_ pin: ResortMapPin) -> String {
-        guard let snow = pin.snowCm(for: screen.mapHorizon) else { return unknownValueText }
+    private func pinSnowText(_ pin: ResortMapPin, horizon: MapSnowHorizon) -> String {
+        guard let snow = pin.snowCm(for: horizon) else { return unknownValueText }
         return store.formatSnow(snow, decimals: 0)
     }
 
-    private func spokenPinSnow(_ pin: ResortMapPin) -> String {
-        guard pin.snowCm(for: screen.mapHorizon) != nil else { return "unavailable, no current forecast" }
-        let oldText = pin.compareItem.map { RankingStatus.oldText($0, now: Date()) }
-            ?? store.oldForecastText(for: pin.resort.slug)
-        return [pinSnowText(pin), oldText].compactMap { $0 }.joined(separator: ", ")
+    private func spokenPinSnow(
+        _ pin: ResortMapPin,
+        horizon: MapSnowHorizon,
+        snowText: String,
+        now: Date
+    ) -> String {
+        guard pin.snowCm(for: horizon) != nil else { return "unavailable, no current forecast" }
+        let oldText = pin.compareItem.map { RankingStatus.oldText($0, now: now) }
+            ?? store.oldForecastText(for: pin.resort.slug, now: now)
+        return [snowText, oldText].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func pinColor(for score: Double?) -> Color {
@@ -374,18 +390,18 @@ public struct ResortMapView: View {
         longitude: Double
     ) -> MapCameraPreset {
         let normalizedCountry = country.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if latitude < 0 || ["CL", "AR", "NZ", "AU"].contains(normalizedCountry) {
+        if latitude < 0 || southernHemisphereCountries.contains(normalizedCountry) {
             return .southernHemisphere
         }
         if normalizedCountry == "JP"
             || (latitude >= 30.0 && latitude <= 46.0 && longitude >= 128.0 && longitude <= 146.0) {
             return .japan
         }
-        if ["FR", "AT", "CH", "IT", "SE", "NO", "DE", "ES", "AD", "FI", "GB", "SI", "BG", "RO", "PL", "SK", "CZ"].contains(normalizedCountry)
+        if europeCountries.contains(normalizedCountry)
             || (latitude >= 35.0 && latitude <= 71.0 && longitude >= -15.0 && longitude <= 40.0) {
             return .europe
         }
-        if ["US", "CA", "MX", "USA", "CANADA"].contains(normalizedCountry)
+        if northAmericaCountries.contains(normalizedCountry)
             || (latitude >= 15.0 && latitude <= 72.0 && longitude >= -170.0 && longitude <= -50.0) {
             return .northAmerica
         }
@@ -405,6 +421,72 @@ public struct ResortMapView: View {
                 )
             )
         )
+    }
+}
+
+/// Isolated equatable pin view so unchanged pins skip SwiftUI body re-evaluation during map pans.
+private struct ResortMapPinBadge: View, Equatable {
+    let resortName: String
+    let snowText: String
+    let scoreText: String?
+    let scoreColor: Color
+    let isSelected: Bool
+    let isCompact: Bool
+
+    var body: some View {
+        CirqueGlassContainer(spacing: 3) {
+            VStack(spacing: 3) {
+                // Name sits above the badge: MapKit stacks southern pins on top, so a
+                // label below the badge gets covered by a neighbouring resort's pin.
+                if isSelected {
+                    Text(resortName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .cirqueGlassSurface(in: Capsule())
+                }
+                pinPill
+            }
+        }
+        // Small pins still get the standard touch target. The badge stays at the coordinate.
+        .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var pinPill: some View {
+        let content = HStack(spacing: 4) {
+            Image(systemName: "snowflake")
+                .font(.caption2.weight(.bold))
+            Text(snowText)
+                .font(.caption.weight(.bold))
+                .monospacedDigit()
+            if !isCompact, let scoreText {
+                Text(scoreText)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(.black.opacity(0.22), in: Capsule())
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+
+        #if os(iOS) || os(macOS) || os(tvOS)
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
+            content.cirqueGlassSurface(
+                in: Capsule(),
+                tint: scoreColor.opacity(isSelected ? 0.92 : 0.82),
+                interactive: true
+            )
+        } else {
+            content.background(scoreColor, in: Capsule())
+        }
+        #else
+        content.background(scoreColor, in: Capsule())
+        #endif
     }
 }
 

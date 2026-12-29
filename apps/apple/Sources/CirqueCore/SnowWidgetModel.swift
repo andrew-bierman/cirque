@@ -71,8 +71,14 @@ public struct SnowWidgetModel: Sendable, Equatable {
     public struct Report: Sendable, Equatable {
         public let snow24h: SnowRange
         public let snow48h: SnowRange
+        public let snow7d: SnowRange
         public let powderScore: Double
         public let snowQuality: SnowQuality
+        public let currentTempC: Double
+        public let currentWindKph: Double
+        public let windHoldRisk: WindHoldRisk
+        public let powderDayAlert: Bool
+        public let bestWindow: String
         public let headline: String
     }
 
@@ -126,8 +132,15 @@ public struct SnowWidgetModel: Sendable, Equatable {
             report: Report(
                 snow24h: values.snow24h,
                 snow48h: values.snow48h,
+                snow7d: values.snow7d,
                 powderScore: values.powderScore,
                 snowQuality: values.snowQuality,
+                currentTempC: values.currentTempC,
+                currentWindKph: values.currentWindKph,
+                windHoldRisk: forecast.briefing.windHoldRisk,
+                powderDayAlert: forecast.briefing.powderDayAlert,
+                bestWindow: CirqueUnits.formatText(forecast.briefing.bestWindow, unit: unitSystem)
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
                 headline: Self.headline(for: forecast, band: band, unitSystem: unitSystem)
             )
         )
@@ -195,6 +208,32 @@ public struct SnowWidgetModel: Sendable, Equatable {
 
     public func snow48hText(decimals: Int = 1) -> String {
         snowText(report?.snow48h, decimals: decimals)
+    }
+
+    public func snow7dText(decimals: Int = 1) -> String {
+        snowText(report?.snow7d, decimals: decimals)
+    }
+
+    public func snowRangeText(_ range: SnowRange?) -> String {
+        range.map { CirqueUnits.formatSnowRange($0, unit: unitSystem) } ?? "–"
+    }
+
+    public func tempText() -> String {
+        report.map { CirqueUnits.formatTemp($0.currentTempC, unit: unitSystem) } ?? "–"
+    }
+
+    public func windText() -> String {
+        report.map { CirqueUnits.formatWind($0.currentWindKph, unit: unitSystem) } ?? "–"
+    }
+
+    public var windHoldWarning: String? {
+        guard let risk = report?.windHoldRisk, risk != .low else { return nil }
+        return "Wind hold: \(risk.displayName)"
+    }
+
+    public var bestWindowText: String? {
+        guard let window = report?.bestWindow, !window.isEmpty else { return nil }
+        return window
     }
 
     private func snowText(_ range: SnowRange?, decimals: Int) -> String {
