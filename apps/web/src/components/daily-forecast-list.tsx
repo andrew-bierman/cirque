@@ -177,7 +177,7 @@ export function DailyForecastList({
                   <div
                     role="img"
                     className="relative h-2 flex-1 overflow-hidden rounded-full bg-surface-subtle"
-                    aria-label={`Expected snow ${formatSnow(day.snow.p50Cm, unit)}, p10 to p90 range ${formatSnowInterval(day.snow, unit)}`}
+                    aria-label={`Expected snow ${formatSnow(day.snow.p50Cm, unit)}, p10 to p90 range ${formatSnowInterval(day.snow, unit)}, ${Math.round(day.confidencePct)}% confidence`}
                   >
                     {rangeWidthPct > 0 && (
                       <div
@@ -200,6 +200,12 @@ export function DailyForecastList({
 
                   <span className="w-16 shrink-0 text-right text-[11px] text-ink-muted tabular-nums">
                     {formatSnowInterval(day.snow, unit)}
+                  </span>
+                  <span
+                    className="hidden w-9 shrink-0 text-right text-[10px] text-ink-muted/80 tabular-nums md:inline"
+                    title={`${Math.round(day.confidencePct)}% model confidence`}
+                  >
+                    {Math.round(day.confidencePct)}%
                   </span>
                 </div>
               </>
