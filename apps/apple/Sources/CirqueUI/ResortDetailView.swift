@@ -1142,14 +1142,30 @@ public struct ResortDetailView: View {
                                     .foregroundStyle(.cyan)
                                 Text(store.formatSnow(hour.snowfallCm))
                                     .font(.subheadline.weight(.bold))
+                                if hour.snowP90Cm > hour.snowP10Cm {
+                                    Text(
+                                        store.formatSnowRange(
+                                            SnowRange(
+                                                p10Cm: hour.snowP10Cm,
+                                                p50Cm: hour.snowfallCm,
+                                                p90Cm: hour.snowP90Cm
+                                            )
+                                        )
+                                    )
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                }
                                 Text(store.formatTemp(hour.tempC))
                                     .font(.caption)
                                 Text(store.formatWind(hour.windGustKph))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text(String(format: "%.0f:1", hour.slr))
+                                Text("\(String(format: "%.0f:1", hour.slr)) · \(Int(hour.precipProbPct.rounded()))%")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                             .frame(width: 76)
                             .padding(.vertical, 10)
