@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-29T12:38:38.305820+00:00",
+  "baseline_g39": {
+    "v4": {
+      "n": 11886,
+      "crps_cm": 3.2687,
+      "mae_cm": 4.9155,
+      "rmse_cm": 8.4615,
+      "bias_cm": -1.7071,
+      "brier_6in": 0.1225,
+      "brier_12in": 0.0391,
+      "coverage_80pct": 0.8071
+    },
+    "v5": {
+      "n": 15074,
+      "crps_cm": 3.0987,
+      "mae_cm": 4.6975,
+      "rmse_cm": 7.9281,
+      "bias_cm": -1.5729,
+      "brier_6in": 0.1159,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8099
+    },
+    "v6": {
+      "n": 15074,
+      "crps_cm": 3.0987,
+      "mae_cm": 4.6975,
+      "rmse_cm": 7.9281,
+      "bias_cm": -1.5729,
+      "brier_6in": 0.1159,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8099
+    },
+    "v7": {
+      "n": 15160,
+      "crps_cm": 3.1351,
+      "mae_cm": 4.7387,
+      "rmse_cm": 8.0581,
+      "bias_cm": -1.6252,
+      "brier_6in": 0.117,
+      "brier_12in": 0.035,
+      "coverage_80pct": 0.8084
+    }
+  },
+  "promote_vs_g39": true,
+  "best_tag": "g_rec20_wd0.0005_s42_7bin_ha0.20",
+  "candidate_g310": {
+    "v4": {
+      "n": 11886,
+      "crps_cm": 3.2678,
+      "mae_cm": 4.9142,
+      "rmse_cm": 8.4602,
+      "bias_cm": -1.7056,
+      "brier_6in": 0.1224,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8077
+    },
+    "v5": {
+      "n": 15074,
+      "crps_cm": 3.0982,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8101
+    },
+    "v6": {
+      "n": 15074,
+      "crps_cm": 3.0982,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8101
+    },
+    "v7": {
+      "n": 15160,
+      "crps_cm": 3.1346,
+      "mae_cm": 4.738,
+      "rmse_cm": 8.0574,
+      "bias_cm": -1.6242,
+      "brier_6in": 0.1169,
+      "brier_12in": 0.035,
+      "coverage_80pct": 0.8086
+    }
+  },
+  "dm_v7_vs_g39": {
+    "dm_stat": -1.4125,
+    "p_value": 0.15950215755291589,
+    "mean_diff": -0.00119,
+    "n_days": 184
+  },
+  "artifact_kb": 256.97
+}
