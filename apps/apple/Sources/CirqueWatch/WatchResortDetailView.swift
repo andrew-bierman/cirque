@@ -44,21 +44,63 @@ struct WatchResortDetailView: View {
         load.end(attempt, cancelled: Task.isCancelled)
     }
 
+    private func alertColor(_ severity: AlertSeverity) -> Color {
+        switch severity {
+        case .extreme, .severe: .red
+        case .moderate: .orange
+        case .minor, .unknown: .yellow
+        }
+    }
+
+    private func windHoldColor(_ risk: WindHoldRisk) -> Color {
+        switch risk {
+        case .low: .green
+        case .moderate: .orange
+        case .high: .red
+        }
+    }
+
     var body: some View {
+        let now = Date()
+        let activeAlerts = store.selectedResortSlug == slug ? store.activeAlerts(now: now) : []
+
         List {
             if let forecast {
                 let band = forecast.bands[selectedBand]
+                let storm = WatchResortStormSummary(
+                    forecast: forecast,
+                    band: selectedBand,
+                    activeAlerts: activeAlerts,
+                    unitSystem: store.unitSystem
+                )
 
-                Section {
-                    if let statusLabel {
-                        Text(statusLabel)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                if statusLabel != nil || madeLabel != nil {
+                    Section {
+                        if let statusLabel {
+                            Text(statusLabel)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let madeLabel {
+                            Text(madeLabel)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    if let madeLabel {
-                        Text(madeLabel)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                }
+
+                if !storm.activeAlerts.isEmpty {
+                    Section("Weather Alerts") {
+                        ForEach(storm.activeAlerts) { alert in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label(alert.event, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(alertColor(alert.severity))
+                                Text(alert.headline)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
 
@@ -71,24 +113,35 @@ struct WatchResortDetailView: View {
                 }
 
                 Section("Snow Forecast") {
+                    if storm.isPowderDayAlert {
+                        Label("Powder Day Alert", systemImage: "snowflake")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.cyan)
+                    }
                     LabeledContent("24h", value: store.formatSnowRange(band.snow24h))
                     LabeledContent("48h", value: store.formatSnowRange(band.snow48h))
                     LabeledContent("7d", value: store.formatSnowRange(band.snow7d))
                     LabeledContent("Overnight", value: store.formatSnow(band.snowOvernightCm, decimals: 0))
+                    LabeledContent("Score", value: storm.powderScoreText)
                 }
 
                 Section("Conditions") {
+                    LabeledContent("Quality", value: storm.snowQualityText)
                     LabeledContent("Temp", value: store.formatTemp(band.currentTempC))
                     LabeledContent("Wind", value: store.formatWind(band.currentWindKph))
+                    LabeledContent("Wind Hold") {
+                        Text(storm.windHoldRisk.displayName)
+                            .foregroundStyle(windHoldColor(storm.windHoldRisk))
+                    }
                     LabeledContent("Elevation", value: store.formatElevation(band.elevationM))
                     LabeledContent("SLR", value: String(format: "%.0f:1", band.avgSlr24h))
                 }
 
                 Section("Briefing") {
-                    Text(forecast.briefing.headline)
+                    Text(storm.formattedHeadline)
                         .font(.footnote)
-                    if !forecast.briefing.bestWindow.isEmpty {
-                        LabeledContent("Best Window", value: forecast.briefing.bestWindow)
+                    if let bestWindow = storm.formattedBestWindow {
+                        LabeledContent("Best Window", value: bestWindow)
                     }
                 }
             } else if !load.hasFinished(slug) {
@@ -133,6 +186,9 @@ struct WatchResortDetailView: View {
                     )
                 }
             }
+        }
+        .refreshable {
+            await store.refreshForecast(for: slug)
         }
         .navigationTitle(resort?.name ?? forecast?.resortName ?? "Resort")
         .task(id: slug) {

@@ -116,3 +116,36 @@ public struct WatchDetailLoad: Sendable, Equatable {
         finishedSlug == slug
     }
 }
+
+/// Compact storm, wind-hold, and active weather alert summary for Apple Watch detail views.
+public struct WatchResortStormSummary: Sendable, Equatable {
+    public let powderScoreText: String
+    public let snowQualityText: String
+    public let isPowderDayAlert: Bool
+    public let windHoldRisk: WindHoldRisk
+    public let activeAlerts: [WeatherAlert]
+    public let formattedHeadline: String
+    public let formattedBestWindow: String?
+
+    public init(
+        forecast: ForecastResponse,
+        band: ElevationBandKey,
+        activeAlerts: [WeatherAlert],
+        unitSystem: UnitSystem
+    ) {
+        let bandForecast = forecast.bands[band]
+        powderScoreText = String(format: "%.1f / 10", bandForecast.powderScore)
+        snowQualityText = bandForecast.snowQuality.displayName
+        isPowderDayAlert = forecast.briefing.powderDayAlert
+        windHoldRisk = forecast.briefing.windHoldRisk
+        self.activeAlerts = activeAlerts
+        formattedHeadline = CirqueUnits.formatText(forecast.briefing.headline, unit: unitSystem)
+        let window = CirqueUnits.formatText(forecast.briefing.bestWindow, unit: unitSystem)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        formattedBestWindow = window.isEmpty ? nil : window
+    }
+
+    public var hasSevereAlert: Bool {
+        activeAlerts.contains { $0.severity == .extreme || $0.severity == .severe }
+    }
+}

@@ -263,12 +263,30 @@ struct SnowWidgetModelTests {
         #expect(SnowWidgetUnits.metric.resolved(for: Locale(identifier: "en_US")) == .metric)
     }
 
-    @Test("Gallery sample is labelled as sample data")
+    @Test("Gallery sample is labelled as sample data and carries extended 7d and conditions fields")
     func sample() {
-        let model = SnowWidgetModel.sample(band: .mid, unitSystem: .metric)
-        #expect(model.source == .sample)
-        #expect(model.resort.slug == "alta")
-        #expect(model.accessibilityLabel(at: now).contains("Sample data"))
+        let metric = SnowWidgetModel.sample(band: .mid, unitSystem: .metric)
+        #expect(metric.source == .sample)
+        #expect(metric.resort.slug == "alta")
+        #expect(metric.accessibilityLabel(at: now).contains("Sample data"))
+        #expect(metric.report != nil)
+        #expect(metric.snow7dText(decimals: 0).hasSuffix(" cm"))
+        #expect(metric.snowRangeText(metric.report?.snow24h).hasSuffix(" cm"))
+        #expect(metric.tempText().hasSuffix("°C"))
+        #expect(metric.windText().hasSuffix(" km/h"))
+        #expect(metric.bestWindowText != nil)
+
+        let imperial = SnowWidgetModel.sample(band: .summit, unitSystem: .imperial)
+        #expect(imperial.snow7dText(decimals: 0).hasSuffix("\""))
+        #expect(imperial.tempText().hasSuffix("°F"))
+        #expect(imperial.windText().hasSuffix(" mph"))
+
+        let unavailable = SnowWidgetModel.unavailable(request())
+        #expect(unavailable.snow7dText() == "–")
+        #expect(unavailable.tempText() == "–")
+        #expect(unavailable.windText() == "–")
+        #expect(unavailable.windHoldWarning == nil)
+        #expect(unavailable.bestWindowText == nil)
     }
 
     // MARK: Catalog

@@ -24,6 +24,9 @@ struct WatchDashboardView: View {
 
     var body: some View {
         let content = self.content
+        let alertMatches = store.alertMatches
+        let now = Date()
+
         NavigationStack {
             List {
                 if let statusLabel {
@@ -34,9 +37,33 @@ struct WatchDashboardView: View {
                     }
                 }
 
+                if !alertMatches.isEmpty {
+                    Section("Powder Alerts") {
+                        ForEach(alertMatches) { match in
+                            NavigationLink(value: match.resortSlug) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Label(match.resortName, systemImage: "bell.badge.fill")
+                                            .font(.headline)
+                                            .lineLimit(1)
+                                        Text("\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(store.formatSnow(match.snow24hCm, decimals: 0))
+                                        .font(.headline)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.cyan)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if let headline = store.dashboard?.summaryHeadline, !headline.isEmpty {
                     Section("Briefing") {
-                        Text(headline)
+                        Text(CirqueUnits.formatText(headline, unit: store.unitSystem))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -54,7 +81,7 @@ struct WatchDashboardView: View {
                                         Text(item.region)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
-                                        if let oldText = RankingStatus.oldText(item, now: Date()) {
+                                        if let oldText = RankingStatus.oldText(item, now: now) {
                                             Label(oldText, systemImage: "clock.arrow.circlepath")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
@@ -117,6 +144,17 @@ struct WatchDashboardView: View {
                         }
                     }
                 }
+
+                Section("Units") {
+                    Button {
+                        store.unitSystem = store.unitSystem == .imperial ? .metric : .imperial
+                    } label: {
+                        LabeledContent("System", value: store.unitSystem.shortLabel)
+                    }
+                }
+            }
+            .refreshable {
+                await store.refreshDashboard()
             }
             .navigationTitle("Cirque")
             .navigationDestination(for: String.self) { slug in
