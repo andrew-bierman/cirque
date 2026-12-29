@@ -31,6 +31,35 @@ export const MAX_STALE_FORECAST_AGE_MS = 12 * 3600_000;
 
 const DEFAULT_FETCH_COALESCE_KEY = {};
 const inFlightForecasts = new WeakMap<object, Map<string, Promise<ForecastResponse>>>();
+const inFlightObservations = new WeakMap<
+  object,
+  Map<string, Promise<{ observations: ObservationsResponse; live: boolean }>>
+>();
+
+function coalesceInFlight<T>(
+  registry: WeakMap<object, Map<string, Promise<T>>>,
+  fetchFn: FetcherLike | undefined,
+  key: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  const fetcherScope: object = (fetchFn as object | undefined) ?? DEFAULT_FETCH_COALESCE_KEY;
+  let scopeMap = registry.get(fetcherScope);
+  if (!scopeMap) {
+    scopeMap = new Map();
+    registry.set(fetcherScope, scopeMap);
+  }
+  const existing = scopeMap.get(key);
+  if (existing) {
+    return existing;
+  }
+  const pending = load().finally(() => {
+    if (scopeMap.get(key) === pending) {
+      scopeMap.delete(key);
+    }
+  });
+  scopeMap.set(key, pending);
+  return pending;
+}
 
 /**
  * Returns an unexpired forecast, else a live one, else the last real one made within
@@ -65,25 +94,9 @@ export async function getOrFetchForecast(
 
     // Coalesce concurrent cache misses for the same resort/fetcher so stampeding requests
     // don't fan out duplicate Open-Meteo / D1 / R2 work.
-    const fetcherScope: object = (options?.fetchFn as object | undefined) ?? DEFAULT_FETCH_COALESCE_KEY;
-    let scopeMap = inFlightForecasts.get(fetcherScope);
-    if (!scopeMap) {
-      scopeMap = new Map();
-      inFlightForecasts.set(fetcherScope, scopeMap);
-    }
-    const existing = scopeMap.get(cacheKey);
-    if (existing) {
-      return existing;
-    }
-
-    const pending = resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options)
-      .finally(() => {
-        if (scopeMap.get(cacheKey) === pending) {
-          scopeMap.delete(cacheKey);
-        }
-      });
-    scopeMap.set(cacheKey, pending);
-    return pending;
+    return coalesceInFlight(inFlightForecasts, options?.fetchFn, cacheKey, () =>
+      resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options),
+    );
   }
 
   return resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options);
@@ -194,10 +207,21 @@ export async function getOrFetchObservationsWithStatus(
     if (cached) {
       return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
     }
+    return coalesceInFlight(inFlightObservations, options?.fetchFn, resort.slug, () =>
+      resolveObservationsMiss(resort, env, options?.fetchFn),
+    );
   }
 
+  return resolveObservationsMiss(resort, env, options?.fetchFn);
+}
+
+async function resolveObservationsMiss(
+  resort: Resort,
+  env: Env,
+  fetchFn?: FetcherLike,
+): Promise<{ observations: ObservationsResponse; live: boolean }> {
   const { observations, live } = await fetchResortObservations(resort, {
-    fetchFn: options?.fetchFn,
+    fetchFn,
   });
 
   // An answer without a single reading never replaces readings we already hold
