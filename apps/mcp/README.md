@@ -47,6 +47,7 @@ By default the server reads `https://api.cirque.ski`. To exercise a development 
 | --- | --- | --- |
 | `search_resorts` | `query` | Cirque search results, including curated resort slugs |
 | `get_resort_forecast` | `resort` slug | Modeled storm briefing and forecast provenance; compact elevation-band summary in `_meta.bands` for the forecast card widget |
+| `get_resort_track_record` | `resort` slug | Up to 14 recent 24-hour forecasts beside the snow that fell, and what it was compared with |
 | `get_resort_observations` | `resort` slug | Nearby station measurements and timestamps, not necessarily a resort's published snowfall |
 | `get_travel_corridor` | `corridor` ID | The API's separate road, traction, closure, and alert evidence for `donner-pass-i80`, `little-cottonwood-canyon`, `big-cottonwood-canyon`, and `i-70-vail-pass` |
 | `get_snow_dashboard` | optional `slugs` (CSV or array), `limit` (1–100) | Ranked snowfall forecast dashboard across tracked resorts |

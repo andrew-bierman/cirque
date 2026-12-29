@@ -52,6 +52,13 @@ const MAX_READING_AGE_MS = 24 * 3600_000;
 /** Stands in for a value named in `missing`; installed apps cannot decode null. */
 const MISSING_PLACEHOLDER = 0;
 
+const isSnotelStation = ({ network }: Resort["stations"][number]) => network === "SNOTEL";
+
+/** True when a real station measures snow here. Without one, snowfall is only ever an estimate. */
+export function hasSnotelStation(resort: Resort): boolean {
+  return resort.stations.some(isSnotelStation);
+}
+
 function formatDateYmd(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
@@ -94,6 +101,14 @@ function convertTempToC(value: number, unitCode?: string): number {
   return ((value - 32) * 5) / 9;
 }
 
+/**
+ * No station reading, in any unit it is stored in, comes within orders of magnitude of this. A
+ * finite-but-absurd reading (1e308) overflows its unit conversion, or the rounding and sums
+ * downstream, so it is dropped like the sentinels instead of reaching clients as a non-finite
+ * number the schema accepts and JSON can only serialize as null.
+ */
+const MAX_READING_MAGNITUDE = 1e6;
+
 function extractValidSeries(
   series: AwdbElementSeries | undefined,
   converter: (val: number, unit?: string) => number,
@@ -108,6 +123,7 @@ function extractValidSeries(
     const timestampMs = parseAwdbTimestampMs(pt.date, utcOffset);
     if (!Number.isFinite(timestampMs)) continue;
     const converted = converter(pt.value, unit);
+    if (!Number.isFinite(converted) || Math.abs(converted) > MAX_READING_MAGNITUDE) continue;
     if (converted < minValidValue) continue;
     out.push({ timestampMs, value: converted });
   }
@@ -136,9 +152,88 @@ export function findNearestSeriesValue(
   return best;
 }
 
+const MAX_INTERIOR_SPIKE_SPAN_MS = 6 * 3600_000;
+const MAX_EDGE_SPIKE_SPAN_MS = 2 * 3600_000;
+const INTERIOR_SPIKE_DEVIATION_CM = 25;
+const INTERIOR_NEIGHBOR_CONSISTENCY_CM = 15;
+const EDGE_SPIKE_DEVIATION_CM = 35;
+const EDGE_NEIGHBOR_CONSISTENCY_CM = 10;
+
 /**
- * Computes net snow depth change (cm) over `[windowStartMs, windowEndMs]` using timestamp lookup.
- * Returns `null` when either boundary lacks telemetry within `maxOffsetMs`.
+ * Rejects isolated single-sample SNOTEL ultrasonic snow-depth glitches (transducer bridging,
+ * blowing-snow echoes, or brief 0 cm dropouts) without distorting legitimate snowfall ramps.
+ * Preserves series with fewer than 3 readings untouched.
+ */
+export function despikeSnowDepthSeries(
+  series: readonly SnotelTimestampedValue[],
+): SnotelTimestampedValue[] {
+  if (series.length < 3) return [...series];
+
+  const kept: SnotelTimestampedValue[] = [];
+  for (let i = 0; i < series.length; i++) {
+    const curr = series[i]!;
+    if (i > 0 && i < series.length - 1) {
+      const prev = series[i - 1]!;
+      const next = series[i + 1]!;
+      const dtPrev = curr.timestampMs - prev.timestampMs;
+      const dtNext = next.timestampMs - curr.timestampMs;
+      if (
+        dtPrev > 0 &&
+        dtNext > 0 &&
+        dtPrev <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+        dtNext <= MAX_INTERIOR_SPIKE_SPAN_MS
+      ) {
+        const diffPrev = Math.abs(curr.value - prev.value);
+        const diffNext = Math.abs(curr.value - next.value);
+        const neighborDiff = Math.abs(next.value - prev.value);
+        if (
+          diffPrev > INTERIOR_SPIKE_DEVIATION_CM &&
+          diffNext > INTERIOR_SPIKE_DEVIATION_CM &&
+          neighborDiff <= INTERIOR_NEIGHBOR_CONSISTENCY_CM
+        ) {
+          continue;
+        }
+      }
+    } else if (i === 0) {
+      const next = series[1]!;
+      const next2 = series[2]!;
+      const dt1 = next.timestampMs - curr.timestampMs;
+      const dt2 = next2.timestampMs - next.timestampMs;
+      if (
+        dt1 > 0 &&
+        dt2 > 0 &&
+        dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
+        dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+        Math.abs(curr.value - next.value) > EDGE_SPIKE_DEVIATION_CM &&
+        Math.abs(next2.value - next.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
+      ) {
+        continue;
+      }
+    } else if (i === series.length - 1) {
+      const prev = series[i - 1]!;
+      const prev2 = series[i - 2]!;
+      const dt1 = curr.timestampMs - prev.timestampMs;
+      const dt2 = prev.timestampMs - prev2.timestampMs;
+      if (
+        dt1 > 0 &&
+        dt2 > 0 &&
+        dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
+        dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+        Math.abs(curr.value - prev.value) > EDGE_SPIKE_DEVIATION_CM &&
+        Math.abs(prev.value - prev2.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
+      ) {
+        continue;
+      }
+    }
+    kept.push(curr);
+  }
+  return kept;
+}
+
+/**
+ * Computes net snow depth change (cm) over `[windowStartMs, windowEndMs]` using timestamp lookup
+ * on despiked SNOTEL depth readings. Returns `null` when either boundary lacks telemetry within
+ * `maxOffsetMs`.
  */
 export function computeWindowDepthDeltaCm(
   snwdCm: SnotelTimestampedValue[],
@@ -149,8 +244,30 @@ export function computeWindowDepthDeltaCm(
   if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs) || windowEndMs <= windowStartMs) {
     return null;
   }
-  const startPt = findNearestSeriesValue(snwdCm, windowStartMs, maxOffsetMs);
-  const endPt = findNearestSeriesValue(snwdCm, windowEndMs, maxOffsetMs);
+  const cleaned = despikeSnowDepthSeries(snwdCm);
+  const startPt = findNearestSeriesValue(cleaned, windowStartMs, maxOffsetMs);
+  const endPt = findNearestSeriesValue(cleaned, windowEndMs, maxOffsetMs);
+  if (!startPt || !endPt || endPt.timestampMs <= startPt.timestampMs) {
+    return null;
+  }
+  return roundTo(Math.max(0, endPt.value - startPt.value), 2);
+}
+
+/**
+ * Computes net snow water equivalent (SWE) gain in mm over `[windowStartMs, windowEndMs]`.
+ * Returns `null` when either boundary lacks telemetry within `maxOffsetMs`.
+ */
+export function computeWindowSweDeltaMm(
+  wteqMm: SnotelTimestampedValue[],
+  windowStartMs: number,
+  windowEndMs: number,
+  maxOffsetMs = DEFAULT_BOUNDARY_TOLERANCE_MS,
+): number | null {
+  if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs) || windowEndMs <= windowStartMs) {
+    return null;
+  }
+  const startPt = findNearestSeriesValue(wteqMm, windowStartMs, maxOffsetMs);
+  const endPt = findNearestSeriesValue(wteqMm, windowEndMs, maxOffsetMs);
   if (!startPt || !endPt || endPt.timestampMs <= startPt.timestampMs) {
     return null;
   }
@@ -187,7 +304,9 @@ function parseStationPayload(
     payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ?? undefined;
 
   const offset = awdbUtcOffset(station.stationId);
-  const snwd = extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset);
+  const snwd = despikeSnowDepthSeries(
+    extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset),
+  );
   const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset);
   const tobs = extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset);
 
@@ -282,7 +401,7 @@ export async function fetchSnotelHourlySeries(
   resort: Resort,
   options: { beginDate: Date; endDate: Date; fetchFn?: FetcherLike },
 ): Promise<SnotelStationHourlySeries[] | null> {
-  const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
+  const snotelStations = resort.stations.filter(isSnotelStation);
   if (snotelStations.length === 0) {
     return [];
   }
@@ -325,7 +444,7 @@ export async function fetchResortObservations(
   options?: { fetchFn?: FetcherLike; now?: Date },
 ): Promise<{ observations: ObservationsResponse; live: boolean }> {
   const now = options?.now ?? new Date();
-  const snotelStations = resort.stations.filter((s) => s.network === "SNOTEL");
+  const snotelStations = resort.stations.filter(isSnotelStation);
   const fetchFn: FetcherLike = options?.fetchFn ?? fetch;
   const beginDate = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
 

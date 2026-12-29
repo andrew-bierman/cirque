@@ -173,53 +173,187 @@ describe("deriveTravelCorridorViewModel", () => {
 
     expect(vm.corridorName).toBe("Little Cottonwood Canyon");
     expect(vm.roadway).toBe("SR-210");
+    expect(vm.corridorHeading).toBe("SR-210 Little Cottonwood Canyon");
     expect(vm.sourceUrl).toBe("https://udottraffic.utah.gov");
     expect(vm.traction).toEqual({ label: "Traction Law Required", variant: "rose" });
     expect(vm.closure).toEqual({ label: "Directional Hold / Closure", variant: "rose" });
+    expect(vm.alertBadge).toEqual({ label: "3 Active Alerts", variant: "rose" });
     expect(vm.showSampledScope).toBe(false);
     expect(vm.observations).toHaveLength(6);
     expect(vm.alerts).toHaveLength(2);
     expect(vm.updatedLabel).not.toBe("Timestamp unavailable");
   });
 
-  test("handles Caltrans sampled checkpoints and not_required traction", () => {
+  test("handles Caltrans sampled checkpoints, deduplicates roadway prefix, and not_required traction", () => {
     const vm = deriveTravelCorridorViewModel(
       makeCorridorPayload({
         corridor: {
           id: "donner-pass-i80",
-          name: "Donner Pass",
+          name: "I-80 Donner Summit (Kingvale–Donner Lake)",
           provider: "caltrans",
           roadway: "I-80",
         },
         road: {
           status: "unknown",
           observations: [],
-          source: { url: "https://quickmap.dot.ca.gov", updatedAt: null },
+          source: { url: "https://quickmap.dot.ca.gov/", updatedAt: null },
         },
         traction: {
           status: "not_required",
           publishedOrder: null,
           scope: "sampled_checkpoints_only",
-          source: { url: "https://quickmap.dot.ca.gov", updatedAt: "2026-12-19T14:05:00.000Z" },
+          source: { url: "https://quickmap.dot.ca.gov/", updatedAt: "2026-12-19T14:05:00.000Z" },
         },
       }),
     );
 
-    expect(vm.corridorName).toBe("Donner Pass");
+    expect(vm.corridorName).toBe("I-80 Donner Summit (Kingvale–Donner Lake)");
     expect(vm.roadway).toBe("I-80");
+    expect(vm.corridorHeading).toBe("I-80 Donner Summit (Kingvale–Donner Lake)");
     expect(vm.traction).toEqual({ label: "No Active Traction Order", variant: "glacier" });
     expect(vm.closure).toBeNull();
+    expect(vm.alertBadge).toBeNull();
     expect(vm.showSampledScope).toBe(true);
     expect(vm.observations).toEqual([]);
     expect(vm.alerts).toEqual([]);
   });
 
-  test("handles CDOT closed corridor and invalid timestamp fallback", () => {
-    const vm = deriveTravelCorridorViewModel(
+  test("handles CDOT i-70-vail-pass NWS COZ034 alert-only state and deduplicates I-70 prefix", () => {
+    const payload = makeCorridorPayload({
+      corridor: {
+        id: "i-70-vail-pass",
+        name: "I-70 Vail Pass & Eisenhower-Johnson Tunnel",
+        provider: "cdot",
+        roadway: "I-70",
+      },
+      road: {
+        status: "unknown",
+        observations: [],
+        source: { url: "https://www.cotrip.org/list/conditions", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      traction: {
+        status: "unknown",
+        publishedOrder: null,
+        source: { url: "https://www.cotrip.org/list/chain-laws", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      closure: {
+        status: "unknown",
+        events: [],
+        source: { url: "https://www.cotrip.org/list/closures", updatedAt: null },
+        reason: "no_qualified_keyless_feed",
+      },
+      alerts: {
+        status: "reported",
+        items: [
+          {
+            id: 701,
+            message: "Winter Storm Warning for Summit County and Vail Pass",
+            updatedAt: "2026-12-19T14:15:00.000Z",
+          },
+        ],
+        source: {
+          url: "https://api.weather.gov/alerts/active?zone=COZ034",
+          updatedAt: "2026-12-19T14:15:00.000Z",
+        },
+      },
+    });
+
+    expect(hasVerifiedTravelData(payload)).toBe(true);
+    const vm = deriveTravelCorridorViewModel(payload);
+    expect(vm.corridorHeading).toBe("I-70 Vail Pass & Eisenhower-Johnson Tunnel");
+    expect(vm.sourceUrl).toBe("https://www.cotrip.org/list/conditions");
+    expect(vm.traction).toBeNull();
+    expect(vm.closure).toBeNull();
+    expect(vm.alertBadge).toEqual({ label: "Active Weather Alert", variant: "rose" });
+    expect(vm.alerts).toHaveLength(1);
+    expect(vm.showSampledScope).toBe(false);
+  });
+
+  test("handles Donner Pass CAZ072/CAZ133 alert-only state and fails closed when no_active_alerts_reported", () => {
+    const alertOnly = makeCorridorPayload({
+      corridor: {
+        id: "donner-pass-i80",
+        name: "I-80 Donner Summit (Kingvale–Donner Lake)",
+        provider: "caltrans",
+        roadway: "I-80",
+      },
+      road: {
+        status: "unknown",
+        observations: [],
+        source: { url: "https://quickmap.dot.ca.gov/", updatedAt: null },
+      },
+      traction: {
+        status: "unknown",
+        publishedOrder: null,
+        scope: "sampled_checkpoints_only",
+        source: { url: "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json", updatedAt: null },
+      },
+      alerts: {
+        status: "reported",
+        items: [
+          {
+            id: 801,
+            message: "Winter Weather Advisory for Greater Lake Tahoe Area",
+            updatedAt: "2026-12-19T14:25:00.000Z",
+          },
+        ],
+        source: {
+          url: "https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133",
+          updatedAt: "2026-12-19T14:25:00.000Z",
+        },
+      },
+    });
+
+    expect(hasVerifiedTravelData(alertOnly)).toBe(true);
+    const vm = deriveTravelCorridorViewModel(alertOnly);
+    expect(vm.alertBadge).toEqual({ label: "Active Weather Alert", variant: "rose" });
+    expect(vm.showSampledScope).toBe(false);
+
+    const emptyAlerts = makeCorridorPayload({
+      corridor: alertOnly.corridor,
+      road: alertOnly.road,
+      traction: alertOnly.traction,
+      alerts: {
+        status: "unknown",
+        items: [],
+        source: {
+          url: "https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133",
+          updatedAt: null,
+        },
+        reason: "no_active_alerts_reported",
+      },
+    });
+    expect(hasVerifiedTravelData(emptyAlerts)).toBe(false);
+  });
+
+  test("picks freshest valid section timestamp, rejects unsafe sourceUrl, and handles invalid timestamp fallback", () => {
+    const freshest = deriveTravelCorridorViewModel(
+      makeCorridorPayload({
+        road: {
+          status: "reported",
+          observations: [],
+          source: { url: "javascript:alert(1)", updatedAt: "not-a-date" },
+        },
+        alerts: {
+          status: "reported",
+          items: [{ id: 1, message: "Blizzard Warning", updatedAt: "2026-12-19T14:30:00.000Z" }],
+          source: {
+            url: "https://api.weather.gov/alerts/active?zone=UTZ111",
+            updatedAt: "2026-12-19T14:30:00.000Z",
+          },
+        },
+      }),
+    );
+    expect(freshest.sourceUrl).toBeNull();
+    expect(freshest.updatedLabel).not.toBe("Timestamp unavailable");
+
+    const invalid = deriveTravelCorridorViewModel(
       makeCorridorPayload({
         corridor: {
-          id: "i70-eisenhower",
-          name: "Eisenhower Tunnel",
+          id: "i-70-vail-pass",
+          name: "I-70 Vail Pass & Eisenhower-Johnson Tunnel",
           provider: "cdot",
           roadway: "I-70",
         },
@@ -227,19 +361,18 @@ describe("deriveTravelCorridorViewModel", () => {
         road: {
           status: "unknown",
           observations: [],
-          source: { url: "https://www.cotrip.org", updatedAt: null },
+          source: { url: "https://www.cotrip.org/list/conditions", updatedAt: null },
         },
         closure: {
           status: "closed",
           events: [{ id: 42, scope: "full", direction: "WB", updatedAt: null }],
-          source: { url: "https://www.cotrip.org", updatedAt: null },
+          source: { url: "https://www.cotrip.org/list/closures", updatedAt: null },
         },
       }),
     );
 
-    expect(vm.corridorName).toBe("Eisenhower Tunnel");
-    expect(vm.roadway).toBe("I-70");
-    expect(vm.closure).toEqual({ label: "Road Closed", variant: "rose" });
-    expect(vm.updatedLabel).toBe("Timestamp unavailable");
+    expect(invalid.corridorHeading).toBe("I-70 Vail Pass & Eisenhower-Johnson Tunnel");
+    expect(invalid.closure).toEqual({ label: "Road Closed", variant: "rose" });
+    expect(invalid.updatedLabel).toBe("Timestamp unavailable");
   });
 });

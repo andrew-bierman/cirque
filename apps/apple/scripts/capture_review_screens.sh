@@ -22,7 +22,7 @@ OUT_DIR="${OUT_DIR:-$HOME/.cache/cirque-review-screens}"
 PLATFORMS="${PLATFORMS:-iphone,ipad,macos}"
 SETTLE_SECONDS="${SETTLE_SECONDS:-8}"
 VENV_DIR="${VENV_DIR:-$BUILD_ROOT/venv}"
-RENDER_TIMEOUT="${RENDER_TIMEOUT:-45}"
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-180}"
 RENDER_POLL_SECONDS="${RENDER_POLL_SECONDS:-2}"
 SKIP_BUILD=0
 
@@ -293,6 +293,8 @@ capture_sim_platform() {
   local device_family="$2"
   local app_path="$3"
   local platform_out="$OUT_DIR/$platform_key"
+  local quality_preset="raw-ios"
+  [[ "$platform_key" == "ipad" ]] && quality_preset="raw-ipad"
   mkdir -p "$platform_out"
 
   local selected=""
@@ -333,9 +335,9 @@ capture_sim_platform() {
     sleep "$SETTLE_SECONDS"
 
     echo "Capturing $platform_key/$screen_id -> $out_png"
-    capture_until_rendered "$screen_id" raw-ios "$out_png" \
+    capture_until_rendered "$screen_id" "$quality_preset" "$out_png" \
       xcrun simctl io "$udid" screenshot "$out_png" || exit 1
-    if [[ "$screen_id" == "map" ]]; then assert_map_rendered raw-ios "$out_png"; fi
+    if [[ "$screen_id" == "map" ]]; then assert_map_rendered "$quality_preset" "$out_png"; fi
   done
 
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true

@@ -342,6 +342,30 @@ describe("forecast serving and caching path", () => {
     expect(warnings).toContain("[cirque:storage] cache_api.put failed");
   });
 
+  it("never answers a number with null when a model sample is absurd but finite", async () => {
+    const { fetchFn } = createUpstream();
+    // 1e308 survives JSON, then overflows to Infinity once the physics scales it, and Infinity
+    // serializes as null in a field every client decodes as a number
+    const absurdWind: FetcherLike = async (input) => {
+      const response = await fetchFn(input);
+      if (!String(input).includes("open-meteo.com")) return response;
+      const payload = (await response.json()) as ReturnType<typeof openMeteoPayload>;
+      payload.hourly.wind_speed_10m = payload.hourly.wind_speed_10m.map((v, h) =>
+        h === 3 ? 1e308 : v,
+      );
+      return Response.json(payload);
+    };
+    const app = createApp({ fetchFn: absurdWind });
+
+    for (const path of [ALTA_FORECAST, "/v1/forecast/point?lat=40.59&lon=-111.64"]) {
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      const forecast = ForecastResponseSchema.parse(JSON.parse(await res.text()));
+      expect(forecast.provenance.cacheStatus).toBe("live");
+      expect(forecast.bands.mid.hourly[3]!.windKph).toBeLessThan(1000);
+    }
+  });
+
   it("keeps unexpired measured observations when ?refresh=true hits an outage", async () => {
     const { fetchFn, state } = createUpstream();
     state.up = false;
@@ -488,6 +512,39 @@ describe("forecast serving and caching path", () => {
     );
     const items = z.array(CompareResortItemSchema).parse(await compareRes.json());
     expect(items.map((item) => item.slug)).toEqual(["snowbird"]);
+  });
+
+  it("names requested slugs that match no tracked resort instead of dropping them", async () => {
+    const app = createApp(createUpstream());
+
+    const compareRes = await app.request("/v1/compare?slugs=alta,not-a-resort");
+    expect(compareRes.status).toBe(200);
+    expect(compareRes.headers.get(UNAVAILABLE_SLUGS_HEADER)).toBe("not-a-resort");
+    // A partial answer must never be cached as if it answered everything that was asked for.
+    expect(compareRes.headers.get("Cache-Control")).toBe("no-store");
+    const items = z.array(CompareResortItemSchema).parse(await compareRes.json());
+    expect(items.map((item) => item.slug)).toEqual(["alta"]);
+
+    const dashboardRes = await app.request("/v1/dashboard?slugs=alta,not-a-resort");
+    expect(dashboardRes.status).toBe(200);
+    expect(dashboardRes.headers.get("Cache-Control")).toBe("no-store");
+    const dashboard = DashboardResponseSchema.parse(await dashboardRes.json());
+    expect(dashboard.unavailableSlugs).toEqual(["not-a-resort"]);
+    expect(dashboard.leaders.map((item) => item.slug)).toEqual(["alta"]);
+
+    // Known slugs alongside an unknown one are still ranked, and a real outage is still named.
+    const mixedRes = await app.request("/v1/compare?slugs=not-a-resort,alta,snowbird");
+    expect(mixedRes.headers.get(UNAVAILABLE_SLUGS_HEADER)).toBe("not-a-resort");
+    expect(
+      z
+        .array(CompareResortItemSchema)
+        .parse(await mixedRes.json())
+        .map((item) => item.slug),
+    ).toEqual(["alta", "snowbird"]);
+
+    // A request for nothing but unknown slugs is still a 404 rather than an empty ranking.
+    expect((await app.request("/v1/compare?slugs=not-a-resort")).status).toBe(404);
+    expect((await app.request("/v1/dashboard?slugs=not-a-resort")).status).toBe(404);
   });
 
   it("marks a resort ranked on an old forecast and says when it was made", async () => {

@@ -77,6 +77,8 @@ fun PowderAlertsScreen(
     onToggleRule: (String) -> Unit,
     onDeleteRule: (String) -> Unit,
     onSelectResort: (String) -> Unit,
+    isUpdating: Boolean = false,
+    now: Long = rememberNow(),
 ) {
     var isAdding by rememberSaveable { mutableStateOf(false) }
 
@@ -101,7 +103,7 @@ fun PowderAlertsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (isShowingCachedData) {
-                item { OfflineCacheBanner(cachedAtEpochMs = cachedAtEpochMs) }
+                item { OfflineCacheBanner(cachedAtEpochMs = cachedAtEpochMs, isUpdating = isUpdating) }
             }
 
             if (rules.isNotEmpty()) {
@@ -121,6 +123,7 @@ fun PowderAlertsScreen(
                     items(matches, key = { "match-${it.slug}" }) { item ->
                         TriggeredAlertCard(
                             item = item,
+                            oldText = RankingStatus.oldText(item, now),
                             unitSystem = unitSystem,
                             onClick = { onSelectResort(item.slug) },
                         )
@@ -198,6 +201,7 @@ fun PowderAlertsScreen(
 @Composable
 private fun TriggeredAlertCard(
     item: CompareResortItem,
+    oldText: String?,
     unitSystem: UnitSystem,
     onClick: () -> Unit,
 ) {
@@ -221,6 +225,9 @@ private fun TriggeredAlertCard(
                     "Score ${formatScore(item.powderScore)}",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (oldText != null) {
+                Text(text = oldText, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

@@ -88,9 +88,9 @@ final class CirqueTVUITests: XCTestCase {
     func testOfflineDashboardAndDetailKeepShowingContent() {
         let app = launch(apiURL: "http://127.0.0.1:1")
 
-        // The app also says "Bundled preview" while loading; "Offline" comes only once that settles.
+        // The app also says it shows sample data while loading; "Offline" comes only once that settles.
         XCTAssertTrue(
-            status(beginningWith: "Offline · Bundled preview", in: app).waitForExistence(timeout: 30),
+            status(beginningWith: "Offline · Sample data", in: app).waitForExistence(timeout: 30),
             "The dashboard should say its data is an offline preview. \(statusDescription(in: app))"
         )
         let card = leader(Slug.stubLeader, in: app)
@@ -98,7 +98,7 @@ final class CirqueTVUITests: XCTestCase {
 
         openDetail(from: card, in: app)
         XCTAssertTrue(
-            status(beginningWith: "Offline · Bundled preview", in: app).waitForExistence(timeout: 30),
+            status(beginningWith: "Offline · Sample data", in: app).waitForExistence(timeout: 30),
             "The detail screen should say its forecast is an offline preview. \(statusDescription(in: app))"
         )
         XCTAssertTrue(

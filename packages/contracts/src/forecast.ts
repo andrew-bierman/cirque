@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { ElevationBandKeySchema } from "./resort";
 
+// Every number on the wire is `.finite()`: JSON cannot carry NaN or ±Infinity, so one would reach
+// clients as `null` in a field they decode as a number. A forecast that breaks this is rejected
+// here and answered as unavailable instead of being served with holes in it.
+
 export const SeasonModeSchema = z.enum(["winter", "summer"]);
 export type SeasonMode = z.infer<typeof SeasonModeSchema>;
 
@@ -16,12 +20,12 @@ export const TrailConditionSchema = z.enum([
 export type TrailCondition = z.infer<typeof TrailConditionSchema>;
 
 export const SummerMetricsSchema = z.object({
-  trailScore: z.number().min(0).max(10),
+  trailScore: z.number().finite().min(0).max(10),
   lightningRisk: LightningRiskSchema,
   convectiveWindow: z.string(),
   trailCondition: TrailConditionSchema,
-  precip24hMm: z.number().min(0),
-  peakGust24hKph: z.number().min(0),
+  precip24hMm: z.number().finite().min(0),
+  peakGust24hKph: z.number().finite().min(0),
 });
 export type SummerMetrics = z.infer<typeof SummerMetricsSchema>;
 
@@ -37,29 +41,29 @@ export const SnowQualitySchema = z.enum([
 export type SnowQuality = z.infer<typeof SnowQualitySchema>;
 
 export const SnowRangeSchema = z.object({
-  p10Cm: z.number().min(0),
-  p50Cm: z.number().min(0),
-  p90Cm: z.number().min(0),
+  p10Cm: z.number().finite().min(0),
+  p50Cm: z.number().finite().min(0),
+  p90Cm: z.number().finite().min(0),
 });
 export type SnowRange = z.infer<typeof SnowRangeSchema>;
 
 export const HourlyPointSchema = z.object({
   time: z.string(),
-  tempC: z.number(),
-  apparentTempC: z.number(),
-  precipMm: z.number().min(0),
-  snowfallCm: z.number().min(0),
-  snowP10Cm: z.number().min(0),
-  snowP90Cm: z.number().min(0),
-  slr: z.number().min(0),
-  windKph: z.number().min(0),
-  windGustKph: z.number().min(0),
-  windDirDeg: z.number().min(0).max(360),
-  freezingLevelM: z.number(),
-  snowLineM: z.number(),
-  precipProbPct: z.number().min(0).max(100),
-  cloudCoverPct: z.number().min(0).max(100),
-  visibilityM: z.number().min(0),
+  tempC: z.number().finite(),
+  apparentTempC: z.number().finite(),
+  precipMm: z.number().finite().min(0),
+  snowfallCm: z.number().finite().min(0),
+  snowP10Cm: z.number().finite().min(0),
+  snowP90Cm: z.number().finite().min(0),
+  slr: z.number().finite().min(0),
+  windKph: z.number().finite().min(0),
+  windGustKph: z.number().finite().min(0),
+  windDirDeg: z.number().finite().min(0).max(360),
+  freezingLevelM: z.number().finite(),
+  snowLineM: z.number().finite(),
+  precipProbPct: z.number().finite().min(0).max(100),
+  cloudCoverPct: z.number().finite().min(0).max(100),
+  visibilityM: z.number().finite().min(0),
   snowQuality: SnowQualitySchema,
 });
 export type HourlyPoint = z.infer<typeof HourlyPointSchema>;
@@ -68,19 +72,19 @@ export const DailySummarySchema = z.object({
   date: z.string(),
   dayName: z.string(),
   snow: SnowRangeSchema,
-  overnightSnowCm: z.number().min(0),
-  daytimeSnowCm: z.number().min(0),
-  precipMm: z.number().min(0),
-  tempMinC: z.number(),
-  tempMaxC: z.number(),
-  windMaxKph: z.number().min(0),
-  gustMaxKph: z.number().min(0),
-  avgSlr: z.number().min(0),
-  snowLineMinM: z.number(),
-  snowLineMaxM: z.number(),
+  overnightSnowCm: z.number().finite().min(0),
+  daytimeSnowCm: z.number().finite().min(0),
+  precipMm: z.number().finite().min(0),
+  tempMinC: z.number().finite(),
+  tempMaxC: z.number().finite(),
+  windMaxKph: z.number().finite().min(0),
+  gustMaxKph: z.number().finite().min(0),
+  avgSlr: z.number().finite().min(0),
+  snowLineMinM: z.number().finite(),
+  snowLineMaxM: z.number().finite(),
   snowQuality: SnowQualitySchema,
-  confidencePct: z.number().min(0).max(100),
-  powderScore: z.number().min(0).max(10),
+  confidencePct: z.number().finite().min(0).max(100),
+  powderScore: z.number().finite().min(0).max(10),
   summary: z.string(),
 });
 export type DailySummary = z.infer<typeof DailySummarySchema>;
@@ -89,11 +93,11 @@ export const ModelBreakdownSchema = z.object({
   modelId: z.string(),
   displayName: z.string(),
   provider: z.string(),
-  resolutionKm: z.number(),
-  weight: z.number().min(0).max(1),
-  snow24hCm: z.number().min(0),
-  snow48hCm: z.number().min(0),
-  snow7dCm: z.number().min(0),
+  resolutionKm: z.number().finite(),
+  weight: z.number().finite().min(0).max(1),
+  snow24hCm: z.number().finite().min(0),
+  snow48hCm: z.number().finite().min(0),
+  snow7dCm: z.number().finite().min(0),
   initializedAt: z.string(),
 });
 export type ModelBreakdown = z.infer<typeof ModelBreakdownSchema>;
@@ -104,7 +108,7 @@ export const StormBriefingSchema = z.object({
   bestWindow: z.string(),
   snowQualityNote: z.string(),
   windHoldRisk: z.enum(["low", "moderate", "high"]),
-  modelAgreementPct: z.number().min(0).max(100),
+  modelAgreementPct: z.number().finite().min(0).max(100),
 });
 export type StormBriefing = z.infer<typeof StormBriefingSchema>;
 
@@ -130,40 +134,40 @@ export const HourlyHighlightsSchema = z.object({
   peakSnowHour: z
     .object({
       time: z.string(),
-      snowfallCm: z.number().min(0),
-      slr: z.number().min(0),
+      snowfallCm: z.number().finite().min(0),
+      slr: z.number().finite().min(0),
     })
     .nullable(),
   peakGustHour: z
     .object({
       time: z.string(),
-      windGustKph: z.number().min(0),
-      windKph: z.number().min(0),
+      windGustKph: z.number().finite().min(0),
+      windKph: z.number().finite().min(0),
     })
     .nullable(),
-  minTempC: z.number(),
-  maxTempC: z.number(),
-  minSnowLineM: z.number().nullable(),
-  maxSnowLineM: z.number().nullable(),
-  total24hSnowCm: z.number().min(0),
-  total72hSnowCm: z.number().min(0),
-  total7dSnowCm: z.number().min(0),
+  minTempC: z.number().finite(),
+  maxTempC: z.number().finite(),
+  minSnowLineM: z.number().finite().nullable(),
+  maxSnowLineM: z.number().finite().nullable(),
+  total24hSnowCm: z.number().finite().min(0),
+  total72hSnowCm: z.number().finite().min(0),
+  total7dSnowCm: z.number().finite().min(0),
 });
 export type HourlyHighlights = z.infer<typeof HourlyHighlightsSchema>;
 
 export const BandForecastSchema = z.object({
   band: ElevationBandKeySchema,
-  elevationM: z.number(),
-  elevationFt: z.number(),
-  snowOvernightCm: z.number().min(0),
+  elevationM: z.number().finite(),
+  elevationFt: z.number().finite(),
+  snowOvernightCm: z.number().finite().min(0),
   snow24h: SnowRangeSchema,
   snow48h: SnowRangeSchema,
   snow7d: SnowRangeSchema,
-  currentTempC: z.number(),
-  currentWindKph: z.number().min(0),
-  avgSlr24h: z.number().min(0),
+  currentTempC: z.number().finite(),
+  currentWindKph: z.number().finite().min(0),
+  avgSlr24h: z.number().finite().min(0),
   snowQuality: SnowQualitySchema,
-  powderScore: z.number().min(0).max(10),
+  powderScore: z.number().finite().min(0).max(10),
   hourly: z.array(HourlyPointSchema),
   daily: z.array(DailySummarySchema),
   hourlyHighlights: HourlyHighlightsSchema.optional(),
@@ -193,15 +197,15 @@ export const CompareResortItemSchema = z.object({
   name: z.string(),
   region: z.string(),
   country: z.string(),
-  midElevationM: z.number(),
+  midElevationM: z.number().finite(),
   snow24h: SnowRangeSchema,
   snow48h: SnowRangeSchema,
   snow7d: SnowRangeSchema,
-  avgSlr24h: z.number(),
+  avgSlr24h: z.number().finite(),
   snowQuality: SnowQualitySchema,
-  powderScore: z.number(),
-  confidencePct: z.number(),
-  currentTempC: z.number(),
+  powderScore: z.number().finite(),
+  confidencePct: z.number().finite(),
+  currentTempC: z.number().finite(),
   windHoldRisk: z.enum(["low", "moderate", "high"]),
   /** When this resort's forecast was made. Absent from older API versions. */
   generatedAt: z.string().optional(),
@@ -217,15 +221,21 @@ export const DashboardResponseSchema = z.object({
   leaders: z.array(CompareResortItemSchema),
   totalResortsTracked: z.number().int().min(0),
   activeStormCount: z.number().int().min(0),
-  maxSnow7dCm: z.number().min(0),
+  maxSnow7dCm: z.number().finite().min(0),
   topResortSlug: z.string().nullable(),
   summaryHeadline: z.string(),
-  /** Requested resorts with no current forecast. They are left out of `leaders` and all totals. */
+  /**
+   * Requested resorts with no current forecast, and requested slugs that match no tracked resort.
+   * They are left out of `leaders` and all totals.
+   */
   unavailableSlugs: z.array(z.string()).optional(),
 });
 export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
 
-/** Response header on `/v1/compare` naming requested resorts with no current forecast. */
+/**
+ * Response header on `/v1/compare` naming requested resorts with no current forecast and
+ * requested slugs that match no tracked resort.
+ */
 export const UNAVAILABLE_SLUGS_HEADER = "X-Cirque-Unavailable-Slugs";
 
 /** Body of the 503 sent when there is no real forecast to show. */

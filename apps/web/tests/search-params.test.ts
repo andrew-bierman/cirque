@@ -35,6 +35,15 @@ describe("validateForecastSearch coordinates", () => {
     expect(validateForecastSearch({ lat: true, lon: 7 })).toEqual({});
   });
 
+  test("rejects hex, binary, and octal prefixes like the API's decimal parser", () => {
+    expect(validateForecastSearch({ lat: "0x10", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0x10" })).toEqual({});
+    expect(validateForecastSearch({ lat: "0b10", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0b10" })).toEqual({});
+    expect(validateForecastSearch({ lat: "0o17", lon: 7 })).toEqual({});
+    expect(validateForecastSearch({ lat: 7, lon: "0o17" })).toEqual({});
+  });
+
   test("requires both coordinates; point metadata is dropped without them", () => {
     expect(
       validateForecastSearch({
@@ -82,6 +91,13 @@ describe("validateForecastSearch elevation", () => {
     expect(validateForecastSearch({ ...point, elevationM: "" })).toEqual(point);
     expect(validateForecastSearch({ ...point, elevationM: "high" })).toEqual(point);
   });
+
+  test("drops hex, binary, and octal elevation strings", () => {
+    expect(validateForecastSearch({ ...point, elevationM: "0x10" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: "0b10" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: "0o17" })).toEqual(point);
+    expect(validateForecastSearch({ ...point, elevationM: " 2950.4 " }).elevationM).toBe(2950);
+  });
 });
 
 describe("validateForecastSearch timezone", () => {
@@ -120,6 +136,30 @@ describe("validateForecastSearch timezone", () => {
   });
 });
 
+describe("validateForecastSearch label lengths", () => {
+  const point = { lat: 46.02, lon: -7.75 };
+
+  test("keeps labels at the API's inclusive limits", () => {
+    const labels = { name: "n".repeat(100), region: "r".repeat(128), country: "c".repeat(64) };
+    expect(validateForecastSearch({ ...point, ...labels })).toEqual({ ...point, ...labels });
+  });
+
+  test("drops labels the API would reject, keeping the rest of the point", () => {
+    expect(
+      validateForecastSearch({
+        ...point,
+        name: "n".repeat(101),
+        region: "r".repeat(129),
+        country: "c".repeat(65),
+      }),
+    ).toEqual(point);
+    expect(validateForecastSearch({ ...point, name: "x".repeat(101), region: "Valais" })).toEqual({
+      ...point,
+      region: "Valais",
+    });
+  });
+});
+
 describe("pointLocationFromForecastSearch", () => {
   test("returns null unless both coordinates are present", () => {
     expect(pointLocationFromForecastSearch({})).toBeNull();
@@ -135,7 +175,7 @@ describe("pointLocationFromForecastSearch", () => {
       latitude: 46.0207,
       longitude: -7.7491,
       elevationM: 2500,
-      timezone: "UTC",
+      timezone: "auto",
       isCurated: false,
     });
   });
@@ -162,7 +202,7 @@ describe("pointLocationFromForecastSearch", () => {
       latitude: 46.0207,
       longitude: 7.7491,
       elevationM: 2500,
-      timezone: "UTC",
+      timezone: "auto",
     });
   });
 });

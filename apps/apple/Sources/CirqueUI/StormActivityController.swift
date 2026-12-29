@@ -133,14 +133,11 @@ struct FollowStormButton: View {
     }
 
     var body: some View {
-        Button(action: toggle) {
-            Label(
-                isFollowing ? "Stop Following Storm" : "Follow Storm",
-                systemImage: isFollowing ? "pin.fill" : "pin"
-            )
-        }
-        .disabled(!isFollowing && !canFollow)
-        .accessibilityIdentifier("follow-storm-button")
+        let title = isFollowing ? "Stop Following Storm" : "Follow Storm"
+        let icon = isFollowing ? "pin.fill" : "pin"
+        Button(title, systemImage: icon, action: toggle)
+            .disabled(!isFollowing && !canFollow)
+            .accessibilityIdentifier("follow-storm-button")
     }
 
     private func toggle() {

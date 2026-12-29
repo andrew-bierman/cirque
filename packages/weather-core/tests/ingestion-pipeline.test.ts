@@ -359,6 +359,45 @@ describe("malformed upstream values", () => {
     }
   });
 
+  it("treats a finite-but-absurd sample as missing instead of letting it overflow", async () => {
+    // 1e308 survives JSON parsing, then overflows to Infinity once the physics scales it
+    for (const field of Object.keys(FIELD_DEFAULTS) as Field[]) {
+      const hourly = setField(
+        healthyHourly(),
+        field,
+        (h) => (h === 3 ? 1e308 : FIELD_DEFAULTS[field]),
+        ["gfs_seamless"],
+      );
+      const forecast = await forecastFor(hourly);
+      expect(`${field}: ${forecast.provenance.cacheStatus}`).toBe(
+        `${field}: live`,
+      );
+      expectSoundForecast(forecast);
+    }
+
+    // Every field the physics scales must read exactly as if that hour had not been reported
+    const withSample = (field: string, sample: number | null) => {
+      const hourly = healthyHourly();
+      const baseline = FIELD_DEFAULTS[field as Field] ?? -6;
+      hourly[`${field}_gfs_seamless`] = (hourly.time as string[]).map((_, h) =>
+        h === 3 ? sample : baseline,
+      );
+      return forecastFor(hourly);
+    };
+    for (const field of [
+      "temperature_2m",
+      "precipitation",
+      "wind_speed_10m",
+      "wind_gusts_10m",
+      "temperature_850hPa",
+      "temperature_700hPa",
+    ]) {
+      expect(await withSample(field, 1e308)).toEqual(
+        await withSample(field, null),
+      );
+    }
+  });
+
   it("never turns negative precipitation into negative snow", async () => {
     const forecast = await forecastFor(
       setField(healthyHourly(), "precipitation", () => -5),
@@ -409,6 +448,27 @@ describe("total upstream failure", () => {
     });
   }
 
+  it("retries transient HTTP 429 responses and succeeds when a retry returns 200", async () => {
+    let attempts = 0;
+    const fetchFn: FetcherLike = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: true, reason: "Too many concurrent requests" }), {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
+      }
+      return new Response(JSON.stringify({ hourly: healthyHourly(), utc_offset_seconds: -25200 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const forecast = await generateResortForecast(alta, {}, { fetchFn, now: NOW });
+    expect(attempts).toBe(2);
+    expect(forecast.resortSlug).toBe("alta");
+    expect(forecast.provenance.cacheStatus).toBe("live");
+  });
+
   it("keeps the live physics forecast when only the edge-model lookup rejects", async () => {
     const withoutMl = await forecastFor(healthyHourly());
     const rejected = await forecastFor(healthyHourly(), {
@@ -455,6 +515,45 @@ describe("window boundaries", () => {
     expect(await overnightAt(8)).toBe(false);
     expect(await overnightAt(17)).toBe(false);
     expect(await overnightAt(18)).toBe(true);
+  });
+
+  it("keeps overnight snow within the ML 24h total it is part of", async () => {
+    const edgeModels = {
+      shortHorizon: spreadSensitiveWeights,
+      multiHorizon: spreadSensitiveWeights,
+    };
+    // Snow falls only overnight, so the overnight share is the whole total
+    const { bands } = await forecastFor(
+      setField(healthyHourly(), "precipitation", (h) => (h % 24 < 8 ? 6 : 0)),
+      { edgeModels },
+    );
+    for (const band of Object.values(bands) as BandForecast[]) {
+      expect(band.snow24h.p50Cm).toBeGreaterThan(0);
+      expect(band.snowOvernightCm).toBe(band.snow24h.p50Cm);
+    }
+  });
+
+  it("covers 168 hours in the ML 7d total when the forecast starts late in the day", async () => {
+    const edgeModels = {
+      shortHorizon: spreadSensitiveWeights,
+      multiHorizon: spreadSensitiveWeights,
+    };
+    // Starting at 20:00, hours 148..167 fall on an eighth calendar date
+    const snow7dAt = async (snowHour: number) => {
+      const times = hourlyTimes("2026-12-14T20:00:00Z", 240);
+      const hourly = setField(healthyHourly(times), "precipitation", (h) =>
+        h === snowHour ? 10 : 0,
+      );
+      const { bands } = await forecastFor(hourly, {
+        now: new Date("2026-12-14T20:00:00Z"),
+        edgeModels,
+      });
+      return bands.mid.snow7d.p50Cm;
+    };
+    const midweek = await snow7dAt(100);
+    expect(midweek).toBeGreaterThan(0);
+    expect(await snow7dAt(160)).toBe(midweek);
+    expect(await snow7dAt(168)).toBe(0);
   });
 
   it("groups 25h and 23h DST days by local date without losing or double counting snow", async () => {
@@ -557,6 +656,38 @@ describe("SNOTEL ingestion", () => {
       expect(series?.map((s) => s.snwdCm.length)).toEqual(
         stations.map(() => 2),
       );
+    }
+  });
+
+  it("drops a finite-but-absurd reading whose unit conversion would overflow", async () => {
+    const depthOnly = await observeOnly([
+      element("SNWD", "in", [{ date: "2026-12-14 00:00", value: 44 }]),
+    ]);
+    const noData = await observeOnly([]);
+
+    for (const [code, unit] of [
+      ["SNWD", "in"],
+      ["SNWD", "cm"],
+    ] as const) {
+      const absurd = await observeOnly([
+        element(code, unit, [{ date: "2026-12-14 00:00", value: 1e308 }]),
+      ]);
+      expectAllNumbersFinite(absurd);
+      expect(absurd).toEqual(noData);
+    }
+
+    for (const [code, unit] of [
+      ["WTEQ", "in"],
+      ["WTEQ", "mm"],
+      ["TOBS", "degF"],
+      ["TOBS", "degC"],
+    ] as const) {
+      const absurd = await observeOnly([
+        element("SNWD", "in", [{ date: "2026-12-14 00:00", value: 44 }]),
+        element(code, unit, [{ date: "2026-12-14 00:00", value: 1e308 }]),
+      ]);
+      expectAllNumbersFinite(absurd);
+      expect(absurd).toEqual(depthOnly);
     }
   });
 

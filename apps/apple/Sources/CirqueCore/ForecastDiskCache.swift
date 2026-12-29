@@ -21,7 +21,7 @@ public struct CachedDashboardEntry: Codable, Sendable, Equatable {
 }
 
 public actor ForecastDiskCache {
-    private let directoryURL: URL
+    public nonisolated let directoryURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -58,7 +58,12 @@ public actor ForecastDiskCache {
         guard let data = try? Data(contentsOf: url) else {
             return nil
         }
-        return try? decoder.decode(CachedForecastEntry.self, from: data)
+        guard let entry = try? decoder.decode(CachedForecastEntry.self, from: data),
+              // Earlier app versions saved the API's invented outage forecasts
+              entry.forecast.provenance.cacheStatus != .fallback else {
+            return nil
+        }
+        return entry
     }
 
     public func saveDashboard(_ dashboard: DashboardResponse, key: String = "default", cachedAt: Date = Date()) throws {

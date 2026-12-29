@@ -699,6 +699,30 @@ test("completeResortSlug bounds query length, filters non-string/invalid slugs, 
   );
 });
 
+test("get_point_forecast forwards region like the API and web, and validates it", async () => {
+  const seen: URL[] = [];
+  await withMockServer(
+    (url) => {
+      seen.push(url);
+      return Response.json({}, { status: 404 });
+    },
+    async (client) => {
+      await client.callTool({
+        name: "get_point_forecast",
+        arguments: { lat: 40.5885, lon: -111.637, name: "Twin Peaks", region: " Wasatch " },
+      });
+      expect(seen.at(-1)?.searchParams.get("region")).toBe("Wasatch");
+
+      const before = seen.length;
+      const tooLong = await client
+        .callTool({ name: "get_point_forecast", arguments: { lat: 1, lon: 1, region: "x".repeat(129) } })
+        .catch(() => ({ isError: true }));
+      expect(tooLong.isError).toBe(true);
+      expect(seen).toHaveLength(before);
+    },
+  );
+});
+
 test("get_point_forecast returns compact bands in structured data and preserves _meta.bands for compatibility", async () => {
   await withMockServer(
     (url) => {
@@ -769,14 +793,16 @@ test("slugsInputSchema trims array elements, deduplicates, scales CSV max length
       expect(csvRes.isError).toBeFalsy();
       expect(seenQueries.at(-1)).toBe("/v1/compare?slugs=alta%2Csnowbird");
 
-      // Long CSV over 1000 chars but <= 40 valid slugs succeeds for get_snow_dashboard
+      // Long CSV over 1000 chars is rejected for get_snow_dashboard, matching the API
       const twentyLongSlugs = Array.from({ length: 20 }, (_, i) => `resort-${String(i).padStart(2, "0")}-${"x".repeat(50)}`).join(",");
       expect(twentyLongSlugs.length).toBeGreaterThan(1000);
+      const countBeforeLong = seenQueries.length;
       const longCsvRes = await client.callTool({
         name: "get_snow_dashboard",
         arguments: { slugs: twentyLongSlugs },
-      });
-      expect(longCsvRes.isError).toBeFalsy();
+      }).catch(() => ({ isError: true }));
+      expect(longCsvRes.isError).toBe(true);
+      expect(seenQueries).toHaveLength(countBeforeLong);
 
       // Negative slugsInputSchema bounds tests: >15 slugs, invalid slug in array, >40 slugs
       const sixteenSlugs = Array.from({ length: 16 }, (_, i) => `resort-${i}`);
@@ -790,6 +816,8 @@ test("slugsInputSchema trims array elements, deduplicates, scales CSV max length
       const fortyOneSlugs = Array.from({ length: 41 }, (_, i) => `resort-${i}`);
       const overDashMax = await client.callTool({ name: "get_snow_dashboard", arguments: { slugs: fortyOneSlugs } }).catch(() => ({ isError: true }));
       expect(overDashMax.isError).toBe(true);
+      const sixteenDash = await client.callTool({ name: "get_snow_dashboard", arguments: { slugs: sixteenSlugs } }).catch(() => ({ isError: true }));
+      expect(sixteenDash.isError).toBe(true);
       expect(seenQueries).toHaveLength(countBeforeInvalid);
 
       // Prompt args reject whitespace-only and overly long inputs
@@ -1060,6 +1088,67 @@ test("get_accuracy_summary validates shapes and exposes per-section errors on pa
           liveSummary: { reason: "upstream_unavailable", message: expect.any(String) },
         },
       });
+    },
+  );
+});
+
+test("observations tools and resources turn missing placeholders into null without mutating input", async () => {
+  const payload = {
+    resortSlug: "alta",
+    updatedAt: checkedAt,
+    stations: [
+      {
+        stationId: "765:UT:SNTL",
+        stationName: "Alta Collins",
+        snowDepthCm: 0,
+        snow24hCm: 0,
+        missing: ["snowDepthCm", "snow24hCm", 42, null],
+      },
+      {
+        stationId: "no-array-missing",
+        snowDepthCm: 0,
+        missing: "not-an-array",
+      },
+      null,
+      "malformed-station",
+    ],
+  };
+
+  await withMockServer(
+    (url) => {
+      if (url.pathname === "/v1/resorts/alta/observations") return Response.json(payload);
+      return Response.json({}, { status: 404 });
+    },
+    async (client) => {
+      const tool = await client.callTool({
+        name: "get_resort_observations",
+        arguments: { resort: "alta" },
+      });
+      const data = (tool.structuredContent as { data: Record<string, unknown> }).data;
+      const stations = data.stations as Array<Record<string, unknown> | null | string>;
+      expect(stations[0]).toMatchObject({
+        stationId: "765:UT:SNTL",
+        snowDepthCm: null,
+        snow24hCm: null,
+      });
+      expect(stations[1]).toEqual({
+        stationId: "no-array-missing",
+        snowDepthCm: 0,
+        missing: "not-an-array",
+      });
+      expect(stations[2]).toBeNull();
+      expect(stations[3]).toBe("malformed-station");
+      expect((payload.stations[0] as { snowDepthCm: number }).snowDepthCm).toBe(0);
+
+      const resource = await client.readResource({ uri: "cirque://resorts/alta/observations" });
+      const parsed = JSON.parse(
+        resource.contents[0] && "text" in resource.contents[0] ? resource.contents[0].text : "{}",
+      );
+      expect(parsed.stations[0]).toMatchObject({
+        snowDepthCm: null,
+        snow24hCm: null,
+      });
+      expect(parsed.stations[1]).toMatchObject({ snowDepthCm: 0, missing: "not-an-array" });
     },
   );
 });

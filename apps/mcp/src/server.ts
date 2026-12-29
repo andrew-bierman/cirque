@@ -34,6 +34,8 @@ const MESSAGES: Record<string, string> = {
   upstream_unavailable: "The Cirque API did not answer in time. Try again shortly.",
   forecast_unavailable:
     "Weather models could not be reached and there is no recent forecast. Do not estimate conditions. Try again in a few minutes.",
+  track_record_unavailable:
+    "The record of past forecasts could not be read. This says nothing about how accurate they were. Try again in a few minutes.",
   invalid_response: "The Cirque API returned data in an unexpected shape, so nothing is reported.",
   response_too_large: "The Cirque API response was too large to return safely.",
   invalid_slug: "That resort identifier is not valid. Use a lowercase slug such as alta.",
@@ -250,11 +252,15 @@ function isValidLiveSummaryData(data: JsonObject): boolean {
   return hasCanonicalShape || hasCountShape;
 }
 
-function isForecastUnavailable(body: string): boolean {
+const UNAVAILABLE_REASONS = ["forecast_unavailable", "track_record_unavailable"];
+
+/** The reason in a 503 body, when it is one the API is known to send. */
+function readUnavailableReason(body: string): string | undefined {
   try {
-    return obj.safeParse(JSON.parse(body)).data?.error === "forecast_unavailable";
+    const error = obj.safeParse(JSON.parse(body)).data?.error;
+    return UNAVAILABLE_REASONS.find((reason) => reason === error);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -308,7 +314,7 @@ function boundedResourceJson(uri: URL, value: JsonObject, onOversized: () => Jso
     : resourceJson(uri, serialized);
 }
 
-function apiOrigin(value: string): URL {
+export function apiOrigin(value: string = DEFAULT_API): URL {
   const base = new URL(value);
   const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
   if (
@@ -424,9 +430,8 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       if (!res.ok) {
         if (res.status === 503 && res.body && res.headers.get("content-type")?.includes("json")) {
           const body = await readApiBody(res.body);
-          if (body.ok && isForecastUnavailable(body.text)) {
-            return { source, reason: "forecast_unavailable" } as const;
-          }
+          const reason = body.ok ? readUnavailableReason(body.text) : undefined;
+          if (reason) return { source, reason };
         } else {
           await res.body?.cancel().catch(() => {});
         }
@@ -595,13 +600,14 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
   );
 
   function slugsInputSchema(maxItems: number) {
-    const maxCsvLength = maxItems * 102;
+    // Match the API's 1000-character cap on the combined `slugs` query string.
+    const maxCsvLength = Math.min(maxItems * 102, 1000);
     return z.union([
       z
         .string()
         .trim()
         .min(1)
-        .max(maxCsvLength)
+        .max(maxCsvLength, { message: "slugs must be at most 1000 characters combined" })
         .refine(
           (value) => {
             const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -613,7 +619,13 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           },
           { message: `slugs must be a comma-separated list of 1-${maxItems} valid resort identifiers` },
         ),
-      z.array(trimmedIdentifier).min(1).max(maxItems),
+      z
+        .array(trimmedIdentifier)
+        .min(1)
+        .max(maxItems)
+        .refine((value) => formatSlugsQuery(value).length <= 1000, {
+          message: "slugs must be at most 1000 characters combined",
+        }),
     ]);
   }
 
@@ -624,13 +636,32 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     return [...new Set(parts)].join(",");
   }
 
+  /**
+   * Splits a slug list into the `slugs` query strings the API accepts: at most 15 slugs and at
+   * most 1000 characters per request. Order is kept so a chunk never contains a partial slug list.
+   */
+  function chunkSlugsForCompare(slugs: readonly string[]): string[] {
+    const chunks: string[] = [];
+    let current: string[] = [];
+    for (const slug of slugs) {
+      if (current.length >= 15 || [...current, slug].join(",").length > 1000) {
+        chunks.push(current.join(","));
+        current = [slug];
+      } else {
+        current.push(slug);
+      }
+    }
+    if (current.length > 0) chunks.push(current.join(","));
+    return chunks;
+  }
+
   server.registerTool(
     "get_snow_dashboard",
     {
       title: "Get Snowfall Dashboard",
       description: "Read the ranked snow forecast dashboard across tracked resorts, optionally filtered by resort slugs and limited to top leaders. Resorts in unavailableSlugs have no current forecast; that does not mean no snow. Resorts marked stale show an older forecast, made at generatedAt.",
       inputSchema: z.object({
-        slugs: slugsInputSchema(40).optional(),
+        slugs: slugsInputSchema(15).optional(),
         limit: z.number().int().min(1).max(100).optional(),
       }),
       annotations: readOnly,
@@ -669,14 +700,16 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         lon: z.number().min(-180).max(180),
         elevationM: z.number().min(-500).max(9000).optional(),
         name: z.string().trim().min(1).max(100).optional(),
+        region: z.string().trim().min(1).max(128).optional(),
         timezone: z.string().trim().min(1).max(100).optional(),
       }),
       annotations: readOnly,
     },
-    async ({ lat, lon, elevationM, name, timezone }, ctx) => {
+    async ({ lat, lon, elevationM, name, region, timezone }, ctx) => {
       const query: Record<string, string> = { lat: String(lat), lon: String(lon) };
       if (elevationM !== undefined) query.elevationM = String(elevationM);
       if (name !== undefined) query.name = name;
+      if (region !== undefined) query.region = region;
       if (timezone !== undefined) query.timezone = timezone;
       const res = await get("/v1/forecast/point", query, false, ctx.mcpReq.signal);
       if (!res.data) return result(res);
@@ -708,6 +741,23 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
         ? ALERT_NOTES[status]
         : UNKNOWN_ALERT_STATUS_NOTE;
       return result({ source: res.source, data: res.data, note });
+    },
+  );
+
+  server.registerTool(
+    "get_resort_track_record",
+    {
+      title: "Get Forecast Track Record",
+      description: "Read how recent Cirque 24-hour forecasts for a resort compared with the snow that then fell, one per day for up to 14 days. Always report truthNote with the numbers. When truth is model_analysis, observedCm is an estimate, not a measurement. A null score means there is nothing to score yet, not a poor result.",
+      inputSchema: z.object({ resort: identifier }),
+      annotations: readOnly,
+    },
+    async ({ resort }, ctx) => {
+      const res = await get(`/v1/resorts/${resort}/track-record`, undefined, false, ctx.mcpReq.signal);
+      if (res.data && (typeof res.data.truthNote !== "string" || typeof res.data.headline !== "string" || !Array.isArray(res.data.days))) {
+        return result({ source: res.source, reason: "invalid_response" });
+      }
+      return result(res);
     },
   );
 
@@ -747,7 +797,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     {
       title: "Evaluate Powder Alert Rules",
       description:
-        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts. Resorts in unavailableSlugs were not checked. Resorts in staleSlugs were checked against an older forecast.",
+        "Check powder alert rules you supply against Cirque's current mid-mountain forecasts. A resort matches when its 24h p50 snowfall (cm) and powder score both meet at least one enabled rule. The server stores no rules or user state; pass them on each call. resortSlug null or omitted watches every compared resort. Same semantics as the Cirque web and mobile powder alerts. Resorts in unavailableSlugs were not checked. Resorts in staleSlugs were checked against an older forecast. Rules scoped to more resorts than one compare request allows are split across requests, and the call fails rather than answering for only part of them.",
       inputSchema: z.object({
         rules: z.array(powderAlertRuleInput).min(1).max(MAX_POWDER_ALERT_RULES),
         slugs: slugsInputSchema(15).optional(),
@@ -767,14 +817,24 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       const scoped = enabled.length > 0 && enabled.every((rule) => rule.resortSlug !== null)
         ? [...new Set(enabled.map((rule) => rule.resortSlug as string))]
         : [];
-      const query: Record<string, string> = {};
-      if (slugs !== undefined) query.slugs = formatSlugsQuery(slugs);
-      else if (scoped.length > 0 && scoped.length <= 15) query.slugs = scoped.join(",");
-      const res = await get("/v1/compare", query, true, ctx.mcpReq.signal);
-      if (!res.data || !Array.isArray(res.data.results)) {
-        return result({ source: res.source, reason: res.data ? "invalid_response" : res.reason });
+      const requested =
+        slugs !== undefined ? formatSlugsQuery(slugs).split(",").filter(Boolean) : scoped;
+      // Every requested resort has to be compared, so a long list is split across requests
+      // instead of silently falling back to the API's default set.
+      const queries: Array<Record<string, string>> =
+        requested.length > 0 ? chunkSlugsForCompare(requested).map((csv) => ({ slugs: csv })) : [{}];
+      const responses = await Promise.all(
+        queries.map((query) => get("/v1/compare", query, true, ctx.mcpReq.signal)),
+      );
+      const failed = responses.find((res) => !res.data || !Array.isArray(res.data.results));
+      // A partial answer would read as a check of every rule, so one failed request fails the call.
+      if (failed) {
+        return result({ source: failed.source, reason: failed.data ? "invalid_response" : failed.reason });
       }
-      const candidates = res.data.results.filter(
+      const compared = responses.flatMap((res) =>
+        Array.isArray(res.data?.results) ? res.data.results : [],
+      );
+      const candidates = compared.filter(
         (item): item is JsonObject & PowderAlertCandidate =>
           !!item &&
           typeof item === "object" &&
@@ -803,15 +863,29 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
           )
           .map((rule) => rule.id),
       }));
-      const { unavailableSlugs } = res.data;
+      const unavailableSlugs = [
+        ...new Set(
+          responses.flatMap((res) => {
+            const value = res.data?.unavailableSlugs;
+            return Array.isArray(value) ? value.filter((slug): slug is string => typeof slug === "string") : [];
+          }),
+        ),
+      ];
       const staleSlugs = candidates.filter(isStale).map((item) => item.slug);
+      const source =
+        responses.length === 1
+          ? responses[0]?.source
+          : {
+              urls: responses.map((res) => res.source.url),
+              retrievedAt: responses[responses.length - 1]?.source.retrievedAt,
+            };
       return result({
-        source: res.source,
+        source,
         data: {
           evaluated: candidates.length,
           matches,
           ...(staleSlugs.length > 0 ? { staleSlugs } : {}),
-          ...(unavailableSlugs ? { unavailableSlugs } : {}),
+          ...(unavailableSlugs.length > 0 ? { unavailableSlugs } : {}),
         },
         note: rankingNote(candidates),
       });
