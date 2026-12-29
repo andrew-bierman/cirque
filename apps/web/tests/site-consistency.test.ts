@@ -43,9 +43,11 @@ describe("site and model consistency", () => {
     expect(CIRQUE_HEALTH_MODEL_VERSION).toBe("cirque-3.0-conus / cirque-3.0-global");
 
     const cacheTs = readFileSync(path.join(REPO_ROOT, "apps/api/src/storage/cache.ts"), "utf8");
+    const ledgerTs = readFileSync(path.join(REPO_ROOT, "apps/api/src/storage/ledger.ts"), "utf8");
     const healthTs = readFileSync(path.join(REPO_ROOT, "apps/api/src/routes/health.ts"), "utf8");
     expect(cacheTs).not.toContain("Cirque Edge ML v3");
-    expect(cacheTs).toContain("CIRQUE_MODEL_DISPLAY_NAME");
+    expect(ledgerTs).not.toContain("Cirque Edge ML v3");
+    expect(ledgerTs).toContain("CIRQUE_MODEL_DISPLAY_NAME");
     expect(healthTs).toContain("CIRQUE_HEALTH_MODEL_VERSION");
   });
 
