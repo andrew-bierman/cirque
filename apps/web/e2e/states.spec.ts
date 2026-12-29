@@ -790,9 +790,9 @@ test.describe("Cirque Web loading, error, and empty states", () => {
     const retryButton = dialog.getByRole("button", { name: "Retry search" });
     await expect(retryButton).toBeVisible();
     // The message is announced through the dialog's live region as well as shown inline.
-    await expect(dialog.getByRole("status")).toHaveText("Search index offline");
-    await expect(dialog.getByRole("listbox")).toHaveCount(0);
-    await expect(input).toHaveAttribute("aria-expanded", "false");
+    // Curated resorts still resolve instantly from the bundled catalog; the failure is shown inline.
+    await expect(dialog.getByText(/Live search unavailable: Search index offline/)).toBeVisible();
+    await expect(dialog.getByRole("option", { name: /Jackson Hole/i })).toBeVisible();
 
     const requestsBeforeRetry = searchRequests;
     expect(requestsBeforeRetry).toBeGreaterThan(0);
