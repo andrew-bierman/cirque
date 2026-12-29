@@ -26,6 +26,14 @@ gradle -p apps/android :app:lintDebug :app:assembleRelease
 gradle -p apps/android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 ```
 
+### Emulator tests
+
+The `:e2e` module drives the R8-shrunk app on a device or emulator. The app's `e2e` build type is the release build pointed at a stub API on the device, which serves `packages/contracts/fixtures`.
+
+```bash
+gradle -p apps/android :e2e:connectedE2eAndroidTest
+```
+
 ## Architecture
 
 - **`MainActivity.kt` / `ui/CirqueApp.kt`**: Edge-to-edge Material 3 app shell with five bottom-bar tabs (`Mountains`, `Compare`, `Map`, `Accuracy`, `Settings`) and a resort/point forecast screen wired with `BackHandler` for system back navigation.
@@ -41,8 +49,10 @@ gradle -p apps/android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug 
 - **Mountains & Global Search**: Curated resort directory, active storm tracker summary, local saved favorites (zero hardcoded defaults), and global point-forecast search.
 - **Resort & Point Forecasts**: Base/Mid/Summit elevation bands, p10–p90 snowfall spread, 7-day forecast cards, past-24h SNOTEL station observations, and expandable Models & Physics breakdown.
 - **Ski-Access Travel Corridors**: Fail-closed road/traction/closure/alert status cards for Little Cottonwood Canyon (`alta`, `snowbird`), Big Cottonwood Canyon (`brighton`, `solitude`), and I-80 Donner Pass (`palisades-tahoe`), including Caltrans sampled chain-control checkpoints and safe external agency links.
+- **Map**: Region map whose pins work with touch, TalkBack and a keyboard, plus a list of the same resorts.
+- **Forecast Track Record**: Recent 24-hour forecasts beside the snow that fell.
 - **Accuracy & Verification**: Plain-English summary, live D1 SNOTEL verification metrics, and offline holdout scorecard.
-- **Offline & Personalization**: Offline disk caching with stale-cache banner, Imperial/Metric units, and Material You / System / Light / Dark theming.
+- **Offline & Personalization**: Saved forecasts shown at once with their age, Imperial/Metric units, and Material You / System / Light / Dark theming.
 
 ## Play Store Release Readiness
 

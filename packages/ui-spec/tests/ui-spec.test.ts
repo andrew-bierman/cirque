@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { getResortBySlug } from "@cirque/contracts";
-import { buildFallbackForecast } from "@cirque/weather-core";
+import { buildFallbackForecast } from "@cirque/weather-core/testing";
 import {
   type CirqueUiSpec,
   CirqueUiSpecSchema,
@@ -181,5 +181,23 @@ describe("@cirque/ui-spec", () => {
     for (const badSpec of invalidCases) {
       expect(CirqueUiSpecSchema.safeParse(badSpec).success).toBe(false);
     }
+  });
+
+  it("keeps multi-line metric / key-value / section text on a single Markdown line", () => {
+    const spec: CirqueUiSpec = CirqueUiSpecSchema.parse({
+      root: "root",
+      elements: {
+        root: { type: "Stack", props: { direction: "vertical", gap: "md" }, children: ["s", "m", "kv"] },
+        s: { type: "Section", props: { title: "Line one\nLine two" } },
+        m: { type: "Metric", props: { label: "Wind\n", value: "20\r\nkph", detail: "   " } },
+        kv: { type: "KeyValueList", props: { items: [{ label: "A", value: "x\n- injected" }] } },
+      },
+    });
+    const md = renderUiSpecToMarkdown(spec);
+    expect(md).toContain("## Line one Line two");
+    expect(md).toContain("- **Wind:** 20 kph\n");
+    expect(md).not.toContain("kph —");
+    expect(md).toContain("- **A:** x - injected");
+    expect(md.split("\n").filter((l) => l.startsWith("- ")).length).toBe(2);
   });
 });

@@ -9,6 +9,7 @@ import {
 import { buildForecastBriefingSpec, renderUiSpecToMarkdown } from "@cirque/ui-spec";
 import whitePaperMarkdown from "../../../../docs/research/cirque-mountain-snowfall-paper.md?raw";
 import engineeringOverviewMarkdown from "../../../../docs/research/how-cirque-works.md?raw";
+import { getEnvApiBaseUrl } from "./api";
 import {
   type DocBlock,
   type StructuredPageDoc,
@@ -20,7 +21,6 @@ import { CIRQUE_BENCHMARKS, HOLDOUT_METRICS } from "./site-content";
 type ResortCatalogItem = (typeof RESORTS_CATALOG)[number];
 
 const SITE_ORIGIN = "https://cirque.ski";
-const DEFAULT_API_ORIGIN = "https://api.cirque.ski";
 
 export type LlmFormat = "md" | "json";
 
@@ -340,7 +340,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
           { type: "heading", level: 2, text: "Top Ranked Resorts" },
           {
             type: "table",
-            headers: ["Resort", "Region", "24h Snow", "48h Snow", "7d Snow", "Wind Risk"],
+            headers: ["Resort", "Region", "24h Snow", "48h Snow", "7d Snow", "Wind Risk", "Forecast Made"],
             rows: items.slice(0, 20).map((r) => [
               r.name,
               r.region,
@@ -348,6 +348,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
               formatSnowRange(r.snow48h.p10Cm, r.snow48h.p50Cm, r.snow48h.p90Cm),
               formatSnowRange(r.snow7d.p10Cm, r.snow7d.p50Cm, r.snow7d.p90Cm),
               r.windHoldRisk,
+              r.generatedAt ? `${r.generatedAt}${r.stale ? " (old)" : ""}` : "unknown",
             ]),
           },
         );
@@ -355,6 +356,15 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
         blocks.push({
           type: "paragraph",
           text: `Live dashboard rankings unavailable right now; query \`${apiOrigin}/v1/dashboard\` directly.`,
+        });
+      }
+
+      const unavailableSlugs = new Set(dashboard?.unavailableSlugs);
+      if (unavailableSlugs.size > 0) {
+        const names = RESORTS_CATALOG.filter(({ slug }) => unavailableSlugs.has(slug));
+        blocks.push({
+          type: "paragraph",
+          text: `No current forecast: ${names.map(({ name }) => name).join(", ")}.`,
         });
       }
 
@@ -487,7 +497,7 @@ export function isEligibleLlmRoute(pathname: string): boolean {
 
 export async function buildLlmPageDocument(
   pagePath: string,
-  apiOrigin: string = DEFAULT_API_ORIGIN,
+  apiOrigin: string = getEnvApiBaseUrl(),
 ): Promise<LlmPageDocument | null> {
   const spec = PAGE_MAP.get(pagePath);
   if (spec) {

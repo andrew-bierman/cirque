@@ -1,5 +1,6 @@
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
+import { getOldRankingLabel } from "@/lib/data-source";
 import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
@@ -21,10 +22,12 @@ export function buildCompareColumns({
   savedCuratedSlugs,
   unit,
   onToggleSaveMountain,
+  now,
 }: {
   savedCuratedSlugs: ReadonlySet<string>;
   unit: UnitSystem;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
+  now: number | null;
 }): LegacyColumnDef<CompareResortItem>[] {
   return [
     columnHelper.accessor("name", {
@@ -33,6 +36,7 @@ export function buildCompareColumns({
       cell: ({ row }) => {
         const item = row.original;
         const isSaved = savedCuratedSlugs.has(item.slug);
+        const oldLabel = getOldRankingLabel(item, now);
         return (
           <div className="flex items-center gap-2.5">
             <button
@@ -71,6 +75,7 @@ export function buildCompareColumns({
               </p>
               <p className="text-xs text-ink-secondary tabular-nums">
                 {item.region} • Mid {formatElevation(item.midElevationM, unit)}
+                {oldLabel && ` • ${oldLabel}`}
               </p>
             </Link>
           </div>

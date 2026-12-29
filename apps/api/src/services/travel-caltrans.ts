@@ -1,10 +1,24 @@
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { createScopedTtlCache } from "../routes/runtime";
 import type { Env } from "../types";
+import {
+  isNwsSnapshotFresh,
+  parseNwsZoneAlerts,
+  readTravelR2Snapshot,
+  refreshNwsZoneAlertsSnapshot,
+} from "./travel-nws";
 import type { TravelProvider, TravelResult } from "./travel-status";
 
 export const CALTRANS_CHAIN_FEED = "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json";
 export const CALTRANS_CHAIN_SNAPSHOT = "travel/caltrans/d3-chain-controls.json";
+/**
+ * NOAA/NWS public-domain forecast zones covering I-80 Donner Pass checkpoints:
+ * CAZ133 (Kingvale 39.3174,-120.4310 & Donner Summit 39.3182,-120.3294) and
+ * CAZ072 (Donner Lake Interchange 39.3279,-120.2330).
+ */
+export const NWS_DONNER_ALERTS_FEED =
+  "https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133";
+export const CALTRANS_NWS_SNAPSHOT = "travel/caltrans/nws-donner-alerts.json";
 const QUICKMAP = "https://quickmap.dot.ca.gov/";
 const FRESH_MS = 5 * 60_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -70,14 +84,18 @@ async function fetchQualifiedCaltransPayload(
 ): Promise<{ payload: unknown; rawText: string } | null> {
   try {
     const response = await fetcher(CALTRANS_CHAIN_FEED, {
-      redirect: "error",
+      // Workers rejects "error". A redirect answer is not ok, so it still counts as a failure
+      redirect: "manual",
       headers: { "User-Agent": "CirqueWeather/1.0 (+https://cirque.ski)" },
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return null;
     const rawText = await response.text();
     if (rawText.length > MAX_RESPONSE_BYTES) return null;
-    return { payload: JSON.parse(rawText) as unknown, rawText };
+    const payload = JSON.parse(rawText) as unknown;
+    // A body without rows must not replace the last good snapshot
+    if (!Array.isArray(object(payload)?.data)) return null;
+    return { payload, rawText };
   } catch {
     return null;
   }
@@ -101,37 +119,66 @@ export async function refreshCaltransChainSnapshot(
   return fetched.payload;
 }
 
+export async function refreshCaltransNwsSnapshot(
+  env: Env,
+  fetcher: FetcherLike = (input, init) => fetch(input, init),
+): Promise<unknown> {
+  return refreshNwsZoneAlertsSnapshot(
+    env,
+    NWS_DONNER_ALERTS_FEED,
+    CALTRANS_NWS_SNAPSHOT,
+    fetcher,
+  );
+}
+
 export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): TravelProvider {
   const readCachedCanary = createScopedTtlCache<unknown>(60_000);
   const readCachedR2Refresh = createScopedTtlCache<unknown>(60_000);
+  const readCachedNwsRefresh = createScopedTtlCache<unknown>(60_000, {
+    isEmpty: (value) => value === null,
+  });
   return {
     async read(corridor, env) {
       const now = clock();
       let payload: unknown = null;
+      let nwsPayload: unknown = null;
       if (env.ENVIRONMENT === "development" && env.CALTRANS_CHAIN_CANARY === "true") {
         payload = await readCachedCanary(now, () =>
           fetchQualifiedCaltransPayload(fetcher).then((res) => res?.payload ?? null),
         );
       } else if (env.FORECAST_BUCKET) {
-        try {
-          const data = await env.FORECAST_BUCKET.get(CALTRANS_CHAIN_SNAPSHOT);
-          // Web imports the API types with a minimal R2 declaration. Require
-          // Workers' actual size metadata before reading a snapshot.
-          if (data && "size" in data && typeof data.size === "number" &&
-              Number.isFinite(data.size) && data.size >= 0 && data.size <= MAX_RESPONSE_BYTES) {
-            payload = await data.json();
-          }
-        } catch { /* unavailable; handled below */ }
+        const [chainSnap, nwsSnap] = await Promise.all([
+          (async () => {
+            try {
+              const data = await env.FORECAST_BUCKET!.get(CALTRANS_CHAIN_SNAPSHOT);
+              // Web imports the API types with a minimal R2 declaration. Require
+              // Workers' actual size metadata before reading a snapshot.
+              if (data && "size" in data && typeof data.size === "number" &&
+                  Number.isFinite(data.size) && data.size >= 0 && data.size <= MAX_RESPONSE_BYTES) {
+                return await data.json();
+              }
+            } catch { /* unavailable; handled below */ }
+            return null;
+          })(),
+          readTravelR2Snapshot(env, CALTRANS_NWS_SNAPSHOT),
+        ]);
+        payload = chainSnap;
+        nwsPayload = nwsSnap.payload;
 
         const initialCheckpoints = parseCaltransCheckpoints(payload, now) ?? [];
         const hasFreshCheckpoint = initialCheckpoints.some((cp) => cp.fresh);
-        if (!hasFreshCheckpoint && typeof env.FORECAST_BUCKET.put === "function") {
-          const refreshedPayload = await readCachedR2Refresh(now, () =>
-            refreshCaltransChainSnapshot(env, fetcher),
-          );
-          if (refreshedPayload !== null) {
-            payload = refreshedPayload;
-          }
+        const nwsFresh = isNwsSnapshotFresh(nwsPayload, nwsSnap.uploadedMs, now);
+        if (typeof env.FORECAST_BUCKET.put === "function") {
+          const [refreshedPayload, refreshedNws] = await Promise.all([
+            !hasFreshCheckpoint
+              ? readCachedR2Refresh(now, () => refreshCaltransChainSnapshot(env, fetcher))
+              : Promise.resolve(null),
+            !nwsFresh
+              ? readCachedNwsRefresh(now, () => refreshCaltransNwsSnapshot(env, fetcher))
+              : Promise.resolve(null),
+          ]);
+          if (refreshedPayload !== null) payload = refreshedPayload;
+          if (refreshedNws !== null) nwsPayload = refreshedNws;
         }
       }
       const checkpoints = parseCaltransCheckpoints(payload, now) ?? [];
@@ -150,11 +197,32 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
         ...(active.length ? {} : { reason: checkpoints.length === 0 ? "no_qualified_snapshot_or_match"
           : latestFresh === null ? "stale_or_unverifiable_snapshot" : "checkpoint_data_cannot_establish_corridor_clearance" }),
       };
+      const nws = parseNwsZoneAlerts(nwsPayload, now);
+      const alerts: TravelResult["alerts"] =
+        nws.items.length > 0
+          ? {
+              status: "reported",
+              items: nws.items,
+              source: {
+                url: NWS_DONNER_ALERTS_FEED,
+                updatedAt: nws.latestUpdatedAt,
+              },
+            }
+          : {
+              status: "unknown",
+              items: [],
+              source:
+                nwsPayload !== null
+                  ? { url: NWS_DONNER_ALERTS_FEED, updatedAt: null }
+                  : source,
+              reason:
+                nwsPayload !== null ? "no_active_alerts_reported" : unknown,
+            };
       return {
         corridor, checkedAt: iso(now), traction,
         road: { status: "unknown", observations: [], source, reason: unknown },
         closure: { status: "unknown", events: [], source, reason: unknown },
-        alerts: { status: "unknown", items: [], source, reason: unknown },
+        alerts,
       };
     },
   };

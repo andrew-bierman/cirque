@@ -8,6 +8,7 @@ import com.biermancollective.cirque.data.CirquePreferences
 import com.biermancollective.cirque.data.ForecastDiskCache
 import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.ui.CirqueViewModel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,7 +84,8 @@ abstract class CirqueViewModelTestBase {
     protected fun makeDiskCache(
         cacheDir: File = File(tempDir, "cache_${UUID.randomUUID()}"),
         clock: () -> Long = System::currentTimeMillis,
-    ): ForecastDiskCache = ForecastDiskCache(cacheDir = cacheDir, clock = clock)
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): ForecastDiskCache = ForecastDiskCache(cacheDir = cacheDir, clock = clock, ioDispatcher = ioDispatcher)
 
     protected fun makeViewModel(
         okHttp: OkHttpClient,

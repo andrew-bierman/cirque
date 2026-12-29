@@ -353,3 +353,33 @@ test("evaluatePowderAlerts respects resort scope and enabled state", () => {
 test("evaluatePowderAlerts lists a resort once when several rules match", () => {
   expect(alertSlugs(alertRule(), alertRule({ id: "deep", resortSlug: "deep" }))).toEqual(["deep", "at-threshold"]);
 });
+
+test("summarizeBands drops non-finite metrics and empty nested ranges", () => {
+  const summary = summarizeBands({
+    base: {
+      band: "base",
+      elevationM: 2500,
+      elevationFt: Number.POSITIVE_INFINITY,
+      snowOvernightCm: Number.NaN,
+      snow24h: { p10Cm: 5, p50Cm: Number.NaN, p90Cm: 12, extra: true },
+      currentTempC: Number.NaN,
+      snowQuality: "blower",
+      powderScore: 7,
+      hourly: [{ snowfallCm: 1 }],
+    },
+    mid: {
+      snow48h: { p10Cm: Number.POSITIVE_INFINITY, p50Cm: Number.NaN, p90Cm: Number.NEGATIVE_INFINITY },
+    },
+    summit: { onlyUnknownField: "ignored" },
+  });
+  expect(summary).toEqual({
+    base: {
+      band: "base",
+      elevationM: 2500,
+      snow24h: { p10Cm: 5, p90Cm: 12 },
+      snowQuality: "blower",
+      powderScore: 7,
+    },
+  });
+  expect(summarizeBands({ base: { hourly: [] } })).toBeUndefined();
+});

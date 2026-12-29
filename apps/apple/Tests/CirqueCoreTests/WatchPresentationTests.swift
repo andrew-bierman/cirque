@@ -135,17 +135,17 @@ struct WatchDataStatusTests {
     @Test("Cached data shows its age, and reports a failure only once the refresh ends")
     func cachedShowsAge() {
         let source = ForecastSource.cached(now.addingTimeInterval(-7200))
-        #expect(WatchDataStatus.label(for: source, isRefreshing: true, now: now) == "Cached 2h ago · Updating…")
+        #expect(WatchDataStatus.label(for: source, isRefreshing: true, now: now) == "Cached 2 h ago · Updating…")
         #expect(
             WatchDataStatus.label(for: source, isRefreshing: false, now: now)
-                == "Couldn't refresh · Cached 2h ago"
+                == "Couldn't refresh · Cached 2 h ago"
         )
     }
 
     @Test("A cache date ahead of the clock does not produce a negative age")
     func futureCacheDate() {
         let source = ForecastSource.cached(now.addingTimeInterval(600))
-        #expect(WatchDataStatus.label(for: source, isRefreshing: true, now: now) == "Cached <1m ago · Updating…")
+        #expect(WatchDataStatus.label(for: source, isRefreshing: true, now: now) == "Cached 1 min ago · Updating…")
     }
 
     @Test("Dashboard source")

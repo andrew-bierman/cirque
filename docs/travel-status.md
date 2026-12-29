@@ -73,8 +73,15 @@ and [code chart](https://cwwp2.dot.ca.gov/documentation/cc/cc-chart.html).
 Source freshness is measured from the point's last record timestamp, translated
 from Pacific wall time to UTC, not the older timestamp when a sign last changed.
 Ambiguous DST wall times, future timestamps, and records older than five minutes
-cannot establish a requirement. This canary does not parse road weather, travel
-alerts or closures from the point feed.
+cannot establish a requirement. The chain-control feed does not cover road
+weather or closures; weather alerts (`alerts`) are sourced separately from the
+keyless NOAA/NWS public-domain zone feed
+`https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133` (verified via
+`/points/` for Kingvale & Donner Summit `CAZ133` and Donner Lake Interchange
+`CAZ072`), cached in R2 (`travel/caltrans/nws-donner-alerts.json`) with a
+30-minute freshness gate and scheduled refresh alongside the chain snapshot.
+Active non-expired zone alerts return `alerts.status: "reported"`, while empty
+snapshots remain `status: "unknown"` (`no_active_alerts_reported`).
 
 In the default path the API reads `travel/caltrans/d3-chain-controls.json` from
 the existing `FORECAST_BUCKET` R2 binding. When no fresh checkpoint is cached in
@@ -96,7 +103,16 @@ upstream calls with production settings.
 
 `GET /v1/travel/corridors/i-70-vail-pass` is registered with the `cdot`
 provider (`createCdotProvider`). Because no qualified keyless public machine
-feed is currently installed for Colorado DOT (`COtrip`), all four sections
-(`road`, `traction`, `closure`, `alerts`) return `status: "unknown"` with
-`reason: "no_qualified_keyless_feed"` and official `cotrip.org` links
-(`/list/conditions`, `/list/chain-laws`, `/list/closures`, `/list/alerts`).
+feed is currently installed for Colorado DOT (`COtrip`), `road`, `traction`,
+and `closure` return `status: "unknown"` with `reason: "no_qualified_keyless_feed"`
+and official `cotrip.org` links (`/list/conditions`, `/list/chain-laws`,
+`/list/closures`).
+
+Weather alerts (`alerts`) use the keyless, public-domain NOAA/NWS forecast zone
+feed `https://api.weather.gov/alerts/active?zone=COZ034` (verified via
+`/points/39.5303,-106.2170` for Vail Pass and `/points/39.6805,-105.9154` for
+Eisenhower-Johnson Tunnel), cached in R2 (`travel/cdot/nws-coz034-alerts.json`)
+with a 30-minute freshness gate and scheduled refresh alongside UDOT and
+Caltrans. Active, non-expired zone alerts return `alerts.status: "reported"`;
+empty snapshots remain `status: "unknown"` (`no_active_alerts_reported`) and
+never imply an all-clear.

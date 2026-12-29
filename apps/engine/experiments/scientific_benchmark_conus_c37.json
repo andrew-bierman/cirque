@@ -1,0 +1,37 @@
+{
+  "generated_at": "2026-12-29T03:12:57.172011+00:00",
+  "best_config": "b50_tw0.08_lr2e-3",
+  "best_seed": 314,
+  "best_val_pinball": 1.29435,
+  "selected_heavy_alpha": 0.11,
+  "artifact_kb": 336.33,
+  "promote": true,
+  "cirque_3_6_conus": {
+    "n": 11654,
+    "crps_cm": 2.6921,
+    "mae_cm": 4.2834,
+    "rmse_cm": 6.591,
+    "bias_cm": -1.1124,
+    "brier_6in": 0.1153,
+    "brier_12in": 0.024,
+    "coverage_80pct": 0.7991,
+    "heavy_ge30cm_cov": 0.438
+  },
+  "cirque_3_7_conus": {
+    "n": 11654,
+    "crps_cm": 2.6908,
+    "mae_cm": 4.2838,
+    "rmse_cm": 6.587,
+    "bias_cm": -1.1052,
+    "brier_6in": 0.1153,
+    "brier_12in": 0.024,
+    "coverage_80pct": 0.801,
+    "heavy_ge30cm_cov": 0.4459,
+    "dm_vs_c36": {
+      "dm_stat": 0.0989,
+      "p_value": 0.921304423166295,
+      "mean_diff": 0.00015,
+      "n_days": 169
+    }
+  }
+}

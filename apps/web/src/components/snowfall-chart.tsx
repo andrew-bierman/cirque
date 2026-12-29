@@ -1,6 +1,8 @@
+import { ChartDataTable } from "@/components/chart-data-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { type ChartText, describeSnowfall } from "@/lib/chart-text";
 import {
   FORECAST_HORIZONS,
   type ForecastHorizon,
@@ -52,6 +54,7 @@ function SnowfallChartCanvas({
   snowLabel,
   elevLabel,
   bandElevation,
+  summary,
 }: {
   data: ChartDatum[];
   windowMode: ChartWindow;
@@ -59,6 +62,7 @@ function SnowfallChartCanvas({
   snowLabel: string;
   elevLabel: string;
   bandElevation: number;
+  summary: string;
 }) {
   const {
     Area,
@@ -74,7 +78,7 @@ function SnowfallChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <div role="img" aria-label="Snowfall forecast chart" className="h-[260px] w-full">
+    <div role="img" aria-label={summary} className="h-[260px] w-full">
       <ResponsiveContainer width="100%" height={260}>
       <ComposedChart data={data} margin={{ top: 10, right: 4, left: -16, bottom: 0 }}>
         <defs>
@@ -284,6 +288,27 @@ export function SnowfallChart({
     });
   }, [band.daily, band.hourly, timezone, unit, windowMode]);
 
+  const text: ChartText = useMemo(() => {
+    const windowRange =
+      windowMode === "24h"
+        ? band.snow24h
+        : windowMode === "48h"
+          ? band.snow48h
+          : windowMode === "7d"
+            ? band.snow7d
+            : undefined;
+    const convert = (cm: number) => roundMetric(unit === "imperial" ? cmToIn(cm) : cm);
+    return describeSnowfall(
+      data,
+      windowMode,
+      { snow: snowLabel, elevation: elevLabel },
+      windowRange && {
+        low: convert(windowRange.p10Cm),
+        high: convert(windowRange.p90Cm),
+      },
+    );
+  }, [band.snow24h, band.snow48h, band.snow7d, data, elevLabel, snowLabel, unit, windowMode]);
+
   const totalCumulative = data[data.length - 1]?.cumulative ?? 0;
 
   const windowTabs = (
@@ -329,6 +354,7 @@ export function SnowfallChart({
             snowLabel={snowLabel}
             elevLabel={elevLabel}
             bandElevation={bandElevation}
+            summary={text.summary}
           />
         </Suspense>
       </div>
@@ -355,6 +381,8 @@ export function SnowfallChart({
           Selected elevation ({bandElevation.toLocaleString("en-US")} {elevLabel})
         </span>
       </div>
+
+      <ChartDataTable title="Snowfall forecast" text={text} />
     </>
   );
 

@@ -87,6 +87,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -539,6 +540,8 @@ class ComposeUiTest {
                     onRefresh = {},
                     onSelectBand = {},
                     onToggleSave = {},
+                    // While both alerts are in force.
+                    now = Instant.parse("2026-12-19T13:00:00Z").toEpochMilli(),
                 )
             }
         }

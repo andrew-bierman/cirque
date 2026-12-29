@@ -2,6 +2,7 @@ import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
+import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const METERS_TO_FEET = 3.28084;
@@ -28,7 +29,7 @@ function parseBoundedNumber(
 ): number | null {
   if (raw === undefined) return null;
   if (typeof raw === "string" && raw.trim() === "") return null;
-  const value = typeof raw === "number" ? raw : Number(raw);
+  const value = parseDecimalNumber(raw);
   if (!Number.isFinite(value) || value < min || value > max) return null;
   return value;
 }
@@ -181,7 +182,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
       });
       const forecast = applyRequestedPointMetadata(rawForecast, name, region);
       set.headers["Cache-Control"] =
-        forecast.provenance.cacheStatus === "fallback" ? "no-store" : EDGE_CACHE_CONTROL;
+        forecast.provenance.cacheStatus === "stale" ? "no-store" : EDGE_CACHE_CONTROL;
 
       return forecast;
     },
@@ -196,6 +197,11 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         timezone: t.Optional(t.String({ maxLength: 128 })),
         refresh: t.Optional(t.Union([t.String(), t.Boolean()])),
       }),
+      detail: {
+        summary: "Forecast for any point",
+        description:
+          "Model output only. When the weather models cannot be reached and no unexpired copy exists, the answer is 503 `forecast_unavailable` with `Retry-After`.",
+      },
     },
   );
 }

@@ -8,13 +8,13 @@ import {
   DEFAULT_CIRQUE_EDGE_MODEL,
   type ObjectBucketLike,
   type QuantileMlpWeights,
-  buildFallbackForecast,
   fetchResortObservations,
   generateResortForecast,
   loadEdgeModelsForCountry,
   selectModelsForResort,
   type FetcherLike,
 } from "../src/index";
+import { buildFallbackForecast } from "../src/testing";
 
 describe("@cirque/weather-core pipeline", () => {
   it("selects US, European, and global model ensembles appropriately", () => {
@@ -42,7 +42,7 @@ describe("@cirque/weather-core pipeline", () => {
     expect(jpIds).not.toContain("meteofrance_arome");
   });
 
-  it("builds a schema-valid deterministic fallback forecast respecting env overrides", () => {
+  it("builds a schema-valid deterministic sample forecast for tests respecting env overrides", () => {
     const alta = getResortBySlug("alta")!;
     const forecast = buildFallbackForecast(
       alta,
@@ -104,7 +104,7 @@ describe("@cirque/weather-core pipeline", () => {
     expect(result.observations.stations[0]?.tempC).toBeCloseTo(-10, 1);
   });
 
-  it("computes SNOTEL 24h/72h deltas by timestamp across hourly gaps and marks partial outages non-live (#356)", async () => {
+  it("computes SNOTEL 24h/72h deltas by timestamp across hourly gaps and names a silent station instead of estimating it (#356)", async () => {
     const alta = getResortBySlug("alta")!;
     const snotelStations = alta.stations.filter((s) => s.network === "SNOTEL");
     expect(snotelStations.length).toBeGreaterThanOrEqual(2);
@@ -139,7 +139,7 @@ describe("@cirque/weather-core pipeline", () => {
               },
             ],
           },
-          // Second station omitted -> triggers synthetic fallback for station 2
+          // Second station omitted -> it must be named, not estimated
         ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -148,8 +148,11 @@ describe("@cirque/weather-core pipeline", () => {
       fetchFn: partialFetch,
       now: new Date(endMs),
     });
-    expect(result.live).toBe(false);
-    expect(result.observations.stations.length).toBe(snotelStations.length);
+    expect(result.live).toBe(true);
+    expect(result.observations.stations.map((s) => s.stationId)).toEqual([primary.stationId]);
+    expect(result.observations.unavailableStations).toEqual(
+      snotelStations.slice(1).map((s) => ({ stationId: s.stationId, stationName: s.name })),
+    );
     // 41 - 35 = 6 in = 15.2 cm (nearest to -24h is -23h @ 35 in)
     expect(result.observations.stations[0]?.snow24hCm).toBeCloseTo(6 * 2.54, 1);
     // 41 - 30 = 11 in = 27.9 cm (-72h @ 30 in)

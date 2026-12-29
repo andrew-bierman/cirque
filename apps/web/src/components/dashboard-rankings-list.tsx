@@ -2,6 +2,7 @@ import { MlHoldoutLeaderboard } from "@/components/ml-holdout-leaderboard";
 import { PowderAlertsCard } from "@/components/powder-alerts-card";
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
+import { getOldRankingLabel } from "@/lib/data-source";
 import type { SavedMountain } from "@/lib/store";
 import {
   type UnitSystem,
@@ -136,15 +137,22 @@ export function DashboardQuickJumpStrip({
 export function DashboardTelemetrySidebar({
   resorts,
   items,
+  unavailableResorts,
   unit,
 }: {
   resorts: Resort[];
   items: CompareResortItem[];
+  unavailableResorts: Resort[];
   unit: UnitSystem;
 }) {
   return (
     <div className="min-w-0 space-y-5 lg:col-span-5">
-      <PowderAlertsCard resorts={resorts} items={items} unit={unit} />
+      <PowderAlertsCard
+        resorts={resorts}
+        items={items}
+        unavailableResorts={unavailableResorts}
+        unit={unit}
+      />
 
       <MlHoldoutLeaderboard variant="compact" showAccuracyLink unit={unit} />
 
@@ -196,12 +204,14 @@ export function DashboardTelemetrySidebar({
 
 export function DashboardRankingsList({
   rankedItems,
+  now,
   savedCuratedSlugs,
   selectedSlug,
   unit,
   onToggleSaveMountain,
 }: {
   rankedItems: CompareResortItem[];
+  now: number | null;
   savedCuratedSlugs: ReadonlySet<string>;
   selectedSlug: string;
   unit: UnitSystem;
@@ -214,6 +224,7 @@ export function DashboardRankingsList({
         {rankedItems.map((item, idx) => {
           const isSaved = savedCuratedSlugs.has(item.slug);
           const isSelected = item.slug === selectedSlug;
+          const oldLabel = getOldRankingLabel(item, now);
           return (
             <div
               key={item.slug}
@@ -262,6 +273,7 @@ export function DashboardRankingsList({
                   <p className="truncate text-[11px] text-ink-muted tabular-nums">
                     {item.region} · {formatElevation(item.midElevationM, unit)} ·{" "}
                     {formatSlr(item.avgSlr24h)}
+                    {oldLabel && ` · ${oldLabel}`}
                   </p>
                 </div>
               </div>
@@ -316,6 +328,7 @@ export function DashboardRankingsList({
             {rankedItems.map((item, idx) => {
               const isSaved = savedCuratedSlugs.has(item.slug);
               const isSelected = item.slug === selectedSlug;
+              const oldLabel = getOldRankingLabel(item, now);
               return (
                 <tr
                   key={item.slug}
@@ -365,6 +378,7 @@ export function DashboardRankingsList({
                         <p className="truncate text-[11px] text-ink-muted tabular-nums">
                           {item.region} · {formatElevation(item.midElevationM, unit)} ·{" "}
                           {formatSlr(item.avgSlr24h)}
+                    {oldLabel && ` · ${oldLabel}`}
                         </p>
                       </div>
                     </div>
