@@ -420,7 +420,7 @@ describe("forecast serving and caching path", () => {
     const { state, fetchFn } = createUpstream();
     const res = await createApp({ fetchFn }).request(`/v1/forecast/point?${query}`);
     expect(res.status).toBe(400);
-    expect(res.headers.get("Cache-Control")).toBeNull();
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(state.calls).toBe(0);
   });
 

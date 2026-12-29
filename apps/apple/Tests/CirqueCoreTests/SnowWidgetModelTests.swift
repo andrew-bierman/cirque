@@ -271,7 +271,9 @@ struct SnowWidgetModelTests {
         #expect(metric.accessibilityLabel(at: now).contains("Sample data"))
         #expect(metric.report != nil)
         #expect(metric.snow7dText(decimals: 0).hasSuffix(" cm"))
-        #expect(metric.snowRangeText(metric.report?.snow24h).hasSuffix(" cm"))
+        // The macro reads an inline `?.` argument as chaining on the String result.
+        let snow24h = metric.report?.snow24h
+        #expect(metric.snowRangeText(snow24h).hasSuffix(" cm"))
         #expect(metric.tempText().hasSuffix("°C"))
         #expect(metric.windText().hasSuffix(" km/h"))
         #expect(metric.bestWindowText != nil)
