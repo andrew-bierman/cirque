@@ -1,0 +1,146 @@
+"""Structured archival of Cirque ML training runs, weights, and holdout predictions to R2."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+DEFAULT_R2_BUCKET = "cirque-forecasts"
+DEFAULT_ARCHIVE_PREFIX = "ml-archive"
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedRunRecord:
+    """Self-contained metadata record stored alongside each archived ML run."""
+
+    run_id: str
+    created_at_utc: str
+    track: str
+    dataset_id: str
+    git_sha: str
+    hyperparameters: dict[str, Any]
+    metrics: dict[str, Any]
+    model_sha256: str = ""
+    model_size_bytes: int = 0
+    r2_bucket: str = DEFAULT_R2_BUCKET
+    r2_prefix: str = ""
+    files: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def sha256_file(path: Path) -> str:
+    """Compute hex SHA-256 digest of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stage_run_archive(
+    *,
+    staging_root: Path,
+    run_id: str,
+    created_at_utc: str,
+    track: str,
+    dataset_id: str,
+    git_sha: str,
+    hyperparameters: dict[str, Any],
+    metrics: dict[str, Any],
+    model_path: Path | None = None,
+    benchmark_path: Path | None = None,
+    predictions_path: Path | None = None,
+    bucket: str = DEFAULT_R2_BUCKET,
+    prefix: str = DEFAULT_ARCHIVE_PREFIX,
+) -> tuple[Path, ArchivedRunRecord]:
+    """Stage a complete run bundle under ``<staging_root>/<prefix>/runs/<run_id>/``."""
+    r2_prefix = f"{prefix.strip('/')}/runs/{run_id}"
+    run_dir = staging_root / r2_prefix
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    staged_files: list[str] = []
+    model_sha = ""
+    model_bytes = 0
+    if model_path is not None and model_path.exists():
+        dst = run_dir / "model.json"
+        shutil.copy2(model_path, dst)
+        model_sha = sha256_file(dst)
+        model_bytes = dst.stat().st_size
+        staged_files.append("model.json")
+
+    if benchmark_path is not None and benchmark_path.exists():
+        shutil.copy2(benchmark_path, run_dir / "benchmark.json")
+        staged_files.append("benchmark.json")
+
+    if predictions_path is not None and predictions_path.exists():
+        dst_name = "holdout_predictions" + predictions_path.suffix
+        shutil.copy2(predictions_path, run_dir / dst_name)
+        staged_files.append(dst_name)
+
+    staged_files.append("manifest.json")
+    record = ArchivedRunRecord(
+        run_id=run_id,
+        created_at_utc=created_at_utc,
+        track=track,
+        dataset_id=dataset_id,
+        git_sha=git_sha,
+        hyperparameters=hyperparameters,
+        metrics=metrics,
+        model_sha256=model_sha,
+        model_size_bytes=model_bytes,
+        r2_bucket=bucket,
+        r2_prefix=r2_prefix,
+        files=staged_files,
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8"
+    )
+    return run_dir, record
+
+
+def r2_credentials_available() -> bool:
+    """Return True if S3-compatible Cloudflare R2 credentials are present in env."""
+    return bool(
+        os.environ.get("R2_ACCOUNT_ID")
+        and os.environ.get("R2_ACCESS_KEY_ID")
+        and os.environ.get("R2_SECRET_ACCESS_KEY")
+    )
+
+
+def upload_staged_dir_to_r2(
+    run_dir: Path,
+    *,
+    bucket: str,
+    r2_prefix: str,
+    dry_run: bool = False,
+) -> list[str]:
+    """Upload all files in ``run_dir`` to Cloudflare R2 under ``r2_prefix``."""
+    keys = [f"{r2_prefix.strip('/')}/{p.name}" for p in sorted(run_dir.iterdir()) if p.is_file()]
+    if dry_run:
+        return keys
+    if not r2_credentials_available():
+        raise RuntimeError(
+            "Missing R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, or R2_SECRET_ACCESS_KEY in environment."
+        )
+    import boto3
+
+    endpoint = f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
+    client = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+        region_name="auto",
+    )
+    for path in sorted(run_dir.iterdir()):
+        if path.is_file():
+            key = f"{r2_prefix.strip('/')}/{path.name}"
+            client.upload_file(str(path), bucket, key)
+    return keys
