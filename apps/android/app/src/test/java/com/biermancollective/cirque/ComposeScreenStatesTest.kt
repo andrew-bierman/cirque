@@ -994,7 +994,7 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("Minimum powder score: 7.5").assertIsDisplayed()
         composeRule.onNodeWithText("Minimum 24h snow: 5.9\"").assertExists()
         list.performScrollToNode(hasText("Cancel"))
-        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Cancel").performScrollTo().performClick()
 
         assertTrue(added.isEmpty())
         composeRule.onNodeWithText("Save alert").assertDoesNotExist()
@@ -1002,7 +1002,7 @@ class ComposeScreenStatesTest {
         list.performScrollToNode(hasText("Add alert"))
         composeRule.onNodeWithText("Add alert").performClick()
         list.performScrollToNode(hasText("Save alert"))
-        composeRule.onNodeWithText("Save alert").performClick()
+        composeRule.onNodeWithText("Save alert").performScrollTo().performClick()
 
         assertEquals(1, added.size)
         val rule = added.single()
@@ -1288,7 +1288,7 @@ class ComposeScreenStatesTest {
         composeRule.onNodeWithText("Minimum powder score: 8.5").assertIsDisplayed()
 
         list.performScrollToNode(hasText("Save alert"))
-        composeRule.onNodeWithText("Save alert").performClick()
+        composeRule.onNodeWithText("Save alert").performScrollTo().performClick()
 
         assertEquals(1, added.size)
         assertEquals(30.0, added.single().minSnow24hCm, 0.0)

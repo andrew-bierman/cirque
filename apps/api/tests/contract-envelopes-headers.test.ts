@@ -151,7 +151,7 @@ describe("API error-envelope and Cache-Control contracts", () => {
     const app = createApp();
     const invalidPaths = [
       "/v1/accuracy/archive?resort=alta",
-      "/v1/accuracy/ledger?limit=0",
+      "/v1/accuracy/ledger?limit=notanumber",
       "/v1/forecast/point?lat=999&lon=-111",
       "/v1/forecast/point?lat=40.5&lon=-111&timezone=Not/A_Zone",
       `/v1/resorts/search?q=${"a".repeat(129)}`,
