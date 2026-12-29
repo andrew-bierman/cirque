@@ -1,8 +1,8 @@
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { createCaltransProvider } from "../services/travel-caltrans";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 import {
   corridors,
@@ -42,10 +42,15 @@ export function createTravelRouter(deps?: RuntimeDeps) {
       "/corridors/:id",
       ({ params, set }) => {
         const corridor = corridors.find(({ id }) => id === params.id);
-        if (!corridor) return status(404, { error: "No travel provider configured for this corridor" });
+        if (!corridor) {
+          return errorResponse(set, 404, {
+            error: "No travel provider configured for this corridor",
+            corridor: params.id,
+          });
+        }
         set.headers["Cache-Control"] = "no-store";
         const provider = providers[corridor.provider];
-        if (!provider) return status(503, { error: "Travel provider unavailable" });
+        if (!provider) return errorResponse(set, 503, { error: "Travel provider unavailable" });
         return provider.read(corridor, getRequestRuntime().env);
       },
       {

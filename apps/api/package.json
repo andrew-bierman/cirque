@@ -1,6 +1,6 @@
 {
   "name": "@cirque/api",
-  "version": "1.38.6",
+  "version": "1.38.8",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,7 +12,7 @@
     "build": "bun check",
     "cf:build": "bash ../../scripts/cf-build.sh api",
     "typecheck": "bun check",
-    "test": "bun test tests/api.test.ts tests/travel.test.ts tests/edge-ml.test.ts tests/summer-metrics.test.ts tests/hardening.test.ts tests/forecast-pipeline.test.ts tests/audit-regressions.test.ts tests/ledger-scorer.test.ts tests/scheduled.test.ts tests/alerts.test.ts tests/calibration-pipeline.test.ts tests/tiered-edge-cache.test.ts tests/d1-edge-coalescing.test.ts tests/search-cache-coalescing.test.ts",
+    "test": "bun test tests/api.test.ts tests/travel.test.ts tests/edge-ml.test.ts tests/summer-metrics.test.ts tests/hardening.test.ts tests/forecast-pipeline.test.ts tests/audit-regressions.test.ts tests/ledger-scorer.test.ts tests/scheduled.test.ts tests/alerts.test.ts tests/alerts-etag.test.ts tests/calibration-pipeline.test.ts tests/calibration-coalescing.test.ts tests/conditional-etag-routes.test.ts tests/contract-envelopes-headers.test.ts tests/tiered-edge-cache.test.ts tests/d1-edge-coalescing.test.ts tests/forecast-coalescing-etag.test.ts tests/observations-coalescing.test.ts tests/r2-archive-index.test.ts tests/r2-historical-archive.test.ts tests/search-cache-coalescing.test.ts tests/search-etag.test.ts tests/travel-corridors-etag.test.ts",
     "test:workers": "vitest run",
     "deploy": "wrangler deploy"
   },

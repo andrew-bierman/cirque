@@ -3,10 +3,10 @@ import {
   type SearchLocationResult,
   SearchLocationResultSchema,
 } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getWaitUntil } from "./runtime";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
@@ -304,7 +304,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       const q = (query.q ?? "").trim();
       // An error must never be edge-cached, so the cache header waits until the query is valid
       if (q.length > MAX_SEARCH_QUERY_LENGTH) {
-        return status(400, {
+        return errorResponse(set, 400, {
           error: `Invalid 'q' parameter (max ${MAX_SEARCH_QUERY_LENGTH} characters)`,
         });
       }

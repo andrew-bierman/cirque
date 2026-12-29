@@ -135,3 +135,25 @@ def test_physics_rejects_non_finite_inputs() -> None:
         freezing_and_snow_line_m(math.nan, 85.0, 2500.0)
     with pytest.raises(ValueError, match="finite"):
         wet_bulb_temp_c(math.inf, 85.0)
+    with pytest.raises(ValueError, match="finite"):
+        classify_snow_quality(math.nan, 12.0, 15.0, precip_mm=1.0, snowfall_cm=1.2)
+    with pytest.raises(ValueError, match="finite"):
+        classify_snow_quality(-5.0, math.inf, 15.0, elevation_m=math.nan, snow_line_m=2000.0)
+    with pytest.raises(ValueError, match="finite"):
+        compute_powder_score(math.nan, 12.0, 15.0, "dry_powder")
+    with pytest.raises(ValueError, match="finite"):
+        compute_powder_score(20.0, 12.0, math.nan, "dry_powder")
+    with pytest.raises(ValueError, match="finite"):
+        compute_wind_hold_risk(math.nan, 30.0)
+    with pytest.raises(ValueError, match="finite"):
+        compute_wind_hold_risk(20.0, math.inf)
+
+
+def test_snow_quality_and_powder_score_boundaries() -> None:
+    assert compute_wind_hold_risk(42.0, 50.0) == "moderate"
+    assert compute_wind_hold_risk(30.0, 62.0) == "moderate"
+    assert compute_wind_hold_risk(65.0, 70.0) == "high"
+    assert compute_wind_hold_risk(35.0, 90.0) == "high"
+    assert compute_powder_score(0.0, 5.0, 80.0, "mixed_rain_snow") == 0.0
+    assert compute_powder_score(60.0, 20.0, 5.0, "blower") == 10.0
+    assert kuchera_slr(temp_c=-30.0, rh_pct=85.0, wind_kph=10.0) >= 10.0

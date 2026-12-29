@@ -1,6 +1,6 @@
 {
   "name": "@cirque/web",
-  "version": "1.38.6",
+  "version": "1.38.8",
   "private": true,
   "type": "module",
   "scripts": {
