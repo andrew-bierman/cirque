@@ -2737,6 +2737,9 @@ describe("D1/R2 storage failure isolation and observability", () => {
       const cachedAlerts = await getCachedAlerts(env, "alta");
       expect(cachedAlerts?.resortSlug).toBe("alta");
 
+      // An L1 miss against a failing R2 bucket must log a structured warning and return null cleanly.
+      expect(await getCachedForecast(env, "snowbird")).toBeNull();
+
       expect(warnings.some((w) => w.message === "[cirque:storage] r2.put failed")).toBe(true);
       expect(warnings.some((w) => w.message === "[cirque:storage] r2.get failed")).toBe(true);
       expect(

@@ -3,7 +3,7 @@ import { Elysia, status, t } from "elysia";
 import { getOrFetchObservationsWithStatus } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
-import { getRequestRuntime } from "./runtime";
+import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const OBSERVATIONS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
 
@@ -22,6 +22,7 @@ export function createObservationsRouter(deps?: RuntimeDeps) {
       const { observations, live } = await getOrFetchObservationsWithStatus(resort, env, {
         refresh,
         fetchFn: deps?.fetchFn,
+        waitUntil: getWaitUntil(),
       });
       return respondWithConditionalJson({
         request,

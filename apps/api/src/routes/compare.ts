@@ -10,6 +10,7 @@ import { Elysia, status, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
+import { getCachedForecast } from "../storage/cache";
 import type { Env, RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
@@ -18,6 +19,8 @@ export const MAX_COMPARE_SLUGS = 15;
 export const MAX_SLUGS_QUERY_LENGTH = 1000;
 // Open-Meteo's free tier returns 429 ("Too many concurrent requests") at >=6 concurrent connections.
 export const MAX_CONCURRENT_RESORT_FETCHES = 3;
+// Cache lookups (L1 memory / L2 Cache API / L3 R2) do not hit Open-Meteo and can fan out widely.
+export const MAX_CONCURRENT_CACHE_READS = 16;
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -101,7 +104,9 @@ export async function fetchCompareForecasts(
 ): Promise<CompareForecasts> {
   const concurrency = options?.concurrency ?? MAX_CONCURRENT_RESORT_FETCHES;
   const edgeModelsByCountry = new Map<string, Promise<RegionalEdgeModels>>();
-  const results = await mapWithConcurrency(resorts, concurrency, async (resort) => {
+  const results = new Array<CompareResortItem | ForecastUnavailableError>(resorts.length);
+
+  const loadMiss = async (resort: Resort): Promise<CompareResortItem | ForecastUnavailableError> => {
     try {
       const forecast = await getOrFetchForecast(resort, env, {
         refresh: options?.refresh,
@@ -114,7 +119,39 @@ export async function fetchCompareForecasts(
       if (error instanceof ForecastUnavailableError) return error;
       throw error;
     }
-  });
+  };
+
+  if (options?.refresh) {
+    const fetched = await mapWithConcurrency(resorts, concurrency, loadMiss);
+    for (let i = 0; i < fetched.length; i += 1) {
+      results[i] = fetched[i]!;
+    }
+  } else {
+    // Phase 1: probe L1/L2/L3 caches in parallel so cached resorts never wait behind upstream limits.
+    const misses: Array<{ resort: Resort; index: number }> = [];
+    const cacheReadConcurrency = Math.max(
+      Number.isFinite(concurrency) ? Math.floor(concurrency) : MAX_CONCURRENT_RESORT_FETCHES,
+      MAX_CONCURRENT_CACHE_READS,
+    );
+    await mapWithConcurrency(resorts, cacheReadConcurrency, async (resort, index) => {
+      const cached = await getCachedForecast(env, resort.slug, {
+        readFromR2: true,
+        waitUntil: options?.waitUntil,
+      });
+      if (cached) {
+        results[index] = forecastToCompareItem(cached, resort);
+      } else {
+        misses.push({ resort, index });
+      }
+    });
+
+    // Phase 2: fetch only true cache misses under the strict Open-Meteo concurrency cap.
+    if (misses.length > 0) {
+      await mapWithConcurrency(misses, concurrency, async ({ resort, index }) => {
+        results[index] = await loadMiss(resort);
+      });
+    }
+  }
 
   const failures = results.filter((r) => r instanceof ForecastUnavailableError);
   const items = results.filter((r): r is CompareResortItem => !(r instanceof ForecastUnavailableError));
