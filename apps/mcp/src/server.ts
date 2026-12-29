@@ -403,9 +403,67 @@ async function readApiBody(body: ReadableStream<Uint8Array>): Promise<ReadApiBod
   }
 }
 
+const MAX_MCP_ETAG_CACHE_ENTRIES = 64;
+
+interface McpEtagCacheEntry {
+  etag: string;
+  data: JsonObject;
+}
+
+type McpApiResult =
+  | { source: { url: string; retrievedAt: string }; data: JsonObject; reason?: undefined }
+  | { source: { url: string; retrievedAt: string }; data?: undefined; reason: string };
+
+interface McpInFlightEntry {
+  promise: Promise<{ data?: JsonObject; reason?: string }>;
+  controller: AbortController;
+  activeCallers: number;
+}
+
+let mcpEtagCaches = new WeakMap<object, Map<string, McpEtagCacheEntry>>();
+let mcpInFlightRequests = new WeakMap<object, Map<string, McpInFlightEntry>>();
+
+export function clearMcpApiCache(): void {
+  mcpEtagCaches = new WeakMap();
+  mcpInFlightRequests = new WeakMap();
+}
+
+function getMcpScopedMap<T>(store: WeakMap<object, Map<string, T>>, scope: object): Map<string, T> {
+  let map = store.get(scope);
+  if (!map) {
+    map = new Map();
+    store.set(scope, map);
+  }
+  return map;
+}
+
+function setBoundedMcpEtagEntry(
+  cache: Map<string, McpEtagCacheEntry>,
+  key: string,
+  entry: McpEtagCacheEntry,
+): void {
+  cache.delete(key);
+  while (cache.size >= MAX_MCP_ETAG_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(key, entry);
+}
+
+function hasNoStoreCacheControl(header: string | null): boolean {
+  if (!header) return false;
+  return header
+    .toLowerCase()
+    .split(",")
+    .some((part) => part.trim() === "no-store");
+}
+
 /** Thin adapter. Travel freshness and regulatory status belong to Cirque's API, not MCP. */
 export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fetch): McpServer {
   const base = apiOrigin(api);
+  const etagCache = getMcpScopedMap(mcpEtagCaches, fetchFn);
+  const inFlightMap = getMcpScopedMap(mcpInFlightRequests, fetchFn);
   const server = new McpServer({
     name: "cirque",
     title: "Cirque Mountain Weather",
@@ -414,24 +472,52 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     icons: [{ src: "https://cirque.ski/cirque-icon.png", mimeType: "image/png" }],
   });
 
-  async function get(path: string, query?: Record<string, string>, collection = false, signal?: AbortSignal) {
-    const url = new URL(path, base);
-    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
-    const source = { url: url.href, retrievedAt: new Date().toISOString() };
+  async function executeUpstreamGet(
+    url: URL,
+    cacheKey: string,
+    collection: boolean,
+    upstreamSignal: AbortSignal,
+  ): Promise<{ data?: JsonObject; reason?: string }> {
+    const cached = etagCache.get(cacheKey);
+    const headers: Record<string, string> = cached
+      ? { accept: "application/json", "if-none-match": cached.etag }
+      : { accept: "application/json" };
+
     try {
       const timeoutSignal = AbortSignal.timeout(7_000);
-      const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+      const requestSignal = AbortSignal.any([upstreamSignal, timeoutSignal]);
       const res = await fetchFn(url, {
         signal: requestSignal,
         redirect: "manual",
-        headers: { accept: "application/json" },
+        headers,
       });
-      source.retrievedAt = new Date().toISOString();
+
+      if (res.status === 304) {
+        await res.body?.cancel().catch(() => {});
+        if (!cached) {
+          return { reason: "upstream_unavailable" };
+        }
+        const refreshedEtag = res.headers.get("etag")?.trim() || cached.etag;
+        const headerUnavailable = res.headers.get("x-cirque-unavailable-slugs");
+        let data = cached.data;
+        if (headerUnavailable !== null) {
+          const unavailableSlugs = headerUnavailable.split(",").filter(Boolean);
+          const { unavailableSlugs: _prev, ...rest } = cached.data;
+          data = unavailableSlugs.length ? { ...rest, unavailableSlugs } : rest;
+        }
+        if (hasNoStoreCacheControl(res.headers.get("cache-control"))) {
+          etagCache.delete(cacheKey);
+        } else {
+          setBoundedMcpEtagEntry(etagCache, cacheKey, { etag: refreshedEtag, data });
+        }
+        return { data };
+      }
+
       if (!res.ok) {
         if (res.status === 503 && res.body && res.headers.get("content-type")?.includes("json")) {
           const body = await readApiBody(res.body);
           const reason = body.ok ? readUnavailableReason(body.text) : undefined;
-          if (reason) return { source, reason };
+          if (reason) return { reason };
         } else {
           await res.body?.cancel().catch(() => {});
         }
@@ -441,34 +527,107 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
             : res.status === 429
               ? "rate_limited"
               : "upstream_unavailable";
-        return { source, reason } as const;
+        return { reason };
       }
       const contentLength = res.headers.get("content-length");
       if (contentLength !== null) {
         const parsedLength = Number(contentLength);
         if (Number.isFinite(parsedLength) && parsedLength > MAX_API_BYTES) {
           await res.body?.cancel().catch(() => {});
-          return { source, reason: "response_too_large" } as const;
+          return { reason: "response_too_large" };
         }
       }
-      if (!res.body) return { source, reason: "invalid_response" } as const;
+      if (!res.body) return { reason: "invalid_response" };
       const bodyResult = await readApiBody(res.body);
-      if (!bodyResult.ok) return { source, reason: bodyResult.reason } as const;
+      if (!bodyResult.ok) return { reason: bodyResult.reason };
       let payload: unknown;
       try {
         payload = JSON.parse(bodyResult.text);
       } catch {
-        return { source, reason: "invalid_response" } as const;
+        return { reason: "invalid_response" };
       }
       const parsed = obj.safeParse(collection && Array.isArray(payload) ? { results: payload } : collection ? null : payload);
-      if (!parsed.success) return { source, reason: "invalid_response" } as const;
+      if (!parsed.success) return { reason: "invalid_response" };
       const unavailableSlugs = res.headers.get("x-cirque-unavailable-slugs")?.split(",").filter(Boolean);
-      return {
-        source,
-        data: unavailableSlugs?.length ? { ...parsed.data, unavailableSlugs } : parsed.data,
-      } as const;
+      const data: JsonObject = unavailableSlugs?.length ? { ...parsed.data, unavailableSlugs } : parsed.data;
+      const etag = res.headers.get("etag")?.trim();
+      const noStore = hasNoStoreCacheControl(res.headers.get("cache-control"));
+      if (etag && !noStore) {
+        setBoundedMcpEtagEntry(etagCache, cacheKey, { etag, data });
+      } else if (noStore) {
+        etagCache.delete(cacheKey);
+      }
+      return { data };
     } catch {
-      return { source, reason: "upstream_unavailable" } as const;
+      return { reason: "upstream_unavailable" };
+    }
+  }
+
+  async function get(
+    path: string,
+    query?: Record<string, string>,
+    collection = false,
+    signal?: AbortSignal,
+  ): Promise<McpApiResult> {
+    const url = new URL(path, base);
+    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
+    const source = { url: url.href, retrievedAt: new Date().toISOString() };
+    if (signal?.aborted) {
+      return { source, reason: "upstream_unavailable" };
+    }
+
+    const cacheKey = `${collection ? "col:" : "obj:"}${url.href}`;
+    let flight = inFlightMap.get(cacheKey);
+    if (!flight) {
+      const controller = new AbortController();
+      const promise = executeUpstreamGet(url, cacheKey, collection, controller.signal).finally(() => {
+        if (inFlightMap.get(cacheKey)?.promise === promise) {
+          inFlightMap.delete(cacheKey);
+        }
+      });
+      flight = { promise, controller, activeCallers: 0 };
+      inFlightMap.set(cacheKey, flight);
+    }
+
+    flight.activeCallers += 1;
+    let settled = false;
+    let onCallerAbort: (() => void) | undefined;
+
+    try {
+      const outcome = await (signal
+        ? new Promise<{ data?: JsonObject; reason?: string }>((resolve) => {
+            onCallerAbort = () => {
+              if (settled) return;
+              settled = true;
+              flight!.activeCallers -= 1;
+              if (flight!.activeCallers <= 0) {
+                flight!.controller.abort(signal.reason);
+              }
+              resolve({ reason: "upstream_unavailable" });
+            };
+            signal.addEventListener("abort", onCallerAbort, { once: true });
+            flight!.promise.then((res) => {
+              if (settled) return;
+              settled = true;
+              flight!.activeCallers -= 1;
+              resolve(res);
+            });
+          })
+        : flight.promise.then((res) => {
+            settled = true;
+            flight!.activeCallers -= 1;
+            return res;
+          }));
+
+      source.retrievedAt = new Date().toISOString();
+      if (outcome.data) {
+        return { source, data: outcome.data };
+      }
+      return { source, reason: outcome.reason ?? "upstream_unavailable" };
+    } finally {
+      if (signal && onCallerAbort) {
+        signal.removeEventListener("abort", onCallerAbort);
+      }
     }
   }
 
