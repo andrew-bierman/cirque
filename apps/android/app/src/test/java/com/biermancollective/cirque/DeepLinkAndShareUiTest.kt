@@ -97,6 +97,7 @@ class DeepLinkAndShareUiTest : CirqueViewModelTestBase() {
     fun aLinkThatArrivesOverTheAlertsScreenClosesIt() {
         setApp(makeAltaViewModel())
         composeRule.onNodeWithContentDescription("Powder alerts").performClick()
+        composeRule.onNodeWithText("Powder Alerts").assertExists()
         composeRule.runOnIdle { pendingSlug = "alta" }
         waitForText("Likely 24h Snowfall")
 
@@ -104,6 +105,28 @@ class DeepLinkAndShareUiTest : CirqueViewModelTestBase() {
 
         // The bottom bar is only on the tabs, not on the alerts screen.
         waitForText("Compare")
+    }
+
+    @Test
+    fun aLinkWinsOverAForecastRestoredWithTheScreen() {
+        pendingSlug = "alta"
+        val viewModel = makeAltaViewModel()
+        composeRule.setContent {
+            CirqueApp(
+                viewModel = viewModel,
+                initialShowingForecast = true,
+                initialForecastSlug = "snowbird",
+                initialPointForecastJson = null,
+                pendingDeepLinkSlug = pendingSlug,
+                onDeepLinkConsumed = { pendingSlug = null },
+            )
+        }
+
+        // Only Alta has a forecast here, so the restored Snowbird could never show this.
+        waitForText("Likely 24h Snowfall")
+        assertEquals("alta", viewModel.forecastState.value.selectedResortSlug)
+        assertEquals("alta", viewModel.forecastState.value.forecast?.resortSlug)
+        assertNull(pendingSlug)
     }
 
     @Test
