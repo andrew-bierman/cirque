@@ -5,6 +5,7 @@ import {
 } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import type { RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
@@ -70,7 +71,7 @@ function isDuplicateLocation(
 export function createSearchRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/search",
-    async ({ query, set }) => {
+    async ({ query, request, set }) => {
       const q = (query.q ?? "").trim();
       // An error must never be edge-cached, so the cache header waits until the query is valid
       if (q.length > MAX_SEARCH_QUERY_LENGTH) {
@@ -80,7 +81,12 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       }
       set.headers["Cache-Control"] = EDGE_CACHE_CONTROL;
       if (!q) {
-        return [] as SearchLocationResult[];
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: [] as SearchLocationResult[],
+          cacheControl: EDGE_CACHE_CONTROL,
+        });
       }
 
       const queryLower = q.toLowerCase();
@@ -104,9 +110,15 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       );
 
       if (q.length < 2) {
-        return results;
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: results,
+          cacheControl: EDGE_CACHE_CONTROL,
+        });
       }
 
+      let degraded = false;
       const fetchFn = deps?.fetchFn ?? fetch;
       const url = new URL(OPEN_METEO_GEOCODING_URL);
       url.searchParams.set("name", q);
@@ -121,6 +133,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         });
 
         if (!response.ok) {
+          degraded = true;
           set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
           return results;
         }
@@ -128,6 +141,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         const payload = (await response.json()) as OpenMeteoGeocodingPayload;
         // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
         if (payload === null || typeof payload !== "object") {
+          degraded = true;
           set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
           return results;
         }
@@ -156,10 +170,19 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         }
       } catch {
         // Return curated matches gracefully if geocoding fails or times out
+        degraded = true;
         set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
       }
 
-      return results;
+      if (degraded) {
+        return results;
+      }
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload: results,
+        cacheControl: EDGE_CACHE_CONTROL,
+      });
     },
     {
       query: t.Object({
