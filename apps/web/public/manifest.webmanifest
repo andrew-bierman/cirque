@@ -11,8 +11,7 @@
   "background_color": "#0B1E3D",
   "icons": [
     { "src": "/cirque-icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ],
   "shortcuts": [
     { "name": "Dashboard", "url": "/dashboard" },

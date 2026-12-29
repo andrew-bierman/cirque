@@ -167,22 +167,28 @@ async function redirectToSavedBand(url) {
 }
 
 async function warm(page, files) {
-  const assetCount = await countSaved(ASSETS);
-  // Once old releases fill half the cache, save this page's files again so they are evicted last
-  const isCrowded = assetCount > ASSETS.maxEntries / 2;
+  // Older releases would otherwise push out the files this page still uses
+  const nextEvicted = await listNextEvicted(ASSETS);
   const jobs = files.filter(isHandled).flatMap((url) => {
     const cache = getFileCache(url);
-    return cache ? [warmEntry(cache, url, { refresh: isCrowded && cache === ASSETS })] : [];
+    const refresh = cache === ASSETS && nextEvicted.has(url);
+    return cache ? [warmEntry(cache, url, { refresh })] : [];
   });
   if (isHandled(page)) jobs.push(warmEntry(PAGES, page, { headers: { Accept: "text/html" } }));
   await Promise.all(jobs);
 }
 
-async function countSaved(cache) {
+/**
+ * The saved addresses outside the newest half of a full cache. Only these are saved again, so a
+ * page load does not rewrite every file it uses.
+ */
+async function listNextEvicted(cache) {
   try {
-    return (await (await caches.open(cache.name)).keys()).length;
+    const keys = await (await caches.open(cache.name)).keys();
+    const olderCount = Math.max(0, keys.length - Math.floor(cache.maxEntries / 2));
+    return new Set(keys.slice(0, olderCount).map(({ url }) => url));
   } catch {
-    return 0;
+    return new Set();
   }
 }
 
