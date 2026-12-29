@@ -42,6 +42,7 @@ gradle -p apps/android :e2e:connectedE2eAndroidTest
 - **`data/ForecastDiskCache.kt`**: Coroutine-safe offline JSON disk cache on `Dispatchers.IO` using unique temp files and atomic `Files.move` replacement.
 - **`data/CirquePreferences.kt`**: Jetpack DataStore preferences for saved resort slugs (empty by default, matching `@cirque/contracts`), unit system (`imperial` / `metric`), and theme (`system` / `light` / `dark`).
 - **`model/CirqueModels.kt`**: `@Serializable` data models matching `@cirque/contracts` and `/v1/*` API responses.
+- **`util/CirqueDeepLink.kt` / `util/ForecastShare.kt`**: Pure parser for links into a forecast, and the text of a shared one.
 - **`util/CirqueUnits.kt` / `util/TravelVisibility.kt`**: Unit conversion/formatting helpers and fail-closed travel corridor visibility & checkpoint filtering.
 
 ## Current Parity Scope
@@ -52,7 +53,23 @@ gradle -p apps/android :e2e:connectedE2eAndroidTest
 - **Map**: Region map whose pins work with touch, TalkBack and a keyboard, plus a list of the same resorts.
 - **Forecast Track Record**: Recent 24-hour forecasts beside the snow that fell.
 - **Accuracy & Verification**: Plain-English summary, live D1 SNOTEL verification metrics, and offline holdout scorecard.
+- **Share & Deep Links**: Share a resort forecast as text with its link, and open one from a link.
 - **Offline & Personalization**: Saved forecasts shown at once with their age, Imperial/Metric units, and Material You / System / Light / Dark theming.
+
+## Deep Links
+
+These links open a resort forecast:
+
+- `cirque://resort/<slug>`, the same link as in the Apple app
+- `https://cirque.ski/forecast/<slug>` and `https://www.cirque.ski/forecast/<slug>`
+
+The web's `https://cirque.ski/forecast/point?...` pages are not read. Any other link that reaches the app only brings it to the front.
+
+```bash
+adb shell am start -a android.intent.action.VIEW -d "cirque://resort/alta"
+```
+
+The `https` links are not verified, so on Android 12 and later they open in the browser until the user turns them on in the app's "Open by default" settings. To make them open the app at once, see the App Links step below.
 
 ## Play Store Release Readiness
 
@@ -66,3 +83,4 @@ gradle -p apps/android :e2e:connectedE2eAndroidTest
   1. Generate an upload keystore (`keytool -genkeypair ...`) and configure Play App Signing in Google Play Console.
   2. Supply the four `CIRQUE_UPLOAD_*` secrets in CI or local environment to produce a signed `.aab` (`:app:bundleRelease`) / `.apk`.
   3. Complete Play Console store listing, data safety form, and initial track upload.
+  4. Verify the App Links: serve `/.well-known/assetlinks.json` on both `cirque.ski` and `www.cirque.ski`, without a redirect, with the package name and the SHA-256 fingerprint of the Play App Signing key. Then set `android:autoVerify="true"` on the `https` intent filter.
