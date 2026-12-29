@@ -1,3 +1,4 @@
+import { ElevationBandBreakdown } from "@/components/elevation-band-breakdown";
 import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { SnowUncertaintyRow } from "@/components/snow-uncertainty-row";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
@@ -328,6 +329,17 @@ export function ResortHeroCard({
           </>
         )}
       </div>
+
+      {!summer && (
+        <ElevationBandBreakdown
+          resort={resort}
+          forecast={forecast}
+          selectedBand={selectedBand}
+          onSelectBand={onSelectBand}
+          snowLineM={snowLineM}
+          unit={unit}
+        />
+      )}
 
       {/* Quiet Briefing Line */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 px-5 py-3.5 text-xs sm:px-6">
