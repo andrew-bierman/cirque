@@ -2,6 +2,7 @@ import { getResortBySlug } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const FORECAST_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
@@ -9,7 +10,7 @@ export const FORECAST_CACHE_CONTROL = "public, max-age=120, stale-while-revalida
 export function createForecastRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/forecast",
-    async ({ params, query, set }) => {
+    async ({ params, query, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
         return status(404, { error: "Resort not found", slug: params.slug });
@@ -23,9 +24,14 @@ export function createForecastRouter(deps?: RuntimeDeps) {
         fetchFn: deps?.fetchFn,
         waitUntil: getWaitUntil(),
       });
-      set.headers["Cache-Control"] =
+      const cacheControl =
         forecast.provenance.cacheStatus === "stale" ? "no-store" : FORECAST_CACHE_CONTROL;
-      return forecast;
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload: forecast,
+        cacheControl,
+      });
     },
     {
       params: t.Object({
