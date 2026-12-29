@@ -3,16 +3,24 @@ import SwiftUI
 
 public struct AlertsView: View {
     @Bindable private var store: ResortStore
+    private let onSelectResort: ((String, ElevationBandKey?) -> Void)?
     @State private var showingAddRule = false
-    @State private var notificationAuthorized = false
+    @State private var editingRule: PowderAlertRule?
 
-    public init(store: ResortStore) {
+    public init(
+        store: ResortStore,
+        onSelectResort: ((String, ElevationBandKey?) -> Void)? = nil
+    ) {
         self.store = store
+        self.onSelectResort = onSelectResort
     }
 
     public var body: some View {
+        let matches = store.alertMatches
+        let now = Date()
+
         List {
-            triggeredAlertsSection
+            triggeredAlertsSection(matches: matches, now: now)
             alertRulesSection
             notificationsSection
         }
@@ -32,45 +40,115 @@ public struct AlertsView: View {
                 }
             }
         }
+        .task {
+            await store.refreshNotificationAuthorizationState()
+        }
         .sheet(isPresented: $showingAddRule) {
-            AddAlertRuleSheet(store: store)
+            AlertRuleEditorSheet(store: store, existingRule: nil)
                 .cirqueFormSheet()
         }
+        .sheet(item: $editingRule) { rule in
+            AlertRuleEditorSheet(store: store, existingRule: rule)
+                .cirqueFormSheet()
+        }
+        .sensoryFeedback(.selection, trigger: store.alertRules)
     }
 
-    private var triggeredAlertsSection: some View {
-        Section("Triggered Alerts") {
-            if store.alertMatches.isEmpty {
-                Text("No active forecasts exceed your alert thresholds.")
-                    .foregroundStyle(.secondary)
+    private func triggeredAlertsSection(matches: [PowderAlertMatch], now: Date) -> some View {
+        Section {
+            if matches.isEmpty {
+                Label(
+                    "No active forecasts exceed your alert thresholds.",
+                    systemImage: "snowflake.slash"
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             } else {
-                ForEach(store.alertMatches) { match in
-                    matchRow(match)
+                ForEach(matches) { match in
+                    triggeredMatchView(match, now: now)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Triggered Alerts")
+                Spacer()
+                if !matches.isEmpty {
+                    Text("\(matches.count) active")
+                        .foregroundStyle(.cyan)
                 }
             }
         }
     }
 
-    private func matchRow(_ match: PowderAlertMatch) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Label(match.resortName, systemImage: "snowflake")
-                    .font(.headline)
-                Spacer()
-                Text(store.formatSnow(match.snow24hCm))
-                    .font(.headline)
+    @ViewBuilder
+    private func triggeredMatchView(_ match: PowderAlertMatch, now: Date) -> some View {
+        if let onSelectResort {
+            Button {
+                onSelectResort(match.resortSlug, match.band)
+            } label: {
+                matchRow(match, now: now, showsDisclosure: true)
+                    .contentShape(Rectangle())
             }
-            Text(match.headline)
-                .font(.subheadline)
-            Text("\(match.band.title) band • Powder Score \(String(format: "%.1f", match.powderScore)) • \(match.bestWindow)")
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("triggered-alert-\(match.resortSlug)-\(match.band.rawValue)")
+            .accessibilityHint("Opens \(match.resortName) forecast at the \(match.band.title) elevation band")
+        } else {
+            matchRow(match, now: now, showsDisclosure: false)
+                .accessibilityIdentifier("triggered-alert-\(match.resortSlug)-\(match.band.rawValue)")
+        }
+    }
+
+    private func matchRow(_ match: PowderAlertMatch, now: Date, showsDisclosure: Bool) -> some View {
+        let formattedHeadline = CirqueUnits.formatText(match.headline, unit: store.unitSystem)
+        let formattedWindow = CirqueUnits.formatText(match.bestWindow, unit: store.unitSystem)
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Label(match.resortName, systemImage: "snowflake")
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(store.formatSnow(match.snow24hCm))
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.cyan.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.cyan)
+                }
+
+                Text(formattedHeadline)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 6) {
+                    Text("\(match.band.title) band")
+                    Text("•")
+                    Text("Score \(String(format: "%.1f", match.powderScore))")
+                    if !formattedWindow.isEmpty {
+                        Text("•")
+                        Text(formattedWindow)
+                            .lineLimit(1)
+                    }
+                }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let oldText = store.oldForecastText(for: match.resortSlug) {
-                Text(oldText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                if let oldText = store.oldForecastText(for: match.resortSlug, now: now) {
+                    Label(oldText, systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
@@ -88,11 +166,22 @@ public struct AlertsView: View {
                 }
             }
         } header: {
-            Text("Alert Rules")
+            HStack {
+                Text("Alert Rules")
+                Spacer()
+                let enabledCount = store.alertRules.filter(\.isEnabled).count
+                if !store.alertRules.isEmpty {
+                    Text("\(enabledCount)/\(store.alertRules.count) enabled")
+                }
+            }
         } footer: {
             #if os(iOS)
             if !store.alertRules.isEmpty {
-                Text("Swipe left on a rule to delete it.")
+                Text("Swipe left to delete, swipe right or tap sliders to edit thresholds.")
+            }
+            #else
+            if !store.alertRules.isEmpty {
+                Text("Click the slider button or right-click a rule to edit thresholds.")
             }
             #endif
         }
@@ -102,7 +191,7 @@ public struct AlertsView: View {
         let resortLabel = ruleResortLabel(rule)
         let criteria = "\(rule.preferredBand.title) • ≥ \(store.formatSnow(rule.minSnow24hCm)) / 24h • Score ≥ \(String(format: "%.1f", rule.minPowderScore))"
 
-        return HStack {
+        return HStack(spacing: 10) {
             Toggle(
                 isOn: Binding(
                     get: { rule.isEnabled },
@@ -121,6 +210,19 @@ public struct AlertsView: View {
             .accessibilityLabel("Alert rule for \(resortLabel)")
             .accessibilityCustomContent("Criteria", criteria, importance: .high)
 
+            Button {
+                editingRule = rule
+            } label: {
+                Label("Edit Rule", systemImage: "slider.horizontal.3")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Edit \(resortLabel) Rule")
+            #if os(macOS)
+            .help("Edit Rule")
+            #endif
+
             #if os(macOS)
             // Swipe to delete needs a trackpad, so macOS also gets a visible control.
             deleteButton(for: rule, resortLabel: resortLabel)
@@ -129,7 +231,20 @@ public struct AlertsView: View {
                 .help("Delete Rule")
             #endif
         }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                editingRule = rule
+            } label: {
+                Label("Edit", systemImage: "slider.horizontal.3")
+            }
+            .tint(.cyan)
+        }
         .contextMenu {
+            Button {
+                editingRule = rule
+            } label: {
+                Label("Edit Rule", systemImage: "slider.horizontal.3")
+            }
             deleteButton(for: rule, resortLabel: resortLabel)
         }
     }
@@ -144,16 +259,33 @@ public struct AlertsView: View {
     }
 
     private var notificationsSection: some View {
-        Section("Notifications") {
-            Button {
-                Task {
-                    notificationAuthorized = await store.requestNotificationAuthorization()
+        Section {
+            switch store.notificationAuthorizationState {
+            case .authorized:
+                Label("Local Powder Notifications Enabled", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .denied:
+                Label("Notifications Disabled in System Settings", systemImage: "bell.slash")
+                    .foregroundStyle(.orange)
+            case .notDetermined, .unknown:
+                Button {
+                    Task {
+                        _ = await store.requestNotificationAuthorization()
+                    }
+                } label: {
+                    Label("Enable Local Powder Notifications", systemImage: "bell.badge")
                 }
-            } label: {
-                Label(
-                    notificationAuthorized ? "Local Powder Notifications Enabled" : "Enable Local Powder Notifications",
-                    systemImage: notificationAuthorized ? "checkmark.circle.fill" : "bell.badge"
-                )
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            switch store.notificationAuthorizationState {
+            case .authorized:
+                Text("Cirque sends local notifications when live forecasts cross your thresholds, throttled to once every 6 hours per resort.")
+            case .denied:
+                Text("Allow notifications for Cirque in System Settings to receive storm alerts when fresh forecasts arrive.")
+            case .notDetermined, .unknown:
+                Text("Get notified automatically when live forecast refreshes trigger any enabled alert rule.")
             }
         }
     }
@@ -174,18 +306,55 @@ public struct AlertsView: View {
     }
 }
 
-private struct AddAlertRuleSheet: View {
+private struct AlertRuleEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: ResortStore
+    private let existingRule: PowderAlertRule?
 
-    @State private var selectedSlug: String = ""
-    @State private var band: ElevationBandKey = .mid
-    @State private var minSnowCm: Double = 15.0
-    @State private var minScore: Double = 8.0
+    @State private var selectedSlug: String
+    @State private var band: ElevationBandKey
+    @State private var minSnowCm: Double
+    @State private var minScore: Double
+
+    init(store: ResortStore, existingRule: PowderAlertRule?) {
+        self.store = store
+        self.existingRule = existingRule
+        _selectedSlug = State(initialValue: existingRule?.resortSlug ?? "")
+        _band = State(initialValue: existingRule?.preferredBand ?? .mid)
+        _minSnowCm = State(initialValue: existingRule?.minSnow24hCm ?? 15.0)
+        _minScore = State(initialValue: existingRule?.minPowderScore ?? 8.0)
+    }
+
+    private var candidateRule: PowderAlertRule {
+        PowderAlertRule(
+            id: existingRule?.id ?? UUID(),
+            resortSlug: selectedSlug.isEmpty ? nil : selectedSlug,
+            preferredBand: band,
+            minSnow24hCm: minSnowCm,
+            minPowderScore: minScore,
+            isEnabled: existingRule?.isEnabled ?? true
+        )
+    }
+
+    private var matchingLiveForecastCount: Int {
+        store.matchingForecastCount(for: candidateRule)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Storm Presets") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(PowderAlertPreset.allCases) { preset in
+                                presetButton(preset)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                }
+
                 Section("Location") {
                     Picker("Resort", selection: $selectedSlug) {
                         Text("Any Resort").tag("")
@@ -205,7 +374,7 @@ private struct AddAlertRuleSheet: View {
                     .labelsHidden()
                 }
 
-                Section("Thresholds") {
+                Section {
                     VStack(alignment: .leading) {
                         LabeledContent("Min 24h Snowfall", value: store.formatSnow(minSnowCm))
                             .accessibilityHidden(true)
@@ -225,59 +394,72 @@ private struct AddAlertRuleSheet: View {
                         .labelsHidden()
                         .accessibilityValue(String(format: "%.1f out of 10", minScore))
                     }
+                } header: {
+                    Text("Thresholds")
+                } footer: {
+                    if matchingLiveForecastCount > 0 {
+                        let noun = matchingLiveForecastCount == 1 ? "resort" : "resorts"
+                        Text("Matches \(matchingLiveForecastCount) loaded live \(noun) right now.")
+                            .foregroundStyle(.cyan)
+                    } else {
+                        Text("No loaded live forecasts match these thresholds yet.")
+                    }
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("New Powder Alert")
+            .navigationTitle(existingRule == nil ? "New Powder Alert" : "Edit Powder Alert")
             #if os(macOS)
-            .frame(minWidth: 420, minHeight: 400)
+            .frame(minWidth: 440, minHeight: 460)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    cancelButton
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    saveButton
+                    Button("Save", systemImage: "checkmark", action: saveRule)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var cancelButton: some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
-            Button("Cancel", systemImage: "xmark") { dismiss() }
-        } else {
-            Button("Cancel") { dismiss() }
-        }
-        #else
-        Button("Cancel") { dismiss() }
-        #endif
-    }
+    private func presetButton(_ preset: PowderAlertPreset) -> some View {
+        let isActive = band == preset.band
+            && minSnowCm == preset.minSnow24hCm
+            && minScore == preset.minPowderScore
 
-    @ViewBuilder
-    private var saveButton: some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
-            Button("Save", systemImage: "checkmark", action: saveRule)
-        } else {
-            Button("Save", action: saveRule)
+        return Button {
+            withAnimation(.snappy) {
+                band = preset.band
+                minSnowCm = preset.minSnow24hCm
+                minScore = preset.minPowderScore
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(preset.title, systemImage: preset.systemImage)
+                    .font(.caption.weight(.semibold))
+                Text(preset.summary(unit: store.unitSystem))
+                    .font(.caption2)
+                    .foregroundStyle(isActive ? .cyan : .secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isActive ? Color.cyan.opacity(0.18) : Color.primary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .foregroundStyle(isActive ? .cyan : .primary)
         }
-        #else
-        Button("Save", action: saveRule)
-        #endif
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func saveRule() {
-        let rule = PowderAlertRule(
-            resortSlug: selectedSlug.isEmpty ? nil : selectedSlug,
-            preferredBand: band,
-            minSnow24hCm: minSnowCm,
-            minPowderScore: minScore,
-            isEnabled: true
-        )
-        store.addAlertRule(rule)
+        let rule = candidateRule
+        if existingRule != nil {
+            store.updateAlertRule(rule)
+        } else {
+            store.addAlertRule(rule)
+        }
         dismiss()
     }
 

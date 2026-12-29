@@ -115,13 +115,28 @@ public enum CirqueUnits: Sendable {
         return "\(height.formatted(.number.grouping(.automatic))) \(unit == .imperial ? "ft" : "m")"
     }
 
+    private struct CompiledMetricRegex: @unchecked Sendable {
+        let regex: NSRegularExpression?
+
+        init(pattern: String) {
+            self.regex = try? NSRegularExpression(pattern: pattern)
+        }
+    }
+
+    private static let metricRangeRegex = CompiledMetricRegex(
+        pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*([–-])\s*(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+    )
+    private static let metricSingleRegex = CompiledMetricRegex(
+        pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+    )
+
     /// Converts the centimetres and metres in prose from the API, which writes metric only.
     public static func formatText(_ text: String, unit: UnitSystem) -> String {
-        guard unit == .imperial else { return text }
+        guard unit == .imperial, text.contains("m") else { return text }
 
         let withConvertedRanges = replacingMetricMatches(
             in: text,
-            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*([–-])\s*(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+            compiled: metricRangeRegex
         ) { result, match in
             guard
                 let lowRange = Range(match.range(at: 1), in: result),
@@ -141,7 +156,7 @@ public enum CirqueUnits: Sendable {
 
         return replacingMetricMatches(
             in: withConvertedRanges,
-            pattern: #"(?<![A-Za-z0-9.,–-])(\d[\d,]*(?:\.\d+)?)\s*(cm|m)(?![A-Za-z])"#
+            compiled: metricSingleRegex
         ) { result, match in
             guard
                 let valueRange = Range(match.range(at: 1), in: result),
@@ -159,10 +174,10 @@ public enum CirqueUnits: Sendable {
 
     private static func replacingMetricMatches(
         in text: String,
-        pattern: String,
+        compiled: CompiledMetricRegex,
         transform: (String, NSTextCheckingResult) -> String?
     ) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        guard let regex = compiled.regex else { return text }
         let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = regex.matches(in: text, range: fullRange)
         guard !matches.isEmpty else { return text }
@@ -205,6 +220,7 @@ public final class ResortStore {
         static let favorites = "cirque.favoriteSlugs"
         static let unitSystem = "cirque.unitSystem"
         static let alertRules = "cirque.alertRules"
+        static let alertNotificationHistory = "cirque.alertNotificationHistory"
 
         static let allSynced: [String] = [
             selectedResort,
@@ -223,6 +239,9 @@ public final class ResortStore {
     enum DashboardRequest {
         static let leaderLimit = 100
     }
+
+    private static let alertRulesEncoder = JSONEncoder()
+    private static let alertRulesDecoder = JSONDecoder()
 
     public var resorts: [Resort] = []
     public var selectedResortSlug: String {
@@ -252,6 +271,7 @@ public final class ResortStore {
     public var alertRules: [PowderAlertRule] {
         didSet { persistAlertRules() }
     }
+    public var notificationAuthorizationState: NotificationAuthorizationState = .unknown
 
     public var forecasts: [String: ForecastResponse] = [:]
     public var observations: [String: ObservationsResponse] = [:]
@@ -363,7 +383,7 @@ public final class ResortStore {
 
         if let data = defaults.data(forKey: DefaultsKey.alertRules)
             ?? resolvedCloudStore?.data(forKey: DefaultsKey.alertRules),
-           let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data) {
+           let decoded = try? Self.alertRulesDecoder.decode([PowderAlertRule].self, from: data) {
             // A stored empty list is the user's choice (every rule deleted), not a missing value.
             self.alertRules = decoded
         } else {
@@ -588,6 +608,24 @@ public final class ResortStore {
         alertRules.append(rule)
     }
 
+    public func updateAlertRule(_ updated: PowderAlertRule) {
+        guard let index = alertRules.firstIndex(where: { $0.id == updated.id }) else { return }
+        alertRules[index] = updated
+    }
+
+    /// Counts currently loaded live forecasts that satisfy a candidate rule (for editor previews).
+    public func matchingForecastCount(for rule: PowderAlertRule) -> Int {
+        var candidate = rule
+        candidate.isEnabled = true
+        var count = 0
+        for (slug, forecast) in forecasts where hasLiveForecast(for: slug) {
+            if PowderAlertEngine.matches(forecast: forecast, rule: candidate) != nil {
+                count += 1
+            }
+        }
+        return count
+    }
+
     public func toggleAlertRule(_ id: UUID) {
         guard let index = alertRules.firstIndex(where: { $0.id == id }) else { return }
         alertRules[index].isEnabled.toggle()
@@ -689,17 +727,138 @@ public final class ResortStore {
         }
     }
 
+    /// `UNUserNotificationCenter.current()` asserts inside non-bundled processes such as `swift test`.
+    private static var supportsUserNotificationCenter: Bool {
+        #if canImport(UserNotifications) && !os(tvOS)
+        let ext = Bundle.main.bundleURL.pathExtension
+        return ext == "app" || ext == "appex"
+        #else
+        return false
+        #endif
+    }
+
+    public func refreshNotificationAuthorizationState() async {
+        #if canImport(UserNotifications) && !os(tvOS)
+        guard Self.supportsUserNotificationCenter else {
+            notificationAuthorizationState = .notDetermined
+            return
+        }
+        notificationAuthorizationState = await Self.fetchNotificationAuthorizationState()
+        #else
+        notificationAuthorizationState = .denied
+        #endif
+    }
+
     public func requestNotificationAuthorization() async -> Bool {
         #if canImport(UserNotifications) && !os(tvOS)
+        guard Self.supportsUserNotificationCenter else {
+            notificationAuthorizationState = .denied
+            return false
+        }
+        let granted = await Self.requestSystemNotificationAuthorization()
+        await refreshNotificationAuthorizationState()
+        if granted {
+            await deliverPendingAlertNotifications()
+        }
+        return granted
+        #else
+        notificationAuthorizationState = .denied
+        return false
+        #endif
+    }
+
+    /// Schedules deduplicated, cooldown-throttled local notifications for currently triggered rules.
+    public func deliverPendingAlertNotifications(now date: Date? = nil) async {
+        #if canImport(UserNotifications) && !os(tvOS)
+        guard Self.supportsUserNotificationCenter, !alertRules.isEmpty else { return }
+        let matches = alertMatches
+        guard !matches.isEmpty else { return }
+        let currentNow = date ?? now()
+        let history = loadAlertNotificationHistory()
+        let plans = PowderAlertNotificationPlanner.plan(
+            matches: matches,
+            unit: unitSystem,
+            lastNotifiedAt: history,
+            now: currentNow
+        )
+        guard !plans.isEmpty else { return }
+        let delivered = await Self.postLocalNotifications(plans)
+        guard !delivered.isEmpty else { return }
+        let updated = PowderAlertNotificationPlanner.recordingDeliveries(
+            delivered,
+            into: history,
+            now: currentNow
+        )
+        saveAlertNotificationHistory(updated)
+        #endif
+    }
+
+    #if canImport(UserNotifications) && !os(tvOS)
+    private nonisolated static func fetchNotificationAuthorizationState() async -> NotificationAuthorizationState {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional:
+            return .authorized
+        case .denied:
+            return .denied
+        case .notDetermined:
+            return .notDetermined
+        default:
+            return .unknown
+        }
+    }
+
+    private nonisolated static func requestSystemNotificationAuthorization() async -> Bool {
         do {
             return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
             return false
         }
-        #else
-        return false
-        #endif
     }
+
+    private nonisolated static func postLocalNotifications(_ plans: [PowderAlertNotificationPlan]) async -> [String] {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional else {
+            return []
+        }
+        var deliveredKeys: [String] = []
+        for plan in plans {
+            let content = UNMutableNotificationContent()
+            content.title = plan.title
+            content.subtitle = plan.subtitle
+            content.body = plan.body
+            content.sound = .default
+            content.userInfo = [
+                "resortSlug": plan.resortSlug,
+                "band": plan.band.rawValue,
+                "deepLink": plan.deepLinkURLString
+            ]
+            let request = UNNotificationRequest(
+                identifier: plan.identifier,
+                content: content,
+                trigger: nil
+            )
+            if (try? await center.add(request)) != nil {
+                deliveredKeys.append(plan.cooldownKey)
+            }
+        }
+        return deliveredKeys
+    }
+
+    private func loadAlertNotificationHistory() -> [String: Date] {
+        guard let raw = defaults.dictionary(forKey: DefaultsKey.alertNotificationHistory) as? [String: Double] else {
+            return [:]
+        }
+        return raw.mapValues { Date(timeIntervalSince1970: $0) }
+    }
+
+    private func saveAlertNotificationHistory(_ history: [String: Date]) {
+        let encoded = history.mapValues { $0.timeIntervalSince1970 }
+        defaults.set(encoded, forKey: DefaultsKey.alertNotificationHistory)
+    }
+    #endif
 
     // MARK: - Formatting Convenience
 
@@ -759,7 +918,7 @@ public final class ResortStore {
     }
 
     private func persistAlertRules() {
-        if let data = try? JSONEncoder().encode(alertRules) {
+        if let data = try? Self.alertRulesEncoder.encode(alertRules) {
             persistLocalAndCloud(data, forKey: DefaultsKey.alertRules)
         }
     }
@@ -885,7 +1044,7 @@ public final class ResortStore {
                 }
             case DefaultsKey.alertRules:
                 if let data = cloudStore.data(forKey: key),
-                   let decoded = try? JSONDecoder().decode([PowderAlertRule].self, from: data) {
+                   let decoded = try? Self.alertRulesDecoder.decode([PowderAlertRule].self, from: data) {
                     if decoded != alertRules {
                         alertRules = decoded
                     }

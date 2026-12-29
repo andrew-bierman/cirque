@@ -185,6 +185,7 @@ extension ResortStore {
         bundledForecastSlugs.remove(slug)
         localCache.save(forecast, for: .forecast(slug: slug), savedAt: fetchedAt)
         try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
+        await deliverPendingAlertNotifications(now: fetchedAt)
     }
 
     public func refreshDashboard() async {
@@ -355,6 +356,7 @@ extension ResortStore {
         markForecastReal(slug)
         localCache.save(forecast, for: .forecast(slug: slug), savedAt: fetchedAt)
         try? await diskCache.saveForecast(forecast, for: slug, cachedAt: fetchedAt)
+        await deliverPendingAlertNotifications(now: fetchedAt)
     }
 
     /// Shows the newest real forecast after a failed fetch: the disk copy, or the one in memory if that is newer.
