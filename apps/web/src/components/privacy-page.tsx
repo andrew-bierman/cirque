@@ -150,11 +150,11 @@ export function PrivacyPage() {
               5. Local Notifications
             </h2>
             <p className="max-w-[68ch] text-sm leading-relaxed text-ink-secondary">
-              If you enable local Powder Alerts on native mobile/desktop apps, notification
-              permissions and alert evaluations happen on your device via platform notification APIs
-              (such as Apple&rsquo;s{" "}
-              <code className="font-mono text-xs text-ink">UserNotifications</code> framework on
-              Apple platforms and Android system notifications where enabled).
+              If you enable local Powder Alerts on native mobile/desktop apps, alert rules are stored
+              and evaluated on your device. The Apple apps can ask for notification permission
+              through Apple&rsquo;s{" "}
+              <code className="font-mono text-xs text-ink">UserNotifications</code> framework, but
+              Powder Alerts currently appear as in-app flags only; no push notifications are sent.
             </p>
           </section>
 
