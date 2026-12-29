@@ -2,6 +2,7 @@ import { Elysia, status, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { createCaltransProvider } from "../services/travel-caltrans";
+import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 import {
   corridors,
@@ -21,7 +22,13 @@ export function createTravelRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/travel", aot: false })
     .get(
       "/corridors",
-      () => ({ corridors }),
+      ({ request, set }) =>
+        respondWithConditionalJson({
+          request,
+          set,
+          payload: { corridors },
+          cacheControl: "public, max-age=3600, stale-while-revalidate=86400",
+        }),
       {
         detail: {
           summary: "List supported mountain travel corridors",
