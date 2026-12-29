@@ -38,17 +38,19 @@ function getCuratedIndex(): IndexedLocation[] {
   return curatedIndex;
 }
 
-/** Lower is better; -1 means no match. Name prefix > name word prefix > name substring > any field. */
+/** Lower is better; -1 means the token matches nothing. Name prefix > word prefix > name > any field. */
+function scoreToken(entry: IndexedLocation, token: string): number {
+  if (entry.name.startsWith(token)) return 0;
+  if (entry.name.indexOf(` ${token}`) !== -1) return 1;
+  if (entry.name.indexOf(token) !== -1) return 2;
+  if (entry.hay.indexOf(token) !== -1) return 3;
+  return -1;
+}
+
+/** Sum of per-token scores; -1 if any token fails to match. */
 function scoreMatch(entry: IndexedLocation, tokens: string[]): number {
-  let total = 0;
-  for (const token of tokens) {
-    if (entry.name.startsWith(token)) total += 0;
-    else if (entry.name.includes(` ${token}`)) total += 1;
-    else if (entry.name.includes(token)) total += 2;
-    else if (entry.hay.includes(token)) total += 3;
-    else return -1;
-  }
-  return total;
+  const scores = tokens.map((token) => scoreToken(entry, token));
+  return scores.includes(-1) ? -1 : scores.reduce((a, b) => a + b, 0);
 }
 
 /**
