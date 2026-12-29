@@ -637,4 +637,100 @@ class CirqueApiClientTest {
             assertEquals(listOf("application/json"), request.headers("Accept"))
         }
     }
+
+    @Test
+    fun sendsIfNoneMatchAndReusesCachedBodyAndHeadersOn304NotModified() = runTest {
+        val seenIfNoneMatch = CopyOnWriteArrayList<String>()
+        var callCount = 0
+        val alertsV1 = """{"resortSlug":"alta","resortName":"Alta","updatedAt":"2026-12-29T12:00:00Z","status":"current","alerts":[]}"""
+        val alertsV2 = """{"resortSlug":"alta","resortName":"Alta","updatedAt":"2026-12-29T13:00:00Z","status":"current","alerts":[]}"""
+
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                seenIfNoneMatch.add(req.header("If-None-Match") ?: "<none>")
+                callCount++
+                when (callCount) {
+                    1 -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("ETag", "\"v1\"")
+                        .body(alertsV1.toResponseBody("application/json".toMediaType()))
+                        .build()
+                    2 -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(304)
+                        .message("Not Modified")
+                        .header("ETag", "\"v1\"")
+                        .body("".toResponseBody(null))
+                        .build()
+                    3 -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("ETag", "\"v2\"")
+                        .body(alertsV2.toResponseBody("application/json".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(alertsV2.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        assertEquals("2026-12-29T12:00:00Z", client.fetchAlerts("alta").updatedAt)
+        assertEquals("2026-12-29T12:00:00Z", client.fetchAlerts("alta").updatedAt)
+        assertEquals("2026-12-29T13:00:00Z", client.fetchAlerts("alta").updatedAt)
+        assertEquals("2026-12-29T13:00:00Z", client.fetchAlerts("alta").updatedAt)
+        assertEquals("2026-12-29T13:00:00Z", client.fetchAlerts("alta").updatedAt)
+
+        assertEquals(
+            listOf("<none>", "\"v1\"", "\"v1\"", "\"v2\"", "<none>"),
+            seenIfNoneMatch,
+        )
+    }
+
+    @Test
+    fun preservesCompareUnavailableSlugsHeaderAcross304NotModified() = runTest {
+        var callCount = 0
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                callCount++
+                if (callCount == 1) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("ETag", "\"cmp-1\"")
+                        .header("X-Cirque-Unavailable-Slugs", "chamonix, niseko")
+                        .body("""{"items":[]}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(304)
+                        .message("Not Modified")
+                        .header("ETag", "\"cmp-1\"")
+                        .body("".toResponseBody(null))
+                        .build()
+                }
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        assertEquals(listOf("chamonix", "niseko"), client.fetchCompare().unavailableSlugs)
+        assertEquals(listOf("chamonix", "niseko"), client.fetchCompare().unavailableSlugs)
+    }
 }

@@ -53,6 +53,7 @@ class CirqueApiClient(
         /** `cacheStatus` of the weather that older API versions invented during an outage. */
         const val INVENTED_FORECAST_STATUS = "fallback"
         private const val UNAVAILABLE_SLUGS_HEADER = "X-Cirque-Unavailable-Slugs"
+        private const val MAX_ETAG_CACHE_ENTRIES = 128
 
         val json = Json {
             ignoreUnknownKeys = true
@@ -73,6 +74,21 @@ class CirqueApiClient(
     private data class UnavailableBody(val error: String, val message: String)
 
     private class Answer(val body: String, val unavailableSlugs: List<String>)
+
+    private data class CachedConditionalAnswer(
+        val etag: String,
+        val answer: Answer,
+    )
+
+    private val etagCache = object : LinkedHashMap<String, CachedConditionalAnswer>(
+        MAX_ETAG_CACHE_ENTRIES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedConditionalAnswer>?,
+        ): Boolean = size > MAX_ETAG_CACHE_ENTRIES
+    }
 
     @Serializable
     private data class ResortsEnvelope(val resorts: List<Resort>)
@@ -242,11 +258,17 @@ class CirqueApiClient(
         queryParams.forEach { (key, value) ->
             urlBuilder.addQueryParameter(key, value)
         }
-        val request = Request.Builder()
-            .url(urlBuilder.build())
+        val url = urlBuilder.build()
+        val cacheKey = url.toString()
+        val cached = synchronized(etagCache) { etagCache[cacheKey] }
+        val requestBuilder = Request.Builder()
+            .url(url)
             .header("Accept", "application/json")
             .get()
-            .build()
+        if (cached != null) {
+            requestBuilder.header("If-None-Match", cached.etag)
+        }
+        val request = requestBuilder.build()
 
         val call = client.newCall(request)
         suspendCancellableCoroutine { continuation ->
@@ -266,19 +288,44 @@ class CirqueApiClient(
                         // response is closed so callers never observe an open body.
                         val outcome: Result<Answer> = try {
                             response.use { res ->
-                                if (!res.isSuccessful) {
+                                if (res.code == 304 && cached != null) {
+                                    val refreshedSlugsHeader = res.header(UNAVAILABLE_SLUGS_HEADER)
+                                    val resolvedAnswer = Answer(
+                                        body = cached.answer.body,
+                                        unavailableSlugs = if (refreshedSlugsHeader != null) {
+                                            parseUnavailableSlugs(refreshedSlugsHeader)
+                                        } else {
+                                            cached.answer.unavailableSlugs
+                                        },
+                                    )
+                                    val nextEtag = res.header("ETag")
+                                        ?.trim()
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: cached.etag
+                                    synchronized(etagCache) {
+                                        etagCache[cacheKey] = CachedConditionalAnswer(nextEtag, resolvedAnswer)
+                                    }
+                                    Result.success(resolvedAnswer)
+                                } else if (!res.isSuccessful) {
                                     Result.failure(failureFor(res))
                                 } else {
-                                    Result.success(
-                                        Answer(
-                                            body = res.body?.string().orEmpty(),
-                                            unavailableSlugs = res.header(UNAVAILABLE_SLUGS_HEADER)
-                                                .orEmpty()
-                                                .split(",")
-                                                .map { it.trim() }
-                                                .filter { it.isNotEmpty() },
+                                    val answer = Answer(
+                                        body = res.body?.string().orEmpty(),
+                                        unavailableSlugs = parseUnavailableSlugs(
+                                            res.header(UNAVAILABLE_SLUGS_HEADER).orEmpty(),
                                         ),
                                     )
+                                    val etag = res.header("ETag")
+                                        ?.trim()
+                                        ?.takeIf { it.isNotEmpty() }
+                                    synchronized(etagCache) {
+                                        if (etag != null && answer.body.isNotBlank()) {
+                                            etagCache[cacheKey] = CachedConditionalAnswer(etag, answer)
+                                        } else {
+                                            etagCache.remove(cacheKey)
+                                        }
+                                    }
+                                    Result.success(answer)
                                 }
                             }
                         } catch (t: Throwable) {
@@ -292,6 +339,11 @@ class CirqueApiClient(
             )
         }
     }
+
+    private fun parseUnavailableSlugs(raw: String): List<String> = raw
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
 
     private fun failureFor(response: Response): CirqueApiException {
         // An error page from anything in between is not the API's answer, so its body stays unread.
