@@ -148,12 +148,17 @@ export function buildCompareColumns({
       header: "Powder Score",
       sortDescFirst: true,
       cell: ({ row }) => (
-        <Badge
-          variant={row.original.powderScore >= 8 ? "glacier" : "secondary"}
-          className="tabular-nums"
-        >
-          {row.original.powderScore.toFixed(1)}
-        </Badge>
+        <div className="flex flex-col items-end gap-0.5">
+          <Badge
+            variant={row.original.powderScore >= 8 ? "glacier" : "secondary"}
+            className="tabular-nums"
+          >
+            {row.original.powderScore.toFixed(1)}
+          </Badge>
+          <span className="text-[10px] text-ink-muted tabular-nums">
+            {Math.round(row.original.confidencePct)}% conf
+          </span>
+        </div>
       ),
     }),
   ] as LegacyColumnDef<CompareResortItem>[];
