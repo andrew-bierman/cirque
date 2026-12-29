@@ -10,7 +10,11 @@ const MAX_BODY_BYTES = 16 * 1024;
 const ALLOWED_HOSTNAMES = ["mcp.cirque.ski", "localhost", "127.0.0.1", "[::1]"];
 
 function error(status: number, message: string, headers?: HeadersInit): Response {
-  return Response.json({ error: message }, { status, headers });
+  const merged = new Headers(headers);
+  if (!merged.has("Cache-Control")) {
+    merged.set("Cache-Control", "no-store");
+  }
+  return Response.json({ error: message }, { status, headers: merged });
 }
 
 async function readBody(request: Request): Promise<unknown | Response> {

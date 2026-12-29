@@ -8,11 +8,11 @@ import {
   WeatherAlertSchema,
   getResortBySlug,
 } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { coalesceInFlight } from "../pipeline/service";
 import { getCachedAlerts, getSavedAlerts, putCachedAlerts } from "../storage/cache";
 import type { RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active";
@@ -132,7 +132,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
     async ({ params, query, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
-        return status(404, { error: "Resort not found", slug: params.slug });
+        return errorResponse(set, 404, { error: "Resort not found", slug: params.slug });
       }
 
       const nowMs = Date.now();

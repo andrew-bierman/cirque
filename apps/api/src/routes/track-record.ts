@@ -10,11 +10,11 @@ import {
   buildTrackRecord,
 } from "@cirque/weather-core";
 import { and, eq, gte } from "drizzle-orm";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import type { Env, RuntimeDeps } from "../types";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
@@ -83,7 +83,7 @@ export function createTrackRecordRouter(deps?: RuntimeDeps) {
     async ({ params, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
-        return status(404, { error: "Resort not found", slug: params.slug });
+        return errorResponse(set, 404, { error: "Resort not found", slug: params.slug });
       }
       try {
         const trackRecord = await readTrackRecord(
@@ -102,8 +102,7 @@ export function createTrackRecordRouter(deps?: RuntimeDeps) {
           resortSlug: resort.slug,
           error: error instanceof Error ? error.message : String(error),
         });
-        set.headers["Cache-Control"] = "no-store";
-        return status(503, {
+        return errorResponse(set, 503, {
           error: "track_record_unavailable",
           message: "The record of past forecasts could not be read.",
         } satisfies TrackRecordUnavailableResponse);
