@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-29T08:16:29.703776+00:00",
+  "best_config": "g_recent20_wold0.70",
+  "best_seed": 42,
+  "best_val_pinball": 1.65067,
+  "artifact_kb": 256.92,
+  "gate_passed": true,
+  "v4": {
+    "cirque_3_7_global": {
+      "n": 11886,
+      "crps_cm": 3.2759,
+      "mae_cm": 4.9167,
+      "rmse_cm": 8.4563,
+      "bias_cm": -1.6957,
+      "brier_6in": 0.1225,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8074
+    },
+    "cirque_3_8_global": {
+      "n": 11886,
+      "crps_cm": 3.2738,
+      "mae_cm": 4.9155,
+      "rmse_cm": 8.4615,
+      "bias_cm": -1.7071,
+      "brier_6in": 0.1225,
+      "brier_12in": 0.0391,
+      "coverage_80pct": 0.8076
+    }
+  },
+  "v5": {
+    "cirque_3_7_global": {
+      "n": 15074,
+      "crps_cm": 3.1047,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.1159,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8106
+    },
+    "cirque_3_8_global": {
+      "n": 15074,
+      "crps_cm": 3.1025,
+      "mae_cm": 4.6975,
+      "rmse_cm": 7.9281,
+      "bias_cm": -1.5729,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8107
+    }
+  },
+  "v6": {
+    "cirque_3_7_global": {
+      "n": 15074,
+      "crps_cm": 3.1047,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.1159,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8106
+    },
+    "cirque_3_8_global": {
+      "n": 15074,
+      "crps_cm": 3.1025,
+      "mae_cm": 4.6975,
+      "rmse_cm": 7.9281,
+      "bias_cm": -1.5729,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8107
+    }
+  },
+  "v7": {
+    "cirque_3_7_global": {
+      "n": 15160,
+      "crps_cm": 3.1415,
+      "mae_cm": 4.7407,
+      "rmse_cm": 8.0559,
+      "bias_cm": -1.6168,
+      "brier_6in": 0.117,
+      "brier_12in": 0.035,
+      "coverage_80pct": 0.809
+    },
+    "cirque_3_8_global": {
+      "n": 15160,
+      "crps_cm": 3.1389,
+      "mae_cm": 4.7387,
+      "rmse_cm": 8.0581,
+      "bias_cm": -1.6252,
+      "brier_6in": 0.1169,
+      "brier_12in": 0.0351,
+      "coverage_80pct": 0.8092
+    }
+  }
+}
