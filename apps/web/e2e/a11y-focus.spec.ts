@@ -8,9 +8,12 @@ test.describe("Accessibility, focus management, and reduced-motion UX", () => {
     await installCirqueApiMocks(page);
     await page.goto("/dashboard");
 
-    await page.keyboard.press("Shift+?");
+    // The key listener attaches on hydration, so press again until the dialog is up.
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-    await expect(dialog).toBeVisible();
+    await expect(async () => {
+      if (!(await dialog.isVisible())) await page.keyboard.press("Shift+?");
+      await expect(dialog).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
 
     const closeBtn = dialog.getByRole("button", { name: "Close keyboard shortcuts" });
     await expect(closeBtn).toBeVisible();
@@ -48,11 +51,14 @@ test.describe("Accessibility, focus management, and reduced-motion UX", () => {
 
     const paperTab = page.getByRole("tab", { name: "Technical Paper" });
     const overviewTab = page.getByRole("tab", { name: "Engineering Overview" });
-    await paperTab.focus();
     await expect(paperTab).toHaveAttribute("aria-selected", "true");
 
-    await page.keyboard.press("ArrowRight");
-    await expect(overviewTab).toBeFocused();
+    // The tabs are server-rendered, so keys do nothing until hydration.
+    await expect(async () => {
+      await paperTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(overviewTab).toBeFocused({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(overviewTab).toHaveAttribute("aria-selected", "true");
 
     await page.keyboard.press("Home");

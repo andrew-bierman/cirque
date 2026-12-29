@@ -212,7 +212,7 @@ function ResearchPage() {
             role="tablist"
             aria-label="Research reading format"
             onKeyDown={(event) => {
-              const tabs: Array<{ id: ResearchTab; domId: string }> = [
+              const tabs: Array<{ id: ReadingTab; domId: string }> = [
                 { id: "paper", domId: "research-tab-paper" },
                 { id: "overview", domId: "research-tab-overview" },
               ];
@@ -304,19 +304,20 @@ function ResearchPage() {
           </a>
         </div>
 
-        <article
+        <div
           id="research-tabpanel"
           role="tabpanel"
           aria-labelledby={activeTab === "paper" ? "research-tab-paper" : "research-tab-overview"}
-          className="space-y-4 rounded-2xl border border-border bg-surface/80 p-5 shadow-xs sm:p-8"
         >
-          <Markdown
-            remarkPlugins={[remarkGfm]}
-            components={RESEARCH_MARKDOWN_COMPONENTS}
-          >
-            {sourceMarkdown}
-          </Markdown>
-        </article>
+          <article className="space-y-4 rounded-2xl border border-border bg-surface/80 p-5 shadow-xs sm:p-8">
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={RESEARCH_MARKDOWN_COMPONENTS}
+            >
+              {sourceMarkdown}
+            </Markdown>
+          </article>
+        </div>
       </main>
     </EditorialChrome>
   );

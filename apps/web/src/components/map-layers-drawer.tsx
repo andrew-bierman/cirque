@@ -192,7 +192,7 @@ function MapLayersDrawer({
   onCloseLayers,
   onSelectBasemap,
 }: {
-  drawerRef: RefObject<HTMLDivElement | null>;
+  drawerRef: RefObject<HTMLDialogElement | null>;
   closeButtonRef: RefObject<HTMLButtonElement | null>;
   basemap: BasemapMode;
   layerSections: Array<{ title: string; items: LayerToggleItem[] }>;
@@ -200,16 +200,16 @@ function MapLayersDrawer({
   onSelectBasemap: (mode: BasemapMode) => void;
 }) {
   return (
-    <div
+    <dialog
+      open
       ref={drawerRef}
       id="map-layers-drawer"
       data-testid="map-layers-drawer"
-      role="dialog"
       aria-labelledby="map-layers-title"
       onKeyDown={(event) => {
         trapTabKey(event, drawerRef.current);
       }}
-      className="pointer-events-auto max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
+      className="pointer-events-auto static m-0 text-ink max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
     >
       <div className="flex items-center justify-between">
         <span id="map-layers-title" className="text-xs font-semibold tracking-wide text-ink uppercase">
@@ -287,7 +287,7 @@ function MapLayersDrawer({
           </div>
         </div>
       ))}
-    </div>
+    </dialog>
   );
 }
 
@@ -307,7 +307,7 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
   } = props;
   const layerSections = buildMapLayerSections(props);
   const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
-  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDialogElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasLayersOpenRef = useRef(layersOpen);
 
