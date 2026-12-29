@@ -119,6 +119,39 @@ function BandAxisTick({ x = 0, y = 0, payload, bands, selectedBand }: BandAxisTi
   );
 }
 
+function ChartTooltipCard({
+  title,
+  rows,
+  footer,
+}: {
+  title: string;
+  rows: Array<{ label: string; value: string; swatchClass: string }>;
+  footer?: { label: string; value: string };
+}) {
+  return (
+    <div className="rounded-xl border border-border-strong bg-surface-elevated px-3 py-2.5 text-xs text-ink shadow-lg tabular-nums">
+      <p className="mb-1.5 font-semibold text-ink">{title}</p>
+      <div className="space-y-1">
+        {rows.map((row) => (
+          <div key={row.label} className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+              <span className={row.swatchClass} />
+              {row.label}
+            </span>
+            <span className="font-semibold text-ink">{row.value}</span>
+          </div>
+        ))}
+        {footer && (
+          <div className="mt-1 flex items-center justify-between gap-4 border-t border-slate-200/70 pt-1 text-[11px] text-ink-muted dark:border-white/10">
+            <span>{footer.label}</span>
+            <span>{footer.value}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BandAccumulationTooltip({ active, payload, unit }: BandTooltipProps) {
   const datum = payload?.[0]?.payload;
   if (!active || !datum) {
@@ -126,34 +159,14 @@ function BandAccumulationTooltip({ active, payload, unit }: BandTooltipProps) {
   }
 
   return (
-    <div className="rounded-xl border border-border-strong bg-surface-elevated px-3 py-2.5 text-xs text-ink shadow-lg tabular-nums">
-      <p className="mb-1.5 font-semibold text-ink">
-        {datum.bandLabel} ({datum.elevationLabel})
-      </p>
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-            <span className="h-2 w-2 rounded-xs bg-glacier" />
-            24h Snow
-          </span>
-          <span className="font-semibold text-ink">{formatSnow(datum.raw24hCm, unit)}</span>
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-            <span className="h-2 w-2 rounded-xs bg-powder" />
-            48h Snow
-          </span>
-          <span className="font-semibold text-ink">{formatSnow(datum.raw48hCm, unit)}</span>
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-            <span className="h-2 w-2 rounded-xs bg-alpine" />
-            7d Snow
-          </span>
-          <span className="font-semibold text-ink">{formatSnow(datum.raw7dCm, unit)}</span>
-        </div>
-      </div>
-    </div>
+    <ChartTooltipCard
+      title={`${datum.bandLabel} (${datum.elevationLabel})`}
+      rows={[
+        { label: "24h Snow", value: formatSnow(datum.raw24hCm, unit), swatchClass: "h-2 w-2 rounded-xs bg-glacier" },
+        { label: "48h Snow", value: formatSnow(datum.raw48hCm, unit), swatchClass: "h-2 w-2 rounded-xs bg-powder" },
+        { label: "7d Snow", value: formatSnow(datum.raw7dCm, unit), swatchClass: "h-2 w-2 rounded-xs bg-alpine" },
+      ]}
+    />
   );
 }
 
@@ -164,29 +177,14 @@ function DensityTooltip({ active, payload, label, unit }: DensityTooltipProps) {
   }
 
   return (
-    <div className="rounded-xl border border-border-strong bg-surface-elevated px-3 py-2.5 text-xs text-ink shadow-lg tabular-nums">
-      <p className="mb-1.5 font-semibold text-ink">{label ?? datum.label}</p>
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-            <span className="h-2 w-2 rounded-xs bg-glacier" />
-            Liquid SWE
-          </span>
-          <span className="font-semibold text-ink">{formatSwe(datum.rawPrecipMm, unit)}</span>
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-            <span className="h-0.5 w-2.5 bg-amber" />
-            Crystal Ratio (SLR)
-          </span>
-          <span className="font-semibold text-ink">{formatSlr(datum.rawSlr)}</span>
-        </div>
-        <div className="mt-1 flex items-center justify-between gap-4 border-t border-slate-200/70 pt-1 text-[11px] text-ink-muted dark:border-white/10">
-          <span>Snowfall</span>
-          <span>{formatSnow(datum.rawSnowCm, unit, { decimals: 1 })}</span>
-        </div>
-      </div>
-    </div>
+    <ChartTooltipCard
+      title={label ?? datum.label}
+      rows={[
+        { label: "Liquid SWE", value: formatSwe(datum.rawPrecipMm, unit), swatchClass: "h-2 w-2 rounded-xs bg-glacier" },
+        { label: "Crystal Ratio (SLR)", value: formatSlr(datum.rawSlr), swatchClass: "h-0.5 w-2.5 bg-amber" },
+      ]}
+      footer={{ label: "Snowfall", value: formatSnow(datum.rawSnowCm, unit, { decimals: 1 }) }}
+    />
   );
 }
 
