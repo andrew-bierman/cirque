@@ -95,6 +95,31 @@ def sample_gradient(stops: list[tuple[int, int, int]], t: float) -> tuple[int, i
     return interpolate_rgb(stops[idx], stops[idx + 1], local_t)
 
 
+def parse_canvas_size(value: str) -> tuple[int, int]:
+    """Parse a WxH canvas override such as 1440x900."""
+    try:
+        w_text, h_text = value.lower().split("x")
+        width, height = int(w_text), int(h_text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected WxH (e.g. 1440x900), got {value!r}") from exc
+    if width < 320 or height < 200:
+        raise argparse.ArgumentTypeError(f"canvas {value} is too small")
+    return width, height
+
+
+def with_canvas_size(target: dict[str, Any], canvas: tuple[int, int] | None) -> dict[str, Any]:
+    """Return the target resized to a smaller canvas; radius and bezel scale with the width."""
+    if canvas is None:
+        return target
+    width, height = canvas
+    ratio = width / int(target["width"])
+    resized = dict(target)
+    resized["width"], resized["height"] = width, height
+    resized["corner_radius"] = max(4, round(int(target.get("corner_radius", 72)) * ratio))
+    resized["bezel_width"] = max(2, round(int(target.get("bezel_width", 14)) * ratio))
+    return resized
+
+
 def load_spec(spec_path: Path) -> dict[str, Any]:
     """Load and lightly validate the declarative screenshots.json spec."""
     with spec_path.open("r", encoding="utf-8") as fh:
@@ -283,6 +308,7 @@ def render_framed_screenshot(
     slide: dict[str, Any],
     target: dict[str, Any],
     gradient_hexes: list[str],
+    allow_upscale: bool = True,
 ) -> None:
     """Composite a single raw screenshot into an App Store Connect promotional frame."""
     width = int(target["width"])
@@ -347,6 +373,8 @@ def render_framed_screenshot(
         raw_rgba = raw_img.convert("RGBA")
         raw_w, raw_h = raw_rgba.size
         scale = min(inner_max_w / raw_w, inner_max_h / raw_h)
+        if not allow_upscale:
+            scale = min(scale, 1.0)
         screen_w = max(32, int(round(raw_w * scale)))
         screen_h = max(32, int(round(raw_h * scale)))
         resized_screen = raw_rgba.resize(
@@ -429,9 +457,12 @@ def render_framed_screenshot(
 
 
 def resolve_raw_screenshot(
-    input_dir: Path, target_key: str, slide: dict[str, Any]
+    input_dir: Path, target_key: str, slide: dict[str, Any], numbered: bool = False
 ) -> Path | None:
-    """Find the best matching raw screenshot PNG for a target and slide."""
+    """Find the best matching raw screenshot PNG for a target and slide.
+
+    ``numbered`` (``--flat`` mode only) also accepts ``NN-<slide id>.png`` capture names.
+    """
     slide_id = str(slide["id"])
     filename = str(slide.get("filename", f"{slide_id}.png"))
     candidates = [
@@ -445,7 +476,27 @@ def resolve_raw_screenshot(
     for candidate in candidates:
         if candidate.is_file():
             return candidate
+    # Numbered capture sets such as 01-forecast.png (numbers need not match the spec's).
+    for folder in ((input_dir / target_key, input_dir) if numbered else ()):
+        matches = sorted(folder.glob(f"[0-9][0-9]-{slide_id}.png")) if folder.is_dir() else []
+        if matches:
+            return matches[0]
     return None
+
+
+def slide_for_target(slide: dict[str, Any], spec: dict[str, Any], target_key: str) -> dict[str, Any]:
+    """Slide with ``target_overrides.<target>.<slide id>.{headline,subtitle}`` applied, if present.
+
+    Unchanged (same object) when there is no override, so default behaviour is untouched.
+    """
+    override = spec.get("target_overrides", {}).get(target_key, {}).get(str(slide["id"]))
+    if not override:
+        return slide
+    merged = dict(slide)
+    for key, field in (("headline", "title"), ("title", "title"), ("subtitle", "subtitle")):
+        if override.get(key):
+            merged[field] = str(override[key])
+    return merged
 
 
 def write_synthetic_raw_png_pillow(path: Path, width: int, height: int, accent_hex: str) -> None:
@@ -593,18 +644,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--spec",
+        "--headlines",
+        dest="spec",
         type=Path,
         default=DEFAULT_SPEC_PATH,
-        help="Path to screenshots.json spec",
+        help="Path to screenshots.json spec (alias --headlines: a spec whose titles/subtitles/"
+        "target_overrides redraw the headlines; default apps/apple/scripts/screenshots.json)",
     )
     parser.add_argument(
         "--input-dir",
+        "--input",
+        dest="input_dir",
         type=Path,
         default=DEFAULT_INPUT_DIR,
         help="Directory containing raw captured PNGs",
     )
     parser.add_argument(
         "--output-dir",
+        "--output",
+        dest="output_dir",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
         help="Output directory for framed ASC PNGs",
@@ -618,6 +676,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--slides",
         default="all",
         help="Comma-separated slide ids from screenshots.json, or 'all'",
+    )
+    parser.add_argument(
+        "--canvas-size",
+        type=parse_canvas_size,
+        default=None,
+        metavar="WxH",
+        help="Override the output canvas of every selected target (e.g. 1440x900 for Mac). "
+        "The capture is only ever shrunk to fit, never enlarged. Default: target size from the spec.",
+    )
+    parser.add_argument(
+        "--flat",
+        action="store_true",
+        help="Write <output>/<input file name> with no per-target subfolder, so a numbered "
+        "capture set (01-forecast.png) is redrawn under the same names. Use with one --targets key.",
     )
     parser.add_argument(
         "--self-test",
@@ -699,15 +771,19 @@ def main(argv: list[str] | None = None) -> int:
     missing: list[str] = []
     quality_failures: list[str] = []
     for target_key in selected_targets:
-        target = spec["targets"][target_key]
+        target = with_canvas_size(spec["targets"][target_key], args.canvas_size)
         expected_w = int(target["width"])
         expected_h = int(target["height"])
-        for slide in slides:
-            raw_path = resolve_raw_screenshot(args.input_dir, target_key, slide)
+        for base_slide in slides:
+            slide = slide_for_target(base_slide, spec, target_key)
+            raw_path = resolve_raw_screenshot(args.input_dir, target_key, slide, numbered=args.flat)
             if raw_path is None:
                 missing.append(f"{target_key}/{slide['filename']}")
                 continue
-            out_path = args.output_dir / target_key / slide["filename"]
+            if args.flat:
+                out_path = args.output_dir / raw_path.name
+            else:
+                out_path = args.output_dir / target_key / slide["filename"]
             check_map = slide["id"] == "map" and not args.skip_quality_check
             is_mac = target_key == "macos"
             if check_map:
@@ -715,7 +791,10 @@ def main(argv: list[str] | None = None) -> int:
                 if failure:
                     quality_failures.append(failure)
                     continue
-            render_framed_screenshot(raw_path, out_path, slide, target, gradient_hexes)
+            render_framed_screenshot(
+                raw_path, out_path, slide, target, gradient_hexes,
+                allow_upscale=args.canvas_size is None,
+            )
             # Framed regions are calibrated for macOS and iPhone only; iPad is
             # covered by the raw-capture check above.
             if check_map and (is_mac or target_key.startswith("iphone")):
@@ -725,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
                     out_path.unlink(missing_ok=True)
                     continue
             w, h, _ = verify_png_dimensions(out_path, expected_w, expected_h)
-            print(f"Framed {target_key}/{slide['filename']} ({w}x{h}) -> {out_path}")
+            print(f"Framed {target_key}/{out_path.name} ({w}x{h}) -> {out_path}")
             generated += 1
 
     if missing:

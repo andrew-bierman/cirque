@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Cirque",
+    "bundle_id": "com.biermancollective.cirque.app",
+    "scheme": "Cirque_iOS"
+  },
+  "background": {
+    "gradient": [
+      "#041538",
+      "#0A2558",
+      "#164789"
+    ]
+  },
+  "targets": {
+    "iphone-6-9": {
+      "label": "iPhone 6.9\" Display",
+      "width": 1320,
+      "height": 2868,
+      "corner_radius": 88,
+      "bezel_width": 16,
+      "device_family": "iphone"
+    },
+    "ipad-13": {
+      "label": "iPad 13\" Display",
+      "width": 2064,
+      "height": 2752,
+      "corner_radius": 64,
+      "bezel_width": 18,
+      "device_family": "ipad"
+    },
+    "macos": {
+      "label": "Mac Desktop",
+      "width": 2880,
+      "height": 1800,
+      "corner_radius": 32,
+      "bezel_width": 12,
+      "device_family": "mac"
+    }
+  },
+  "slides": [
+    {
+      "id": "dashboard",
+      "filename": "01-dashboard.png",
+      "title": "Live Storm Dashboard",
+      "subtitle": "Track active storms and 7-day snow leaders across global peaks.",
+      "accent": "#38BDF8"
+    },
+    {
+      "id": "forecast",
+      "filename": "02-forecast.png",
+      "title": "Elevation-Band Snow Forecasts",
+      "subtitle": "Base, mid, and summit powder totals calibrated for alpine terrain.",
+      "accent": "#38BDF8"
+    },
+    {
+      "id": "charts",
+      "filename": "03-charts.png",
+      "title": "7-Day Hourly & Wind Explorer",
+      "subtitle": "Track snowfall bursts, freezing levels, and ridgeline wind hour by hour.",
+      "accent": "#22D3EE"
+    },
+    {
+      "id": "map",
+      "filename": "04-map.png",
+      "title": "Interactive Powder Map",
+      "subtitle": "See snow totals and powder scores for 24h, 48h and 7 days across the world's ski regions.",
+      "accent": "#60A5FA"
+    },
+    {
+      "id": "compare",
+      "filename": "05-compare.png",
+      "title": "Compare Resorts Side by Side",
+      "subtitle": "Rank mountains by 24h, 48h, and 7-day snowfall plus real-time powder score.",
+      "accent": "#818CF8"
+    },
+    {
+      "id": "accuracy",
+      "filename": "06-accuracy.png",
+      "title": "SNOTEL Forecast Accuracy",
+      "subtitle": "Verify forecast skill head-to-head against live mountain telemetry.",
+      "accent": "#34D399"
+    }
+  ]
+}
