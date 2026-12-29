@@ -384,12 +384,19 @@ export function HourlyInspectorBar({
         <span className="font-medium text-glacier">
           {formatSnow(inspectedPoint.snowfallCm, unit, { decimals: 1 })} rate
         </span>
+        {inspectedPoint.snowP90Cm > 0.1 && (
+          <span className="text-ink-muted">
+            (p10–p90: {formatSnow(inspectedPoint.snowP10Cm, unit, { decimals: 1 })}–
+            {formatSnow(inspectedPoint.snowP90Cm, unit, { decimals: 1 })})
+          </span>
+        )}
         <span className="text-ink-secondary">
           ({formatSnow(inspectedCumulCm, unit)} cumul.)
         </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-secondary">
+        <span>PoP {Math.round(inspectedPoint.precipProbPct)}%</span>
         <span>
           {formatTemp(inspectedPoint.tempC, unit)} (feels{" "}
           {formatTemp(inspectedPoint.apparentTempC, unit)})
