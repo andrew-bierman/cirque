@@ -6,6 +6,7 @@ import {
   describeModels,
   describeSnowfall,
   describeTrackRecord,
+  formatTrackRecordDay,
 } from "../src/lib/chart-text";
 import type { TrackRecordResponse } from "@cirque/contracts";
 import fixture from "../../../packages/contracts/fixtures/track-record-alta.json";
@@ -154,5 +155,39 @@ describe("track record text", () => {
       summary: headline,
       rows: [],
     });
+  });
+});
+
+describe("track record day labels", () => {
+  test("names a real day with its weekday", () => {
+    expect(formatTrackRecordDay("2027-01-09")).toBe("Sat, Jan 9");
+    expect(formatTrackRecordDay("2024-02-29")).toBe("Thu, Feb 29");
+  });
+
+  test("shows a day that does not exist as it arrived, never as another day", () => {
+    // A Date would read "2026-02-30" as March 2 and show the wrong day.
+    expect(formatTrackRecordDay("2026-02-30")).toBe("2026-02-30");
+    expect(formatTrackRecordDay("2026-13-45")).toBe("2026-13-45");
+    expect(formatTrackRecordDay("2026-1-1")).toBe("2026-1-1");
+    expect(formatTrackRecordDay("")).toBe("");
+    expect(formatTrackRecordDay("Thu")).toBe("Thu");
+  });
+
+  test("shows a day before every app reads the calendar the same way as it arrived", () => {
+    // The Gregorian reform of October 1582 left earlier days ambiguous, so the
+    // contract refuses them and every app shows them as they arrived.
+    expect(formatTrackRecordDay("1582-12-31")).toBe("1582-12-31");
+    expect(formatTrackRecordDay("1500-02-29")).toBe("1500-02-29");
+  });
+
+  test("a day that does not exist does not break the table or the summary", () => {
+    const record = fixture as TrackRecordResponse;
+    const broken = {
+      ...record,
+      days: [{ ...record.days[0]!, date: "2026-02-30" }],
+    };
+    const text = describeTrackRecord(broken, "metric");
+    expect(text.rows[0]?.[0]).toBe("2026-02-30");
+    expect(text.summary).toContain("2026-02-30");
   });
 });

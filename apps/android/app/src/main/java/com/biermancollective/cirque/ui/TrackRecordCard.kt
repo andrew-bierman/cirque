@@ -31,28 +31,17 @@ import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.TrackRecordDay
 import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TrackRecordTruth
+import com.biermancollective.cirque.util.CalendarDay
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
-import java.time.DateTimeException
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** Keeps a trace of snow from filling the whole width in a dry spell. */
 private const val MIN_SCALE_CM = 5.0
 
-private val dayFormat = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
-
-private fun shortDate(date: String): String = try {
-    LocalDate.parse(date).format(dayFormat)
-} catch (_: DateTimeException) {
-    date
-}
-
 /** The whole day in one sentence, for TalkBack. */
 internal fun trackRecordDaySummary(day: TrackRecordDay, truth: TrackRecordTruth, unit: UnitSystem): String {
     fun snow(cm: Double) = CirqueUnits.formatSnow(cm, unit)
-    return "${shortDate(day.date)}. Forecast ${snow(day.p10Cm)} to ${snow(day.p90Cm)}, " +
+    return "${CalendarDay.label(day.date)}. Forecast ${snow(day.p10Cm)} to ${snow(day.p90Cm)}, " +
         "expected ${snow(day.p50Cm)}. ${truth.observedLabel} ${snow(day.observedCm)}, " +
         "${if (day.isInRange) "in" else "outside"} the forecast range."
 }
@@ -133,7 +122,7 @@ private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSyst
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = shortDate(day.date),
+                    text = CalendarDay.label(day.date),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.widthIn(min = 80.dp),

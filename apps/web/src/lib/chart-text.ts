@@ -9,6 +9,7 @@ import {
   formatWind,
 } from "@/lib/units";
 import type { TrackRecordResponse, TrackRecordTruth } from "@cirque/contracts";
+import { isCalendarDate } from "@cirque/contracts";
 
 /** What a chart shows, in words and as a table. */
 export interface ChartText {
@@ -253,8 +254,14 @@ const TRACK_RECORD_DAY = new Intl.DateTimeFormat("en-US", {
 });
 
 /** "Sun, Dec 27" for a `YYYY-MM-DD` day. */
-export const formatTrackRecordDay = (date: string) =>
-  TRACK_RECORD_DAY.format(new Date(`${date}T00:00:00Z`));
+export const formatTrackRecordDay = (date: string) => {
+  if (!isCalendarDate(date)) {
+    // A day that is not a real day is shown as it arrived rather than rolled
+    // over to another month, the way the Apple and Android apps show it.
+    return date;
+  }
+  return TRACK_RECORD_DAY.format(new Date(`${date}T00:00:00Z`));
+};
 
 export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSystem): ChartText {
   const { days, headline, truth } = record;
