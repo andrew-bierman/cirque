@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-12-29T05:00:32.579065+00:00",
+  "artifact_kb": 256.97,
+  "gate_passed": true,
+  "v4": {
+    "cirque_3_5_global": {
+      "n": 11886,
+      "crps_cm": 3.2786,
+      "mae_cm": 4.9167,
+      "rmse_cm": 8.4563,
+      "bias_cm": -1.6957,
+      "brier_6in": 0.1226,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8095
+    },
+    "cirque_3_6_global": {
+      "n": 11886,
+      "crps_cm": 3.276,
+      "mae_cm": 4.9167,
+      "rmse_cm": 8.4563,
+      "bias_cm": -1.6957,
+      "brier_6in": 0.1227,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8077
+    }
+  },
+  "v5": {
+    "cirque_3_5_global": {
+      "n": 15074,
+      "crps_cm": 3.1085,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.116,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8129
+    },
+    "cirque_3_6_global": {
+      "n": 15074,
+      "crps_cm": 3.1065,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.116,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8105
+    }
+  },
+  "v6": {
+    "cirque_3_5_global": {
+      "n": 15074,
+      "crps_cm": 3.1085,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.116,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8129
+    },
+    "cirque_3_6_global": {
+      "n": 15074,
+      "crps_cm": 3.1065,
+      "mae_cm": 4.6993,
+      "rmse_cm": 7.9257,
+      "bias_cm": -1.5647,
+      "brier_6in": 0.116,
+      "brier_12in": 0.0343,
+      "coverage_80pct": 0.8105
+    }
+  },
+  "v7": {
+    "cirque_3_5_global": {
+      "n": 15160,
+      "crps_cm": 3.1453,
+      "mae_cm": 4.7407,
+      "rmse_cm": 8.0559,
+      "bias_cm": -1.6168,
+      "brier_6in": 0.1171,
+      "brier_12in": 0.0351,
+      "coverage_80pct": 0.8113
+    },
+    "cirque_3_6_global": {
+      "n": 15160,
+      "crps_cm": 3.1434,
+      "mae_cm": 4.7407,
+      "rmse_cm": 8.0559,
+      "bias_cm": -1.6168,
+      "brier_6in": 0.1172,
+      "brier_12in": 0.0351,
+      "coverage_80pct": 0.809
+    }
+  }
+}
