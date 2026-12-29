@@ -285,6 +285,50 @@ function HourlyCardBody({
   );
 }
 
+function getHourCardClassName(
+  isSelected: boolean,
+  isNow: boolean,
+  isSnowyHour: boolean,
+): string {
+  if (isSelected) {
+    return "border-glacier bg-glacier-soft/90 text-ink shadow-xs dark:border-glacier/70 dark:bg-glacier/22";
+  }
+  if (isNow && isSnowyHour) {
+    return "border-glacier/45 bg-glacier-soft text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-glacier/50 dark:bg-glacier/20 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.22)]";
+  }
+  if (isNow) {
+    return "border-border-strong bg-surface/85 shadow-2xs dark:border-glacier/35 dark:bg-surface-elevated/90";
+  }
+  if (isSnowyHour) {
+    return "border-glacier/25 bg-glacier-soft/75 hover:border-glacier/45 hover:bg-glacier-soft dark:border-glacier/25 dark:bg-glacier/14 dark:hover:border-glacier/45 dark:hover:bg-glacier/22";
+  }
+  return "border-transparent hover:border-border hover:bg-surface-subtle/60 dark:hover:border-border dark:hover:bg-surface-elevated/65";
+}
+
+function HourCardTopBadge({
+  dayTag,
+  isPeakWaveHour,
+}: {
+  dayTag: string | undefined;
+  isPeakWaveHour: boolean;
+}) {
+  if (dayTag) {
+    return (
+      <span className="rounded-full bg-surface-subtle px-1.5 py-0 text-[9px] font-semibold uppercase tracking-wide text-glacier">
+        {dayTag}
+      </span>
+    );
+  }
+  if (isPeakWaveHour) {
+    return (
+      <span className="rounded-full bg-glacier/15 px-1.5 py-0 text-[9px] font-semibold uppercase tracking-wide text-glacier">
+        Peak
+      </span>
+    );
+  }
+  return null;
+}
+
 export function HourlyHourCard({
   point,
   timezone,
@@ -293,6 +337,7 @@ export function HourlyHourCard({
   maxSnow,
   isNow,
   isSelected,
+  isPeakWaveHour = false,
   dayTag,
   cumulCm,
   onSelect,
@@ -304,6 +349,7 @@ export function HourlyHourCard({
   maxSnow: number;
   isNow: boolean;
   isSelected: boolean;
+  isPeakWaveHour?: boolean;
   dayTag: string | undefined;
   cumulCm: number;
   onSelect: (time: string) => void;
@@ -318,23 +364,11 @@ export function HourlyHourCard({
       onClick={() => onSelect(point.time)}
       className={cn(
         "flex min-w-[74px] shrink-0 cursor-pointer flex-col items-center justify-between gap-1.5 rounded-xl border px-2 py-2.5 text-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
-        isSelected
-          ? "border-glacier bg-glacier-soft/90 text-ink shadow-xs dark:border-glacier/70 dark:bg-glacier/22"
-          : isNow && isSnowyHour
-            ? "border-glacier/45 bg-glacier-soft text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-glacier/50 dark:bg-glacier/20 dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.22)]"
-            : isNow
-              ? "border-border-strong bg-surface/85 shadow-2xs dark:border-glacier/35 dark:bg-surface-elevated/90"
-              : isSnowyHour
-                ? "border-glacier/25 bg-glacier-soft/75 hover:border-glacier/45 hover:bg-glacier-soft dark:border-glacier/25 dark:bg-glacier/14 dark:hover:border-glacier/45 dark:hover:bg-glacier/22"
-                : "border-transparent hover:border-border hover:bg-surface-subtle/60 dark:hover:border-border dark:hover:bg-surface-elevated/65",
+        getHourCardClassName(isSelected, isNow, isSnowyHour),
       )}
     >
       <div className="flex flex-col items-center gap-0.5">
-        {dayTag && (
-          <span className="rounded-full bg-surface-subtle px-1.5 py-0 text-[9px] font-semibold uppercase tracking-wide text-glacier">
-            {dayTag}
-          </span>
-        )}
+        <HourCardTopBadge dayTag={dayTag} isPeakWaveHour={isPeakWaveHour} />
         <span
           className={cn(
             "text-[11px] font-medium tabular-nums",
