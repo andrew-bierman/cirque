@@ -29,6 +29,9 @@ import { fetchResortObservations } from "./snotel";
 /** How old a forecast may be before we say "unavailable" instead of showing it. */
 export const MAX_STALE_FORECAST_AGE_MS = 12 * 3600_000;
 
+const DEFAULT_FETCH_COALESCE_KEY = {};
+const inFlightForecasts = new WeakMap<object, Map<string, Promise<ForecastResponse>>>();
+
 /**
  * Returns an unexpired forecast, else a live one, else the last real one made within
  * `MAX_STALE_FORECAST_AGE_MS`, marked `stale`. Rejects with `ForecastUnavailableError` when there
@@ -53,14 +56,59 @@ export async function getOrFetchForecast(
   const cacheKey = options?.cacheKey ?? resort.slug;
   const isSyntheticPoint = resort.slug.startsWith("point-");
   const shouldPersistToR2 = options?.persistToR2 ?? !isSyntheticPoint;
-  const shouldRecordRun = options?.recordRun ?? !isSyntheticPoint;
 
   if (!options?.refresh) {
     const cached = await getCachedForecast(env, cacheKey, { readFromR2: shouldPersistToR2 });
     if (cached) {
       return cached;
     }
+
+    // Coalesce concurrent cache misses for the same resort/fetcher so stampeding requests
+    // don't fan out duplicate Open-Meteo / D1 / R2 work.
+    const fetcherScope: object = (options?.fetchFn as object | undefined) ?? DEFAULT_FETCH_COALESCE_KEY;
+    let scopeMap = inFlightForecasts.get(fetcherScope);
+    if (!scopeMap) {
+      scopeMap = new Map();
+      inFlightForecasts.set(fetcherScope, scopeMap);
+    }
+    const existing = scopeMap.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const pending = resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options)
+      .finally(() => {
+        if (scopeMap.get(cacheKey) === pending) {
+          scopeMap.delete(cacheKey);
+        }
+      });
+    scopeMap.set(cacheKey, pending);
+    return pending;
   }
+
+  return resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options);
+}
+
+async function resolveForecastMiss(
+  resort: Resort,
+  env: Env,
+  cacheKey: string,
+  isSyntheticPoint: boolean,
+  shouldPersistToR2: boolean,
+  options?: {
+    refresh?: boolean;
+    fetchFn?: FetcherLike;
+    waitUntil?: (p: Promise<unknown>) => void;
+    edgeModels?: RegionalEdgeModels;
+    edgeModelsByCountry?: Map<string, Promise<RegionalEdgeModels>>;
+    resolveEdgeModels?: () => Promise<RegionalEdgeModels | undefined>;
+    calibration?: OnlineCalibrationProfile | null;
+    cacheKey?: string;
+    recordRun?: boolean;
+    persistToR2?: boolean;
+  },
+): Promise<ForecastResponse> {
+  const shouldRecordRun = options?.recordRun ?? !isSyntheticPoint;
 
   const lastRealOrThrow = async (error: ForecastUnavailableError): Promise<ForecastResponse> => {
     const lastReal = shouldPersistToR2

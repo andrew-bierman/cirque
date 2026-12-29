@@ -2,6 +2,7 @@ import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
@@ -82,7 +83,7 @@ function applyRequestedPointMetadata(
 export function createPointForecastRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/forecast", aot: false }).get(
     "/point",
-    async ({ query, set }) => {
+    async ({ query, request, set }) => {
       const lat = parseBoundedNumber(query.lat, -90, 90);
       if (lat === null) {
         return status(400, { error: "Invalid or missing 'lat' parameter (-90..90)" });
@@ -181,10 +182,15 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
         persistToR2: false,
       });
       const forecast = applyRequestedPointMetadata(rawForecast, name, region);
-      set.headers["Cache-Control"] =
+      const cacheControl =
         forecast.provenance.cacheStatus === "stale" ? "no-store" : EDGE_CACHE_CONTROL;
 
-      return forecast;
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload: forecast,
+        cacheControl,
+      });
     },
     {
       query: t.Object({
