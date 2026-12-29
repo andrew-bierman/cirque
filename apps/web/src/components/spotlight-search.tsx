@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { trapTabKey } from "@/lib/a11y";
 import { searchLocations } from "@/lib/api";
 import { OPEN_SEARCH_EVENT } from "@/lib/keyboard-shortcuts";
 import { mergeSearchResults, searchCuratedLocal } from "@/lib/spotlight-match";
@@ -253,6 +254,7 @@ export function SpotlightSearch({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchDialogRef = useRef<HTMLDialogElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const searchResultsScrollRef = useRef<HTMLDivElement | null>(null);
@@ -295,7 +297,9 @@ export function SpotlightSearch({
         setIsSearchOpen(false);
         setHighlightIndex(-1);
         searchTriggerRef.current?.focus();
+        return;
       }
+      trapTabKey(event, searchDialogRef.current);
     };
 
     document.addEventListener("mousedown", handlePointerDown);
@@ -444,6 +448,7 @@ export function SpotlightSearch({
 
       {isSearchOpen && (
         <dialog
+          ref={searchDialogRef}
           open
           aria-label="Mountain Spotlight Search"
           className="fixed inset-x-3 top-16 z-50 mx-auto my-0 w-[min(23rem,calc(100vw-1.5rem))] max-w-none overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-0 text-ink shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"

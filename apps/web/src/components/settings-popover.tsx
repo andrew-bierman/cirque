@@ -1,3 +1,4 @@
+import { getFocusableElements, trapTabKey } from "@/lib/a11y";
 import { useDualSeasonEnabled } from "@/lib/season-mode";
 import { defaultToDashboardAtom, seasonAtom, unitAtom } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
@@ -103,11 +104,17 @@ export function SettingsPopover({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       return;
     }
+
+    const raf = window.requestAnimationFrame(() => {
+      const firstFocusable = getFocusableElements(dialogRef.current)[0];
+      firstFocusable?.focus();
+    });
 
     const handlePointerDown = (event: MouseEvent) => {
       if (
@@ -123,12 +130,15 @@ export function SettingsPopover({
         event.preventDefault();
         setIsOpen(false);
         triggerRef.current?.focus();
+        return;
       }
+      trapTabKey(event, dialogRef.current);
     };
 
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.cancelAnimationFrame(raf);
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
@@ -193,6 +203,7 @@ export function SettingsPopover({
 
       {isOpen && (
         <dialog
+          ref={dialogRef}
           open
           aria-label="Settings"
           className="absolute right-0 left-auto z-50 m-0 mt-2 w-72 overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-3.5 text-ink shadow-2xl backdrop-blur-xl dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"

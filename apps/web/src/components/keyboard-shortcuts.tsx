@@ -9,6 +9,7 @@ import {
 import { selectedResortAtom, themeAtom, unitAtom } from "@/lib/store";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue, useSetAtom } from "jotai";
+import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 function Kbd({ children }: { children: string }) {
@@ -28,6 +29,7 @@ export function KeyboardShortcuts() {
   const [helpOpen, setHelpOpen] = useState(false);
   const stateRef = useRef<ShortcutState>(INITIAL_SHORTCUT_STATE);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const helpOpenRef = useRef(false);
   const selectedSlugRef = useRef(selectedSlug);
   useEffect(() => {
@@ -73,9 +75,24 @@ export function KeyboardShortcuts() {
     helpOpenRef.current = helpOpen;
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (helpOpen && !dialog.open) dialog.showModal();
-    if (!helpOpen && dialog.open) dialog.close();
+    if (helpOpen && !dialog.open) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+    }
+    if (!helpOpen && dialog.open) {
+      dialog.close();
+    }
   }, [helpOpen]);
+
+  const handleDialogClose = useCallback(() => {
+    setHelpOpen(false);
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (prev && prev.isConnected) {
+      prev.focus();
+    }
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -112,13 +129,24 @@ export function KeyboardShortcuts() {
     <dialog
       ref={dialogRef}
       aria-labelledby="keyboard-shortcuts-title"
-      onClose={() => setHelpOpen(false)}
+      aria-modal="true"
+      onClose={handleDialogClose}
       className="m-auto w-[min(92vw,26rem)] rounded-2xl border border-border bg-surface-elevated p-0 text-ink shadow-xl backdrop:bg-black/40 backdrop:backdrop-blur-sm"
     >
       <div className="p-5">
-        <h2 id="keyboard-shortcuts-title" className="text-sm font-semibold tracking-tight">
-          Keyboard shortcuts
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="keyboard-shortcuts-title" className="text-sm font-semibold tracking-tight">
+            Keyboard shortcuts
+          </h2>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(false)}
+            aria-label="Close keyboard shortcuts"
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
         <ul className="mt-3 space-y-2">
           {SHORTCUTS.map((shortcut) => (
             <li key={shortcut.action} className="flex items-center justify-between gap-4 text-sm">
