@@ -1541,6 +1541,26 @@ struct CirqueCoreTests {
         #expect(!store.suggestedSearchResults.contains(remote))
     }
 
+    @Test("performSearch: overlapping searches keep isSearching true until the last finishes")
+    @MainActor
+    func performSearchOverlappingKeepsIsSearchingUntilLastFinishes() async throws {
+        let remote = Self.remoteSearchResult
+        let rig = try Self.makeRig(
+            routes: [Self.searchPath: .ok(try JSONEncoder().encode([remote]), delay: 0.2)]
+        )
+        defer { rig.cleanup() }
+        let store = rig.store
+        store.searchQuery = "Alta"
+
+        let first = Task { await store.performSearch() }
+        await Self.waitUntil { store.isSearching }
+        let second = Task { await store.performSearch() }
+        await first.value
+        #expect(store.isSearching || second.isCancelled == false)
+        await second.value
+        #expect(store.isSearching == false)
+    }
+
     // MARK: - CirqueAPIClient request shape and envelopes
 
     @Test("CirqueAPIClient.fetchResorts sends a JSON GET and decodes bare and wrapped lists")

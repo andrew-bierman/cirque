@@ -316,4 +316,29 @@ struct HonestLoadingTests {
         // The dashboard answered separately and still ranks it.
         #expect(rig.store.dashboardResortsWithoutForecast.isEmpty)
     }
+
+    @Test("Cancelling a track record retry restores the previous state instead of staying loading")
+    func cancelledTrackRecordRefreshDoesNotStickLoading() async throws {
+        let rig = try PipelineRig()
+        defer { rig.cleanup() }
+        rig.stub.set(Self.trackRecordPath, .hang)
+
+        let first = Task { await rig.store.refreshTrackRecord(for: "alta") }
+        try await waitUntil { rig.store.trackRecords["alta"] == .loading }
+        first.cancel()
+        await first.value
+        #expect(rig.store.trackRecords["alta"] == .unavailable)
+
+        let record = try CirqueFixtures.loadTrackRecord()
+        rig.stub.set(Self.trackRecordPath, .body(try JSONEncoder().encode(record)))
+        await rig.store.refreshTrackRecord(for: "alta")
+        #expect(rig.store.trackRecords["alta"] == .loaded(record))
+
+        rig.stub.set(Self.trackRecordPath, .hang)
+        let retry = Task { await rig.store.refreshTrackRecord(for: "alta") }
+        try await waitUntil { rig.store.trackRecords["alta"] == .loading }
+        retry.cancel()
+        await retry.value
+        #expect(rig.store.trackRecords["alta"] == .loaded(record))
+    }
 }

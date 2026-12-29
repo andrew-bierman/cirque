@@ -296,9 +296,13 @@ extension ResortStore {
 
     /// Refetches only the track record, for its own Retry button.
     public func refreshTrackRecord(for slug: String) async {
+        let previous = trackRecords[slug]
         trackRecords[slug] = .loading
         let client = apiClient
         applyTrackRecord(await Self.settle { try await client.fetchTrackRecord(slug: slug) }, for: slug)
+        if trackRecords[slug] == .loading {
+            trackRecords[slug] = previous ?? .unavailable
+        }
     }
 
     /// Shows the forecast saved on this device, with its age, while a newer one loads.
