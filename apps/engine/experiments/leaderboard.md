@@ -4,6 +4,7 @@ Chronological holdout benchmarks (`2024-25` winter and unseen `2025-26` CONUS ba
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261229-cirque36-conus` | 2026-12-29 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `2.6921 cm` CRPS, `43.8%` `>=30cm`) | Colab T4 (low-teacher `tw=0.10` 50/50 Res+Dir sweep, `seed=314`, `336.46 KB`) | 4.28 cm | 2.69 cm | 79.9% | 6.97 cm |
 | `run-20261228-cirque35-global` | 2026-12-28 | `global_mountain_era5_v7` (ARCO-ERA5, 301 stns, `v5/v6` `n=15,074`; **promoted** `3.1085 cm` CRPS) | Colab T4 (20-run 60/40 Res+Dir sweep, `seed=42`, `256.95 KB`) | 4.70 cm | 3.11 cm | 81.3% | 6.45 cm |
 | `run-20261228-cirque34-global-v7` | 2026-12-28 | `global_mountain_era5_v7` (ARCO-ERA5, 301 stns, `v5/v6` `n=15,074`) | Hetzner cpx52 (5f CB+LGBM+XGB 70/30 Res+Dir -> 6-seed MLP, `257.35 KB`) | 4.70 cm | 3.11 cm | 81.2% | 6.45 cm |
 | `run-20261228-cirque35-conus` | 2026-12-28 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `2.6933 cm` CRPS, `42.2%` `>=30cm`) | Colab T4 (40-run 50/50 Res+Dir sweep, `seed=1337`, `335.48 KB`) | 4.29 cm | 2.69 cm | 79.3% | 6.97 cm |
