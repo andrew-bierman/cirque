@@ -19,6 +19,9 @@ import { getRequestRuntime } from "./runtime";
 
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
 const DAY_MS = 24 * 3600_000;
+const COALESCE_BUCKET_MS = 60_000;
+
+const inFlightTrackRecords = new WeakMap<D1Database, Map<string, Promise<TrackRecordResponse>>>();
 
 async function readTrackRecord(
   env: Env,
@@ -26,30 +29,51 @@ async function readTrackRecord(
   now: number,
 ): Promise<TrackRecordResponse> {
   if (!env.DB) throw new Error("No database is bound");
+  const dbBinding = env.DB;
+  let dbInFlight = inFlightTrackRecords.get(dbBinding);
+  if (!dbInFlight) {
+    dbInFlight = new Map();
+    inFlightTrackRecords.set(dbBinding, dbInFlight);
+  }
+  const coalesceKey = `${resort.slug}:${Math.floor(now / COALESCE_BUCKET_MS)}`;
+  const existing = dbInFlight.get(coalesceKey);
+  if (existing) {
+    return existing;
+  }
+
   // A window takes a day to close, and the first and last local days may be partial
   const earliest = new Date(now - (TRACK_RECORD_MAX_DAYS + 3) * DAY_MS).toISOString();
-  const rows = await createDb(env.DB)
-    .select({
-      issuedAt: forecastLedger.issuedAt,
-      p10Cm: forecastLedger.cirqueP10Cm,
-      p50Cm: forecastLedger.cirqueP50Cm,
-      p90Cm: forecastLedger.cirqueP90Cm,
-      observedCm: verificationScores.observedSnowCm,
-    })
-    .from(forecastLedger)
-    .leftJoin(verificationScores, eq(verificationScores.ledgerId, forecastLedger.id))
-    .where(
-      and(
-        eq(forecastLedger.resortSlug, resort.slug),
-        eq(forecastLedger.horizonHours, 24),
-        eq(forecastLedger.bandKey, "mid"),
-        gte(
-          forecastLedger.targetWindowEnd,
-          earliest > TRACK_RECORD_START ? earliest : TRACK_RECORD_START,
+  const loadPromise = (async () => {
+    const rows = await createDb(dbBinding)
+      .select({
+        issuedAt: forecastLedger.issuedAt,
+        p10Cm: forecastLedger.cirqueP10Cm,
+        p50Cm: forecastLedger.cirqueP50Cm,
+        p90Cm: forecastLedger.cirqueP90Cm,
+        observedCm: verificationScores.observedSnowCm,
+      })
+      .from(forecastLedger)
+      .leftJoin(verificationScores, eq(verificationScores.ledgerId, forecastLedger.id))
+      .where(
+        and(
+          eq(forecastLedger.resortSlug, resort.slug),
+          eq(forecastLedger.horizonHours, 24),
+          eq(forecastLedger.bandKey, "mid"),
+          gte(
+            forecastLedger.targetWindowEnd,
+            earliest > TRACK_RECORD_START ? earliest : TRACK_RECORD_START,
+          ),
         ),
-      ),
-    );
-  return buildTrackRecord(resort, rows);
+      );
+    return buildTrackRecord(resort, rows);
+  })().finally(() => {
+    if (dbInFlight?.get(coalesceKey) === loadPromise) {
+      dbInFlight.delete(coalesceKey);
+    }
+  });
+
+  dbInFlight.set(coalesceKey, loadPromise);
+  return loadPromise;
 }
 
 /** Creates the track record router (`GET /v1/resorts/:slug/track-record`). */

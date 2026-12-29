@@ -4,8 +4,10 @@ import {
   SearchLocationResultSchema,
 } from "@cirque/contracts";
 import { Elysia, status, t } from "elysia";
+import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { respondWithConditionalJson } from "./http-cache";
+import { getWaitUntil } from "./runtime";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const GEOCODING_TIMEOUT_MS = 4000;
@@ -14,6 +16,93 @@ const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
 // hide global matches for the whole edge TTL after a transient upstream blip.
 const DEGRADED_CACHE_CONTROL = "no-store";
 const MAX_SEARCH_QUERY_LENGTH = 100;
+const GEOCODING_CACHE_TTL_MS = 15 * 60 * 1000;
+const MAX_GEOCODING_CACHE_ENTRIES = 256;
+
+interface IndexedCuratedSearchEntry {
+  nameLower: string;
+  slugLower: string;
+  regionLower: string;
+  location: SearchLocationResult;
+}
+
+const CURATED_SEARCH_INDEX: readonly IndexedCuratedSearchEntry[] = RESORTS_CATALOG.map((resort) => ({
+  nameLower: resort.name.toLowerCase(),
+  slugLower: resort.slug.toLowerCase(),
+  regionLower: resort.region.toLowerCase(),
+  location: SearchLocationResultSchema.parse({
+    slug: resort.slug,
+    name: resort.name,
+    region: resort.region,
+    country: resort.country,
+    latitude: resort.latitude,
+    longitude: resort.longitude,
+    elevationM: resort.bands.mid.elevationM,
+    timezone: resort.timezone,
+    isCurated: true,
+  }),
+}));
+
+interface GeocodingCacheEntry {
+  locations: SearchLocationResult[];
+  expiresAt: number;
+}
+
+type GeocodingFetchOutcome =
+  | { degraded: false; locations: SearchLocationResult[] }
+  | { degraded: true; locations: SearchLocationResult[] };
+
+let geocodingMemoryCaches = new WeakMap<object, Map<string, GeocodingCacheEntry>>();
+let geocodingInFlight = new WeakMap<object, Map<string, Promise<GeocodingFetchOutcome>>>();
+
+export function clearSearchGeocodingCache(): void {
+  geocodingMemoryCaches = new WeakMap();
+  geocodingInFlight = new WeakMap();
+}
+
+function getDefaultCacheApi(): Cache | null {
+  try {
+    const maybeCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    return maybeCaches?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function buildGeocodingCacheUrl(normalizedQuery: string): string {
+  return `https://cache.cirque.internal/v1/geocoding/${encodeURIComponent(normalizedQuery)}`;
+}
+
+function getScopedMap<T>(store: WeakMap<object, Map<string, T>>, scope: object): Map<string, T> {
+  let map = store.get(scope);
+  if (!map) {
+    map = new Map();
+    store.set(scope, map);
+  }
+  return map;
+}
+
+function setBoundedGeocodingCacheEntry(
+  cache: Map<string, GeocodingCacheEntry>,
+  key: string,
+  entry: GeocodingCacheEntry,
+  now: number,
+): void {
+  cache.delete(key);
+  if (cache.size >= MAX_GEOCODING_CACHE_ENTRIES) {
+    for (const [k, existing] of cache) {
+      if (existing.expiresAt <= now) {
+        cache.delete(k);
+      }
+    }
+    while (cache.size >= MAX_GEOCODING_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
+}
 
 interface OpenMeteoGeocodingResult {
   name?: unknown;
@@ -65,6 +154,146 @@ function isDuplicateLocation(
   );
 }
 
+function parseGeocodingLocations(items: OpenMeteoGeocodingResult[]): SearchLocationResult[] {
+  const locations: SearchLocationResult[] = [];
+  for (const item of items) {
+    // One malformed entry must not throw out of the loop and drop every valid global match.
+    if (!item || typeof item !== "object") continue;
+    const parsed = SearchLocationResultSchema.safeParse({
+      name: firstText(item.name),
+      region: firstText(item.admin1, item.country) ?? "Global",
+      country: firstText(item.country_code) ?? "",
+      latitude: item.latitude,
+      longitude: item.longitude,
+      elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
+      timezone: firstText(item.timezone) ?? "UTC",
+      isCurated: false,
+    });
+    if (parsed.success) {
+      locations.push(parsed.data);
+    }
+  }
+  return locations;
+}
+
+async function fetchGeocodingLocations(params: {
+  query: string;
+  queryLower: string;
+  fetchFn: FetcherLike;
+  useEdgeCache: boolean;
+  waitUntil?: (promise: Promise<unknown>) => void;
+}): Promise<GeocodingFetchOutcome> {
+  const { query, queryLower, fetchFn, useEdgeCache, waitUntil } = params;
+  const now = Date.now();
+  const memCache = getScopedMap(geocodingMemoryCaches, fetchFn);
+  const cached = memCache.get(queryLower);
+  if (cached && cached.expiresAt > now) {
+    memCache.delete(queryLower);
+    memCache.set(queryLower, cached);
+    return { degraded: false, locations: cached.locations };
+  }
+  if (cached) {
+    memCache.delete(queryLower);
+  }
+
+  const inFlight = getScopedMap(geocodingInFlight, fetchFn);
+  const existingFlight = inFlight.get(queryLower);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const loadPromise = (async (): Promise<GeocodingFetchOutcome> => {
+    const cacheApi = useEdgeCache ? getDefaultCacheApi() : null;
+    if (cacheApi) {
+      try {
+        const edgeMatch = await cacheApi.match(buildGeocodingCacheUrl(queryLower));
+        if (edgeMatch) {
+          const edgeJson = (await edgeMatch.json()) as unknown;
+          if (Array.isArray(edgeJson)) {
+            const locations = edgeJson
+              .map((item) => SearchLocationResultSchema.safeParse(item))
+              .filter((parsed): parsed is { success: true; data: SearchLocationResult } => parsed.success)
+              .map((parsed) => parsed.data);
+            setBoundedGeocodingCacheEntry(
+              memCache,
+              queryLower,
+              { locations, expiresAt: Date.now() + GEOCODING_CACHE_TTL_MS },
+              Date.now(),
+            );
+            return { degraded: false, locations };
+          }
+        }
+      } catch {
+        // Edge cache miss or unavailable; fall through to Open-Meteo geocoding.
+      }
+    }
+
+    const url = new URL(OPEN_METEO_GEOCODING_URL);
+    url.searchParams.set("name", query);
+    url.searchParams.set("count", "8");
+    url.searchParams.set("language", "en");
+    url.searchParams.set("format", "json");
+
+    try {
+      const response = await fetchFn(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(GEOCODING_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        return { degraded: true, locations: [] };
+      }
+
+      const payload = (await response.json()) as OpenMeteoGeocodingPayload;
+      // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
+      if (payload === null || typeof payload !== "object") {
+        return { degraded: true, locations: [] };
+      }
+
+      const locations = Array.isArray(payload.results)
+        ? parseGeocodingLocations(payload.results)
+        : [];
+      const fetchedAt = Date.now();
+      setBoundedGeocodingCacheEntry(
+        memCache,
+        queryLower,
+        { locations, expiresAt: fetchedAt + GEOCODING_CACHE_TTL_MS },
+        fetchedAt,
+      );
+
+      if (cacheApi) {
+        const putTask = cacheApi
+          .put(
+            buildGeocodingCacheUrl(queryLower),
+            new Response(JSON.stringify(locations), {
+              headers: {
+                "content-type": "application/json",
+                "cache-control": `public, max-age=${Math.floor(GEOCODING_CACHE_TTL_MS / 1000)}`,
+              },
+            }),
+          )
+          .catch(() => {});
+        if (waitUntil) {
+          waitUntil(putTask);
+        } else {
+          await putTask;
+        }
+      }
+
+      return { degraded: false, locations };
+    } catch {
+      return { degraded: true, locations: [] };
+    }
+  })().finally(() => {
+    if (inFlight.get(queryLower) === loadPromise) {
+      inFlight.delete(queryLower);
+    }
+  });
+
+  inFlight.set(queryLower, loadPromise);
+  return loadPromise;
+}
+
 /**
  * Creates the resort and global mountain location search router.
  */
@@ -90,24 +319,16 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       }
 
       const queryLower = q.toLowerCase();
-      const results: SearchLocationResult[] = RESORTS_CATALOG.filter(
-        (resort) =>
-          resort.name.toLowerCase().includes(queryLower) ||
-          resort.slug.toLowerCase().includes(queryLower) ||
-          resort.region.toLowerCase().includes(queryLower),
-      ).map((resort) =>
-        SearchLocationResultSchema.parse({
-          slug: resort.slug,
-          name: resort.name,
-          region: resort.region,
-          country: resort.country,
-          latitude: resort.latitude,
-          longitude: resort.longitude,
-          elevationM: resort.bands.mid.elevationM,
-          timezone: resort.timezone,
-          isCurated: true,
-        }),
-      );
+      const results: SearchLocationResult[] = [];
+      for (const item of CURATED_SEARCH_INDEX) {
+        if (
+          item.nameLower.includes(queryLower) ||
+          item.slugLower.includes(queryLower) ||
+          item.regionLower.includes(queryLower)
+        ) {
+          results.push(item.location);
+        }
+      }
 
       if (q.length < 2) {
         return respondWithConditionalJson({
@@ -118,65 +339,25 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         });
       }
 
-      let degraded = false;
       const fetchFn = deps?.fetchFn ?? fetch;
-      const url = new URL(OPEN_METEO_GEOCODING_URL);
-      url.searchParams.set("name", q);
-      url.searchParams.set("count", "8");
-      url.searchParams.set("language", "en");
-      url.searchParams.set("format", "json");
+      const outcome = await fetchGeocodingLocations({
+        query: q,
+        queryLower,
+        fetchFn,
+        useEdgeCache: !deps?.fetchFn && fetchFn === globalThis.fetch,
+        waitUntil: getWaitUntil(),
+      });
 
-      try {
-        const response = await fetchFn(url.toString(), {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(GEOCODING_TIMEOUT_MS),
-        });
-
-        if (!response.ok) {
-          degraded = true;
-          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
-          return results;
-        }
-
-        const payload = (await response.json()) as OpenMeteoGeocodingPayload;
-        // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
-        if (payload === null || typeof payload !== "object") {
-          degraded = true;
-          set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
-          return results;
-        }
-        if (!Array.isArray(payload.results)) {
-          return results;
-        }
-
-        for (const item of payload.results) {
-          // One malformed entry must not throw out of the loop and drop every valid global match.
-          if (!item || typeof item !== "object") continue;
-          const parsed = SearchLocationResultSchema.safeParse({
-            name: firstText(item.name),
-            region: firstText(item.admin1, item.country) ?? "Global",
-            country: firstText(item.country_code) ?? "",
-            latitude: item.latitude,
-            longitude: item.longitude,
-            elevationM: typeof item.elevation === "number" ? item.elevation : 1800,
-            timezone: firstText(item.timezone) ?? "UTC",
-            isCurated: false,
-          });
-
-          if (!parsed.success) continue;
-          if (results.some((existing) => isDuplicateLocation(existing, parsed.data))) continue;
-
-          results.push(parsed.data);
-        }
-      } catch {
-        // Return curated matches gracefully if geocoding fails or times out
-        degraded = true;
+      if (outcome.degraded) {
         set.headers["Cache-Control"] = DEGRADED_CACHE_CONTROL;
-      }
-
-      if (degraded) {
         return results;
       }
+
+      for (const candidate of outcome.locations) {
+        if (results.some((existing) => isDuplicateLocation(existing, candidate))) continue;
+        results.push(candidate);
+      }
+
       return respondWithConditionalJson({
         request,
         set,

@@ -10,7 +10,7 @@ import {
   fetchSnotelHourlySeries,
   findNearestSeriesValue,
 } from "../pipeline/snotel";
-import { parseNumericRecord } from "../storage/cache";
+import { invalidateLedgerCaches, parseNumericRecord } from "../storage/ledger";
 import type { Env } from "../types";
 
 const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -23,11 +23,14 @@ const MAX_ROW_AGE_MS = 10 * 24 * 3600_000;
 const SCORES_PER_INSERT = 10;
 /** Stations report late, and a saved score is never revised, so a closed window waits this long. */
 const READINGS_DUE_MS = 3 * 3600_000;
+/** Bounded parallel resort scoring stays under Open-Meteo's concurrency cap while avoiding serial cron stalls. */
+export const MAX_CONCURRENT_RESORT_SCORING = 4;
 
 export interface ScoreClosedLedgerOptions {
   now?: Date;
   maxBatch?: number;
   fetchImpl?: FetcherLike;
+  concurrency?: number;
 }
 
 export { computePinballCrpsCm };
@@ -299,47 +302,63 @@ export async function scoreClosedLedgerEntries(
   let scored = 0;
   let skipped = 0;
   const fetchFn: FetcherLike = options?.fetchImpl ?? fetch;
+  const resortEntries = Array.from(byResort.entries());
+  const requestedConcurrency = options?.concurrency ?? MAX_CONCURRENT_RESORT_SCORING;
+  const concurrency = Number.isFinite(requestedConcurrency)
+    ? Math.max(1, Math.min(resortEntries.length, Math.floor(requestedConcurrency)))
+    : Math.min(resortEntries.length, MAX_CONCURRENT_RESORT_SCORING);
 
-  for (const [resortSlug, rows] of byResort) {
-    const resort = getResortBySlug(resortSlug);
-    try {
-      const scores = resort ? await scoreResortRows(resort, rows, now, fetchFn) : [];
-      await saveScores(db, scores);
-      if (env.FORECAST_BUCKET && scores.length > 0) {
-        const datePrefix = now.toISOString().slice(0, 10);
-        const batchKey = now.toISOString().replace(/[:.]/g, "-");
-        const archiveKey = `archive/verification/${datePrefix}/${resortSlug}/${batchKey}.json`;
-        try {
-          await env.FORECAST_BUCKET.put(
-            archiveKey,
-            JSON.stringify({
+  let nextIndex = 0;
+  const workers = Array.from({ length: concurrency }, async () => {
+    for (;;) {
+      const idx = nextIndex++;
+      if (idx >= resortEntries.length) break;
+      const [resortSlug, rows] = resortEntries[idx]!;
+      const resort = getResortBySlug(resortSlug);
+      try {
+        const scores = resort ? await scoreResortRows(resort, rows, now, fetchFn) : [];
+        await saveScores(db, scores);
+        if (env.FORECAST_BUCKET && scores.length > 0) {
+          const datePrefix = now.toISOString().slice(0, 10);
+          const batchKey = now.toISOString().replace(/[:.]/g, "-");
+          const archiveKey = `archive/verification/${datePrefix}/${resortSlug}/${batchKey}.json`;
+          try {
+            await env.FORECAST_BUCKET.put(
+              archiveKey,
+              JSON.stringify({
+                resortSlug,
+                scoredAt: now.toISOString(),
+                scores,
+              }),
+              { httpMetadata: { contentType: "application/json" } },
+            );
+          } catch (archiveError) {
+            console.warn("[ledger-scorer] r2 archive failed", {
               resortSlug,
-              scoredAt: now.toISOString(),
-              scores,
-            }),
-            { httpMetadata: { contentType: "application/json" } },
-          );
-        } catch (archiveError) {
-          console.warn("[ledger-scorer] r2 archive failed", {
-            resortSlug,
-            key: archiveKey,
-            error: archiveError instanceof Error ? archiveError.message : String(archiveError),
-          });
+              key: archiveKey,
+              error: archiveError instanceof Error ? archiveError.message : String(archiveError),
+            });
+          }
         }
+        scored += scores.length;
+        skipped += rows.length - scores.length;
+      } catch (error) {
+        // One resort's feed or write must not cost the others their scores; the next run retries it
+        console.warn("[ledger-scorer] resort not scored", {
+          resortSlug,
+          rows: rows.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        skipped += rows.length;
       }
-      scored += scores.length;
-      skipped += rows.length - scores.length;
-    } catch (error) {
-      // One resort's feed or write must not cost the others their scores; the next run retries it
-      console.warn("[ledger-scorer] resort not scored", {
-        resortSlug,
-        rows: rows.length,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      skipped += rows.length;
     }
-  }
+  });
 
+  await Promise.all(workers);
+
+  if (scored > 0) {
+    invalidateLedgerCaches(env.DB);
+  }
   if (skipped > 0) console.warn("[ledger-scorer] rows left unscored", { scored, skipped });
   return { scored, skipped };
 }

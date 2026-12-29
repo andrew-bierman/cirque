@@ -5,12 +5,29 @@ import { respondWithConditionalJson } from "./http-cache";
 
 const SOUTHERN_HEMISPHERE_COUNTRIES = new Set(["CL", "AR", "NZ", "AU"]);
 
-const CONTINENT_FILTERS: Record<string, (resort: Resort) => boolean> = {
-  wasatch: (r) => r.region.toLowerCase().includes("wasatch"),
-  "north-america": (r) => r.country === "US" || r.country === "CA",
-  europe: (r) => EUROPEAN_COUNTRIES.has(r.country),
-  japan: (r) => r.country === "JP",
-  "southern-hemisphere": (r) => r.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(r.country),
+interface IndexedResort {
+  resort: Resort;
+  regionLower: string;
+}
+
+// Validate and normalize the static resort catalog once at isolate startup instead of on every request.
+const INDEXED_RESORTS: readonly IndexedResort[] = RESORTS_CATALOG.map((r) => {
+  const resort = ResortSchema.parse(r);
+  return {
+    resort,
+    regionLower: resort.region.toLowerCase(),
+  };
+});
+
+const VALIDATED_RESORTS: readonly Resort[] = INDEXED_RESORTS.map((item) => item.resort);
+
+const CONTINENT_FILTERS: Record<string, (item: IndexedResort) => boolean> = {
+  wasatch: ({ regionLower }) => regionLower.includes("wasatch"),
+  "north-america": ({ resort }) => resort.country === "US" || resort.country === "CA",
+  europe: ({ resort }) => EUROPEAN_COUNTRIES.has(resort.country),
+  japan: ({ resort }) => resort.country === "JP",
+  "southern-hemisphere": ({ resort }) =>
+    resort.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(resort.country),
 };
 
 export function createResortsRouter() {
@@ -19,12 +36,16 @@ export function createResortsRouter() {
     async ({ query, request, set }) => {
       const regionFilter = query.region?.trim().toLowerCase();
       const continentFilter = query.continent?.trim().toLowerCase();
-      const featuredParam = query.featured;
+      const featuredOnly = query.featured === "true" || query.featured === true;
 
-      let results = RESORTS_CATALOG;
+      if (!regionFilter && !continentFilter && !featuredOnly) {
+        return respondWithConditionalJson({ request, set, payload: VALIDATED_RESORTS });
+      }
+
+      let results = INDEXED_RESORTS;
 
       if (regionFilter) {
-        results = results.filter((r) => r.region.toLowerCase().includes(regionFilter));
+        results = results.filter((item) => item.regionLower.includes(regionFilter));
       }
 
       if (continentFilter) {
@@ -35,11 +56,11 @@ export function createResortsRouter() {
         results = predicate ? results.filter(predicate) : [];
       }
 
-      if (featuredParam === "true" || featuredParam === true) {
-        results = results.filter((r) => r.featured);
+      if (featuredOnly) {
+        results = results.filter((item) => item.resort.featured);
       }
 
-      const payload = results.map((r) => ResortSchema.parse(r));
+      const payload = results.map((item) => item.resort);
       return respondWithConditionalJson({ request, set, payload });
     },
     {
