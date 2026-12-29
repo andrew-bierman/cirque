@@ -214,7 +214,12 @@ public struct CirqueRootView: View {
                     case .accuracy:
                         AccuracyView(store: store)
                     case .alerts:
-                        AlertsView(store: store)
+                        AlertsView(store: store) { slug, band in
+                            if let band {
+                                store.selectedBand = band
+                            }
+                            openResort(slug)
+                        }
                     }
                 }
                 .toolbar {
