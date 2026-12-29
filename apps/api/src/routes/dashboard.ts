@@ -5,7 +5,7 @@ import {
   RESORTS_CATALOG,
   type Resort,
 } from "@cirque/contracts";
-import { Elysia, status, t } from "elysia";
+import { Elysia, t } from "elysia";
 import { SLR_MODEL_WEIGHTS, clamp, roundTo } from "../pipeline/physics";
 import type { RuntimeDeps } from "../types";
 import {
@@ -14,7 +14,7 @@ import {
   fetchCompareForecasts,
   resolveResortsFromSlugs,
 } from "./compare";
-import { respondWithConditionalJson } from "./http-cache";
+import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 import { resolveEngineVersion } from "../version";
@@ -60,7 +60,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       let resorts: Resort[];
       if (resolved) {
         if (resolved.matched.length === 0) {
-          return status(404, {
+          return errorResponse(set, 404, {
             error: "No matching resorts found for slugs",
             slugs: resolved.requested,
           });
