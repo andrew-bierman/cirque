@@ -1,6 +1,15 @@
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { createScopedTtlCache } from "../routes/runtime";
 import type { Env } from "../types";
+import {
+  TRAVEL_FUTURE_SKEW_MS,
+  TRAVEL_SNAPSHOT_FRESH_MS,
+  fetchQualifiedFeaturesJson,
+  isNwsSnapshotFresh,
+  parseNwsZoneAlerts,
+  putTravelR2Text,
+  readTravelR2Snapshot,
+} from "./travel-nws";
 import type { Corridor, TravelProvider, TravelResult } from "./travel-status";
 
 const TRAFFIC = "https://www.udottraffic.utah.gov";
@@ -11,9 +20,15 @@ export const UDOT_TRACTION_CSV =
   "https://docs.google.com/spreadsheets/d/1JjdTh7ahRjev_j_sgNoU6T9eQFqbvjcQKRvXPZBZ6rc/pub?output=csv";
 
 const UDOT_EVENTS_WHERE = [
-  ...["SR-210", "SR 210", "SR210", "SR-190", "SR 190", "SR190", "COTTONWOOD"].map(
-    (term) => `UPPER(RoadwayName) LIKE '%${term}%'`,
-  ),
+  ...[
+    "SR-210",
+    "SR 210",
+    "SR210",
+    "SR-190",
+    "SR 190",
+    "SR190",
+    "COTTONWOOD",
+  ].map((term) => `UPPER(RoadwayName) LIKE '%${term}%'`),
   ...[
     "SR-210",
     "SR 210",
@@ -34,8 +49,7 @@ const UDOT_EVENTS_WHERE = [
 
 export const UDOT_RTR_FEED =
   "https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Roads_To_Recreation_Data_Public_View/FeatureServer/0/query?where=CANYON%20IN%20(%27Little%20Cottonwood%20Canyon%27,%27Big%20Cottonwood%20Canyon%27)&outFields=OBJECTID_1,Route_Name,CANYON,DIRECTION,Current_Travel_Time__min_,Free_Flow_Travel_Time__min_,Delay_Factor,Distance__miles_,LATEST_LOCAL_DATETIME&returnGeometry=false&f=json";
-export const UDOT_EVENTS_FEED =
-  `https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Traffic_Events_View/FeatureServer/0/query?where=${encodeURIComponent(UDOT_EVENTS_WHERE)}&outFields=OBJECTID,County,Description,Direction,EventCategory,EventSubType,Reason,IsFullClosure,LaneImpact,LastUpdated,Location,RoadwayName,Severity,SourceId,StartTime,EndTime&returnGeometry=false&f=json`;
+export const UDOT_EVENTS_FEED = `https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Traffic_Events_View/FeatureServer/0/query?where=${encodeURIComponent(UDOT_EVENTS_WHERE)}&outFields=OBJECTID,County,Description,Direction,EventCategory,EventSubType,Reason,IsFullClosure,LaneImpact,LastUpdated,Location,RoadwayName,Severity,SourceId,StartTime,EndTime&returnGeometry=false&f=json`;
 export const NWS_UTZ111_ALERTS_FEED =
   "https://api.weather.gov/alerts/active?zone=UTZ111";
 
@@ -44,11 +58,9 @@ export const UDOT_EVENTS_SNAPSHOT = "travel/udot/traffic-events.json";
 export const UDOT_NWS_SNAPSHOT = "travel/udot/nws-utz111-alerts.json";
 
 const BULLETIN_CACHE_MS = 60_000;
-const RTR_FRESH_MS = 30 * 60_000;
+const RTR_FRESH_MS = TRAVEL_SNAPSHOT_FRESH_MS;
 const EVENT_MAX_AGE_MS = 24 * 60 * 60_000;
-const FUTURE_SKEW_MS = 60_000;
-const MAX_RESPONSE_BYTES = 512 * 1024;
-const USER_AGENT = "CirqueWeather/1.0 (+https://cirque.ski)";
+const FUTURE_SKEW_MS = TRAVEL_FUTURE_SKEW_MS;
 
 const CANYON_BY_CORRIDOR: Record<string, string> = {
   "little-cottonwood-canyon": "Little Cottonwood Canyon",
@@ -397,7 +409,9 @@ export function parseUdotTrafficEvents(
     if (
       hasStarted &&
       /\b(traction|chain|chains)\b/i.test(combined) &&
-      !/\b(none|lifted|cancelled|ended|no longer|not in effect)\b/i.test(combined)
+      !/\b(none|lifted|cancelled|ended|no longer|not in effect)\b/i.test(
+        combined,
+      )
     ) {
       if (tractionMs === null || updatedMs > tractionMs) {
         tractionOrder = {
@@ -430,111 +444,14 @@ export function parseUdotTrafficEvents(
   };
 }
 
-function hashAlertId(rawId: string): number {
-  let hash = 0;
-  for (let i = 0; i < rawId.length; i++) {
-    hash = (hash * 31 + rawId.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) || 1;
-}
-
 export function parseNwsUtz111Alerts(
   payload: unknown,
   now: number,
 ): { items: AlertItem[]; latestUpdatedAt: string | null } {
-  const features = asObject(payload)?.features;
-  if (!Array.isArray(features)) return { items: [], latestUpdatedAt: null };
-
-  const items: AlertItem[] = [];
-  let latestMs: number | null = null;
-  for (const feature of features) {
-    const props = asObject(asObject(feature)?.properties);
-    if (!props) continue;
-    const sentStr =
-      typeof props.sent === "string"
-        ? props.sent
-        : typeof props.effective === "string"
-          ? props.effective
-          : null;
-    const expiresStr = typeof props.expires === "string" ? props.expires : null;
-    if (!sentStr) continue;
-    const sentMs = Date.parse(sentStr);
-    if (!Number.isFinite(sentMs) || sentMs > now + FUTURE_SKEW_MS) continue;
-    if (expiresStr) {
-      const expiresMs = Date.parse(expiresStr);
-      if (Number.isFinite(expiresMs) && expiresMs <= now) continue;
-    }
-    const headline =
-      (typeof props.headline === "string" && props.headline.trim()) ||
-      (typeof props.event === "string" && props.event.trim()) ||
-      "";
-    if (!headline) continue;
-    const rawId = typeof props.id === "string" ? props.id : headline;
-    items.push({
-      id: hashAlertId(rawId),
-      message: headline,
-      updatedAt: iso(sentMs),
-    });
-    if (latestMs === null || sentMs > latestMs) latestMs = sentMs;
-  }
-
-  return {
-    items,
-    latestUpdatedAt: latestMs === null ? null : iso(latestMs),
-  };
+  return parseNwsZoneAlerts(payload, now);
 }
 
-async function fetchQualifiedJson(
-  fetcher: FetcherLike,
-  url: string,
-): Promise<{ payload: unknown; rawText: string } | null> {
-  try {
-    const response = await fetcher(url, {
-      redirect: "error",
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return null;
-    const rawText = await response.text();
-    if (rawText.length > MAX_RESPONSE_BYTES) return null;
-    return { payload: JSON.parse(rawText) as unknown, rawText };
-  } catch {
-    return null;
-  }
-}
-
-async function readR2Snapshot(
-  env: Env,
-  key: string,
-): Promise<{ payload: unknown; uploadedMs: number | null }> {
-  if (!env.FORECAST_BUCKET) return { payload: null, uploadedMs: null };
-  try {
-    const data = await env.FORECAST_BUCKET.get(key);
-    if (
-      data &&
-      "size" in data &&
-      typeof data.size === "number" &&
-      Number.isFinite(data.size) &&
-      data.size >= 0 &&
-      data.size <= MAX_RESPONSE_BYTES
-    ) {
-      const uploadedRaw =
-        "uploaded" in data ? (data as { uploaded?: unknown }).uploaded : undefined;
-      const uploadedMs =
-        uploadedRaw instanceof Date && Number.isFinite(uploadedRaw.getTime())
-          ? uploadedRaw.getTime()
-          : typeof uploadedRaw === "string" && Number.isFinite(Date.parse(uploadedRaw))
-            ? Date.parse(uploadedRaw)
-            : null;
-      return { payload: await data.json(), uploadedMs };
-    }
-  } catch {
-    // Unavailable; handled by caller
-  }
-  return { payload: null, uploadedMs: null };
-}
-
-function isEventsSnapshotFresh(
+export function isEventsSnapshotFresh(
   payload: unknown,
   uploadedMs: number | null,
   now: number,
@@ -542,57 +459,28 @@ function isEventsSnapshotFresh(
   const features = asObject(payload)?.features;
   if (!Array.isArray(features)) return false;
   if (uploadedMs !== null) {
-    return uploadedMs <= now + FUTURE_SKEW_MS && now - uploadedMs <= RTR_FRESH_MS;
+    return (
+      uploadedMs <= now + FUTURE_SKEW_MS && now - uploadedMs <= RTR_FRESH_MS
+    );
   }
   let maxUpdatedMs: number | null = null;
   for (const feature of features) {
     const attrs = asObject(asObject(feature)?.attributes);
     const updatedMs = parseArcGisUtcDateTime(attrs?.LastUpdated);
-    if (updatedMs !== null && (maxUpdatedMs === null || updatedMs > maxUpdatedMs)) {
+    if (
+      updatedMs !== null &&
+      (maxUpdatedMs === null || updatedMs > maxUpdatedMs)
+    ) {
       maxUpdatedMs = updatedMs;
     }
   }
   if (maxUpdatedMs !== null) {
-    return maxUpdatedMs <= now + FUTURE_SKEW_MS && now - maxUpdatedMs <= RTR_FRESH_MS;
+    return (
+      maxUpdatedMs <= now + FUTURE_SKEW_MS && now - maxUpdatedMs <= RTR_FRESH_MS
+    );
   }
-  return true;
-}
-
-function isNwsSnapshotFresh(
-  payload: unknown,
-  uploadedMs: number | null,
-  now: number,
-): boolean {
-  const obj = asObject(payload);
-  if (!obj || !Array.isArray(obj.features)) return false;
-  if (uploadedMs !== null) {
-    if (uploadedMs > now + FUTURE_SKEW_MS || now - uploadedMs > RTR_FRESH_MS) {
-      return false;
-    }
-  }
-  if (typeof obj.updated === "string") {
-    const updatedMs = Date.parse(obj.updated);
-    if (Number.isFinite(updatedMs)) {
-      return updatedMs <= now + FUTURE_SKEW_MS && now - updatedMs <= RTR_FRESH_MS;
-    }
-  }
-  return true;
-}
-
-async function putR2Text(
-  env: Env,
-  key: string,
-  rawText: string,
-): Promise<void> {
-  if (env.FORECAST_BUCKET && typeof env.FORECAST_BUCKET.put === "function") {
-    try {
-      await env.FORECAST_BUCKET.put(key, rawText, {
-        httpMetadata: { contentType: "application/json" },
-      });
-    } catch {
-      // Best-effort R2 cache write
-    }
-  }
+  // Nothing dates this snapshot, so its age cannot be verified: it is never treated as current.
+  return false;
 }
 
 export async function refreshUdotTravelSnapshots(
@@ -600,20 +488,20 @@ export async function refreshUdotTravelSnapshots(
   fetcher: FetcherLike = (input, init) => fetch(input, init),
 ): Promise<{ rtr: unknown; events: unknown; nws: unknown }> {
   const [rtrRes, eventsRes, nwsRes] = await Promise.all([
-    fetchQualifiedJson(fetcher, UDOT_RTR_FEED),
-    fetchQualifiedJson(fetcher, UDOT_EVENTS_FEED),
-    fetchQualifiedJson(fetcher, NWS_UTZ111_ALERTS_FEED),
+    fetchQualifiedFeaturesJson(fetcher, UDOT_RTR_FEED),
+    fetchQualifiedFeaturesJson(fetcher, UDOT_EVENTS_FEED),
+    fetchQualifiedFeaturesJson(fetcher, NWS_UTZ111_ALERTS_FEED),
   ]);
 
   await Promise.all([
     rtrRes
-      ? putR2Text(env, UDOT_RTR_SNAPSHOT, rtrRes.rawText)
+      ? putTravelR2Text(env, UDOT_RTR_SNAPSHOT, rtrRes.rawText)
       : Promise.resolve(),
     eventsRes
-      ? putR2Text(env, UDOT_EVENTS_SNAPSHOT, eventsRes.rawText)
+      ? putTravelR2Text(env, UDOT_EVENTS_SNAPSHOT, eventsRes.rawText)
       : Promise.resolve(),
     nwsRes
-      ? putR2Text(env, UDOT_NWS_SNAPSHOT, nwsRes.rawText)
+      ? putTravelR2Text(env, UDOT_NWS_SNAPSHOT, nwsRes.rawText)
       : Promise.resolve(),
   ]);
 
@@ -628,13 +516,16 @@ export function createUdotProvider(
   fetcher: FetcherLike,
   clock = Date.now,
 ): TravelProvider {
-  const readCachedBulletin = createScopedTtlCache<string | null>(BULLETIN_CACHE_MS);
+  const readCachedBulletin = createScopedTtlCache<string | null>(
+    BULLETIN_CACHE_MS,
+  );
   const readCachedR2Refresh = createScopedTtlCache<{
     rtr: unknown;
     events: unknown;
     nws: unknown;
   }>(BULLETIN_CACHE_MS, {
-    isEmpty: (value) => value.rtr === null && value.events === null && value.nws === null,
+    isEmpty: (value) =>
+      value.rtr === null && value.events === null && value.nws === null,
   });
 
   async function loadBulletin(): Promise<string | null> {
@@ -664,17 +555,25 @@ export function createUdotProvider(
 
       if (env.FORECAST_BUCKET) {
         const [rtrSnap, eventsSnap, nwsSnap] = await Promise.all([
-          readR2Snapshot(env, UDOT_RTR_SNAPSHOT),
-          readR2Snapshot(env, UDOT_EVENTS_SNAPSHOT),
-          readR2Snapshot(env, UDOT_NWS_SNAPSHOT),
+          readTravelR2Snapshot(env, UDOT_RTR_SNAPSHOT),
+          readTravelR2Snapshot(env, UDOT_EVENTS_SNAPSHOT),
+          readTravelR2Snapshot(env, UDOT_NWS_SNAPSHOT),
         ]);
         rtrPayload = rtrSnap.payload;
         eventsPayload = eventsSnap.payload;
         nwsPayload = nwsSnap.payload;
 
         const initialRtr = parseUdotTravelTimes(rtrPayload, corridor, now);
-        const eventsFresh = isEventsSnapshotFresh(eventsPayload, eventsSnap.uploadedMs, now);
-        const nwsFresh = isNwsSnapshotFresh(nwsPayload, nwsSnap.uploadedMs, now);
+        const eventsFresh = isEventsSnapshotFresh(
+          eventsPayload,
+          eventsSnap.uploadedMs,
+          now,
+        );
+        const nwsFresh = isNwsSnapshotFresh(
+          nwsPayload,
+          nwsSnap.uploadedMs,
+          now,
+        );
         if (
           (!initialRtr.hasFreshRows || !eventsFresh || !nwsFresh) &&
           typeof env.FORECAST_BUCKET.put === "function"

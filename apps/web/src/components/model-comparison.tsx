@@ -1,7 +1,9 @@
+import { ChartDataTable } from "@/components/chart-data-table";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { describeModels } from "@/lib/chart-text";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
@@ -98,6 +100,7 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
 function ModelSpreadChartCanvas({
   chartData,
   unit,
+  summary,
 }: {
   chartData: Array<{
     shortName: string;
@@ -108,6 +111,7 @@ function ModelSpreadChartCanvas({
     raw48hCm: number;
   }>;
   unit: UnitSystem;
+  summary: string;
 }) {
   const {
     Bar,
@@ -120,7 +124,7 @@ function ModelSpreadChartCanvas({
   } = use(loadRecharts());
 
   return (
-    <div role="img" aria-label="NWP model snowfall comparison chart" className="h-full w-full">
+    <div role="img" aria-label={summary} className="h-full w-full">
       <ResponsiveContainer width="100%" height="100%">
       <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
         <CartesianGrid
@@ -190,6 +194,8 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
     }));
   }, [models, unit]);
 
+  const text = useMemo(() => describeModels(chartData, unit), [chartData, unit]);
+
   const horizonSelector = (
     <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonKey)}>
       <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-fit">
@@ -232,12 +238,14 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
         <div ref={chartContainerRef} className="h-[208px] w-full">
           {chartReady ? (
             <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-              <ModelSpreadChartCanvas chartData={chartData} unit={unit} />
+              <ModelSpreadChartCanvas chartData={chartData} unit={unit} summary={text.summary} />
             </Suspense>
           ) : (
             <Skeleton className="h-full w-full rounded-xl" />
           )}
         </div>
+
+        <ChartDataTable title="Snowfall by model" text={text} />
       </div>
 
       <div className="divide-y divide-border/60 border-t border-border/70">
@@ -316,7 +324,7 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
                         : activeDeltaCm > 0
                           ? "border-alpine/30 bg-alpine/10 text-alpine"
                           : activeDeltaCm < 0
-                            ? "border-amber/30 bg-amber/10 text-amber"
+                            ? "border-amber/30 bg-amber/10 text-amber-ink"
                             : "border-border bg-surface-subtle text-ink-muted",
                     )}
                   >

@@ -12,6 +12,11 @@ function escapeTableCell(cell: string): string {
   return cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
 }
 
+/** Collapse line breaks so a value can never split a Markdown list item or heading. */
+function inline(text: string): string {
+  return text.replace(/\s*\r?\n\s*/g, " ").trim();
+}
+
 function formatCodeFence(text: string): string {
   const body = text.trimEnd();
   const runs = body.match(/`+/g);
@@ -37,7 +42,7 @@ function renderElement(
       break;
     case "Section": {
       const props = SectionPropsSchema.parse(el.props);
-      chunks.push(`## ${props.title.trim()}`);
+      chunks.push(`## ${inline(props.title)}`);
       if (props.subtitle?.trim()) {
         chunks.push(props.subtitle.trim());
       }
@@ -46,15 +51,15 @@ function renderElement(
     case "Metric": {
       const props = MetricPropsSchema.parse(el.props);
       chunks.push(
-        props.detail
-          ? `- **${props.label}:** ${props.value} — ${props.detail}`
-          : `- **${props.label}:** ${props.value}`,
+        props.detail?.trim()
+          ? `- **${inline(props.label)}:** ${inline(props.value)} — ${inline(props.detail)}`
+          : `- **${inline(props.label)}:** ${inline(props.value)}`,
       );
       break;
     }
     case "Badge": {
       const props = BadgePropsSchema.parse(el.props);
-      const label = props.label.trim();
+      const label = inline(props.label);
       if (label) chunks.push(`**${label}**`);
       break;
     }
@@ -62,7 +67,9 @@ function renderElement(
       const props = KeyValueListPropsSchema.parse(el.props);
       if (props.items.length > 0) {
         chunks.push(
-          props.items.map(({ label, value }) => `- **${label}:** ${value}`).join("\n"),
+          props.items
+            .map(({ label, value }) => `- **${inline(label)}:** ${inline(value)}`)
+            .join("\n"),
         );
       }
       break;

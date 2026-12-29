@@ -16,9 +16,11 @@ export interface CorridorBadge {
 export interface TravelCorridorViewModel {
   corridorName: string;
   roadway: string;
-  sourceUrl: string;
+  corridorHeading: string;
+  sourceUrl: string | null;
   traction: CorridorBadge | null;
   closure: CorridorBadge | null;
+  alertBadge: CorridorBadge | null;
   showSampledScope: boolean;
   observations: TravelCorridorResponse["road"]["observations"];
   alerts: TravelCorridorResponse["alerts"]["items"];
@@ -35,6 +37,45 @@ export function hasVerifiedTravelData(data: TravelCorridorResponse): boolean {
   const hasClosure = data.closure.status !== "unknown";
   const hasAlerts = data.alerts.status === "reported" && data.alerts.items.length > 0;
   return hasRoadObservations || hasTraction || hasClosure || hasAlerts;
+}
+
+function formatCorridorHeading(roadway: string, corridorName: string): string {
+  const cleanRoadway = roadway.trim();
+  const cleanName = corridorName.trim();
+  if (!cleanRoadway) return cleanName;
+  if (!cleanName) return cleanRoadway;
+  if (
+    cleanName.toLowerCase() === cleanRoadway.toLowerCase() ||
+    cleanName.toLowerCase().startsWith(`${cleanRoadway.toLowerCase()} `)
+  ) {
+    return cleanName;
+  }
+  return `${cleanRoadway} ${cleanName}`;
+}
+
+function sanitizeSourceUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+function pickLatestValidTimestamp(candidates: Array<string | null | undefined>): string | null {
+  let latestIso: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const iso of candidates) {
+    if (!iso) continue;
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms) && ms > latestMs) {
+      latestMs = ms;
+      latestIso = iso;
+    }
+  }
+  return latestIso;
 }
 
 function formatCheckedTimestamp(iso: string | null | undefined): string {
@@ -69,23 +110,37 @@ function closureBadge(closure: TravelCorridorResponse["closure"]): CorridorBadge
   return null;
 }
 
+function alertBadge(alerts: TravelCorridorResponse["alerts"]): CorridorBadge | null {
+  if (alerts.status !== "reported" || alerts.items.length === 0) {
+    return null;
+  }
+  return {
+    label: alerts.items.length === 1 ? "Active Weather Alert" : `${alerts.items.length} Active Alerts`,
+    variant: "rose",
+  };
+}
+
 export function deriveTravelCorridorViewModel(
   data: TravelCorridorResponse,
 ): TravelCorridorViewModel {
   const updatedIso =
-    data.road.source.updatedAt ??
-    data.closure.source.updatedAt ??
-    data.alerts.source.updatedAt ??
-    data.traction.source.updatedAt ??
-    data.checkedAt;
+    pickLatestValidTimestamp([
+      data.road.source.updatedAt,
+      data.closure.source.updatedAt,
+      data.alerts.source.updatedAt,
+      data.traction.source.updatedAt,
+    ]) ?? data.checkedAt;
+  const traction = tractionBadge(data.traction);
 
   return {
     corridorName: data.corridor.name,
     roadway: data.corridor.roadway,
-    sourceUrl: data.road.source.url,
-    traction: tractionBadge(data.traction),
+    corridorHeading: formatCorridorHeading(data.corridor.roadway, data.corridor.name),
+    sourceUrl: sanitizeSourceUrl(data.road.source.url),
+    traction,
     closure: closureBadge(data.closure),
-    showSampledScope: data.traction.scope === "sampled_checkpoints_only",
+    alertBadge: alertBadge(data.alerts),
+    showSampledScope: data.traction.scope === "sampled_checkpoints_only" && traction !== null,
     observations: data.road.status === "reported" ? data.road.observations.slice(0, 6) : [],
     alerts: data.alerts.status === "reported" ? data.alerts.items.slice(0, 2) : [],
     updatedLabel: formatCheckedTimestamp(updatedIso),

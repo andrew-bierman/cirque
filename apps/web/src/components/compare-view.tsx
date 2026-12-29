@@ -1,5 +1,6 @@
 import { buildCompareColumns } from "@/components/compare-columns";
 import { CompareDesktopTable, CompareMobileList } from "@/components/compare-table-views";
+import { UnavailableResorts } from "@/components/unavailable-resorts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,13 +12,15 @@ import {
   type RegionFilter,
   filterCompareItems,
   getPowderThresholdLabel,
+  matchesRegionFilter,
 } from "@/lib/compare-utils";
+import { formatRankingAge } from "@/lib/data-source";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import type { SavedMountain } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
-import type { CompareResortItem } from "@cirque/contracts";
+import type { CompareResortItem, Resort } from "@cirque/contracts";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useQueryClient } from "@tanstack/react-query";
 import { type SortingState } from "@tanstack/react-table";
@@ -31,6 +34,9 @@ import { useMemo, useState } from "react";
 
 export interface CompareViewProps {
   items: CompareResortItem[];
+  /** Resorts with no current forecast, listed after the ranked ones. */
+  unavailableResorts: Resort[];
+  now: number | null;
   isLoading: boolean;
   unit: UnitSystem;
   selectedSlug: string;
@@ -66,6 +72,8 @@ function getColumnCellPadding(columnId: string): string {
 
 export function CompareView({
   items,
+  unavailableResorts,
+  now,
   isLoading,
   unit,
   selectedSlug,
@@ -105,14 +113,24 @@ export function CompareView({
     [sourceItems, powderThreshold, regionFilter, savedCuratedSlugs],
   );
 
+  // A snowfall threshold cannot be checked without a forecast, so these only show without one
+  const filteredUnavailable =
+    powderThreshold === "all"
+      ? unavailableResorts.filter((resort) =>
+          matchesRegionFilter(resort, regionFilter, savedCuratedSlugs),
+        )
+      : [];
+  const forecastAge = formatRankingAge(filteredItems, now);
+
   const columns = useMemo(
     () =>
       buildCompareColumns({
         savedCuratedSlugs,
         unit,
         onToggleSaveMountain,
+        now,
       }),
-    [onToggleSaveMountain, savedCuratedSlugs, unit],
+    [now, onToggleSaveMountain, savedCuratedSlugs, unit],
   );
 
   const table = useLegacyTable({
@@ -167,7 +185,7 @@ export function CompareView({
               value="all"
               className="whitespace-nowrap tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
             >
-              All ({sourceItems.length})
+              All ({sourceItems.length + unavailableResorts.length})
             </TabsTrigger>
             {CONTINENT_OPTIONS.map(({ key, label }) => (
               <TabsTrigger
@@ -197,6 +215,11 @@ export function CompareView({
                 ? "Saved locally on this device. Select any mountain to open its forecast."
                 : "Click any column header to sort, or select a mountain to open its forecast"}
             </CardDescription>
+            {forecastAge && (
+              <p data-testid="forecast-made" className="mt-1 text-xs text-ink-muted tabular-nums">
+                {forecastAge}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:justify-end">
             <div className="flex items-center gap-2">
@@ -256,30 +279,36 @@ export function CompareView({
         </CardHeader>
 
         <CardContent className="px-0 pb-2">
-          {/* Mobile Compact Cards */}
-          <CompareMobileList
-            rows={rows}
-            regionFilter={regionFilter}
-            powderThreshold={powderThreshold}
-            savedCuratedSlugs={savedCuratedSlugs}
-            selectedSlug={selectedSlug}
-            unit={unit}
-            onSelectResort={onSelectResort}
-            onToggleSaveMountain={onToggleSaveMountain}
-          />
+          {(rows.length > 0 || filteredUnavailable.length === 0) && (
+            <>
+            {/* Mobile Compact Cards */}
+            <CompareMobileList
+              rows={rows}
+              regionFilter={regionFilter}
+              powderThreshold={powderThreshold}
+              savedCuratedSlugs={savedCuratedSlugs}
+              selectedSlug={selectedSlug}
+              unit={unit}
+              now={now}
+              onSelectResort={onSelectResort}
+              onToggleSaveMountain={onToggleSaveMountain}
+            />
 
-          <CompareDesktopTable
-            table={table}
-            rows={rows}
-            columnCount={columns.length}
-            rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
-            getColumnHeaderPadding={getColumnHeaderPadding}
-            getColumnCellPadding={getColumnCellPadding}
-            regionFilter={regionFilter}
-            powderThreshold={powderThreshold}
-            savedCount={savedCuratedSlugs.size}
-            selectedSlug={selectedSlug}
-          />
+            <CompareDesktopTable
+              table={table}
+              rows={rows}
+              columnCount={columns.length}
+              rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
+              getColumnHeaderPadding={getColumnHeaderPadding}
+              getColumnCellPadding={getColumnCellPadding}
+              regionFilter={regionFilter}
+              powderThreshold={powderThreshold}
+              savedCount={savedCuratedSlugs.size}
+              selectedSlug={selectedSlug}
+            />
+            </>
+          )}
+          <UnavailableResorts resorts={filteredUnavailable} />
         </CardContent>
       </Card>
     </section>

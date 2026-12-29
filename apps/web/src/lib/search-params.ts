@@ -34,14 +34,19 @@ function parseOptionalString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+const DECIMAL_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
 function parseOptionalNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) {
     return value;
   }
-  if (typeof value === "string" && value.trim().length > 0) {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length > 0 && DECIMAL_NUMBER_RE.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
     }
   }
   return undefined;
@@ -53,6 +58,14 @@ function parseOptionalNumber(value: unknown): number | undefined {
 const MIN_POINT_ELEVATION_M = -500;
 const MAX_POINT_ELEVATION_M = 9000;
 const MAX_TIMEZONE_LENGTH = 100;
+const MAX_NAME_LENGTH = 100;
+const MAX_REGION_LENGTH = 128;
+const MAX_COUNTRY_LENGTH = 64;
+const MAX_LABEL_LENGTH = {
+  name: MAX_NAME_LENGTH,
+  region: MAX_REGION_LENGTH,
+  country: MAX_COUNTRY_LENGTH,
+} as const;
 
 function isValidPointTimezone(timezone: string): boolean {
   if (timezone === "auto") {
@@ -123,12 +136,10 @@ export function validateForecastSearch(
       // returns the raw one.
       result.elevationM = undefined;
     }
-    const name = parseOptionalString(search.name);
-    if (name) result.name = name;
-    const region = parseOptionalString(search.region);
-    if (region) result.region = region;
-    const country = parseOptionalString(search.country);
-    if (country) result.country = country;
+    for (const key of ["name", "region", "country"] as const) {
+      const label = parseOptionalString(search[key]);
+      if (label && label.length <= MAX_LABEL_LENGTH[key]) result[key] = label;
+    }
     const timezone = parseOptionalString(search.timezone);
     if (timezone && isValidPointTimezone(timezone)) {
       result.timezone = timezone;
@@ -170,7 +181,8 @@ export function pointLocationFromForecastSearch(
     latitude: search.lat,
     longitude: search.lon,
     elevationM: search.elevationM ?? 2500,
-    timezone: search.timezone ?? "UTC",
+    // The API resolves "auto" from the coordinates; UTC would shift every hour and day label
+    timezone: search.timezone ?? "auto",
     isCurated: false,
   };
 }

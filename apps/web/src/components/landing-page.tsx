@@ -15,6 +15,8 @@ import { HOLDOUT_METRICS } from "@/lib/site-content";
 import { unitAtom } from "@/lib/store";
 import { useElevationAscent } from "@/lib/use-elevation-ascent";
 import { useIsHydrated } from "@/lib/use-hydrated";
+import { useNow } from "@/lib/use-now";
+import { formatRankingAge } from "@/lib/data-source";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
@@ -138,6 +140,7 @@ export function LandingPage() {
   useAlpineParallax(parallaxRootRef);
   const ascent = useElevationAscent(effectiveUnit);
 
+  const now = useNow();
   const compareQuery = useQuery({
     queryKey: ["compare"],
     queryFn: ({ signal }) => fetchCompare({ signal }),
@@ -180,6 +183,7 @@ export function LandingPage() {
           <LandingStormLeadersSection
             isPending={!isHydrated || compareQuery.isPending}
             stormLeaders={isHydrated ? stormLeaders : []}
+            forecastAge={formatRankingAge(stormLeaders, now)}
             unit={effectiveUnit}
           />
 

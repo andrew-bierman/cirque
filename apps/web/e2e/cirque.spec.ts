@@ -1712,6 +1712,53 @@ test.describe("Cirque Web E2E", () => {
     await page.goto("/forecast/snowbird");
     await expect(page.getByRole("heading", { level: 1, name: "Snowbird" })).toBeVisible();
     await expectCorridorCardHiddenAfter(page, snowbirdCorridor);
+
+    // Donner Pass (palisades-tahoe) should deduplicate "I-80" in the heading and render NWS alert-only status cleanly.
+    await page.route("**/v1/travel/corridors/donner-pass-i80", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          corridor: {
+            id: "donner-pass-i80",
+            name: "I-80 Donner Summit (Kingvale–Donner Lake)",
+            provider: "caltrans",
+            roadway: "I-80",
+          },
+          checkedAt: "2026-12-19T14:00:00Z",
+          road: { status: "unknown", observations: [], source: { url: "https://quickmap.dot.ca.gov/", updatedAt: null } },
+          traction: {
+            status: "unknown",
+            publishedOrder: null,
+            scope: "sampled_checkpoints_only",
+            source: { url: "https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json", updatedAt: null },
+          },
+          closure: { status: "unknown", events: [], source: { url: "https://quickmap.dot.ca.gov/", updatedAt: null } },
+          alerts: {
+            status: "reported",
+            items: [
+              {
+                id: 801,
+                message: "Winter Storm Warning for Donner Summit",
+                updatedAt: "2026-12-19T13:55:00Z",
+              },
+            ],
+            source: {
+              url: "https://api.weather.gov/alerts/active?zone=CAZ072,CAZ133",
+              updatedAt: "2026-12-19T13:55:00Z",
+            },
+          },
+        }),
+      });
+    });
+
+    await page.goto("/forecast/palisades-tahoe");
+    await expect(
+      page.getByText("Ski-Access Road Status — I-80 Donner Summit (Kingvale–Donner Lake)"),
+    ).toBeVisible();
+    await expect(page.getByText("Active Weather Alert")).toBeVisible();
+    await expect(page.getByText("Winter Storm Warning for Donner Summit")).toBeVisible();
+    await expect(page.getByText("Sampled checkpoints only")).toBeHidden();
   });
 
   test("AlertsBanner expands and collapses alert details", async ({ page }) => {
@@ -1729,7 +1776,7 @@ test.describe("Cirque Web E2E", () => {
               headline: "Heavy mountain snow expected through Sunday evening.",
               description: "Total snow accumulations of 18 to 26 inches above 8,500 feet.",
               source: "NWS Salt Lake City",
-              expiresAt: "2026-12-20T06:00:00Z",
+              expiresAt: new Date(Date.now() + 6 * 3_600_000).toISOString(),
             },
           ],
         }),

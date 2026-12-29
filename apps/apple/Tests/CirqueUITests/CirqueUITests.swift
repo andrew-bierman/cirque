@@ -110,10 +110,8 @@ final class CirqueUITests: XCTestCase {
     @MainActor
     func testLaunchAndTabNavigation() throws {
         let app = launchApp()
-        let tabBar = app.tabBars.firstMatch
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 5))
 
-        tabBar.buttons["Forecast"].tap()
+        selectCirqueSection("Forecast", in: app)
         XCTAssertTrue(
             app.navigationBars["Alta Ski Area"].waitForExistence(timeout: 10),
             "Forecast tab should show the selected resort, Alta Ski Area"
@@ -127,19 +125,19 @@ final class CirqueUITests: XCTestCase {
             "Forecast tab should offer mountain search"
         )
 
-        tabBar.buttons["Map"].tap()
+        selectCirqueSection("Map", in: app)
         XCTAssertTrue(
             app.navigationBars["Resort Map"].waitForExistence(timeout: 10),
             "Map tab should display Resort Map"
         )
 
-        tabBar.buttons["Compare"].tap()
+        selectCirqueSection("Compare", in: app)
         XCTAssertTrue(
             app.navigationBars["Resort Compare"].waitForExistence(timeout: 10),
             "Compare tab should display Resort Compare"
         )
 
-        tabBar.buttons["Dashboard"].tap()
+        selectCirqueSection("Dashboard", in: app)
         XCTAssertTrue(
             app.navigationBars["Storm Dashboard"].waitForExistence(timeout: 10),
             "Dashboard tab should return to Storm Dashboard"
@@ -181,16 +179,7 @@ final class CirqueUITests: XCTestCase {
         row.tap()
 
         // Shorter than the 12 s request timeout: navigation must not wait for the fetch.
-        let forecastTab = app.tabBars.firstMatch.buttons["Forecast"]
-        let selected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isSelected == true"),
-            object: forecastTab
-        )
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [selected], timeout: 5),
-            .completed,
-            "Tapping a leader should switch to the Forecast tab straight away"
-        )
+        waitForCirqueSectionSelection("Forecast", expectedNavTitle: "Snowbird", in: app, timeout: 5)
 
         let content = forecastContentMarker(in: app)
         let retry = app.buttons["Retry"]
@@ -297,7 +286,7 @@ final class CirqueUITests: XCTestCase {
     @MainActor
     func testCompareFilterMenuChangesRegion() throws {
         let app = launchApp()
-        app.tabBars.firstMatch.buttons["Compare"].tap()
+        selectCirqueSection("Compare", in: app)
         XCTAssertTrue(app.navigationBars["Resort Compare"].waitForExistence(timeout: 10))
 
         let activeFilter = app.descendants(matching: .any)
@@ -338,7 +327,7 @@ final class CirqueUITests: XCTestCase {
     @MainActor
     func testMapOptionsMenuChangesHorizon() throws {
         let app = launchApp()
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        selectCirqueSection("Map", in: app)
         XCTAssertTrue(app.navigationBars["Resort Map"].waitForExistence(timeout: 10))
 
         let menu = app.buttons["map-options-menu"].firstMatch

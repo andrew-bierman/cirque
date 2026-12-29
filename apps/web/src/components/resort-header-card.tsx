@@ -5,6 +5,7 @@ import {
   WIND_RISK_VARIANT,
   formatBriefingHeadline,
 } from "@/lib/resort-header-utils";
+import { isReadingMissing } from "@/lib/data-source";
 import { resolveEffectiveSeason, useDualSeasonEnabled } from "@/lib/season-mode";
 import { seasonAtom } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,6 @@ import type {
   Resort,
   SeasonMode,
   SnotelObservation,
-  SummerMetrics,
   TrailCondition,
 } from "@cirque/contracts";
 import { useAtomValue } from "jotai";
@@ -62,15 +62,6 @@ function getTrailScoreTier(score: number): string {
   if (score >= 5.0) return "Fair";
   return "Caution";
 }
-
-const FALLBACK_SUMMER_METRICS: SummerMetrics = {
-  trailScore: 7.5,
-  lightningRisk: "low",
-  convectiveWindow: "Clear / Low afternoon risk",
-  trailCondition: "Dry Alpine",
-  precip24hMm: 0,
-  peakGust24hKph: 0,
-};
 
 function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObservation | null {
   const stations = observations?.stations ?? [];
@@ -118,8 +109,7 @@ export function ResortHeroCard({
     seasonProp ?? (isHydrated ? storedSeason : "winter"),
     dualSeasonEnabled,
   );
-  const isSummer = activeSeason === "summer";
-  const summer = bandForecast.summerMetrics ?? FALLBACK_SUMMER_METRICS;
+  const summer = activeSeason === "summer" ? bandForecast.summerMetrics : undefined;
   const today = bandForecast.daily[0];
   const primaryObs = pickPrimaryObservation(observations);
 
@@ -161,9 +151,9 @@ export function ResortHeroCard({
         <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink-muted">
-              {isSummer ? "Trail Condition" : "Current Conditions"}
+              {summer ? "Trail Condition" : "Current Conditions"}
             </span>
-            {isSummer ? (
+            {summer ? (
               <Badge variant={TRAIL_CONDITION_VARIANT[summer.trailCondition]}>
                 {summer.trailCondition}
               </Badge>
@@ -189,7 +179,7 @@ export function ResortHeroCard({
             </div>
           </div>
 
-          {isSummer ? (
+          {summer ? (
             <p className="text-xs text-ink-muted tabular-nums">
               24h precip {formatPrecip(summer.precip24hMm, unit)} • Peak gust{" "}
               {formatWind(summer.peakGust24hKph, unit)}
@@ -202,7 +192,7 @@ export function ResortHeroCard({
           )}
         </div>
 
-        {isSummer ? (
+        {summer ? (
           <>
             {/* Alpine Trail Score (Summer Primary Focal Point) */}
             <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
@@ -344,9 +334,11 @@ export function ResortHeroCard({
             >
               <Radio className="h-3 w-3 shrink-0 text-alpine" aria-hidden="true" />
               <span>
-                {primaryObs.snow24hCm > 0
-                  ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
-                  : "No new snow in past 24h"}
+                {isReadingMissing(primaryObs, "snow24hCm")
+                  ? "Past 24h snow not reported"
+                  : primaryObs.snow24hCm > 0
+                    ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
+                    : "No new snow in past 24h"}
                 {primaryObs.snowDepthCm > 0
                   ? ` · Base depth ${formatSnow(primaryObs.snowDepthCm, unit)}`
                   : ""}

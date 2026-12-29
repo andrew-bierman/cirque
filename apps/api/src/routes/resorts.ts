@@ -28,7 +28,10 @@ export function createResortsRouter() {
       }
 
       if (continentFilter) {
-        const predicate = CONTINENT_FILTERS[continentFilter];
+        // Own keys only: `constructor` and `__proto__` are not continents
+        const predicate = Object.hasOwn(CONTINENT_FILTERS, continentFilter)
+          ? CONTINENT_FILTERS[continentFilter]
+          : undefined;
         results = predicate ? results.filter(predicate) : [];
       }
 

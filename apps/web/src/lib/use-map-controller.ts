@@ -1,3 +1,4 @@
+import { formatReading, formatTimeWithAge } from "@/lib/data-source";
 import {
   type BasemapMode,
   type ClickedPointState,
@@ -55,6 +56,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 export interface UseMapControllerOptions {
   resorts: Resort[];
   compareItems: CompareResortItem[];
+  unavailableResorts: Resort[];
   observations: SnotelObservation[];
   unit: UnitSystem;
   theme: ThemeMode;
@@ -69,6 +71,7 @@ export interface UseMapControllerOptions {
 export function useMapController({
   resorts,
   compareItems,
+  unavailableResorts,
   observations,
   unit,
   theme,
@@ -101,7 +104,7 @@ export function useMapController({
     };
   }, [activePointLocation, resorts, selectedSlug]);
 
-  const liveSnowLineM = useMemo(() => {
+  const forecastSnowLineM = useMemo(() => {
     const mid = activeForecast?.bands.mid;
     const candidate =
       mid?.hourly[0]?.snowLineM ??
@@ -109,8 +112,11 @@ export function useMapController({
       mid?.daily[0]?.snowLineMinM;
     return typeof candidate === "number" && Number.isFinite(candidate)
       ? Math.round(candidate)
-      : DEFAULT_SNOWLINE_M;
+      : null;
   }, [activeForecast]);
+
+  // The map style needs a height even while the layer is off for want of a forecast
+  const liveSnowLineM = forecastSnowLineM ?? DEFAULT_SNOWLINE_M;
 
   const [snowWindow, setSnowWindow] = useState<SnowWindow>("48h");
   const [is3d, setIs3d] = useState(true);
@@ -118,7 +124,8 @@ export function useMapController({
     () => Math.abs(DEFAULT_3D_BEARING) > 0.25,
   );
   const [basemap, setBasemap] = useState<BasemapMode>("winter");
-  const [showSnowLine, setShowSnowLine] = useState(false);
+  const [wantsSnowLine, setShowSnowLine] = useState(false);
+  const showSnowLine = wantsSnowLine && forecastSnowLineM !== null;
   const [showAspect, setShowAspect] = useState(false);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [showSkiRuns, setShowSkiRuns] = useState(false);
@@ -143,6 +150,9 @@ export function useMapController({
 
   const onSelectLocationRef = useRef(onSelectLocation);
   const onSelectResortRef = useRef(onSelectResort);
+  // The map is built once, so the target it opens on is read through a ref: a later selection
+  // must never re-create the map, and the reposition effect below handles it instead.
+  const selectedTargetRef = useRef(selectedTarget);
   const hasFittedInitialRef = useRef(false);
   const hasPositionedTargetRef = useRef(false);
   const prevIs3dRef = useRef(is3d);
@@ -160,6 +170,7 @@ export function useMapController({
 
   useEffect(() => { onSelectLocationRef.current = onSelectLocation; }, [onSelectLocation]);
   useEffect(() => { onSelectResortRef.current = onSelectResort; }, [onSelectResort]);
+  useEffect(() => { selectedTargetRef.current = selectedTarget; }, [selectedTarget]);
   useEffect(() => { is3dRef.current = is3d; }, [is3d]);
   useEffect(() => { basemapRef.current = basemap; }, [basemap]);
   useEffect(() => { showSnowLineRef.current = showSnowLine; }, [showSnowLine]);
@@ -207,6 +218,10 @@ export function useMapController({
       })
       .filter((pin): pin is ResortPinDatum => pin !== null);
   }, [compareItems, resorts]);
+
+  // Stations always belong to the selected resort
+  const stationTimezone =
+    resorts.find(({ slug }) => slug === selectedSlug)?.timezone ?? "UTC";
 
   const stationCoordsById = useMemo(() => {
     const coords = new Map<string, { latitude: number; longitude: number }>();
@@ -267,13 +282,14 @@ export function useMapController({
 
     let map: MapLibreMap;
     try {
+      const initialTarget = selectedTargetRef.current;
       const initialCenter: [number, number] =
-        selectedTarget !== null ? [selectedTarget.longitude, selectedTarget.latitude] : [-111.638, 40.588];
+        initialTarget !== null ? [initialTarget.longitude, initialTarget.latitude] : [-111.638, 40.588];
       map = new MapLibreMap({
         container: el,
         style: createInitialMapStyle(themeRef.current, liveSnowLineMRef.current),
         center: initialCenter,
-        zoom: selectedTarget !== null ? 10.5 : 2,
+        zoom: initialTarget !== null ? 10.5 : 2,
         pitch: is3dRef.current ? DEFAULT_3D_PITCH : 0,
         bearing: is3dRef.current ? DEFAULT_3D_BEARING : 0,
         maxPitch: 75,
@@ -357,7 +373,6 @@ export function useMapController({
       hasFittedInitialRef.current = false;
       hasPositionedTargetRef.current = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglUnavailable]);
 
   const targetLatitude = selectedTarget?.latitude;
@@ -470,7 +485,11 @@ export function useMapController({
       const elevationFt = Math.round(mToFt(obs.elevationM));
       const elevationM = Math.round(obs.elevationM);
       const snowDepth = formatSnow(obs.snowDepthCm, unit);
-      const sweDisplay = `${formatSwe(obs.sweMm, unit)}${unit === "imperial" ? ` (${Math.round(obs.sweMm)} mm)` : ""}`;
+      const sweDisplay = formatReading(
+        obs,
+        "sweMm",
+        (sweMm) => `${formatSwe(sweMm, unit)}${unit === "imperial" ? ` (${Math.round(sweMm)} mm)` : ""}`,
+      );
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -481,7 +500,8 @@ export function useMapController({
       dot.className = "cirque-snotel-pin";
       btn.append(dot);
 
-      const popup = new Popup({ closeButton: true, closeOnClick: true, offset: 12, maxWidth: "240px" }).setHTML(
+      const popup = new Popup({ closeButton: true, closeOnClick: true, offset: 12, maxWidth: "240px" });
+      const describeStation = () =>
         `<div class="cirque-map-popup">
           <p class="cirque-map-popup-title">${escapeHtml(obs.stationName)}</p>
           <p class="cirque-map-popup-meta tabular-nums">${elevationFt.toLocaleString("en-US")} ft / ${elevationM.toLocaleString("en-US")} m</p>
@@ -489,11 +509,12 @@ export function useMapController({
             <span>Snow Depth: <strong>${escapeHtml(snowDepth)}</strong></span>
             <span>SWE: <strong>${escapeHtml(sweDisplay)}</strong></span>
           </div>
-        </div>`,
-      );
+          <p class="cirque-map-popup-meta tabular-nums">Read ${escapeHtml(formatTimeWithAge(obs.observedAt, stationTimezone, Date.now()))}</p>
+        </div>`;
       const handlePinClick = (event: MouseEvent) => {
         event.stopPropagation();
-        popup.setLngLat([coords.longitude, coords.latitude]).addTo(map);
+        // Written when opened, so the reading's age is right
+        popup.setLngLat([coords.longitude, coords.latitude]).setHTML(describeStation()).addTo(map);
       };
       btn.addEventListener("click", handlePinClick);
       pinCleanups.push(() => btn.removeEventListener("click", handlePinClick));
@@ -514,7 +535,7 @@ export function useMapController({
       for (const m of created) m.remove();
       if (snotelMarkersRef.current === created) snotelMarkersRef.current = [];
     };
-  }, [observations, showSnotel, stationCoordsById, unit]);
+  }, [observations, showSnotel, stationCoordsById, stationTimezone, unit]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -562,6 +583,26 @@ export function useMapController({
       );
     }
 
+    for (const resort of unavailableResorts) {
+      const isSelected = !activePointLocation && resort.slug === selectedSlug;
+      if (isSelected) hasSelectedMarkerInPins = true;
+      createdMarkers.push(
+        createSnowPinMarker({
+          map,
+          name: resort.name,
+          latitude: resort.latitude,
+          longitude: resort.longitude,
+          snowCm: null,
+          powderScore: null,
+          hasNoForecast: true,
+          snowWindow,
+          unit,
+          isSelected,
+          onClick: () => onSelectResortRef.current(resort.slug),
+        }),
+      );
+    }
+
     if (selectedTarget && (selectedTarget.isCustomPoint || !hasSelectedMarkerInPins)) {
       const midBand = activeForecast?.bands.mid ?? null;
       const snowCm = midBand ? getSnowCmForWindow(midBand, snowWindow) : null;
@@ -597,7 +638,7 @@ export function useMapController({
       for (const m of createdMarkers) m.remove();
       if (resortMarkersRef.current === createdMarkers) resortMarkersRef.current = [];
     };
-  }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unit]);
+  }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unavailableResorts, unit]);
 
   const handleSelectPreset = (preset: RegionPreset) => {
     setRegionPreset(preset);
@@ -627,13 +668,18 @@ export function useMapController({
     Number(showSnotel && observations.length > 0) +
     Number(showRadar && radarAvailable) +
     Number(showSnowHalos);
-  const formattedSnowLine = formatElevation(liveSnowLineM, unit);
+  const formattedSnowLine =
+    forecastSnowLineM === null ? null : formatElevation(forecastSnowLineM, unit);
+  const filteredUnavailableResorts = unavailableResorts.filter(
+    (resort) => regionPreset === "all" || getContinentForResort(resort) === regionPreset,
+  );
 
   return {
     containerRef,
     layersOverlayRef,
     pins,
     filteredFallbackPins,
+    filteredUnavailableResorts,
     snowWindow,
     setSnowWindow,
     is3d,

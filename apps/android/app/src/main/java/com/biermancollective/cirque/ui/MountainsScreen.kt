@@ -62,7 +62,9 @@ fun MountainsScreen(
     onToggleSave: (String) -> Unit,
     onSelectResort: (String) -> Unit,
     onSelectSearchResult: (SearchLocationResult) -> Unit,
+    now: Long = rememberNow(),
 ) {
+    val unavailableSlugs = state.dashboard?.unavailableSlugs.orEmpty().toSet()
     val leadersBySlug = state.dashboard?.leaders?.associateBy { it.slug }.orEmpty()
     val savedResorts = state.resorts.filter { it.slug in savedSlugs }
     val otherResorts = state.resorts.filter { it.slug !in savedSlugs }
@@ -203,13 +205,20 @@ fun MountainsScreen(
 
                     if (state.isShowingCachedData) {
                         item {
-                            OfflineCacheBanner(cachedAtEpochMs = state.cachedAtEpochMs)
+                            OfflineCacheBanner(
+                                cachedAtEpochMs = state.cachedAtEpochMs,
+                                isUpdating = state.isLoading || state.isRefreshing,
+                            )
                         }
                     }
 
                     state.dashboard?.let { dashboard ->
                         item {
-                            DashboardSummaryCard(dashboard = dashboard, unitSystem = unitSystem)
+                            DashboardSummaryCard(
+                                dashboard = dashboard,
+                                ageText = RankingStatus.ageText(dashboard.leaders, now),
+                                unitSystem = unitSystem,
+                            )
                         }
                     }
 
@@ -225,6 +234,8 @@ fun MountainsScreen(
                             ResortRowCard(
                                 resort = resort,
                                 compareItem = leadersBySlug[resort.slug],
+                                oldText = leadersBySlug[resort.slug]?.let { RankingStatus.oldText(it, now) },
+                                hasNoForecast = resort.slug in unavailableSlugs,
                                 isSaved = true,
                                 unitSystem = unitSystem,
                                 onToggleSave = { onToggleSave(resort.slug) },
@@ -246,6 +257,8 @@ fun MountainsScreen(
                             ResortRowCard(
                                 resort = resort,
                                 compareItem = leadersBySlug[resort.slug],
+                                oldText = leadersBySlug[resort.slug]?.let { RankingStatus.oldText(it, now) },
+                                hasNoForecast = resort.slug in unavailableSlugs,
                                 isSaved = false,
                                 unitSystem = unitSystem,
                                 onToggleSave = { onToggleSave(resort.slug) },
@@ -262,6 +275,7 @@ fun MountainsScreen(
 @Composable
 private fun DashboardSummaryCard(
     dashboard: DashboardResponse,
+    ageText: String?,
     unitSystem: UnitSystem,
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -279,6 +293,13 @@ private fun DashboardSummaryCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
+            if (ageText != null) {
+                Text(
+                    text = ageText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -335,6 +356,8 @@ private fun SummaryStatChip(
 private fun ResortRowCard(
     resort: Resort,
     compareItem: CompareResortItem?,
+    oldText: String?,
+    hasNoForecast: Boolean,
     isSaved: Boolean,
     unitSystem: UnitSystem,
     onToggleSave: () -> Unit,
@@ -373,6 +396,14 @@ private fun ResortRowCard(
                         text = "24h: ${CirqueUnits.formatSnowRange(compareItem.snow24h, unitSystem)} • 7d: ${CirqueUnits.formatSnowRange(compareItem.snow7d, unitSystem)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                val note = oldText ?: "No current forecast".takeIf { compareItem == null && hasNoForecast }
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
