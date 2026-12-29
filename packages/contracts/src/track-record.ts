@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CalendarDateSchema } from "./calendar-date";
 
 /**
  * What a forecast is compared with. `station`: the change in snow depth at a SNOTEL station.
@@ -10,7 +11,7 @@ export type TrackRecordTruth = z.infer<typeof TrackRecordTruthSchema>;
 /** One 24-hour forecast made near 6 AM resort time, beside the snow that then fell. */
 export const TrackRecordDaySchema = z.object({
   /** Resort-local day the forecast was made, `YYYY-MM-DD`. */
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: CalendarDateSchema,
   issuedAt: z.string(),
   p10Cm: z.number(),
   p50Cm: z.number(),

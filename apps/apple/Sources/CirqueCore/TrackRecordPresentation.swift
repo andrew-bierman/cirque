@@ -9,10 +9,17 @@ extension TrackRecordTruth {
 
 extension TrackRecordDay {
     /// "Jan 9" for "2027-01-09". The day is a calendar date at the resort, so it is read in one fixed zone.
+    ///
+    /// A day that does not exist is shown as it arrived rather than rolled into
+    /// another month, the way the web and Android apps show it.
     public func shortDate(locale: Locale = .current) -> String {
-        guard let parsed = CirqueTime.date(from: "\(date)T00:00:00Z") else { return date }
+        guard let parsed = CalendarDay.date(from: date) else { return date }
         return parsed.formatted(
-            Date.FormatStyle(locale: locale, timeZone: .gmt).month(.abbreviated).day()
+            Date.FormatStyle(
+                locale: locale,
+                calendar: CalendarDay.calendar,
+                timeZone: .gmt
+            ).month(.abbreviated).day()
         )
     }
 

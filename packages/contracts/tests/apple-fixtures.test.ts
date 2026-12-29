@@ -180,6 +180,14 @@ function decodeMismatches(
       ? decodeMismatches(schema.element, element, models, `${path}[]`)
       : [`${path}: array, Swift has ${type}`];
   }
+  // A refinement narrows which values are accepted but does not change their type,
+  // so the wire type is still the one the inner schema describes.
+  if (schema instanceof z.ZodEffects) {
+    if (schema._def.effect?.type !== "refinement") {
+      return [`${path}: transformed, Swift has ${type}`];
+    }
+    return decodeMismatches(schema.innerType(), type, models, path);
+  }
   if (schema instanceof z.ZodObject) {
     const fields = models.structs.get(type);
     if (!fields) return [`${path}: object, no Swift struct ${type}`];
