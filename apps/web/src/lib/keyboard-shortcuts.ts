@@ -76,9 +76,11 @@ export function isTypingTarget(target: ShortcutTargetInfo | null | undefined): b
 export interface ShortcutState {
   /** True while waiting for the second key of a chord. */
   chordArmed: boolean;
+  /** Timestamp (ms) the chord prefix was pressed; the chord expires CHORD_TIMEOUT_MS later. */
+  armedAt: number;
 }
 
-export const INITIAL_SHORTCUT_STATE: ShortcutState = { chordArmed: false };
+export const INITIAL_SHORTCUT_STATE: ShortcutState = { chordArmed: false, armedAt: 0 };
 
 export interface ShortcutResolution {
   state: ShortcutState;
@@ -93,6 +95,7 @@ export function resolveShortcut(
   event: ShortcutKeyEvent,
   target?: ShortcutTargetInfo | null,
   modalOpen = false,
+  now = 0,
 ): ShortcutResolution {
   const idle: ShortcutState = INITIAL_SHORTCUT_STATE;
   const ignore: ShortcutResolution = { state: idle, action: null, handled: false };
@@ -107,14 +110,14 @@ export function resolveShortcut(
 
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
-  if (state.chordArmed) {
+  if (state.chordArmed && now - state.armedAt <= CHORD_TIMEOUT_MS) {
     const action = CHORD_KEYS.get(key);
     if (action) return { state: idle, action, handled: true };
     // Any other key cancels the chord; fall through only for non-chord single keys below.
   }
 
   if (key === CHORD_PREFIX && !modalOpen) {
-    return { state: { chordArmed: true }, action: null, handled: true };
+    return { state: { chordArmed: true, armedAt: now }, action: null, handled: true };
   }
 
   // "?" is Shift+/ on US layouts; `event.key` is already "?" so no extra Shift handling is needed.

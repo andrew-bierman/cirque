@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CHORD_TIMEOUT_MS,
   INITIAL_SHORTCUT_STATE,
   type ShortcutKeyEvent,
   type ShortcutState,
@@ -100,6 +101,16 @@ describe("resolveShortcut", () => {
   test("handled is true only for consumed keys", () => {
     expect(resolveShortcut(INITIAL_SHORTCUT_STATE, key("g")).handled).toBe(true);
     expect(resolveShortcut(INITIAL_SHORTCUT_STATE, key("x")).handled).toBe(false);
+  });
+});
+
+describe("chord timeout", () => {
+  test("expires after CHORD_TIMEOUT_MS", () => {
+    const armed = resolveShortcut(INITIAL_SHORTCUT_STATE, key("g"), null, false, 1000).state;
+    const late = resolveShortcut(armed, key("d"), null, false, 1000 + CHORD_TIMEOUT_MS + 1);
+    expect(late.action).toBeNull();
+    const ontime = resolveShortcut(armed, key("d"), null, false, 1000 + CHORD_TIMEOUT_MS);
+    expect(ontime.action).toBe("go-dashboard");
   });
 });
 

@@ -1,5 +1,4 @@
 import {
-  CHORD_TIMEOUT_MS,
   INITIAL_SHORTCUT_STATE,
   OPEN_SEARCH_EVENT,
   SHORTCUTS,
@@ -28,11 +27,12 @@ export function KeyboardShortcuts() {
   const selectedSlug = useAtomValue(selectedResortAtom) || "alta";
   const [helpOpen, setHelpOpen] = useState(false);
   const stateRef = useRef<ShortcutState>(INITIAL_SHORTCUT_STATE);
-  const timerRef = useRef<number | undefined>(undefined);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const helpOpenRef = useRef(false);
   const selectedSlugRef = useRef(selectedSlug);
-  selectedSlugRef.current = selectedSlug;
+  useEffect(() => {
+    selectedSlugRef.current = selectedSlug;
+  }, [selectedSlug]);
 
   const run = useCallback(
     (action: ShortcutAction) => {
@@ -78,10 +78,6 @@ export function KeyboardShortcuts() {
   }, [helpOpen]);
 
   useEffect(() => {
-    const clearTimer = () => {
-      if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
-      timerRef.current = undefined;
-    };
     const onKeyDown = (event: KeyboardEvent) => {
       const el = event.target instanceof HTMLElement ? event.target : null;
       const resolution = resolveShortcut(
@@ -91,35 +87,32 @@ export function KeyboardShortcuts() {
           ? { tagName: el.tagName, isContentEditable: el.isContentEditable, role: el.getAttribute("role") }
           : null,
         helpOpenRef.current,
+        Date.now(),
       );
-      const wasArmed = stateRef.current.chordArmed;
       stateRef.current = resolution.state;
-      if (resolution.state.chordArmed && !wasArmed) {
-        clearTimer();
-        timerRef.current = window.setTimeout(() => {
-          stateRef.current = INITIAL_SHORTCUT_STATE;
-        }, CHORD_TIMEOUT_MS);
-      } else if (!resolution.state.chordArmed) {
-        clearTimer();
-      }
       if (resolution.handled) event.preventDefault();
       if (resolution.action) run(resolution.action);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      clearTimer();
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [run]);
+
+  // Backdrop click closes the dialog (clicks on the <dialog> itself, outside its content box).
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.target === dialog) setHelpOpen(false);
+    };
+    dialog.addEventListener("click", onClick);
+    return () => dialog.removeEventListener("click", onClick);
+  }, []);
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="keyboard-shortcuts-title"
       onClose={() => setHelpOpen(false)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) setHelpOpen(false);
-      }}
       className="m-auto w-[min(92vw,26rem)] rounded-2xl border border-border bg-surface-elevated p-0 text-ink shadow-xl backdrop:bg-black/40 backdrop:backdrop-blur-sm"
     >
       <div className="p-5">
