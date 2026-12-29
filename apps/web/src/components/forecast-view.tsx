@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { preferredScrollBehavior } from "@/lib/a11y";
 import { type AlertsSource, describeForecast } from "@/lib/data-source";
 import { type ForecastHorizon, deriveHourlyDays } from "@/lib/hourly";
 import type { UnitSystem } from "@/lib/units";
@@ -221,7 +222,10 @@ export function ForecastView({
   const handleDailyDrilldown = (date: string | null) => {
     setSelectedDate(date);
     if (date) {
-      hourlySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      hourlySectionRef.current?.scrollIntoView({
+        behavior: preferredScrollBehavior(),
+        block: "nearest",
+      });
     }
   };
   if (isError && (!forecast || !activeBandForecast)) {
