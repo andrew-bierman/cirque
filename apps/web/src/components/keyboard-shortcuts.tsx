@@ -134,6 +134,17 @@ export function KeyboardShortcuts() {
             </li>
           ))}
           <li className="flex items-center justify-between gap-4 text-sm">
+            <span className="text-ink-secondary">Dashboard: next / previous resort</span>
+            <span className="flex items-center gap-1">
+              <Kbd>j</Kbd>
+              <Kbd>k</Kbd>
+            </span>
+          </li>
+          <li className="flex items-center justify-between gap-4 text-sm">
+            <span className="text-ink-secondary">Dashboard: save focused resort</span>
+            <Kbd>s</Kbd>
+          </li>
+          <li className="flex items-center justify-between gap-4 text-sm">
             <span className="text-ink-secondary">Quick search (anywhere)</span>
             <span className="flex items-center gap-1">
               <Kbd>⌘/Ctrl</Kbd>
