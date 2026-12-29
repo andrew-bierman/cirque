@@ -19,13 +19,19 @@ from cirque_engine.ingest.snotel import (
     _observed_at_utc,
     _snow_delta_cm,
 )
-from cirque_engine.schemas import ElevationBand, ElevationBands, Resort, StationRef
+from cirque_engine.schemas import ElevationBand, Resort, ResortBands, StationRef
 
 
 def _make_resort(*, country: str = "US", nws_grid_id: str | None = "SLC/100,175") -> Resort:
-    band_base = ElevationBand(key="base", label="Base", elevation_m=2600.0, aspect_deg=330.0)
-    band_mid = ElevationBand(key="mid", label="Mid", elevation_m=2950.0, aspect_deg=330.0)
-    band_sum = ElevationBand(key="summit", label="Summit", elevation_m=3350.0, aspect_deg=330.0)
+    band_base = ElevationBand(
+        key="base", label="Base", elevation_m=2600.0, elevation_ft=8530.0, aspect_deg=330.0
+    )
+    band_mid = ElevationBand(
+        key="mid", label="Mid", elevation_m=2950.0, elevation_ft=9678.0, aspect_deg=330.0
+    )
+    band_sum = ElevationBand(
+        key="summit", label="Summit", elevation_m=3350.0, elevation_ft=10991.0, aspect_deg=330.0
+    )
     return Resort(
         slug="test-resort",
         name="Test Resort",
@@ -34,20 +40,25 @@ def _make_resort(*, country: str = "US", nws_grid_id: str | None = "SLC/100,175"
         latitude=40.59,
         longitude=-111.63,
         timezone="America/Denver",
+        primary_aspect="NW",
         nws_grid_id=nws_grid_id,
-        bands=ElevationBands(base=band_base, mid=band_mid, summit=band_sum),
+        bands=ResortBands(base=band_base, mid=band_mid, summit=band_sum),
         stations=[
             StationRef(
                 station_id="1308:UT:SNTL",
                 name="Atwater",
                 network="SNOTEL",
                 elevation_m=2667.0,
+                latitude=40.59,
+                longitude=-111.64,
             ),
             StationRef(
                 station_id="NON_SNTL",
                 name="Other",
                 network="MESOWEST",
                 elevation_m=2700.0,
+                latitude=40.59,
+                longitude=-111.64,
             ),
         ],
     )

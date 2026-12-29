@@ -1368,7 +1368,7 @@ describe("@cirque/api routes", () => {
 
     const badPointRes = await app.request("/v1/forecast/point?lat=999&lon=-111.644");
     expect(badPointRes.status).toBe(400);
-    expect(badPointRes.headers.get("Cache-Control")).toBeNull();
+    expect(badPointRes.headers.get("Cache-Control")).toBe("no-store");
 
     const searchRes = await app.request("/v1/resorts/search?q=alta");
     expect(searchRes.status).toBe(200);
@@ -1769,7 +1769,7 @@ describe("@cirque/api routes", () => {
     const compare404 = await app.request("/v1/compare?slugs=unknown-resort");
     expect(compare404.status).toBe(404);
     expect(compare404.headers.get("ETag")).toBeNull();
-    expect(compare404.headers.get("Cache-Control")).toBeNull();
+    expect(compare404.headers.get("Cache-Control")).toBe("no-store");
 
     // 3. /v1/accuracy (fixture + D1 snapshot invalidates ETag)
     const accuracyRes = await app.request("/v1/accuracy");
@@ -2634,7 +2634,7 @@ describe("@cirque/api routes", () => {
 
     const forecast404 = await appOk.request("/v1/resorts/does-not-exist/forecast");
     expect(forecast404.status).toBe(404);
-    expect(forecast404.headers.get("Cache-Control")).toBeNull();
+    expect(forecast404.headers.get("Cache-Control")).toBe("no-store");
 
     const obsRes = await appOk.request("/v1/resorts/alta/observations");
     expect(obsRes.status).toBe(200);
