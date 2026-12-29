@@ -75,10 +75,66 @@ export async function recordForecastRun(env: Env, forecast: ForecastResponse): P
 }
 
 
+const SCORECARD_CACHE_TTL_MS = 5 * 60 * 1000;
+const LIVE_SUMMARY_CACHE_TTL_MS = 5 * 60 * 1000;
+const PARSED_ACCURACY_FIXTURE: AccuracyScorecard = AccuracyScorecardSchema.parse(accuracyFixture);
+
+interface TtlEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+let ledgerCacheGenerations = new WeakMap<D1Database, number>();
+let scorecardCache = new WeakMap<D1Database, TtlEntry<AccuracyScorecard>>();
+let inFlightScorecards = new WeakMap<D1Database, Promise<AccuracyScorecard>>();
+let liveSummaryCache = new WeakMap<D1Database, TtlEntry<LiveVerificationSummary>>();
+let inFlightLiveSummaries = new WeakMap<D1Database, Promise<LiveVerificationSummary>>();
+let inFlightLedgers = new WeakMap<D1Database, Map<string, Promise<VerificationLedgerResponse>>>();
+
+function getCacheGeneration(db: D1Database): number {
+  return ledgerCacheGenerations.get(db) ?? 0;
+}
+
+/**
+ * Invalidates isolate-local D1 ledger/summary read caches for a D1 binding after writes.
+ */
+export function invalidateLedgerCaches(db?: D1Database): void {
+  if (!db) return;
+  ledgerCacheGenerations.set(db, getCacheGeneration(db) + 1);
+  scorecardCache.delete(db);
+  liveSummaryCache.delete(db);
+}
+
+export function clearLedgerMemoryCaches(): void {
+  ledgerCacheGenerations = new WeakMap();
+  scorecardCache = new WeakMap();
+  inFlightScorecards = new WeakMap();
+  liveSummaryCache = new WeakMap();
+  inFlightLiveSummaries = new WeakMap();
+  inFlightLedgers = new WeakMap();
+}
+
 export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
-  if (env.DB) {
+  if (!env.DB) {
+    return PARSED_ACCURACY_FIXTURE;
+  }
+
+  const dbBinding = env.DB;
+  const now = Date.now();
+  const cached = scorecardCache.get(dbBinding);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const existing = inFlightScorecards.get(dbBinding);
+  if (existing) {
+    return existing;
+  }
+
+  const startGen = getCacheGeneration(dbBinding);
+  const loadPromise = (async (): Promise<AccuracyScorecard> => {
     try {
-      const db = createDb(env.DB);
+      const db = createDb(dbBinding);
       const rows = await db
         .select({ scorecardJson: verificationSnapshots.scorecardJson })
         .from(verificationSnapshots)
@@ -88,15 +144,27 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
       if (row?.scorecardJson) {
         const parsed = AccuracyScorecardSchema.safeParse(JSON.parse(row.scorecardJson));
         if (parsed.success) {
+          if (getCacheGeneration(dbBinding) === startGen) {
+            scorecardCache.set(dbBinding, {
+              value: parsed.data,
+              expiresAt: Date.now() + SCORECARD_CACHE_TTL_MS,
+            });
+          }
           return parsed.data;
         }
       }
     } catch (error) {
       warnStorageFailure("d1.get_latest_scorecard", error);
     }
-  }
+    return PARSED_ACCURACY_FIXTURE;
+  })().finally(() => {
+    if (inFlightScorecards.get(dbBinding) === loadPromise) {
+      inFlightScorecards.delete(dbBinding);
+    }
+  });
 
-  return AccuracyScorecardSchema.parse(accuracyFixture);
+  inFlightScorecards.set(dbBinding, loadPromise);
+  return loadPromise;
 }
 
 export const LedgerEntrySchema = z.object({
@@ -173,7 +241,8 @@ export async function archiveForecastLedger(
   const baseMs = Number.isFinite(issuedMs) ? issuedMs : Date.now();
   const mid = forecast.bands.mid;
 
-  if (env.FORECAST_BUCKET) {
+  const r2Task = (async () => {
+    if (!env.FORECAST_BUCKET) return;
     const datePrefix = new Date(baseMs).toISOString().slice(0, 10);
     const issuedKey = issuedAt.replace(/[:.]/g, "-");
     const archiveKey = `archive/forecasts/${datePrefix}/${forecast.resortSlug}/${issuedKey}.json`;
@@ -211,67 +280,74 @@ export async function archiveForecastLedger(
         key: archiveKey,
       });
     }
-  }
+  })();
 
-  if (!env.DB) return;
-  try {
-    const db = createDb(env.DB);
+  const d1Task = (async () => {
+    if (!env.DB) return;
+    try {
+      const db = createDb(env.DB);
 
-    const horizons = [
-      {
-        horizonHours: 24,
-        range: mid.snow24h,
-        modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow24hCm])),
-        modelVersion: edgeModelVersion,
-      },
-      {
-        horizonHours: 48,
-        range: mid.snow48h,
-        modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow48hCm])),
-        modelVersion: multiHorizonEdgeModelVersion,
-      },
-    ];
+      const horizons = [
+        {
+          horizonHours: 24,
+          range: mid.snow24h,
+          modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow24hCm])),
+          modelVersion: edgeModelVersion,
+        },
+        {
+          horizonHours: 48,
+          range: mid.snow48h,
+          modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow48hCm])),
+          modelVersion: multiHorizonEdgeModelVersion,
+        },
+      ];
 
-    for (const item of horizons) {
-      const id = `${forecast.resortSlug}:${issuedAt}:${item.horizonHours}h:mid`;
-      const targetWindowEnd = new Date(baseMs + item.horizonHours * 3600 * 1000).toISOString();
-      const values = {
-        id,
-        resortSlug: forecast.resortSlug,
-        issuedAt,
-        targetWindowStart: issuedAt,
-        targetWindowEnd,
-        horizonHours: item.horizonHours,
-        bandKey: "mid",
-        cirqueP10Cm: item.range.p10Cm,
-        cirqueP50Cm: item.range.p50Cm,
-        cirqueP90Cm: item.range.p90Cm,
-        modelTotalsJson: JSON.stringify(item.modelTotals),
-        edgeModelVersion: item.modelVersion,
-      };
-      await db
-        .insert(forecastLedger)
-        .values(values)
-        .onConflictDoUpdate({
-          target: forecastLedger.id,
-          set: {
-            resortSlug: values.resortSlug,
-            issuedAt: values.issuedAt,
-            targetWindowStart: values.targetWindowStart,
-            targetWindowEnd: values.targetWindowEnd,
-            horizonHours: values.horizonHours,
-            bandKey: values.bandKey,
-            cirqueP10Cm: values.cirqueP10Cm,
-            cirqueP50Cm: values.cirqueP50Cm,
-            cirqueP90Cm: values.cirqueP90Cm,
-            modelTotalsJson: values.modelTotalsJson,
-            edgeModelVersion: values.edgeModelVersion,
-          },
-        });
+      await Promise.all(
+        horizons.map((item) => {
+          const id = `${forecast.resortSlug}:${issuedAt}:${item.horizonHours}h:mid`;
+          const targetWindowEnd = new Date(baseMs + item.horizonHours * 3600 * 1000).toISOString();
+          const values = {
+            id,
+            resortSlug: forecast.resortSlug,
+            issuedAt,
+            targetWindowStart: issuedAt,
+            targetWindowEnd,
+            horizonHours: item.horizonHours,
+            bandKey: "mid",
+            cirqueP10Cm: item.range.p10Cm,
+            cirqueP50Cm: item.range.p50Cm,
+            cirqueP90Cm: item.range.p90Cm,
+            modelTotalsJson: JSON.stringify(item.modelTotals),
+            edgeModelVersion: item.modelVersion,
+          };
+          return db
+            .insert(forecastLedger)
+            .values(values)
+            .onConflictDoUpdate({
+              target: forecastLedger.id,
+              set: {
+                resortSlug: values.resortSlug,
+                issuedAt: values.issuedAt,
+                targetWindowStart: values.targetWindowStart,
+                targetWindowEnd: values.targetWindowEnd,
+                horizonHours: values.horizonHours,
+                bandKey: values.bandKey,
+                cirqueP10Cm: values.cirqueP10Cm,
+                cirqueP50Cm: values.cirqueP50Cm,
+                cirqueP90Cm: values.cirqueP90Cm,
+                modelTotalsJson: values.modelTotalsJson,
+                edgeModelVersion: values.edgeModelVersion,
+              },
+            });
+        }),
+      );
+      invalidateLedgerCaches(env.DB);
+    } catch (error) {
+      warnStorageFailure("d1.archive_forecast_ledger", error, { resortSlug: forecast.resortSlug });
     }
-  } catch (error) {
-    warnStorageFailure("d1.archive_forecast_ledger", error, { resortSlug: forecast.resortSlug });
-  }
+  })();
+
+  await Promise.all([r2Task, d1Task]);
 }
 
 /**
@@ -298,94 +374,117 @@ export async function getVerificationLedger(
     };
   }
 
-  try {
-    const db = createDb(env.DB);
-    const ledgerRows = await db
-      .select()
-      .from(forecastLedger)
-      .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined)
-      .orderBy(desc(forecastLedger.issuedAt), asc(forecastLedger.horizonHours))
-      .limit(limit);
+  const dbBinding = env.DB;
+  let dbFlights = inFlightLedgers.get(dbBinding);
+  if (!dbFlights) {
+    dbFlights = new Map();
+    inFlightLedgers.set(dbBinding, dbFlights);
+  }
+  const flightKey = `${resort ?? "*"}:${limit}`;
+  const existingFlight = dbFlights.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
 
-    const entries: LedgerEntry[] = ledgerRows.map((row) =>
-      LedgerEntrySchema.parse({
-        id: row.id,
-        resortSlug: row.resortSlug,
-        issuedAt: row.issuedAt,
-        targetWindowStart: row.targetWindowStart,
-        targetWindowEnd: row.targetWindowEnd,
-        horizonHours: Number(row.horizonHours),
-        bandKey: row.bandKey,
-        cirqueP10Cm: Number(row.cirqueP10Cm),
-        cirqueP50Cm: Number(row.cirqueP50Cm),
-        cirqueP90Cm: Number(row.cirqueP90Cm),
-        modelTotals: parseNumericRecord(row.modelTotalsJson),
-        edgeModelVersion: row.edgeModelVersion,
-        ...(row.createdAt ? { createdAt: row.createdAt } : {}),
-      }),
-    );
-
-    let scores: VerificationScoreEntry[] = [];
+  const loadPromise = (async (): Promise<VerificationLedgerResponse> => {
     try {
-      const scoreRows = await db
-        .select()
-        .from(verificationScores)
-        .where(resort ? eq(verificationScores.resortSlug, resort) : undefined)
-        .orderBy(desc(verificationScores.scoredAt))
-        .limit(limit);
+      const db = createDb(dbBinding);
+      const [ledgerRows, scores, countedTotal] = await Promise.all([
+        db
+          .select()
+          .from(forecastLedger)
+          .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined)
+          .orderBy(desc(forecastLedger.issuedAt), asc(forecastLedger.horizonHours))
+          .limit(limit),
+        (async (): Promise<VerificationScoreEntry[]> => {
+          try {
+            const scoreRows = await db
+              .select()
+              .from(verificationScores)
+              .where(resort ? eq(verificationScores.resortSlug, resort) : undefined)
+              .orderBy(desc(verificationScores.scoredAt))
+              .limit(limit);
 
-      scores = scoreRows.map((row) =>
-        VerificationScoreEntrySchema.parse({
+            return scoreRows.map((row) =>
+              VerificationScoreEntrySchema.parse({
+                id: row.id,
+                ledgerId: row.ledgerId,
+                resortSlug: row.resortSlug,
+                observedSnowCm: Number(row.observedSnowCm),
+                observedSweMm:
+                  row.observedSweMm === null || row.observedSweMm === undefined
+                    ? null
+                    : Number(row.observedSweMm),
+                cirqueErrorCm: Number(row.cirqueErrorCm),
+                crpsCm: crpsFromMeanPinballCm(Number(row.crpsCm)),
+                withinP10P90: Boolean(row.withinP10P90),
+                rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
+                scoredAt: row.scoredAt,
+              }),
+            );
+          } catch (error) {
+            warnStorageFailure("d1.get_verification_scores", error, { resort });
+            return [];
+          }
+        })(),
+        (async (): Promise<number | null> => {
+          try {
+            const countRows = await db
+              .select({ total: count() })
+              .from(forecastLedger)
+              .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined);
+            const total = countRows[0]?.total;
+            return typeof total === "number" && Number.isFinite(total) ? total : null;
+          } catch (error) {
+            warnStorageFailure("d1.count_forecast_ledger", error, { resort });
+            return null;
+          }
+        })(),
+      ]);
+
+      const entries: LedgerEntry[] = ledgerRows.map((row) =>
+        LedgerEntrySchema.parse({
           id: row.id,
-          ledgerId: row.ledgerId,
           resortSlug: row.resortSlug,
-          observedSnowCm: Number(row.observedSnowCm),
-          observedSweMm:
-            row.observedSweMm === null || row.observedSweMm === undefined
-              ? null
-              : Number(row.observedSweMm),
-          cirqueErrorCm: Number(row.cirqueErrorCm),
-          crpsCm: crpsFromMeanPinballCm(Number(row.crpsCm)),
-          withinP10P90: Boolean(row.withinP10P90),
-          rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
-          scoredAt: row.scoredAt,
+          issuedAt: row.issuedAt,
+          targetWindowStart: row.targetWindowStart,
+          targetWindowEnd: row.targetWindowEnd,
+          horizonHours: Number(row.horizonHours),
+          bandKey: row.bandKey,
+          cirqueP10Cm: Number(row.cirqueP10Cm),
+          cirqueP50Cm: Number(row.cirqueP50Cm),
+          cirqueP90Cm: Number(row.cirqueP90Cm),
+          modelTotals: parseNumericRecord(row.modelTotalsJson),
+          edgeModelVersion: row.edgeModelVersion,
+          ...(row.createdAt ? { createdAt: row.createdAt } : {}),
         }),
       );
-    } catch (error) {
-      warnStorageFailure("d1.get_verification_scores", error, { resort });
-      scores = [];
-    }
 
-    let totalArchived = entries.length;
-    try {
-      const countRows = await db
-        .select({ total: count() })
-        .from(forecastLedger)
-        .where(resort ? eq(forecastLedger.resortSlug, resort) : undefined);
-      const total = countRows[0]?.total;
-      if (typeof total === "number" && Number.isFinite(total)) {
-        totalArchived = total;
-      }
-    } catch (error) {
-      warnStorageFailure("d1.count_forecast_ledger", error, { resort });
-      totalArchived = entries.length;
-    }
+      const totalArchived = countedTotal ?? entries.length;
 
-    return VerificationLedgerResponseSchema.parse({
-      entries,
-      scores,
-      totalArchived,
-      source: "d1",
-    });
-  } catch (error) {
-    warnStorageFailure("d1.get_verification_ledger", error, { resort });
-    return {
-      entries: [],
-      scores: [],
-      totalArchived: 0,
-      source: "empty",
-    };
-  }
+      return VerificationLedgerResponseSchema.parse({
+        entries,
+        scores,
+        totalArchived,
+        source: "d1",
+      });
+    } catch (error) {
+      warnStorageFailure("d1.get_verification_ledger", error, { resort });
+      return {
+        entries: [],
+        scores: [],
+        totalArchived: 0,
+        source: "empty",
+      };
+    }
+  })().finally(() => {
+    if (dbFlights?.get(flightKey) === loadPromise) {
+      dbFlights.delete(flightKey);
+    }
+  });
+
+  dbFlights.set(flightKey, loadPromise);
+  return loadPromise;
 }
 
 const MODEL_DISPLAY_NAMES: Record<string, string> = {
@@ -502,133 +601,164 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
     };
   }
 
-  try {
-    const db = createDb(env.DB);
-    const rows = await db
-      .select({
-        resortSlug: verificationScores.resortSlug,
-        observedSnowCm: verificationScores.observedSnowCm,
-        cirqueErrorCm: verificationScores.cirqueErrorCm,
-        crpsCm: verificationScores.crpsCm,
-        withinP10P90: verificationScores.withinP10P90,
-        rawModelErrorsJson: verificationScores.rawModelErrorsJson,
-        scoredAt: verificationScores.scoredAt,
-        cirqueP10Cm: forecastLedger.cirqueP10Cm,
-        cirqueP50Cm: forecastLedger.cirqueP50Cm,
-        cirqueP90Cm: forecastLedger.cirqueP90Cm,
-        edgeModelVersion: forecastLedger.edgeModelVersion,
-      })
-      .from(verificationScores)
-      .leftJoin(forecastLedger, eq(verificationScores.ledgerId, forecastLedger.id))
-      .orderBy(desc(verificationScores.scoredAt))
-      .limit(5000);
+  const dbBinding = env.DB;
+  const now = Date.now();
+  const cached = liveSummaryCache.get(dbBinding);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
 
-    if (rows.length === 0) {
+  const existing = inFlightLiveSummaries.get(dbBinding);
+  if (existing) {
+    return existing;
+  }
+
+  const startGen = getCacheGeneration(dbBinding);
+  const loadPromise = (async (): Promise<LiveVerificationSummary> => {
+    try {
+      const db = createDb(dbBinding);
+      const rows = await db
+        .select({
+          resortSlug: verificationScores.resortSlug,
+          observedSnowCm: verificationScores.observedSnowCm,
+          cirqueErrorCm: verificationScores.cirqueErrorCm,
+          crpsCm: verificationScores.crpsCm,
+          withinP10P90: verificationScores.withinP10P90,
+          rawModelErrorsJson: verificationScores.rawModelErrorsJson,
+          scoredAt: verificationScores.scoredAt,
+          cirqueP10Cm: forecastLedger.cirqueP10Cm,
+          cirqueP50Cm: forecastLedger.cirqueP50Cm,
+          cirqueP90Cm: forecastLedger.cirqueP90Cm,
+          edgeModelVersion: forecastLedger.edgeModelVersion,
+        })
+        .from(verificationScores)
+        .leftJoin(forecastLedger, eq(verificationScores.ledgerId, forecastLedger.id))
+        .orderBy(desc(verificationScores.scoredAt))
+        .limit(5000);
+
+      if (rows.length === 0) {
+        return {
+          sampleCount: 0,
+          lastVerifiedAt: null,
+          source: "d1",
+          models: [],
+        };
+      }
+
+      let cirqueAbsErrSum = 0;
+      let cirqueCrpsSum = 0;
+      let cirqueCoverageSum = 0;
+      let cirqueBrierSum = 0;
+
+      const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
+      const regionAgg = new Map<string, BreakdownAccumulator>();
+      const edgeModelAgg = new Map<string, BreakdownAccumulator>();
+
+      for (const row of rows) {
+        const obs = Number(row.observedSnowCm);
+        const cirqueErr = Number(row.cirqueErrorCm);
+        const absErr = Math.abs(cirqueErr);
+        const crps = crpsFromMeanPinballCm(Number(row.crpsCm));
+        const covered = row.withinP10P90 ? 1 : 0;
+        const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
+
+        cirqueAbsErrSum += absErr;
+        cirqueCrpsSum += crps;
+        cirqueCoverageSum += covered;
+
+        const p12 =
+          row.cirqueP10Cm !== null && row.cirqueP50Cm !== null && row.cirqueP90Cm !== null
+            ? estimateExceedanceProbability(
+                THRESHOLD_12IN_CM,
+                Number(row.cirqueP10Cm),
+                Number(row.cirqueP50Cm),
+                Number(row.cirqueP90Cm),
+              )
+            : obs + cirqueErr >= THRESHOLD_12IN_CM
+              ? 1
+              : 0;
+        const brier = (p12 - y12) ** 2;
+        cirqueBrierSum += brier;
+
+        const region = classifyVerificationRegion(row.resortSlug);
+        accumulateBreakdown(regionAgg, region.key, region.label, absErr, crps, covered, brier);
+
+        const edgeModelKey = row.edgeModelVersion?.trim() || "unknown";
+        const edgeModelLabel = EDGE_MODEL_DISPLAY_NAMES[edgeModelKey] ?? edgeModelKey;
+        accumulateBreakdown(edgeModelAgg, edgeModelKey, edgeModelLabel, absErr, crps, covered, brier);
+
+        const rawErrors = parseNumericRecord(row.rawModelErrorsJson);
+        for (const [modelId, errCm] of Object.entries(rawErrors)) {
+          const entry = rawAgg.get(modelId) ?? { count: 0, absErrSum: 0, brierSum: 0 };
+          const modelTotalCm = obs + errCm;
+          const pModel12 = modelTotalCm >= THRESHOLD_12IN_CM ? 1 : 0;
+          entry.count += 1;
+          entry.absErrSum += Math.abs(errCm);
+          entry.brierSum += (pModel12 - y12) ** 2;
+          rawAgg.set(modelId, entry);
+        }
+      }
+
+      const n = rows.length;
+      const cirqueMetric: LiveModelVerification = {
+        modelId: "cirque",
+        displayName: MODEL_DISPLAY_NAMES.cirque,
+        sampleCount: n,
+        maeCm: roundTo(cirqueAbsErrSum / n, 2),
+        crpsCm: roundTo(cirqueCrpsSum / n, 3),
+        coverage80pct: roundTo(cirqueCoverageSum / n, 3),
+        brier12in: roundTo(cirqueBrierSum / n, 4),
+      };
+
+      const rawMetrics: LiveModelVerification[] = Array.from(rawAgg.entries())
+        .map(([modelId, agg]) => {
+          const mae = roundTo(agg.absErrSum / agg.count, 2);
+          return {
+            modelId,
+            displayName: MODEL_DISPLAY_NAMES[modelId] ?? modelId,
+            sampleCount: agg.count,
+            maeCm: mae,
+            crpsCm: mae,
+            coverage80pct: null,
+            brier12in: roundTo(agg.brierSum / agg.count, 4),
+          };
+        })
+        .sort((a, b) => a.maeCm - b.maeCm);
+
+      const summary = LiveVerificationSummarySchema.parse({
+        sampleCount: n,
+        lastVerifiedAt: rows[0]?.scoredAt ?? null,
+        source: "d1",
+        models: [cirqueMetric, ...rawMetrics],
+        regions: finalizeBreakdowns(regionAgg),
+        edgeModels: finalizeBreakdowns(edgeModelAgg),
+      });
+
+      if (getCacheGeneration(dbBinding) === startGen) {
+        liveSummaryCache.set(dbBinding, {
+          value: summary,
+          expiresAt: Date.now() + LIVE_SUMMARY_CACHE_TTL_MS,
+        });
+      }
+
+      return summary;
+    } catch (error) {
+      warnStorageFailure("d1.get_live_verification_summary", error);
       return {
         sampleCount: 0,
         lastVerifiedAt: null,
-        source: "d1",
+        source: "empty",
         models: [],
       };
     }
-
-    let cirqueAbsErrSum = 0;
-    let cirqueCrpsSum = 0;
-    let cirqueCoverageSum = 0;
-    let cirqueBrierSum = 0;
-
-    const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
-    const regionAgg = new Map<string, BreakdownAccumulator>();
-    const edgeModelAgg = new Map<string, BreakdownAccumulator>();
-
-    for (const row of rows) {
-      const obs = Number(row.observedSnowCm);
-      const cirqueErr = Number(row.cirqueErrorCm);
-      const absErr = Math.abs(cirqueErr);
-      const crps = crpsFromMeanPinballCm(Number(row.crpsCm));
-      const covered = row.withinP10P90 ? 1 : 0;
-      const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
-
-      cirqueAbsErrSum += absErr;
-      cirqueCrpsSum += crps;
-      cirqueCoverageSum += covered;
-
-      const p12 =
-        row.cirqueP10Cm !== null && row.cirqueP50Cm !== null && row.cirqueP90Cm !== null
-          ? estimateExceedanceProbability(
-              THRESHOLD_12IN_CM,
-              Number(row.cirqueP10Cm),
-              Number(row.cirqueP50Cm),
-              Number(row.cirqueP90Cm),
-            )
-          : obs + cirqueErr >= THRESHOLD_12IN_CM
-            ? 1
-            : 0;
-      const brier = (p12 - y12) ** 2;
-      cirqueBrierSum += brier;
-
-      const region = classifyVerificationRegion(row.resortSlug);
-      accumulateBreakdown(regionAgg, region.key, region.label, absErr, crps, covered, brier);
-
-      const edgeModelKey = row.edgeModelVersion?.trim() || "unknown";
-      const edgeModelLabel = EDGE_MODEL_DISPLAY_NAMES[edgeModelKey] ?? edgeModelKey;
-      accumulateBreakdown(edgeModelAgg, edgeModelKey, edgeModelLabel, absErr, crps, covered, brier);
-
-      const rawErrors = parseNumericRecord(row.rawModelErrorsJson);
-      for (const [modelId, errCm] of Object.entries(rawErrors)) {
-        const entry = rawAgg.get(modelId) ?? { count: 0, absErrSum: 0, brierSum: 0 };
-        const modelTotalCm = obs + errCm;
-        const pModel12 = modelTotalCm >= THRESHOLD_12IN_CM ? 1 : 0;
-        entry.count += 1;
-        entry.absErrSum += Math.abs(errCm);
-        entry.brierSum += (pModel12 - y12) ** 2;
-        rawAgg.set(modelId, entry);
-      }
+  })().finally(() => {
+    if (inFlightLiveSummaries.get(dbBinding) === loadPromise) {
+      inFlightLiveSummaries.delete(dbBinding);
     }
+  });
 
-    const n = rows.length;
-    const cirqueMetric: LiveModelVerification = {
-      modelId: "cirque",
-      displayName: MODEL_DISPLAY_NAMES.cirque,
-      sampleCount: n,
-      maeCm: roundTo(cirqueAbsErrSum / n, 2),
-      crpsCm: roundTo(cirqueCrpsSum / n, 3),
-      coverage80pct: roundTo(cirqueCoverageSum / n, 3),
-      brier12in: roundTo(cirqueBrierSum / n, 4),
-    };
-
-    const rawMetrics: LiveModelVerification[] = Array.from(rawAgg.entries())
-      .map(([modelId, agg]) => {
-        const mae = roundTo(agg.absErrSum / agg.count, 2);
-        return {
-          modelId,
-          displayName: MODEL_DISPLAY_NAMES[modelId] ?? modelId,
-          sampleCount: agg.count,
-          maeCm: mae,
-          crpsCm: mae,
-          coverage80pct: null,
-          brier12in: roundTo(agg.brierSum / agg.count, 4),
-        };
-      })
-      .sort((a, b) => a.maeCm - b.maeCm);
-
-    return LiveVerificationSummarySchema.parse({
-      sampleCount: n,
-      lastVerifiedAt: rows[0]?.scoredAt ?? null,
-      source: "d1",
-      models: [cirqueMetric, ...rawMetrics],
-      regions: finalizeBreakdowns(regionAgg),
-      edgeModels: finalizeBreakdowns(edgeModelAgg),
-    });
-  } catch (error) {
-    warnStorageFailure("d1.get_live_verification_summary", error);
-    return {
-      sampleCount: 0,
-      lastVerifiedAt: null,
-      source: "empty",
-      models: [],
-    };
-  }
+  inFlightLiveSummaries.set(dbBinding, loadPromise);
+  return loadPromise;
 }
 
 
