@@ -42,12 +42,20 @@ public struct ResortMapView: View {
     @State private var cameraPosition: MapCameraPosition
     @State private var latitudeDelta: Double = 26.0
     private let onSelectResort: ((String) -> Void)?
+    /// Screenshot tour only: a fixed camera that replaces the focus-on-selection camera.
+    private let screenshotRegion: ScreenshotMapRegion?
 
-    public init(store: ResortStore, screen: CirqueScreenState, onSelectResort: ((String) -> Void)? = nil) {
+    public init(
+        store: ResortStore,
+        screen: CirqueScreenState,
+        screenshotRegion: ScreenshotMapRegion? = nil,
+        onSelectResort: ((String) -> Void)? = nil
+    ) {
         self.store = store
         self.screen = screen
         self.onSelectResort = onSelectResort
-        let initialState = Self.targetCameraState(for: store)
+        self.screenshotRegion = screenshotRegion
+        let initialState = Self.targetCameraState(for: store, screenshotRegion: screenshotRegion)
         _preset = State(initialValue: initialState.preset)
         _cameraPosition = State(initialValue: initialState.position)
     }
@@ -145,15 +153,16 @@ public struct ResortMapView: View {
             mapLegend
         }
         .onAppear {
-            if screen.mapFocusID == focusID, let region = screen.mapRegion {
+            if screenshotRegion == nil, screen.mapFocusID == focusID, let region = screen.mapRegion {
                 // Same selection as before: return to where the map was left.
                 cameraPosition = .region(region)
                 return
             }
             screen.mapFocusID = focusID
-            let target = Self.targetCameraState(for: store)
+            let target = Self.targetCameraState(for: store, screenshotRegion: screenshotRegion)
             preset = target.preset
             cameraPosition = target.position
+            if let screenshotRegion { latitudeDelta = screenshotRegion.span }
         }
         .onChange(of: store.selectedResortSlug) { _, _ in
             animateCameraToSelection()
@@ -305,7 +314,7 @@ public struct ResortMapView: View {
         screen.mapFocusID = focusID
         // Forget the old view: a hidden map may not report the move before it is rebuilt.
         screen.mapRegion = nil
-        let target = Self.targetCameraState(for: store)
+        let target = Self.targetCameraState(for: store, screenshotRegion: screenshotRegion)
         withAnimation(.easeInOut(duration: 0.45)) {
             preset = target.preset
             cameraPosition = target.position
@@ -313,8 +322,20 @@ public struct ResortMapView: View {
     }
 
     private static func targetCameraState(
-        for store: ResortStore
+        for store: ResortStore,
+        screenshotRegion: ScreenshotMapRegion? = nil
     ) -> (preset: MapCameraPreset, position: MapCameraPosition) {
+        if let region = screenshotRegion {
+            return (
+                .northAmerica,
+                .region(
+                    MKCoordinateRegion(
+                        center: CLLocationCoordinate2D(latitude: region.centerLatitude, longitude: region.centerLongitude),
+                        span: MKCoordinateSpan(latitudeDelta: region.span, longitudeDelta: region.span * 1.5)
+                    )
+                )
+            )
+        }
         if let point = store.activePointLocation {
             return (
                 matchingPreset(
