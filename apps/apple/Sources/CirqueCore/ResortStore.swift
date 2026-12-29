@@ -306,6 +306,9 @@ public final class ResortStore {
     var activeLoads = 0 {
         didSet { isLoading = activeLoads > 0 }
     }
+    var activeSearches = 0 {
+        didSet { isSearching = activeSearches > 0 }
+    }
 
     let apiClient: CirqueAPIClient
     private let defaults: UserDefaults
@@ -625,18 +628,19 @@ public final class ResortStore {
             return
         }
 
-        isSearching = true
-        defer { isSearching = false }
+        activeSearches += 1
+        defer { activeSearches = max(0, activeSearches - 1) }
 
         do {
             let results = try await apiClient.searchLocations(query: trimmed)
-            guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+            guard !Task.isCancelled, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
             searchResults = results
             searchResultsQuery = trimmed
         } catch {
-            guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+            guard !Task.isCancelled, !Self.isCancellation(error),
+                  searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
             searchResults = catalogSearchResults(limit: filteredResorts.count)
