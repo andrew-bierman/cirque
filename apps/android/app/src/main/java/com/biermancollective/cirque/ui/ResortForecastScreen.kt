@@ -1258,6 +1258,21 @@ private fun HourlyStripCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (hour.snowP90Cm > hour.snowP10Cm) {
+                Text(
+                    text = CirqueUnits.formatSnowRange(
+                        com.biermancollective.cirque.model.SnowRange(
+                            p10Cm = hour.snowP10Cm,
+                            p50Cm = hour.snowfallCm,
+                            p90Cm = hour.snowP90Cm,
+                        ),
+                        unitSystem,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
             Text(
                 text = CirqueUnits.formatWind(hour.windGustKph, unitSystem),
                 style = MaterialTheme.typography.labelSmall,
