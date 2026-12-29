@@ -65,6 +65,8 @@ These links open a resort forecast:
 
 The web's `https://cirque.ski/forecast/point?...` pages are not read. Any other link that reaches the app only brings it to the front.
 
+An intent filter cannot leave out one path on every Android version the app supports, so the `https` filter also matches `/forecast/point`. Once the app opens `cirque.ski` links by default, a point link lands in the app and shows no forecast.
+
 ```bash
 adb shell am start -a android.intent.action.VIEW -d "cirque://resort/alta"
 ```
@@ -83,4 +85,4 @@ The `https` links are not verified, so on Android 12 and later they open in the 
   1. Generate an upload keystore (`keytool -genkeypair ...`) and configure Play App Signing in Google Play Console.
   2. Supply the four `CIRQUE_UPLOAD_*` secrets in CI or local environment to produce a signed `.aab` (`:app:bundleRelease`) / `.apk`.
   3. Complete Play Console store listing, data safety form, and initial track upload.
-  4. Verify the App Links: serve `/.well-known/assetlinks.json` on both `cirque.ski` and `www.cirque.ski`, without a redirect, with the package name and the SHA-256 fingerprint of the Play App Signing key. Then set `android:autoVerify="true"` on the `https` intent filter.
+  4. Verify the App Links: serve `/.well-known/assetlinks.json` on both `cirque.ski` and `www.cirque.ski`, without a redirect, with the package name and the SHA-256 fingerprint of the Play App Signing key. Then set `android:autoVerify="true"` on the `https` intent filter. Do this only after the app opens `/forecast/point` links or hands them back to the browser (see "Deep Links").
