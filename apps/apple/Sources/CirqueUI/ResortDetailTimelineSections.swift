@@ -216,7 +216,7 @@ extension ResortDetailView {
     }
 
     func formattedShortTime(_ iso: String) -> String {
-        if let date = try? Date.ISO8601FormatStyle().parse(iso) {
+        if let date = CirqueTime.hourlyDate(from: iso) {
             return date.formatted(.dateTime.weekday(.abbreviated).hour(.defaultDigits(amPM: .abbreviated)))
         }
         return String(iso.dropFirst(11).prefix(5))

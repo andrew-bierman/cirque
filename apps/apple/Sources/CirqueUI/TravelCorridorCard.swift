@@ -131,10 +131,7 @@ struct TravelCorridorCard: View {
 
     private var formattedTimestamp: String {
         let iso = TravelVisibility.latestUpdatedTimestamp(in: data)
-        if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso) {
-            return date.formatted(date: .abbreviated, time: .shortened)
-        }
-        if let date = try? Date.ISO8601FormatStyle().parse(iso) {
+        if let date = CirqueTime.date(from: iso) {
             return date.formatted(date: .abbreviated, time: .shortened)
         }
         return "Timestamp unavailable"

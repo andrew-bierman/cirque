@@ -157,6 +157,30 @@ public final class SharingLocalCache: LocalCache, Sendable {
         case invalidEnvelope
     }
 
+    private static let coderLock = NSLock()
+    nonisolated(unsafe) private static let isoDecoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+    nonisolated(unsafe) private static let isoEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
+
+    private static func decodeEnvelope<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        try coderLock.withLock {
+            try isoDecoder.decode(type, from: data)
+        }
+    }
+
+    private static func encodeEnvelope<T: Encodable>(_ value: T) throws -> Data {
+        try coderLock.withLock {
+            try isoEncoder.encode(value)
+        }
+    }
+
     public func loadEntry<T: Codable & Sendable>(_ type: T.Type, for key: CacheKey) -> CachedValue<T>? {
         let box = sharedEnvelope(T.self, for: key)
         guard let envelope = box.wrappedValue else {
@@ -215,9 +239,7 @@ public final class SharingLocalCache: LocalCache, Sendable {
             let storage = fileStorage
             let removeOnCorrupt = isFileSystem
             let decode: @Sendable (Data) throws -> CacheEnvelope<T>? = { data in
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                guard let envelope = try? decoder.decode(CacheEnvelope<T>.self, from: data),
+                guard let envelope = try? Self.decodeEnvelope(CacheEnvelope<T>.self, from: data),
                       envelope.schemaVersion == Self.schemaVersion
                 else {
                     if removeOnCorrupt {
@@ -239,9 +261,7 @@ public final class SharingLocalCache: LocalCache, Sendable {
                 if removeOnCorrupt {
                     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 }
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                return try encoder.encode(envelope)
+                return try Self.encodeEnvelope(envelope)
             }
             let box = withDependencies {
                 $0.defaultFileStorage = storage
