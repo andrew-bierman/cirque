@@ -1,6 +1,6 @@
 {
   "name": "@cirque/ui-spec",
-  "version": "1.36.9",
+  "version": "1.37.0",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
