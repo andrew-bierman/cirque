@@ -753,7 +753,7 @@ private fun DailyForecastCard(
                 )
             }
             Text(
-                text = "${day.snowQuality.label} • ${CirqueUnits.formatTemp(day.tempMinC, unitSystem)} to ${CirqueUnits.formatTemp(day.tempMaxC, unitSystem)} • Wind up to ${CirqueUnits.formatWind(day.gustMaxKph, unitSystem)}",
+                text = "${day.snowQuality.label} • ${day.confidencePct.roundToInt()}% conf • ${CirqueUnits.formatTemp(day.tempMinC, unitSystem)} to ${CirqueUnits.formatTemp(day.tempMaxC, unitSystem)} • Wind up to ${CirqueUnits.formatWind(day.gustMaxKph, unitSystem)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

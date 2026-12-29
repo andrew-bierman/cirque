@@ -563,6 +563,8 @@ class ComposeUiTest {
         composeRule.onNodeWithText("Convective window: 14:00–17:00 MDT", substring = true).assertExists()
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("hourly_forecast_section"))
         composeRule.onNodeWithTag("hourly_forecast_section").assertIsDisplayed()
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("86% conf", substring = true))
+        composeRule.onNodeWithText("86% conf", substring = true).assertExists()
     }
 
     @Test
