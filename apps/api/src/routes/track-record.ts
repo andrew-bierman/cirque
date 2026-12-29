@@ -14,6 +14,7 @@ import { Elysia, status, t } from "elysia";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import type { Env, RuntimeDeps } from "../types";
+import { respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
@@ -55,7 +56,7 @@ async function readTrackRecord(
 export function createTrackRecordRouter(deps?: RuntimeDeps) {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
     "/:slug/track-record",
-    async ({ params, set }) => {
+    async ({ params, request, set }) => {
       const resort = getResortBySlug(params.slug);
       if (!resort) {
         return status(404, { error: "Resort not found", slug: params.slug });
@@ -66,8 +67,12 @@ export function createTrackRecordRouter(deps?: RuntimeDeps) {
           resort,
           deps?.now?.() ?? Date.now(),
         );
-        set.headers["Cache-Control"] = TRACK_RECORD_CACHE_CONTROL;
-        return trackRecord;
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: trackRecord,
+          cacheControl: TRACK_RECORD_CACHE_CONTROL,
+        });
       } catch (error) {
         console.warn("[track-record] could not be read", {
           resortSlug: resort.slug,
