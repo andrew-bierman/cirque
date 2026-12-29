@@ -236,4 +236,58 @@ struct ResortStoreCloudSyncTests {
         #expect(store.favoriteSlugs == ["chamonix", "zermatt"])
         #expect(cloud.synchronizeCount == syncsAfterLocal)
     }
+
+    @Test("Fresh device persists pulled iCloud preferences to local UserDefaults on launch")
+    @MainActor
+    func freshDevicePersistsCloudPreferencesLocallyOnLaunch() throws {
+        let deviceA = makeDefaultsSuite()
+        let deviceB = makeDefaultsSuite()
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheDirA = cachesBase.appendingPathComponent("cirque-persist-a-\(UUID().uuidString)", isDirectory: true)
+        let cacheDirB = cachesBase.appendingPathComponent("cirque-persist-b-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            deviceA.cleanup()
+            deviceB.cleanup()
+            try? FileManager.default.removeItem(at: cacheDirA)
+            try? FileManager.default.removeItem(at: cacheDirB)
+        }
+
+        let cloud = MockCloudStore()
+        let storeA = ResortStore(
+            defaults: deviceA.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirA),
+            cloudStore: cloud,
+            now: { Date(timeIntervalSince1970: 500) }
+        )
+        storeA.unitSystem = .metric
+        storeA.selectedBand = .summit
+        storeA.selectedResortSlug = "zermatt"
+        storeA.toggleFavorite("zermatt")
+        storeA.removeAlertRule(storeA.alertRules[0].id)
+
+        // Fresh device launches with iCloud available: must persist pulled values into local UserDefaults.
+        _ = ResortStore(
+            defaults: deviceB.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirB),
+            cloudStore: cloud,
+            now: { Date(timeIntervalSince1970: 600) }
+        )
+        #expect(deviceB.defaults.string(forKey: "cirque.unitSystem") == "metric")
+        #expect(deviceB.defaults.string(forKey: "cirque.selectedBand") == "summit")
+        #expect(deviceB.defaults.string(forKey: "cirque.selectedResortSlug") == "zermatt")
+        #expect(deviceB.defaults.stringArray(forKey: "cirque.favoriteSlugs") == ["zermatt"])
+        #expect(deviceB.defaults.data(forKey: "cirque.alertRules") != nil)
+
+        // Subsequent offline launch (cloudStore: nil) must still have all synced preferences locally.
+        let offlineB = ResortStore(
+            defaults: deviceB.defaults,
+            diskCache: ForecastDiskCache(directoryURL: cacheDirB),
+            cloudStore: nil
+        )
+        #expect(offlineB.unitSystem == .metric)
+        #expect(offlineB.selectedBand == .summit)
+        #expect(offlineB.selectedResortSlug == "zermatt")
+        #expect(offlineB.favoriteSlugs == ["zermatt"])
+        #expect(offlineB.alertRules.count == 1)
+    }
 }

@@ -791,8 +791,8 @@ public final class ResortStore {
             let hasLocalValue = defaults.object(forKey: key) != nil
 
             if !hasLocalValue {
-                if cloudTs > 0 {
-                    defaults.set(cloudTs, forKey: tsKey)
+                if cloudTs > 0 || cloudHasValue(forKey: key) {
+                    keysToPull.append(key)
                 }
                 continue
             }
@@ -812,6 +812,13 @@ public final class ResortStore {
         if pushedLocal {
             _ = cloudStore.synchronize()
         }
+    }
+
+    private func cloudHasValue(forKey key: String) -> Bool {
+        guard let cloudStore else { return false }
+        return cloudStore.string(forKey: key) != nil
+            || cloudStore.array(forKey: key) != nil
+            || cloudStore.data(forKey: key) != nil
     }
 
     private func shouldAdoptCloudChange(forKey key: String) -> (adopt: Bool, cloudTimestamp: TimeInterval) {
@@ -846,6 +853,7 @@ public final class ResortStore {
                     if slug != selectedResortSlug {
                         selectedResortSlug = slug
                     }
+                    defaults.set(slug, forKey: key)
                     if cloudTs > 0 { defaults.set(cloudTs, forKey: tsKey) }
                 }
             case DefaultsKey.selectedBand:
@@ -854,6 +862,7 @@ public final class ResortStore {
                     if band != selectedBand {
                         selectedBand = band
                     }
+                    defaults.set(rawBand, forKey: key)
                     if cloudTs > 0 { defaults.set(cloudTs, forKey: tsKey) }
                 }
             case DefaultsKey.favorites:
@@ -862,6 +871,7 @@ public final class ResortStore {
                     if next != favoriteSlugs {
                         favoriteSlugs = next
                     }
+                    defaults.set(Array(next).sorted(), forKey: key)
                     if cloudTs > 0 { defaults.set(cloudTs, forKey: tsKey) }
                 }
             case DefaultsKey.unitSystem:
@@ -870,6 +880,7 @@ public final class ResortStore {
                     if unit != unitSystem {
                         unitSystem = unit
                     }
+                    defaults.set(rawUnit, forKey: key)
                     if cloudTs > 0 { defaults.set(cloudTs, forKey: tsKey) }
                 }
             case DefaultsKey.alertRules:
@@ -878,6 +889,7 @@ public final class ResortStore {
                     if decoded != alertRules {
                         alertRules = decoded
                     }
+                    defaults.set(data, forKey: key)
                     if cloudTs > 0 { defaults.set(cloudTs, forKey: tsKey) }
                 }
             default:
