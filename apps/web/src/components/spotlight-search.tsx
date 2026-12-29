@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { searchLocations } from "@/lib/api";
+import { OPEN_SEARCH_EVENT } from "@/lib/keyboard-shortcuts";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import { type UnitSystem, formatElevation } from "@/lib/units";
 import { cn } from "@/lib/utils";
@@ -309,8 +310,19 @@ export function SpotlightSearch({
         });
       }
     };
+    const handleOpenEvent = () => {
+      setIsSearchOpen(true);
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      });
+    };
     window.addEventListener("keydown", handleGlobalKeyDown);
-    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+    window.addEventListener(OPEN_SEARCH_EVENT, handleOpenEvent);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+      window.removeEventListener(OPEN_SEARCH_EVENT, handleOpenEvent);
+    };
   }, []);
 
   const searchQuery = useQuery({

@@ -13,6 +13,7 @@ import {
   QUERY_CACHE_MAX_AGE_MS,
   createQueryPersister,
 } from "../lib/query-persistence";
+import { KeyboardShortcuts } from "../components/keyboard-shortcuts";
 import { DefaultRouterErrorComponent } from "../components/router-error-boundary";
 
 const LazyTanStackDevtools = import.meta.env.DEV
@@ -105,6 +106,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <RootDocument>
         <Outlet />
+        <KeyboardShortcuts />
         {LazyTanStackDevtools && (
           <Suspense fallback={null}>
             <LazyTanStackDevtools />
