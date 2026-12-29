@@ -260,13 +260,20 @@ private struct TVFocusablePanel: ViewModifier {
     @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
-        content
-            .padding(20)
-            .background(
-                isFocused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.ultraThinMaterial),
-                in: RoundedRectangle(cornerRadius: 16)
-            )
-            .focusable()
-            .focused($isFocused)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let padded = content.padding(20)
+
+        Group {
+            if #available(tvOS 26.0, *) {
+                padded.glassEffect(isFocused ? .regular.interactive() : .regular, in: shape)
+            } else {
+                padded.background(
+                    isFocused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.ultraThinMaterial),
+                    in: shape
+                )
+            }
+        }
+        .focusable()
+        .focused($isFocused)
     }
 }

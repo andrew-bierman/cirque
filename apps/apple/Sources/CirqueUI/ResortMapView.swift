@@ -218,7 +218,7 @@ public struct ResortMapView: View {
         .font(.caption2.weight(.semibold))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .allowsHitTesting(false)
@@ -248,7 +248,7 @@ public struct ResortMapView: View {
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(.regularMaterial, in: Capsule())
+                    .cirqueGlassSurface(in: Capsule())
             }
             HStack(spacing: 4) {
                 Image(systemName: "snowflake")
