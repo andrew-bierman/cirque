@@ -40,6 +40,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,7 +97,9 @@ fun MountainsScreen(
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = onSearchQueryChange,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Search ski resorts or mountain peaks" },
                         singleLine = true,
                         placeholder = { Text("Search any ski resort or mountain peak") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -117,6 +122,7 @@ fun MountainsScreen(
                                 text = "Search Results",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                     }
@@ -228,6 +234,7 @@ fun MountainsScreen(
                                 text = "Saved Mountains",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                         items(items = savedResorts, key = { "saved-${it.slug}" }) { resort ->
@@ -250,7 +257,9 @@ fun MountainsScreen(
                                 text = "All Tracked Resorts",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 4.dp),
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .semantics { heading() },
                             )
                         }
                         items(items = otherResorts, key = { it.slug }) { resort ->
@@ -331,7 +340,7 @@ private fun SummaryStatChip(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 2.dp,
     ) {
@@ -366,7 +375,8 @@ private fun ResortRowCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {},
     ) {
         Row(
             modifier = Modifier
@@ -375,7 +385,11 @@ private fun ResortRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
+            ) {
                 Text(
                     text = resort.name,
                     style = MaterialTheme.typography.titleMedium,
@@ -428,7 +442,8 @@ private fun SearchResultRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {},
     ) {
         Row(
             modifier = Modifier
@@ -437,7 +452,11 @@ private fun SearchResultRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
+            ) {
                 Text(
                     text = result.name,
                     style = MaterialTheme.typography.titleSmall,
