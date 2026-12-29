@@ -1,6 +1,6 @@
 {
   "name": "@cirque/api",
-  "version": "1.36.9",
+  "version": "1.37.0",
   "private": true,
   "type": "module",
   "exports": {
