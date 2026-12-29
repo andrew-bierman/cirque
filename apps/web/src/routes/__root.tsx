@@ -13,6 +13,7 @@ import {
   QUERY_CACHE_MAX_AGE_MS,
   createQueryPersister,
 } from "../lib/query-persistence";
+import { registerServiceWorker } from "../lib/service-worker";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts";
 import { DefaultRouterErrorComponent } from "../components/router-error-boundary";
 
@@ -31,6 +32,8 @@ export const Route = createRootRouteWithContext<{
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1.0" },
       { name: "theme-color", content: "#0B1E3D" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "Cirque" },
       { title: "Cirque — Open Mountain Weather" },
       {
         name: "description",
@@ -54,6 +57,7 @@ export const Route = createRootRouteWithContext<{
     links: [
       { rel: "icon", type: "image/png", href: "/favicon.png" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "stylesheet", href: appCss },
       { rel: "alternate", type: "text/markdown", href: "/index.md" },
       { rel: "alternate", type: "application/json", href: "/index.json" },
@@ -68,6 +72,8 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   useEffect(() => {
+    void registerServiceWorker();
+
     let unsubscribe: (() => void) | undefined;
     let rafId: number | undefined;
     let timerId: number | undefined;
