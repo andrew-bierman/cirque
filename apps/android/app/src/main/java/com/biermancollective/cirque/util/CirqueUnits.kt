@@ -27,6 +27,10 @@ enum class ThemePreference(val key: String, val label: String) {
 }
 
 object CirqueUnits {
+    private val integerFormatter = object : ThreadLocal<NumberFormat>() {
+        override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+    }
+
     fun cmToInches(cm: Double): Double = cm / 2.54
 
     fun inchesToCm(inches: Double): Double = inches * 2.54
@@ -76,7 +80,7 @@ object CirqueUnits {
     }
 
     fun formatElevation(meters: Double, unit: UnitSystem): String {
-        val formatter = NumberFormat.getIntegerInstance(Locale.US)
+        val formatter = integerFormatter.get() ?: NumberFormat.getIntegerInstance(Locale.US)
         return when (unit) {
             UnitSystem.IMPERIAL -> "${formatter.format(metersToFeet(meters).roundToInt())} ft"
             UnitSystem.METRIC -> "${formatter.format(meters.roundToInt())} m"
