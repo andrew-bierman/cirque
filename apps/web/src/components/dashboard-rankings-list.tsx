@@ -399,9 +399,14 @@ export function DashboardRankingsList({
                     <SnowQualityBadge quality={item.snowQuality} compact />
                   </td>
                   <td className="py-3 pr-6 pl-2.5 text-right tabular-nums">
-                    <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
-                      {item.powderScore.toFixed(1)}
-                    </Badge>
+                    <div className="flex flex-col items-end gap-0.5">
+                      <Badge variant={item.powderScore >= 8 ? "glacier" : "secondary"}>
+                        {item.powderScore.toFixed(1)}
+                      </Badge>
+                      <span className="text-[10px] text-ink-muted">
+                        {Math.round(item.confidencePct)}% conf
+                      </span>
+                    </div>
                   </td>
                 </tr>
               );
