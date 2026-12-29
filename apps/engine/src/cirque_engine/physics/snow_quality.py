@@ -84,31 +84,41 @@ def classify_snow_quality(
     snow_line_m: float | None = None,
 ) -> SnowQuality:
     """Classify snow quality into the Cirque contract SnowQuality enum."""
+    temp_val = _require_finite(temp_c, "temp_c")
+    slr_val = _require_finite(slr, "slr")
+    wind_val = _require_finite(wind_kph, "wind_kph")
+    precip_val = _require_finite(precip_mm, "precip_mm")
+    snowfall_val = _require_finite(snowfall_cm, "snowfall_cm")
+    elev_val = _require_finite(elevation_m, "elevation_m") if elevation_m is not None else None
+    snow_line_val = (
+        _require_finite(snow_line_m, "snow_line_m") if snow_line_m is not None else None
+    )
+
     # Check rain/snow mix first when warm or below snow line with active precip
     below_snow_line = (
-        elevation_m is not None
-        and snow_line_m is not None
-        and elevation_m < snow_line_m - 60.0
+        elev_val is not None
+        and snow_line_val is not None
+        and elev_val < snow_line_val - 60.0
     )
-    if precip_mm > 0.05 and (temp_c > 1.2 or below_snow_line):
-        if snowfall_cm > 0.05 or temp_c <= 2.5:
+    if precip_val > 0.05 and (temp_val > 1.2 or below_snow_line):
+        if snowfall_val > 0.05 or temp_val <= 2.5:
             return "mixed_rain_snow"
         return "wet_heavy"
 
-    if precip_mm <= 0.05 and snowfall_cm <= 0.05:
-        if wind_kph >= 48.0:
+    if precip_val <= 0.05 and snowfall_val <= 0.05:
+        if wind_val >= 48.0:
             return "wind_affected"
-        if temp_c <= -3.0:
+        if temp_val <= -3.0:
             return "packed_powder"
         return "dry"
 
-    if wind_kph >= 45.0:
+    if wind_val >= 45.0:
         return "wind_affected"
-    if temp_c > 0.3 or (slr > 0.0 and slr < 8.5):
+    if temp_val > 0.3 or (slr_val > 0.0 and slr_val < 8.5):
         return "wet_heavy"
-    if slr >= 13.8 and temp_c <= -6.5 and wind_kph < 40.0:
+    if slr_val >= 13.8 and temp_val <= -6.5 and wind_val < 40.0:
         return "blower"
-    if slr >= 10.5 and temp_c <= -2.0:
+    if slr_val >= 10.5 and temp_val <= -2.0:
         return "dry_powder"
     return "packed_powder"
 
@@ -120,8 +130,11 @@ def compute_powder_score(
     snow_quality: SnowQuality,
 ) -> float:
     """Compute a 0-10 skier powder score balancing depth, lightness, and wind."""
-    depth_component = min(6.5, (max(0.0, snow_24h_cm) / 25.0) * 6.5)
-    slr_component = min(2.5, max(0.0, (avg_slr - 7.0) / 9.0) * 2.5)
+    snow_val = _require_finite(snow_24h_cm, "snow_24h_cm")
+    slr_val = _require_finite(avg_slr, "avg_slr")
+    wind_val = _require_finite(wind_kph, "wind_kph")
+    depth_component = min(6.5, (max(0.0, snow_val) / 25.0) * 6.5)
+    slr_component = min(2.5, max(0.0, (slr_val - 7.0) / 9.0) * 2.5)
     quality_bonus = {
         "blower": 1.2,
         "dry_powder": 0.9,
@@ -131,15 +144,17 @@ def compute_powder_score(
         "mixed_rain_snow": -2.0,
         "dry": 0.0,
     }[snow_quality]
-    wind_penalty = max(0.0, (wind_kph - 35.0) / 30.0) * 1.6
+    wind_penalty = max(0.0, (wind_val - 35.0) / 30.0) * 1.6
     score = depth_component + slr_component + quality_bonus - wind_penalty
     return round(max(0.0, min(10.0, score)), 1)
 
 
 def compute_wind_hold_risk(summit_wind_kph: float, summit_gust_kph: float) -> WindHoldRisk:
     """Estimate lift wind-hold risk from summit sustained wind and gusts."""
-    if summit_wind_kph >= 65.0 or summit_gust_kph >= 90.0:
+    wind_val = _require_finite(summit_wind_kph, "summit_wind_kph")
+    gust_val = _require_finite(summit_gust_kph, "summit_gust_kph")
+    if wind_val >= 65.0 or gust_val >= 90.0:
         return "high"
-    if summit_wind_kph >= 42.0 or summit_gust_kph >= 62.0:
+    if wind_val >= 42.0 or gust_val >= 62.0:
         return "moderate"
     return "low"
