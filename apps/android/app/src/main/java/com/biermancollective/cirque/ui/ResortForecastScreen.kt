@@ -226,7 +226,9 @@ fun ResortForecastScreen(
                         }
 
                         if (bandForecast.hourly.isNotEmpty() || bandForecast.hourlyHighlights != null) {
-                            item {
+                            // Keyed: the card keeps its chosen horizon and storm wave when a banner
+                            // or alert that loads later is inserted above it.
+                            item(key = "hourly_forecast") {
                                 HourlyForecastSection(
                                     band = bandForecast,
                                     unitSystem = unitSystem,
