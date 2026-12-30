@@ -124,6 +124,45 @@ class CirqueApiClientCoalescingTest {
     }
 
     @Test
+    fun cancelingFinalCoalescedCallerCancelsSharedOkHttpCallSynchronously() = runTest {
+        val startedLatch = CountDownLatch(1)
+        val releaseLatch = CountDownLatch(1)
+        val finishedLatch = CountDownLatch(1)
+        val observedCanceled = AtomicBoolean(false)
+
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                try {
+                    startedLatch.countDown()
+                    releaseLatch.await(3, TimeUnit.SECONDS)
+                    observedCanceled.set(chain.call().isCanceled())
+                    if (chain.call().isCanceled()) {
+                        throw IOException("Canceled")
+                    }
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(alertsJson.toResponseBody("application/json".toMediaType()))
+                        .build()
+                } finally {
+                    finishedLatch.countDown()
+                }
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        val leader = async(Dispatchers.Default) { client.fetchAlerts("alta") }
+        assertTrue(withContext(Dispatchers.IO) { startedLatch.await(3, TimeUnit.SECONDS) })
+
+        leader.cancel()
+        releaseLatch.countDown()
+        assertTrue(withContext(Dispatchers.IO) { finishedLatch.await(3, TimeUnit.SECONDS) })
+        assertTrue("Canceling the sole waiter must synchronously cancel OkHttp call", observedCanceled.get())
+    }
+
+    @Test
     fun doesNotStoreEtagWhenResponseSpecifiesNoStore() = runTest {
         val seenIfNoneMatch = CopyOnWriteArrayList<String>()
         val okHttp = OkHttpClient.Builder()
