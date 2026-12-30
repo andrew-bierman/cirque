@@ -1,4 +1,5 @@
 import { getFocusableElements, trapTabKey } from "@/lib/a11y";
+import { formatUnitPreview } from "@/lib/map-presets";
 import { useDualSeasonEnabled } from "@/lib/season-mode";
 import { defaultToDashboardAtom, seasonAtom, unitAtom } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
@@ -176,13 +177,6 @@ export function SettingsPopover({
     setDefaultToDashboard(!effectiveDefaultToDashboard);
   };
 
-  const segmentedBtnBase =
-    "inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier";
-  const segmentedBtnActive =
-    "bg-surface-elevated text-ink shadow-xs dark:bg-glacier/18 dark:text-ink dark:ring-1 dark:ring-inset dark:ring-glacier/40";
-  const segmentedBtnInactive =
-    "text-ink-muted hover:text-ink dark:text-ink-muted dark:hover:text-ink";
-
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -221,11 +215,11 @@ export function SettingsPopover({
                   aria-pressed={effectiveUnit === "imperial"}
                   onClick={() => handleSelectUnit("imperial")}
                   className={cn(
-                    segmentedBtnBase,
+                    SEGMENTED_BTN_BASE,
                     "tabular-nums",
                     effectiveUnit === "imperial"
-                      ? segmentedBtnActive
-                      : segmentedBtnInactive,
+                      ? SEGMENTED_BTN_ACTIVE
+                      : SEGMENTED_BTN_INACTIVE,
                   )}
                 >
                   °F / in
@@ -235,16 +229,22 @@ export function SettingsPopover({
                   aria-pressed={effectiveUnit === "metric"}
                   onClick={() => handleSelectUnit("metric")}
                   className={cn(
-                    segmentedBtnBase,
+                    SEGMENTED_BTN_BASE,
                     "tabular-nums",
                     effectiveUnit === "metric"
-                      ? segmentedBtnActive
-                      : segmentedBtnInactive,
+                      ? SEGMENTED_BTN_ACTIVE
+                      : SEGMENTED_BTN_INACTIVE,
                   )}
                 >
                   °C / cm
                 </button>
               </div>
+              <p
+                data-testid="settings-unit-preview"
+                className="text-[11px] text-ink-muted tabular-nums"
+              >
+                {formatUnitPreview(effectiveUnit)}
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -261,10 +261,10 @@ export function SettingsPopover({
                   aria-pressed={effectiveTheme === "light"}
                   onClick={() => handleSelectTheme("light")}
                   className={cn(
-                    segmentedBtnBase,
+                    SEGMENTED_BTN_BASE,
                     effectiveTheme === "light"
-                      ? segmentedBtnActive
-                      : segmentedBtnInactive,
+                      ? SEGMENTED_BTN_ACTIVE
+                      : SEGMENTED_BTN_INACTIVE,
                   )}
                 >
                   <Sun className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
@@ -275,10 +275,10 @@ export function SettingsPopover({
                   aria-pressed={effectiveTheme === "dark"}
                   onClick={() => handleSelectTheme("dark")}
                   className={cn(
-                    segmentedBtnBase,
+                    SEGMENTED_BTN_BASE,
                     effectiveTheme === "dark"
-                      ? segmentedBtnActive
-                      : segmentedBtnInactive,
+                      ? SEGMENTED_BTN_ACTIVE
+                      : SEGMENTED_BTN_INACTIVE,
                   )}
                 >
                   <Moon

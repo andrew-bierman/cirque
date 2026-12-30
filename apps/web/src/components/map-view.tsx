@@ -140,6 +140,9 @@ export function MapView({
             onToggleLayersOpen={() => ctrl.setLayersOpen((prev) => !prev)}
             onCloseLayers={() => ctrl.setLayersOpen(false)}
             activeOverlayCount={ctrl.activeOverlayCount}
+            activeLayerPreset={ctrl.activeLayerPreset}
+            onApplyLayerPreset={ctrl.handleApplyLayerPreset}
+            onClearAllOverlays={ctrl.handleClearAllOverlays}
             formattedSnowLine={ctrl.formattedSnowLine}
             observationsCount={observations.length}
             stationsUnavailable={stationsUnavailable}
