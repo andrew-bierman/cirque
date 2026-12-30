@@ -15,7 +15,7 @@ import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import { getLedgerCacheGeneration } from "../storage/ledger";
 import type { Env, RuntimeDeps } from "../types";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import { errorResponse, markImmutableJsonPayload, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
@@ -121,6 +121,7 @@ async function readTrackRecord(
     const trackRecord = buildTrackRecord(resort, rows);
     // Never sticky-cache an empty track record so newly scored/seeded days appear immediately.
     if (trackRecord.days.length > 0 && getLedgerCacheGeneration(dbBinding) === startGen) {
+      markImmutableJsonPayload(trackRecord);
       if (!dbCache) {
         dbCache = new Map();
         trackRecordCache.set(dbBinding, dbCache);

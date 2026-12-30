@@ -6,6 +6,7 @@ import { isValidTimezone } from "../src/routes/point-forecast";
 import { CALTRANS_CHAIN_SNAPSHOT } from "../src/services/travel-caltrans";
 import {
   clearTravelR2Cache,
+  parseNwsZoneAlerts,
   putTravelR2Text,
   readTravelR2Snapshot,
 } from "../src/services/travel-nws";
@@ -164,6 +165,76 @@ describe("Dashboard, travel R2, and point-forecast hot-path coalescing", () => {
     const s5 = await readTravelR2Snapshot(env, CALTRANS_CHAIN_SNAPSHOT);
     expect(jsonCalls).toBe(2);
     expect(s5.payload).toEqual({ data: [] });
+  });
+
+  it("uses conditional R2 onlyIf etagDoesNotMatch to skip body transfer on 304 and sorts NWS alerts descending", async () => {
+    clearTravelR2Cache();
+    let conditionalCalls = 0;
+    let bodyReads = 0;
+    const etag = '"nws-v1"';
+    const snapshot = {
+      features: [
+        {
+          properties: {
+            id: "old",
+            sent: "2026-12-29T10:00:00Z",
+            expires: "2026-12-30T10:00:00Z",
+            headline: "Older Advisory",
+          },
+        },
+        {
+          properties: {
+            id: "new",
+            sent: "2026-12-29T12:00:00Z",
+            expires: "2026-12-30T12:00:00Z",
+            headline: "Newer Warning",
+          },
+        },
+      ],
+    };
+
+    const bucket = {
+      async get(key: string, options?: { onlyIf?: { etagDoesNotMatch?: string } }) {
+        if (key !== "travel/cdot/nws-coz034-alerts.json") return null;
+        if (options?.onlyIf?.etagDoesNotMatch === etag) {
+          conditionalCalls += 1;
+          // Cloudflare R2 returns a bodyless R2Object (no json()/body) when etagDoesNotMatch is false.
+          return {
+            size: 256,
+            etag,
+            uploaded: "2026-12-29T18:05:00.000Z",
+          };
+        }
+        return {
+          size: 256,
+          etag,
+          uploaded: "2026-12-29T18:00:00.000Z",
+          async json() {
+            bodyReads += 1;
+            return snapshot;
+          },
+        };
+      },
+    } as unknown as R2Bucket;
+
+    const env: Env = { FORECAST_BUCKET: bucket };
+    const first = await readTravelR2Snapshot(env, "travel/cdot/nws-coz034-alerts.json");
+    expect(bodyReads).toBe(1);
+    expect(conditionalCalls).toBe(0);
+    expect(first.uploadedMs).toBe(Date.parse("2026-12-29T18:00:00.000Z"));
+
+    const second = await readTravelR2Snapshot(env, "travel/cdot/nws-coz034-alerts.json");
+    expect(bodyReads).toBe(1);
+    expect(conditionalCalls).toBe(1);
+    expect(second.payload).toBe(first.payload);
+    expect(second.uploadedMs).toBe(Date.parse("2026-12-29T18:05:00.000Z"));
+
+    const parsed = parseNwsZoneAlerts(second.payload, Date.parse("2026-12-29T18:00:00.000Z"));
+    expect(parsed.items.map((item) => item.message)).toEqual([
+      "Newer Warning",
+      "Older Advisory",
+    ]);
+    expect(parsed.latestUpdatedAt).toBe("2026-12-29T12:00:00.000Z");
   });
 
   it("validates and memoizes valid and invalid IANA timezones in point-forecast", () => {

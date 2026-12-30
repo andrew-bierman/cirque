@@ -5,6 +5,7 @@ import { assembleForecastResponse } from "../src/forecast";
 import { buildBandForecast } from "../src/forecast-band";
 import {
   buildHorizonWeightMaps,
+  findAnchorHourIndex,
   formatDayName,
   getNumericSeries,
   parseIsoHour,
@@ -214,6 +215,12 @@ describe("weather-core forecast hot-path optimizations", () => {
     expect(missing).toEqual([null, null, null, null]);
 
     const dates = [
+      "2000-01-01",
+      "2024-02-28",
+      "2024-02-29",
+      "2024-03-01",
+      "2025-02-28",
+      "2025-03-01",
       "2026-12-27",
       "2026-12-28",
       "2026-12-29",
@@ -230,6 +237,22 @@ describe("weather-core forecast hot-path optimizations", () => {
       expect(formatDayName(d)).toBe(expected);
     }
     expect(formatDayName("not-a-date")).toBe("Day");
+
+    // Precomputed regional model selection returns normalized weights and isolated copies
+    const alta = getResortBySlug("alta")!;
+    const specsA = selectModelsForResort(alta);
+    const specsB = selectModelsForResort(alta);
+    expect(specsA).not.toBe(specsB);
+    expect(specsA.reduce((sum, m) => sum + m.baseWeight, 0)).toBeCloseTo(1, 10);
+
+    // ASCII wall-clock fast path in findAnchorHourIndex matches UTC offset semantics
+    const wallTimes = Array.from({ length: 48 }, (_, h) => {
+      const d = new Date(Date.UTC(2026, 11, 29, 0, 0) + h * 3600_000);
+      return d.toISOString().slice(0, 16);
+    });
+    // Mountain Standard Time (-25200s): wall clock "2026-12-29T05:00" == 2026-12-29T12:00Z
+    expect(findAnchorHourIndex(wallTimes, new Date("2026-12-29T12:00:00Z"), -25200)).toBe(5);
+    expect(findAnchorHourIndex(wallTimes, new Date("2026-12-29T03:00:00Z"), 0)).toBe(3);
 
     expect(parseIsoHour("2026-12-29T07:00")).toBe(7);
     expect(parseIsoHour("2026-12-29T23:30")).toBe(23);

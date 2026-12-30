@@ -179,6 +179,22 @@ export function buildDailySummary(
   };
 }
 
+const EN_US_INTEGER_FORMAT = new Intl.NumberFormat("en-US");
+
+const SNOW_QUALITY_LABELS: Record<HourlyPoint["snowQuality"], string> = {
+  blower: "blower",
+  dry_powder: "dry powder",
+  packed_powder: "packed powder",
+  wet_heavy: "wet heavy",
+  wind_affected: "wind affected",
+  mixed_rain_snow: "mixed rain snow",
+  dry: "dry",
+};
+
+function formatSnowQualityLabel(quality: HourlyPoint["snowQuality"]): string {
+  return SNOW_QUALITY_LABELS[quality] ?? quality.replaceAll("_", " ");
+}
+
 export function buildDailySummaryText(
   snowCm: number,
   quality: HourlyPoint["snowQuality"],
@@ -190,7 +206,7 @@ export function buildDailySummaryText(
       ? "Dry alpine skies with brisk ridge gusts."
       : "Dry, settled mountain weather with good visibility.";
   }
-  const qualityLabel = quality.replaceAll("_", " ");
+  const qualityLabel = formatSnowQualityLabel(quality);
   const slrNote = avgSlr >= 12 ? ` (${avgSlr}:1 SLR)` : "";
   const windNote =
     windMaxKph >= 50
@@ -338,10 +354,11 @@ function findBestWindow(hourly: HourlyPoint[], maxLength: number): string {
   const span = Math.min(6, windowHours);
   let bestSum = 0;
   let bestStart = 0;
-  for (let i = 0; i <= windowHours - span; i++) {
+  const lastStart = windowHours - span;
+  for (let i = 0; i <= lastStart; i++) {
     let sum = 0;
     for (let j = 0; j < span; j++) {
-      sum += hourly[i + j]?.snowfallCm ?? 0;
+      sum += hourly[i + j]!.snowfallCm;
     }
     if (sum > bestSum) {
       bestSum = sum;
@@ -382,7 +399,7 @@ export function buildBriefing(params: {
   const powderDayAlert = mid.snow24h.p50Cm >= 12 || mid.powderScore >= 7.5;
   const bestWindow = findBestWindow(mid.hourly, hours48);
 
-  const qualityLabel = mid.snowQuality.replaceAll("_", " ");
+  const qualityLabel = formatSnowQualityLabel(mid.snowQuality);
   const headline =
     snow24 >= 2
       ? `${roundTo(mid.snow24h.p50Cm, 1)} cm of ${qualityLabel} targeting ${resort.bands.mid.label} over the next 24h.`
@@ -402,7 +419,7 @@ export function buildBriefing(params: {
     maxSummitGust > 55
       ? " Ridge wind-scour/leeward loading expected above treeline."
       : "";
-  const snowQualityNote = `${slrNote}; snow line near ${snowLineM.toLocaleString("en-US")} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
+  const snowQualityNote = `${slrNote}; snow line near ${EN_US_INTEGER_FORMAT.format(snowLineM)} m with ${windHoldRisk} ridge wind hold risk.${windScourNote}`;
 
   return {
     headline,
