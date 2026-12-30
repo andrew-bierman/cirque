@@ -3,9 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatReading, formatTimeWithAge } from "@/lib/data-source";
+import { deriveStationSnowpackInsights } from "@/lib/snowpack-metrics";
 import { type UnitSystem, formatElevation, formatSnow, formatSwe, formatTemp } from "@/lib/units";
-import type { ObservationsResponse } from "@cirque/contracts";
-import { AlertCircle, Radio, RefreshCw } from "lucide-react";
+import type { ObservationsResponse, SnotelObservation } from "@cirque/contracts";
+import { AlertCircle, Droplets, Radio, RefreshCw } from "lucide-react";
 
 export interface SnowpackCardProps {
   observations?: ObservationsResponse;
@@ -20,6 +21,89 @@ export interface SnowpackCardProps {
 }
 
 const LOADING_LABEL = "Loading SNOTEL observations";
+
+function StationObservationBlock({
+  station,
+  unit,
+  timezone,
+  now,
+}: {
+  station: SnotelObservation;
+  unit: UnitSystem;
+  timezone: string;
+  now: number | null;
+}) {
+  const insights = deriveStationSnowpackInsights(station);
+
+  return (
+    <div className="py-4 first:pt-4 last:pb-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <div>
+          <p className="text-sm font-semibold text-ink">{station.stationName}</p>
+          <p className="text-xs text-ink-muted tabular-nums">
+            {station.network} {station.stationId} • {formatElevation(station.elevationM, unit)}
+          </p>
+          <p className="text-xs text-ink-muted tabular-nums">
+            Read {formatTimeWithAge(station.observedAt, timezone, now)}
+          </p>
+        </div>
+        <span className="text-xs font-medium text-ink-secondary tabular-nums">
+          Station {formatReading(station, "tempC", (value) => formatTemp(value, unit))}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 border-t border-border/50 pt-3 sm:grid-cols-4">
+        <div>
+          <p className="text-xs text-ink-muted">Snow Depth</p>
+          <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
+            {formatSnow(station.snowDepthCm, unit)}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-ink-muted">SWE</p>
+          <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
+            {formatReading(station, "sweMm", (value) => formatSwe(value, unit))}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-ink-muted">24h Obs</p>
+          <p className="mt-0.5 text-lg font-semibold text-glacier tabular-nums">
+            {formatReading(station, "snow24hCm", (value) => formatSnow(value, unit))}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-ink-muted">72h Obs</p>
+          <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
+            {formatReading(station, "snow72hCm", (value) => formatSnow(value, unit))}
+          </p>
+        </div>
+      </div>
+
+      {(insights.densityPct !== null || insights.recent24hSharePct !== null) && (
+        <div
+          data-testid={`snowpack-insights-${station.stationId}`}
+          className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-border/60 bg-surface-subtle/40 px-3 py-1.5 text-[11px] text-ink-secondary tabular-nums"
+        >
+          {insights.densityPct !== null && insights.densityLabel && (
+            <span className="inline-flex items-center gap-1.5">
+              <Droplets className="h-3 w-3 text-glacier" aria-hidden="true" />
+              <span>
+                Pack density <strong className="font-semibold text-ink">{insights.densityPct}%</strong>{" "}
+                ({insights.densityLabel})
+              </span>
+            </span>
+          )}
+          {insights.recent24hSharePct !== null && (
+            <span>
+              <strong className="font-semibold text-ink">{insights.recent24hSharePct}%</strong> of
+              72h storm fell in past 24h
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SnowpackCard({
   observations,
@@ -102,50 +186,13 @@ export function SnowpackCard({
     ) : (
       <div className="divide-y divide-border/70 border-t border-border/70">
         {stations.map((station) => (
-          <div key={station.stationId} className="py-4 first:pt-4 last:pb-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-              <div>
-                <p className="text-sm font-semibold text-ink">{station.stationName}</p>
-                <p className="text-xs text-ink-muted tabular-nums">
-                  {station.network} {station.stationId} •{" "}
-                  {formatElevation(station.elevationM, unit)}
-                </p>
-                <p className="text-xs text-ink-muted tabular-nums">
-                  Read {formatTimeWithAge(station.observedAt, timezone, now)}
-                </p>
-              </div>
-              <span className="text-xs font-medium text-ink-secondary tabular-nums">
-                Station {formatReading(station, "tempC", (value) => formatTemp(value, unit))}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 border-t border-border/50 pt-3 sm:grid-cols-4">
-              <div>
-                <p className="text-xs text-ink-muted">Snow Depth</p>
-                <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
-                  {formatSnow(station.snowDepthCm, unit)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-ink-muted">SWE</p>
-                <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
-                  {formatReading(station, "sweMm", (value) => formatSwe(value, unit))}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-ink-muted">24h Obs</p>
-                <p className="mt-0.5 text-lg font-semibold text-glacier tabular-nums">
-                  {formatReading(station, "snow24hCm", (value) => formatSnow(value, unit))}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-ink-muted">72h Obs</p>
-                <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
-                  {formatReading(station, "snow72hCm", (value) => formatSnow(value, unit))}
-                </p>
-              </div>
-            </div>
-          </div>
+          <StationObservationBlock
+            key={station.stationId}
+            station={station}
+            unit={unit}
+            timezone={timezone}
+            now={now}
+          />
         ))}
         {silentStations && (
           <p className="pt-4 text-xs text-ink-secondary">
