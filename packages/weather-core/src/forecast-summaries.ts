@@ -33,16 +33,18 @@ export function computeOvernightSnowCm(
   points: HourlyPoint[],
   mlTotalCm: number | undefined,
 ): number {
-  const sumSnow = (pts: HourlyPoint[]) =>
-    roundTo(
-      pts.reduce((sum, p) => sum + p.snowfallCm, 0),
-      1,
-    );
-  const overnightCm = sumSnow(
-    points.filter((p) => isOvernightHour(parseIsoHour(p.time))),
-  );
+  let overnightRaw = 0;
+  let totalRaw = 0;
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i]!;
+    totalRaw += pt.snowfallCm;
+    if (isOvernightHour(parseIsoHour(pt.time))) {
+      overnightRaw += pt.snowfallCm;
+    }
+  }
+  const overnightCm = roundTo(overnightRaw, 1);
   if (mlTotalCm === undefined) return overnightCm;
-  const totalCm = sumSnow(points);
+  const totalCm = roundTo(totalRaw, 1);
   if (totalCm <= 0) return 0;
   return roundTo(Math.min(mlTotalCm, overnightCm * (mlTotalCm / totalCm)), 1);
 }
@@ -54,18 +56,46 @@ export function buildDailySummary(
   dayIndex: number,
   mlRange?: { p10Cm: number; p50Cm: number; p90Cm: number },
 ): DailySummary {
-  const rawSnowTotal = roundTo(
-    points.reduce((sum, p) => sum + p.snowfallCm, 0),
-    1,
-  );
-  const snowP10Sum = roundTo(
-    points.reduce((sum, p) => sum + p.snowP10Cm, 0),
-    1,
-  );
-  const snowP90Sum = roundTo(
-    points.reduce((sum, p) => sum + p.snowP90Cm, 0),
-    1,
-  );
+  let snowRawSum = 0;
+  let snowP10RawSum = 0;
+  let snowP90RawSum = 0;
+  let overnightRawSum = 0;
+  let precipRawSum = 0;
+  let tempMin = Number.POSITIVE_INFINITY;
+  let tempMax = Number.NEGATIVE_INFINITY;
+  let tempSum = 0;
+  let windMax = Number.NEGATIVE_INFINITY;
+  let gustMax = Number.NEGATIVE_INFINITY;
+  let slrSum = 0;
+  let slrCount = 0;
+  let snowLineMin = Number.POSITIVE_INFINITY;
+  let snowLineMax = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i]!;
+    snowRawSum += pt.snowfallCm;
+    snowP10RawSum += pt.snowP10Cm;
+    snowP90RawSum += pt.snowP90Cm;
+    if (isOvernightHour(parseIsoHour(pt.time))) {
+      overnightRawSum += pt.snowfallCm;
+    }
+    precipRawSum += pt.precipMm;
+    if (pt.tempC < tempMin) tempMin = pt.tempC;
+    if (pt.tempC > tempMax) tempMax = pt.tempC;
+    tempSum += pt.tempC;
+    if (pt.windKph > windMax) windMax = pt.windKph;
+    if (pt.windGustKph > gustMax) gustMax = pt.windGustKph;
+    if (pt.snowfallCm > 0.05) {
+      slrSum += pt.slr;
+      slrCount += 1;
+    }
+    if (pt.snowLineM < snowLineMin) snowLineMin = pt.snowLineM;
+    if (pt.snowLineM > snowLineMax) snowLineMax = pt.snowLineM;
+  }
+
+  const rawSnowTotal = roundTo(snowRawSum, 1);
+  const snowP10Sum = roundTo(snowP10RawSum, 1);
+  const snowP90Sum = roundTo(snowP90RawSum, 1);
   const calibrated =
     mlRange ??
     calibrateSnowRange(
@@ -75,31 +105,23 @@ export function buildDailySummary(
     );
   const snowTotal = calibrated.p50Cm;
 
-  const overnightSnowCm = computeOvernightSnowCm(points, mlRange?.p50Cm);
+  const rawOvernightCm = roundTo(overnightRawSum, 1);
+  const overnightSnowCm =
+    mlRange === undefined
+      ? rawOvernightCm
+      : rawSnowTotal <= 0
+        ? 0
+        : roundTo(Math.min(mlRange.p50Cm, rawOvernightCm * (mlRange.p50Cm / rawSnowTotal)), 1);
   const daytimeSnowCm = roundTo(Math.max(0, snowTotal - overnightSnowCm), 1);
-  const precipMm = roundTo(
-    points.reduce((sum, p) => sum + p.precipMm, 0),
-    1,
-  );
-  const temps = points.map((p) => p.tempC);
-  const tempMinC = roundTo(Math.min(...temps), 1);
-  const tempMaxC = roundTo(Math.max(...temps), 1);
-  const windMaxKph = roundTo(Math.max(...points.map((p) => p.windKph)), 1);
-  const gustMaxKph = roundTo(Math.max(...points.map((p) => p.windGustKph)), 1);
-
-  const snowHours = points.filter((p) => p.snowfallCm > 0.05);
-  const avgSlr =
-    snowHours.length > 0
-      ? roundTo(
-          snowHours.reduce((sum, p) => sum + p.slr, 0) / snowHours.length,
-          1,
-        )
-      : 0;
-  const snowLines = points.map((p) => p.snowLineM);
-  const snowLineMinM = Math.round(Math.min(...snowLines));
-  const snowLineMaxM = Math.round(Math.max(...snowLines));
-
-  const avgTempC = temps.reduce((s, t) => s + t, 0) / Math.max(1, temps.length);
+  const precipMm = roundTo(precipRawSum, 1);
+  const tempMinC = roundTo(tempMin, 1);
+  const tempMaxC = roundTo(tempMax, 1);
+  const windMaxKph = roundTo(windMax, 1);
+  const gustMaxKph = roundTo(gustMax, 1);
+  const avgSlr = slrCount > 0 ? roundTo(slrSum / slrCount, 1) : 0;
+  const snowLineMinM = Math.round(snowLineMin);
+  const snowLineMaxM = Math.round(snowLineMax);
+  const avgTempC = tempSum / Math.max(1, points.length);
   const avgSnowFrac =
     precipMm > 0
       ? clamp(
@@ -191,8 +213,8 @@ export function computeHourlyHighlights(
     h168: 168,
   },
 ): HourlyHighlights {
-  const window = hourly.slice(0, windowCounts.h168);
-  if (window.length === 0) {
+  const windowLen = Math.min(hourly.length, windowCounts.h168);
+  if (windowLen === 0) {
     return {
       peakSnowHour: null,
       peakGustHour: null,
@@ -208,16 +230,17 @@ export function computeHourlyHighlights(
 
   let peakSnow: HourlyPoint | null = null;
   let peakGust: HourlyPoint | null = null;
-  let minTempC = window[0].tempC;
-  let maxTempC = window[0].tempC;
-  let minSnowLineM = window[0].snowLineM;
-  let maxSnowLineM = window[0].snowLineM;
+  const firstPt = hourly[0]!;
+  let minTempC = firstPt.tempC;
+  let maxTempC = firstPt.tempC;
+  let minSnowLineM = firstPt.snowLineM;
+  let maxSnowLineM = firstPt.snowLineM;
   let total24hSnowCm = 0;
   let total72hSnowCm = 0;
   let total7dSnowCm = 0;
 
-  for (let i = 0; i < window.length; i++) {
-    const pt = window[i];
+  for (let i = 0; i < windowLen; i++) {
+    const pt = hourly[i]!;
     if (
       pt.snowfallCm > 0 &&
       (!peakSnow || pt.snowfallCm > peakSnow.snowfallCm)
@@ -265,6 +288,17 @@ export function computeHourlyHighlights(
   };
 }
 
+export function computeModelAgreementPctFromTotals(
+  totals: Array<{ value: number; weight: number }>,
+): number {
+  const { mean, std } = weightedMeanAndStd(totals);
+  if (mean < 1.0) {
+    return Math.round(clamp(92 - std * 8, 70, 96));
+  }
+  const cv = std / Math.max(mean, 1.0);
+  return Math.round(clamp(96 - cv * 48, 48, 96));
+}
+
 export function computeModelAgreementPct(
   models: RawModelSeries[],
   weightsByBucket: Record<"short" | "mid" | "extended", Map<string, number>>,
@@ -295,20 +329,15 @@ export function computeModelAgreementPct(
       });
     }
   }
-  const { mean, std } = weightedMeanAndStd(totals);
-  if (mean < 1.0) {
-    return Math.round(clamp(92 - std * 8, 70, 96));
-  }
-  const cv = std / Math.max(mean, 1.0);
-  return Math.round(clamp(96 - cv * 48, 48, 96));
+  return computeModelAgreementPctFromTotals(totals);
 }
 
-function findBestWindow(hourly: HourlyPoint[]): string {
-  const windowHours = hourly.length;
+function findBestWindow(hourly: HourlyPoint[], maxLength: number): string {
+  const windowHours = Math.min(hourly.length, maxLength);
   if (windowHours < 4) return "Next 24h";
+  const span = Math.min(6, windowHours);
   let bestSum = 0;
   let bestStart = 0;
-  const span = Math.min(6, windowHours);
   for (let i = 0; i <= windowHours - span; i++) {
     let sum = 0;
     for (let j = 0; j < span; j++) {
@@ -323,7 +352,7 @@ function findBestWindow(hourly: HourlyPoint[]): string {
     return "Clear groomer window through tomorrow morning";
   }
   const startPt = hourly[bestStart];
-  const endPt = hourly[Math.min(hourly.length - 1, bestStart + span - 1)];
+  const endPt = hourly[Math.min(windowHours - 1, bestStart + span - 1)];
   if (!startPt || !endPt) return "Next 24h";
   const day = formatDayName(startPt.time.slice(0, 10));
   const startHr = startPt.time.slice(11, 16);
@@ -340,19 +369,18 @@ export function buildBriefing(params: {
   modelAgreementPct: number;
 }): StormBriefing {
   const { resort, mid, summit, hours24, hours48, modelAgreementPct } = params;
-  const summit24 = summit.hourly.slice(0, hours24);
-  const maxSummitWind =
-    summit24.length > 0
-      ? Math.max(...summit24.map((h) => h.windKph))
-      : summit.currentWindKph;
-  const maxSummitGust =
-    summit24.length > 0
-      ? Math.max(...summit24.map((h) => h.windGustKph))
-      : summit.currentWindKph * 1.4;
+  const summitCount = Math.min(hours24, summit.hourly.length);
+  let maxSummitWind = summitCount > 0 ? Number.NEGATIVE_INFINITY : summit.currentWindKph;
+  let maxSummitGust = summitCount > 0 ? Number.NEGATIVE_INFINITY : summit.currentWindKph * 1.4;
+  for (let i = 0; i < summitCount; i++) {
+    const pt = summit.hourly[i]!;
+    if (pt.windKph > maxSummitWind) maxSummitWind = pt.windKph;
+    if (pt.windGustKph > maxSummitGust) maxSummitGust = pt.windGustKph;
+  }
   const windHoldRisk = computeWindHoldRisk(maxSummitWind, maxSummitGust);
   const snow24 = roundTo(mid.snow24h.p50Cm, 0);
   const powderDayAlert = mid.snow24h.p50Cm >= 12 || mid.powderScore >= 7.5;
-  const bestWindow = findBestWindow(mid.hourly.slice(0, hours48));
+  const bestWindow = findBestWindow(mid.hourly, hours48);
 
   const qualityLabel = mid.snowQuality.replaceAll("_", " ");
   const headline =
