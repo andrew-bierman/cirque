@@ -1,6 +1,10 @@
 import { z } from "zod";
+export interface ObjectBucketGetOptions {
+  onlyIf?: { etagDoesNotMatch?: string };
+}
+
 export interface ObjectBucketObjectLike {
-  json(): Promise<unknown>;
+  json?: () => Promise<unknown>;
   size?: number;
   etag?: string;
   httpEtag?: string;
@@ -8,7 +12,7 @@ export interface ObjectBucketObjectLike {
 }
 
 export interface ObjectBucketLike {
-  get(key: string): Promise<ObjectBucketObjectLike | null>;
+  get(key: string, options?: ObjectBucketGetOptions): Promise<ObjectBucketObjectLike | null>;
 }
 
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "./physics";
@@ -277,11 +281,276 @@ export const DEFAULT_CIRQUE_EDGE_MODEL: CirqueEdgeModelWeights = {
   windwardOrographicGain: 0.18,
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isMlpNum(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= -MAX_EDGE_MLP_ABS_VALUE &&
+    value <= MAX_EDGE_MLP_ABS_VALUE
+  );
+}
+
+function validateMlpVector(
+  value: unknown,
+  path: string,
+  expectedLength: number,
+  options?: { nonNegative?: boolean; lengthMessage?: string },
+): { ok: true; vec: number[] } | { ok: false; reason: string } {
+  if (!Array.isArray(value)) {
+    return { ok: false, reason: `${path}: expected array` };
+  }
+  if (value.length !== expectedLength) {
+    return {
+      ok: false,
+      reason: `${path}: ${options?.lengthMessage ?? `expected ${expectedLength} entries, got ${value.length}`}`,
+    };
+  }
+  const nonNegative = options?.nonNegative === true;
+  for (let i = 0; i < expectedLength; i++) {
+    const v = value[i];
+    if (!isMlpNum(v) || (nonNegative && v < 0)) {
+      return { ok: false, reason: `${path}.${i}: invalid number` };
+    }
+  }
+  return { ok: true, vec: value as number[] };
+}
+
+function validateScalarWeight(
+  raw: Record<string, unknown>,
+  field: string,
+  requirePositive: boolean,
+): { ok: true; value: number } | { ok: false; reason: string } {
+  const v = raw[field];
+  if (
+    typeof v !== "number" ||
+    !Number.isFinite(v) ||
+    v > MAX_EDGE_SCALAR_WEIGHT ||
+    (requirePositive ? v <= 0 : v < 0)
+  ) {
+    return { ok: false, reason: `${field}: invalid scalar weight` };
+  }
+  return { ok: true, value: v };
+}
+
+function validateMondrianConformal(
+  raw: unknown,
+): { ok: true; value: MondrianConformal } | { ok: false; reason: string } {
+  if (!isPlainRecord(raw)) {
+    return { ok: false, reason: "mlp.mondrianConformal: expected object" };
+  }
+  const featureIndex = raw.featureIndex;
+  if (
+    typeof featureIndex !== "number" ||
+    !Number.isInteger(featureIndex) ||
+    featureIndex < 0 ||
+    featureIndex > EDGE_MLP_INPUT_DIM - 1
+  ) {
+    return { ok: false, reason: "mlp.mondrianConformal.featureIndex: invalid feature index" };
+  }
+  const binEdges = raw.binEdges;
+  if (!Array.isArray(binEdges)) {
+    return { ok: false, reason: "mlp.mondrianConformal.binEdges: expected array" };
+  }
+  for (let i = 0; i < binEdges.length; i++) {
+    const edge = binEdges[i];
+    if (!isMlpNum(edge)) {
+      return { ok: false, reason: `mlp.mondrianConformal.binEdges.${i}: invalid number` };
+    }
+    if (i > 0 && edge < (binEdges[i - 1] as number)) {
+      return {
+        ok: false,
+        reason: `mlp.mondrianConformal.binEdges.${i}: binEdges must be sorted ascending`,
+      };
+    }
+  }
+  const expectedOffsets = binEdges.length + 1;
+  const lower = validateMlpVector(
+    raw.lowerOffsetsCm,
+    "mlp.mondrianConformal.lowerOffsetsCm",
+    expectedOffsets,
+    {
+      lengthMessage: `lowerOffsetsCm must have binEdges.length + 1 (${expectedOffsets}) entries, got ${Array.isArray(raw.lowerOffsetsCm) ? raw.lowerOffsetsCm.length : 0}`,
+    },
+  );
+  if (!lower.ok) return lower;
+  const upper = validateMlpVector(
+    raw.upperOffsetsCm,
+    "mlp.mondrianConformal.upperOffsetsCm",
+    expectedOffsets,
+    {
+      lengthMessage: `upperOffsetsCm must have binEdges.length + 1 (${expectedOffsets}) entries, got ${Array.isArray(raw.upperOffsetsCm) ? raw.upperOffsetsCm.length : 0}`,
+    },
+  );
+  if (!upper.ok) return upper;
+
+  let binCounts: number[] | undefined;
+  if (raw.binCounts !== undefined) {
+    if (!Array.isArray(raw.binCounts)) {
+      return { ok: false, reason: "mlp.mondrianConformal.binCounts: expected array" };
+    }
+    for (let i = 0; i < raw.binCounts.length; i++) {
+      const c = raw.binCounts[i];
+      if (typeof c !== "number" || !Number.isInteger(c) || c < 0) {
+        return { ok: false, reason: `mlp.mondrianConformal.binCounts.${i}: expected non-negative integer` };
+      }
+    }
+    binCounts = raw.binCounts as number[];
+  }
+
+  let alpha: number | undefined;
+  if (raw.alpha !== undefined) {
+    if (typeof raw.alpha !== "number" || !Number.isFinite(raw.alpha) || raw.alpha <= 0 || raw.alpha > 1) {
+      return { ok: false, reason: "mlp.mondrianConformal.alpha: expected number in (0, 1]" };
+    }
+    alpha = raw.alpha;
+  }
+
+  return {
+    ok: true,
+    value: {
+      featureIndex,
+      binEdges: binEdges as number[],
+      lowerOffsetsCm: lower.vec,
+      upperOffsetsCm: upper.vec,
+      ...(binCounts !== undefined ? { binCounts } : {}),
+      ...(alpha !== undefined ? { alpha } : {}),
+    },
+  };
+}
+
+function validateQuantileMlp(
+  raw: unknown,
+): { ok: true; value: QuantileMlpWeights } | { ok: false; reason: string } {
+  if (!isPlainRecord(raw)) {
+    return { ok: false, reason: "mlp: expected object" };
+  }
+  const inputMean = validateMlpVector(raw.inputMean, "mlp.inputMean", EDGE_MLP_INPUT_DIM);
+  if (!inputMean.ok) return inputMean;
+  const inputStd = validateMlpVector(raw.inputStd, "mlp.inputStd", EDGE_MLP_INPUT_DIM, {
+    nonNegative: true,
+  });
+  if (!inputStd.ok) return inputStd;
+  const conformalOffsetCm = raw.conformalOffsetCm;
+  if (!isMlpNum(conformalOffsetCm)) {
+    return { ok: false, reason: "mlp.conformalOffsetCm: invalid number" };
+  }
+  let mondrianConformal: MondrianConformal | undefined;
+  if (raw.mondrianConformal !== undefined) {
+    const parsedMondrian = validateMondrianConformal(raw.mondrianConformal);
+    if (!parsedMondrian.ok) return parsedMondrian;
+    mondrianConformal = parsedMondrian.value;
+  }
+
+  const rawLayers = raw.layers;
+  if (!Array.isArray(rawLayers) || rawLayers.length < 2 || rawLayers.length > MAX_EDGE_MLP_LAYERS) {
+    return {
+      ok: false,
+      reason: `mlp.layers: expected between 2 and ${MAX_EDGE_MLP_LAYERS} layers`,
+    };
+  }
+
+  const layers: QuantileMlpWeights["layers"] = new Array(rawLayers.length);
+  let inDim = EDGE_MLP_INPUT_DIM;
+  let params = 0;
+
+  for (let l = 0; l < rawLayers.length; l++) {
+    const layer = rawLayers[l];
+    if (!isPlainRecord(layer)) {
+      return { ok: false, reason: `mlp.layers.${l}: expected object` };
+    }
+    const weight = layer.weight;
+    if (!Array.isArray(weight)) {
+      return { ok: false, reason: `mlp.layers.${l}.weight: expected matrix` };
+    }
+    const outDim = weight.length;
+    if (outDim === 0) {
+      return { ok: false, reason: `mlp.layers.${l}.weight: layer has no output rows` };
+    }
+    params += outDim * (inDim + 1);
+    if (params > MAX_EDGE_MLP_PARAMS) {
+      return {
+        ok: false,
+        reason: `mlp.layers.${l}.weight: MLP exceeds ${MAX_EDGE_MLP_PARAMS} parameters`,
+      };
+    }
+    for (let r = 0; r < outDim; r++) {
+      const row = weight[r];
+      if (!Array.isArray(row)) {
+        return { ok: false, reason: `mlp.layers.${l}.weight.${r}: expected row array` };
+      }
+      if (row.length !== inDim) {
+        return {
+          ok: false,
+          reason: `mlp.layers.${l}.weight: row ${r} has ${row.length} columns, expected ${inDim}`,
+        };
+      }
+      for (let c = 0; c < inDim; c++) {
+        if (!isMlpNum(row[c])) {
+          return { ok: false, reason: `mlp.layers.${l}.weight.${r}.${c}: invalid number` };
+        }
+      }
+    }
+
+    const bias = validateMlpVector(layer.bias, `mlp.layers.${l}.bias`, outDim, {
+      lengthMessage: `bias has ${Array.isArray(layer.bias) ? layer.bias.length : 0} entries, expected ${outDim}`,
+    });
+    if (!bias.ok) return bias;
+
+    let lnWeight: number[] | undefined;
+    if (layer.lnWeight !== undefined) {
+      const parsedLnW = validateMlpVector(layer.lnWeight, `mlp.layers.${l}.lnWeight`, outDim, {
+        lengthMessage: `lnWeight has ${Array.isArray(layer.lnWeight) ? layer.lnWeight.length : 0} entries, expected ${outDim}`,
+      });
+      if (!parsedLnW.ok) return parsedLnW;
+      lnWeight = parsedLnW.vec;
+    }
+
+    let lnBias: number[] | undefined;
+    if (layer.lnBias !== undefined) {
+      const parsedLnB = validateMlpVector(layer.lnBias, `mlp.layers.${l}.lnBias`, outDim, {
+        lengthMessage: `lnBias has ${Array.isArray(layer.lnBias) ? layer.lnBias.length : 0} entries, expected ${outDim}`,
+      });
+      if (!parsedLnB.ok) return parsedLnB;
+      lnBias = parsedLnB.vec;
+    }
+
+    layers[l] = {
+      weight: weight as number[][],
+      bias: bias.vec,
+      ...(lnWeight !== undefined ? { lnWeight } : {}),
+      ...(lnBias !== undefined ? { lnBias } : {}),
+    };
+    inDim = outDim;
+  }
+
+  if (inDim !== EDGE_MLP_OUTPUT_DIM) {
+    return {
+      ok: false,
+      reason: `mlp.layers.${rawLayers.length - 1}.weight: final layer has ${inDim} outputs, expected ${EDGE_MLP_OUTPUT_DIM}`,
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      inputMean: inputMean.vec,
+      inputStd: inputStd.vec,
+      conformalOffsetCm,
+      ...(mondrianConformal !== undefined ? { mondrianConformal } : {}),
+      layers,
+    },
+  };
+}
+
 /**
  * Runtime type guard validating an unknown payload against `CirqueEdgeModelWeights`.
  */
 export function isCirqueEdgeModelWeights(value: unknown): value is CirqueEdgeModelWeights {
-  return CirqueEdgeModelWeightsSchema.safeParse(value).success;
+  return parseCirqueEdgeModelWeights(value).ok;
 }
 
 export type EdgeModelParseResult =
@@ -289,18 +558,80 @@ export type EdgeModelParseResult =
   | { ok: false; reason: string };
 
 /**
- * Validates an unknown payload and, on rejection, reports the first failing path
+ * Validates an unknown payload directly (avoiding per-float Zod overhead across ~12k-25k MLP
+ * entries) and, on rejection, reports the first failing path
  * (`mlp.layers.1.weight: row 3 has 12 columns, expected 128`) for the load log.
  */
 export function parseCirqueEdgeModelWeights(value: unknown): EdgeModelParseResult {
-  const parsed = CirqueEdgeModelWeightsSchema.safeParse(value);
-  if (parsed.success) {
-    return { ok: true, weights: parsed.data };
+  if (!isPlainRecord(value)) {
+    return { ok: false, reason: "(root): expected object" };
   }
-  const issue = parsed.error.issues[0];
-  const path = issue && issue.path.length > 0 ? issue.path.join(".") : "(root)";
-  const more = parsed.error.issues.length > 1 ? ` (+${parsed.error.issues.length - 1} more)` : "";
-  return { ok: false, reason: `${path}: ${issue?.message ?? "invalid payload"}${more}` };
+  const version = value.version;
+  if (typeof version !== "string" || version.length === 0 || version.length > MAX_EDGE_VERSION_LENGTH) {
+    return { ok: false, reason: "version: expected non-empty string" };
+  }
+
+  const sweBiasSlope = validateScalarWeight(value, "sweBiasSlope", true);
+  if (!sweBiasSlope.ok) return sweBiasSlope;
+  const sweSpreadScale = validateScalarWeight(value, "sweSpreadScale", true);
+  if (!sweSpreadScale.ok) return sweSpreadScale;
+  const slrBase = validateScalarWeight(value, "slrBase", true);
+  if (!slrBase.ok) return slrBase;
+  const slrDgzBoost = validateScalarWeight(value, "slrDgzBoost", false);
+  if (!slrDgzBoost.ok) return slrDgzBoost;
+  const slrWindPenalty = validateScalarWeight(value, "slrWindPenalty", false);
+  if (!slrWindPenalty.ok) return slrWindPenalty;
+  const slrLakeEffectBoost = validateScalarWeight(value, "slrLakeEffectBoost", false);
+  if (!slrLakeEffectBoost.ok) return slrLakeEffectBoost;
+  const windwardOrographicGain = validateScalarWeight(value, "windwardOrographicGain", false);
+  if (!windwardOrographicGain.ok) return windwardOrographicGain;
+
+  const sweFeatures = value.sweFeatures;
+  if (sweFeatures !== undefined) {
+    if (!Array.isArray(sweFeatures)) {
+      return { ok: false, reason: "sweFeatures: expected string array" };
+    }
+    if (sweFeatures.length !== EDGE_MLP_FEATURE_NAMES.length) {
+      return {
+        ok: false,
+        reason: `sweFeatures: sweFeatures has ${sweFeatures.length} names, expected ${EDGE_MLP_FEATURE_NAMES.length}`,
+      };
+    }
+    for (let i = 0; i < EDGE_MLP_FEATURE_NAMES.length; i++) {
+      const name = sweFeatures[i];
+      if (typeof name !== "string") {
+        return { ok: false, reason: `sweFeatures.${i}: expected string` };
+      }
+      if (name !== EDGE_MLP_FEATURE_NAMES[i]) {
+        return {
+          ok: false,
+          reason: `sweFeatures.${i}: feature ${i} is "${name.slice(0, 64)}", expected "${EDGE_MLP_FEATURE_NAMES[i]}"`,
+        };
+      }
+    }
+  }
+
+  let mlp: QuantileMlpWeights | undefined;
+  if (value.mlp !== undefined) {
+    const parsedMlp = validateQuantileMlp(value.mlp);
+    if (!parsedMlp.ok) return parsedMlp;
+    mlp = parsedMlp.value;
+  }
+
+  return {
+    ok: true,
+    weights: {
+      version,
+      sweBiasSlope: sweBiasSlope.value,
+      sweSpreadScale: sweSpreadScale.value,
+      slrBase: slrBase.value,
+      slrDgzBoost: slrDgzBoost.value,
+      slrWindPenalty: slrWindPenalty.value,
+      slrLakeEffectBoost: slrLakeEffectBoost.value,
+      windwardOrographicGain: windwardOrographicGain.value,
+      ...(mlp !== undefined ? { mlp } : {}),
+    },
+  };
 }
 
 export interface CirqueEdgeModelInput {
@@ -409,10 +740,13 @@ async function readEdgeModelByKey(
 
   const loadPromise = (async (): Promise<EdgeModelLoadResult> => {
     const etagCache = getBucketMap(etagValidatedEdgeModels, bucket);
+    const cached = etagCache.get(key);
     let failure: EdgeModelLoadFailure = "unreadable";
     let detail: string;
     try {
-      const obj = await bucket.get(key);
+      const obj = cached
+        ? await bucket.get(key, { onlyIf: { etagDoesNotMatch: cached.etag } })
+        : await bucket.get(key);
       if (!obj) {
         etagCache.delete(key);
         return { weights: null, failure: "missing" };
@@ -424,25 +758,28 @@ async function readEdgeModelByKey(
         detail = `${obj.size} bytes exceeds ${MAX_EDGE_MODEL_BYTES}`;
       } else {
         const rawEtag = extractObjectEtag(obj);
-        if (rawEtag) {
-          const cached = etagCache.get(key);
-          if (cached && cached.etag === rawEtag) {
-            await obj.body?.cancel?.().catch(() => {});
-            return { weights: cached.weights };
-          }
+        if (cached && (typeof obj.json !== "function" || (rawEtag !== null && cached.etag === rawEtag))) {
+          await obj.body?.cancel?.().catch(() => {});
+          return { weights: cached.weights };
         }
-        const parsed = parseCirqueEdgeModelWeights(await obj.json());
-        if (parsed.ok) {
-          if (rawEtag) {
-            etagCache.set(key, { etag: rawEtag, weights: parsed.weights });
-          } else {
-            etagCache.delete(key);
+        if (typeof obj.json !== "function") {
+          etagCache.delete(key);
+          failure = "unreadable";
+          detail = "object body unavailable";
+        } else {
+          const parsed = parseCirqueEdgeModelWeights(await obj.json());
+          if (parsed.ok) {
+            if (rawEtag) {
+              etagCache.set(key, { etag: rawEtag, weights: parsed.weights });
+            } else {
+              etagCache.delete(key);
+            }
+            return { weights: parsed.weights };
           }
-          return { weights: parsed.weights };
+          etagCache.delete(key);
+          failure = "invalid";
+          detail = parsed.reason;
         }
-        etagCache.delete(key);
-        failure = "invalid";
-        detail = parsed.reason;
       }
     } catch (error) {
       detail = describeError(error);
@@ -495,6 +832,44 @@ export async function loadEdgeModelForCountry(
   return loadEdgeModelChain(bucket, country, horizonHours);
 }
 
+const CONUS_MH_CANDIDATE_KEYS: readonly string[] = [
+  CIRQUE_CONUS_MH_MODEL_R2_KEY,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CIRQUE_CONUS_V24_MODEL_R2_KEY,
+  CIRQUE_CONUS_V20_MODEL_R2_KEY,
+  EDGE_MODEL_V5_R2_KEY,
+  EDGE_MODEL_V4_R2_KEY,
+  EDGE_MODEL_V3_R2_KEY,
+];
+
+const CONUS_SHORT_CANDIDATE_KEYS: readonly string[] = [
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CIRQUE_CONUS_V24_MODEL_R2_KEY,
+  CIRQUE_CONUS_V20_MODEL_R2_KEY,
+  EDGE_MODEL_V5_R2_KEY,
+  EDGE_MODEL_V4_R2_KEY,
+  EDGE_MODEL_V3_R2_KEY,
+];
+
+const GLOBAL_CANDIDATE_KEYS: readonly string[] = [
+  CIRQUE_GLOBAL_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_V30_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_V23_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_V22_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
+  CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
+  EDGE_MODEL_GLOBAL_V7_R2_KEY,
+  EDGE_MODEL_GLOBAL_V6_R2_KEY,
+  EDGE_MODEL_GLOBAL_V5_R2_KEY,
+  EDGE_MODEL_GLOBAL_V4_R2_KEY,
+  CIRQUE_CONUS_MODEL_R2_KEY,
+  CIRQUE_CONUS_V24_MODEL_R2_KEY,
+  CIRQUE_CONUS_V20_MODEL_R2_KEY,
+  EDGE_MODEL_V5_R2_KEY,
+  EDGE_MODEL_V4_R2_KEY,
+  EDGE_MODEL_V3_R2_KEY,
+];
+
 async function loadEdgeModelChain(
   bucket: ObjectBucketLike | undefined,
   country: string,
@@ -504,42 +879,10 @@ async function loadEdgeModelChain(
   const primaryKey = selectEdgeModelKey(country, horizonHours);
   const candidateKeys =
     primaryKey === CIRQUE_CONUS_MH_MODEL_R2_KEY
-      ? [
-          CIRQUE_CONUS_MH_MODEL_R2_KEY,
-          CIRQUE_CONUS_MODEL_R2_KEY,
-          CIRQUE_CONUS_V24_MODEL_R2_KEY,
-          CIRQUE_CONUS_V20_MODEL_R2_KEY,
-          EDGE_MODEL_V5_R2_KEY,
-          EDGE_MODEL_V4_R2_KEY,
-          EDGE_MODEL_V3_R2_KEY,
-        ]
+      ? CONUS_MH_CANDIDATE_KEYS
       : primaryKey === CIRQUE_CONUS_MODEL_R2_KEY
-        ? [
-            CIRQUE_CONUS_MODEL_R2_KEY,
-            CIRQUE_CONUS_V24_MODEL_R2_KEY,
-            CIRQUE_CONUS_V20_MODEL_R2_KEY,
-            EDGE_MODEL_V5_R2_KEY,
-            EDGE_MODEL_V4_R2_KEY,
-            EDGE_MODEL_V3_R2_KEY,
-          ]
-        : [
-            CIRQUE_GLOBAL_MODEL_R2_KEY,
-            CIRQUE_GLOBAL_V30_MODEL_R2_KEY,
-            CIRQUE_GLOBAL_V23_MODEL_R2_KEY,
-            CIRQUE_GLOBAL_V22_MODEL_R2_KEY,
-            CIRQUE_GLOBAL_V21_MODEL_R2_KEY,
-            CIRQUE_GLOBAL_V20_MODEL_R2_KEY,
-            EDGE_MODEL_GLOBAL_V7_R2_KEY,
-            EDGE_MODEL_GLOBAL_V6_R2_KEY,
-            EDGE_MODEL_GLOBAL_V5_R2_KEY,
-            EDGE_MODEL_GLOBAL_V4_R2_KEY,
-            CIRQUE_CONUS_MODEL_R2_KEY,
-            CIRQUE_CONUS_V24_MODEL_R2_KEY,
-            CIRQUE_CONUS_V20_MODEL_R2_KEY,
-            EDGE_MODEL_V5_R2_KEY,
-            EDGE_MODEL_V4_R2_KEY,
-            EDGE_MODEL_V3_R2_KEY,
-          ];
+        ? CONUS_SHORT_CANDIDATE_KEYS
+        : GLOBAL_CANDIDATE_KEYS;
   let primaryFailure: EdgeModelLoadFailure = "missing";
   for (const key of candidateKeys) {
     const result = await loadEdgeModelByKey(bucket, key, reads);
@@ -776,6 +1119,83 @@ function finalizeQuantileMlpOutput(
   return { p10Cm, p50Cm, p90Cm };
 }
 
+function evaluateCompiledQuantileMlp(
+  features: readonly number[] | Float64Array,
+  mlp: QuantileMlpWeights,
+  compiled: CompiledQuantileMlp,
+): { p10Cm: number; p50Cm: number; p90Cm: number } {
+  let src = compiled.bufA;
+  let dst = compiled.bufB;
+  const { inputDim, inputMean, inputStdClamped, layers } = compiled;
+  for (let i = 0; i < inputDim; i++) {
+    src[i] = (features[i]! - inputMean[i]!) / inputStdClamped[i]!;
+  }
+
+  const lastLayerIdx = layers.length - 1;
+  for (let l = 0; l <= lastLayerIdx; l++) {
+    const { inDim, outDim, weights, bias, lnWeight, lnBias } = layers[l]!;
+    for (let r = 0; r < outDim; r++) {
+      const offset = r * inDim;
+      let acc = bias[r]!;
+      for (let c = 0; c < inDim; c++) {
+        acc += weights[offset + c]! * src[c]!;
+      }
+      dst[r] = acc;
+    }
+
+    if (l < lastLayerIdx) {
+      let sum = 0;
+      for (let i = 0; i < outDim; i++) sum += dst[i]!;
+      const mean = sum / outDim;
+      let sq = 0;
+      for (let i = 0; i < outDim; i++) {
+        const d = dst[i]! - mean;
+        sq += d * d;
+      }
+      const invStd = 1 / Math.sqrt(sq / outDim + 1e-5);
+      if (lnWeight !== null && lnBias !== null) {
+        for (let i = 0; i < outDim; i++) {
+          const affine = (dst[i]! - mean) * invStd * lnWeight[i]! + lnBias[i]!;
+          dst[i] =
+            0.5 *
+            affine *
+            (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (affine + 0.044715 * affine * affine * affine)));
+        }
+      } else if (lnWeight === null && lnBias === null) {
+        for (let i = 0; i < outDim; i++) {
+          const affine = (dst[i]! - mean) * invStd;
+          dst[i] =
+            0.5 *
+            affine *
+            (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (affine + 0.044715 * affine * affine * affine)));
+        }
+      } else {
+        for (let i = 0; i < outDim; i++) {
+          const norm = (dst[i]! - mean) * invStd;
+          const affine = norm * (lnWeight ? lnWeight[i]! : 1) + (lnBias ? lnBias[i]! : 0);
+          dst[i] =
+            0.5 *
+            affine *
+            (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (affine + 0.044715 * affine * affine * affine)));
+        }
+      }
+    }
+
+    const prevSrc = src;
+    src = dst;
+    dst = prevSrc;
+  }
+
+  const outDim = layers[lastLayerIdx]!.outDim;
+  return finalizeQuantileMlpOutput(
+    outDim > 0 ? src[0]! : 0,
+    outDim > 1 ? src[1]! : 0,
+    outDim > 2 ? src[2]! : 0,
+    features,
+    mlp,
+  );
+}
+
 /**
  * Pure-TypeScript forward pass for the calibrated monotonic PyTorch Quantile MLP.
  * Uses a lazily compiled contiguous Float64Array layout with reusable scratch buffers
@@ -787,58 +1207,7 @@ export function evaluateQuantileMlp(
 ): { p10Cm: number; p50Cm: number; p90Cm: number } {
   const compiled = compileQuantileMlp(mlp);
   if (compiled && features.length === compiled.inputDim) {
-    let src = compiled.bufA;
-    let dst = compiled.bufB;
-    const { inputDim, inputMean, inputStdClamped, layers } = compiled;
-    for (let i = 0; i < inputDim; i++) {
-      src[i] = (features[i]! - inputMean[i]!) / inputStdClamped[i]!;
-    }
-
-    const lastLayerIdx = layers.length - 1;
-    for (let l = 0; l <= lastLayerIdx; l++) {
-      const { inDim, outDim, weights, bias, lnWeight, lnBias } = layers[l]!;
-      for (let r = 0; r < outDim; r++) {
-        const offset = r * inDim;
-        let acc = bias[r]!;
-        for (let c = 0; c < inDim; c++) {
-          acc += weights[offset + c]! * src[c]!;
-        }
-        dst[r] = acc;
-      }
-
-      if (l < lastLayerIdx) {
-        let sum = 0;
-        for (let i = 0; i < outDim; i++) sum += dst[i]!;
-        const mean = sum / outDim;
-        let sq = 0;
-        for (let i = 0; i < outDim; i++) {
-          const d = dst[i]! - mean;
-          sq += d * d;
-        }
-        const invStd = 1 / Math.sqrt(sq / outDim + 1e-5);
-        for (let i = 0; i < outDim; i++) {
-          const norm = (dst[i]! - mean) * invStd;
-          const affine = norm * (lnWeight ? lnWeight[i]! : 1) + (lnBias ? lnBias[i]! : 0);
-          dst[i] =
-            0.5 *
-            affine *
-            (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (affine + 0.044715 * affine * affine * affine)));
-        }
-      }
-
-      const prevSrc = src;
-      src = dst;
-      dst = prevSrc;
-    }
-
-    const outDim = layers[lastLayerIdx]!.outDim;
-    return finalizeQuantileMlpOutput(
-      outDim > 0 ? src[0]! : 0,
-      outDim > 1 ? src[1]! : 0,
-      outDim > 2 ? src[2]! : 0,
-      features,
-      mlp,
-    );
+    return evaluateCompiledQuantileMlp(features, mlp, compiled);
   }
 
   let x = Array.from(
@@ -885,8 +1254,11 @@ function windwardAlignment(windDirDeg: number, aspectDeg: number): number {
  * Replaces features whose exported std marks them constant in training with the training
  * mean (z-score 0, exactly what the network saw for every training row) in-place.
  */
-function pinUntrainedFeaturesInPlace(features: Float64Array, mlp: QuantileMlpWeights): void {
-  const compiled = compileQuantileMlp(mlp);
+function pinUntrainedFeaturesInPlace(
+  features: Float64Array,
+  mlp: QuantileMlpWeights,
+  compiled: CompiledQuantileMlp | null,
+): void {
   if (compiled && compiled.inputDim === features.length) {
     const { pinMask, inputMean } = compiled;
     for (let i = 0; i < features.length; i++) {
@@ -1030,8 +1402,12 @@ export function evaluateCirqueEdgeModel(
     SCRATCH_MLP_INPUT[11] = Math.sin(aspectRad);
     SCRATCH_MLP_INPUT[12] = Math.cos(aspectRad);
     SCRATCH_MLP_INPUT[13] = lakeFactor;
-    pinUntrainedFeaturesInPlace(SCRATCH_MLP_INPUT, weights.mlp);
-    const mlpOut = evaluateQuantileMlp(SCRATCH_MLP_INPUT, weights.mlp);
+    const compiledMlp = compileQuantileMlp(weights.mlp);
+    pinUntrainedFeaturesInPlace(SCRATCH_MLP_INPUT, weights.mlp, compiledMlp);
+    const mlpOut =
+      compiledMlp && compiledMlp.inputDim === SCRATCH_MLP_INPUT.length
+        ? evaluateCompiledQuantileMlp(SCRATCH_MLP_INPUT, weights.mlp, compiledMlp)
+        : evaluateQuantileMlp(SCRATCH_MLP_INPUT, weights.mlp);
     // Weights that bypassed schema validation, or that overflow in the forward pass, yield
     // NaN here. `Math.max(0, NaN)` is NaN, so fall through to the scalar SWE x SLR path
     // rather than emit a non-finite snowfall quantile.
