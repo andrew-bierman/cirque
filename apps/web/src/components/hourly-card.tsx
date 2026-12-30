@@ -25,7 +25,7 @@ const METRIC_LENSES: ReadonlyArray<{ value: HourlyMetricLens; label: string }> =
   { value: "detail", label: "Detail" },
 ];
 
-export function HourlyDayAndLensToolbar({
+export const HourlyDayAndLensToolbar = memo(function HourlyDayAndLensToolbar({
   days,
   selectedDate,
   onSelectDate,
@@ -126,40 +126,93 @@ export function HourlyDayAndLensToolbar({
       </div>
     </div>
   );
-}
+});
 
-export function HourlyHighlightsRow({
+export const HourlyHighlightsRow = memo(function HourlyHighlightsRow({
   hourlyHighlights,
   timezone,
   unit,
+  selectedHourTime,
+  onJumpToHour,
 }: {
   hourlyHighlights: HourlyHighlights;
   timezone: string;
   unit: UnitSystem;
+  selectedHourTime?: string | null;
+  onJumpToHour?: (time: string) => void;
 }) {
+  const peakSnow = hourlyHighlights.peakSnowHour;
+  const peakGust = hourlyHighlights.peakGustHour;
+  const isPeakSnowSelected = Boolean(peakSnow && selectedHourTime === peakSnow.time);
+  const isPeakGustSelected = Boolean(peakGust && selectedHourTime === peakGust.time);
+
   return (
     <div
       data-testid="hourly-highlights"
-      className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted tabular-nums"
+      className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-ink-muted tabular-nums"
     >
-      {hourlyHighlights.peakSnowHour && (
-        <span>
-          Peak snow{" "}
-          <strong className="font-semibold text-ink">
-            {formatHourWithDay(hourlyHighlights.peakSnowHour.time, timezone)}
-          </strong>{" "}
-          ({formatSnow(hourlyHighlights.peakSnowHour.snowfallCm, unit)}/hr ·{" "}
-          {formatSlr(hourlyHighlights.peakSnowHour.slr)})
-        </span>
-      )}
-      {hourlyHighlights.peakGustHour && (
-        <span>
-          Peak gust{" "}
-          <strong className="font-semibold text-ink">
-            {formatWind(hourlyHighlights.peakGustHour.windGustKph, unit)}
-          </strong>
-        </span>
-      )}
+      {peakSnow &&
+        (onJumpToHour ? (
+          <button
+            type="button"
+            data-testid="hourly-jump-peak-snow"
+            aria-pressed={isPeakSnowSelected}
+            onClick={() => onJumpToHour(peakSnow.time)}
+            title="Jump to peak snowfall hour"
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+              isPeakSnowSelected
+                ? "border-glacier/50 bg-glacier-soft text-ink"
+                : "border-border/60 bg-surface-subtle/50 hover:border-glacier/40 hover:bg-glacier-soft/50 hover:text-ink",
+            )}
+          >
+            <span>
+              Peak snow{" "}
+              <strong className="font-semibold text-ink">
+                {formatHourWithDay(peakSnow.time, timezone)}
+              </strong>{" "}
+              ({formatSnow(peakSnow.snowfallCm, unit)}/hr · {formatSlr(peakSnow.slr)})
+            </span>
+          </button>
+        ) : (
+          <span>
+            Peak snow{" "}
+            <strong className="font-semibold text-ink">
+              {formatHourWithDay(peakSnow.time, timezone)}
+            </strong>{" "}
+            ({formatSnow(peakSnow.snowfallCm, unit)}/hr · {formatSlr(peakSnow.slr)})
+          </span>
+        ))}
+      {peakGust &&
+        (onJumpToHour ? (
+          <button
+            type="button"
+            data-testid="hourly-jump-peak-gust"
+            aria-pressed={isPeakGustSelected}
+            onClick={() => onJumpToHour(peakGust.time)}
+            title="Jump to peak wind gust hour"
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+              isPeakGustSelected
+                ? "border-sky-400/50 bg-sky-500/12 text-ink"
+                : "border-border/60 bg-surface-subtle/50 hover:border-sky-400/40 hover:bg-sky-500/10 hover:text-ink",
+            )}
+          >
+            <span>
+              Peak gust{" "}
+              <strong className="font-semibold text-ink">
+                {formatWind(peakGust.windGustKph, unit)}
+              </strong>
+            </span>
+          </button>
+        ) : (
+          <span>
+            Peak gust{" "}
+            <strong className="font-semibold text-ink">
+              {formatWind(peakGust.windGustKph, unit)}
+            </strong>
+          </span>
+        ))}
       <span>
         Range{" "}
         <strong className="font-semibold text-ink">
@@ -178,7 +231,7 @@ export function HourlyHighlightsRow({
       )}
     </div>
   );
-}
+});
 
 function HourlyCardBody({
   point,
@@ -394,7 +447,7 @@ function HourlyHourCardImpl({
 /** Memoized: selecting one hour only re-renders the two cards whose `isSelected` flips. */
 export const HourlyHourCard = memo(HourlyHourCardImpl);
 
-export function HourlyInspectorBar({
+export const HourlyInspectorBar = memo(function HourlyInspectorBar({
   inspectedPoint,
   firstTime,
   timezone,
@@ -449,4 +502,4 @@ export function HourlyInspectorBar({
       </div>
     </div>
   );
-}
+});
