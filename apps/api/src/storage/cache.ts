@@ -30,7 +30,7 @@ interface R2ObjectLike {
   etag?: unknown;
   httpEtag?: unknown;
   body?: { cancel?: () => Promise<unknown> } | null;
-  json: () => Promise<unknown>;
+  json?: () => Promise<unknown>;
 }
 
 function extractR2Etag(
@@ -40,6 +40,14 @@ function extractR2Etag(
   if (typeof obj.etag === "string" && obj.etag.length > 0) return obj.etag;
   if (typeof obj.httpEtag === "string" && obj.httpEtag.length > 0) return obj.httpEtag;
   return undefined;
+}
+
+function isUnchangedR2Object(obj: R2ObjectLike, expectedEtag: string | undefined): boolean {
+  if (!expectedEtag) return false;
+  // Cloudflare R2 returns a metadata-only R2Object (no body/json) when `onlyIf.etagDoesNotMatch` fails.
+  if (typeof obj.json !== "function") return true;
+  const objEtag = extractR2Etag(obj);
+  return objEtag !== undefined && objEtag === expectedEtag;
 }
 
 function cancelUnusedR2Body(
@@ -105,6 +113,8 @@ const ALERTS_TTL_MS = 15 * 60 * 1000;
 export const MAX_MEMORY_FORECAST_ENTRIES = 64;
 export const MAX_MEMORY_CACHE_ENTRIES = 256;
 const CACHE_EXPIRES_AT_HEADER = "x-cirque-expires-at";
+const CACHE_R2_ETAG_HEADER = "x-cirque-r2-etag";
+const CACHE_CANONICAL_HEADER = "x-cirque-canonical";
 
 function setBoundedMemoryEntry<T>(
   map: Map<string, MemoryEntry<T>>,
@@ -168,20 +178,26 @@ async function readForecastEnvelopeWithStatus(
 }> {
   if (!env.FORECAST_BUCKET) return { result: null, failed: false };
   const key = `forecasts/${slug}.json`;
+  const conditionalEtag =
+    previous?.r2Etag && now !== undefined && previous.expiresAt > now
+      ? previous.r2Etag
+      : undefined;
   try {
-    const obj = (await env.FORECAST_BUCKET.get(key)) as R2ObjectLike | null;
+    const obj = (
+      conditionalEtag
+        ? await env.FORECAST_BUCKET.get(key, { onlyIf: { etagDoesNotMatch: conditionalEtag } })
+        : await env.FORECAST_BUCKET.get(key)
+    ) as R2ObjectLike | null;
     if (!obj) {
       return { result: null, failed: false };
     }
-    const objEtag = extractR2Etag(obj);
-    if (
-      objEtag &&
-      previous?.r2Etag === objEtag &&
-      now !== undefined &&
-      previous.expiresAt > now
-    ) {
+    if (isUnchangedR2Object(obj, conditionalEtag)) {
       cancelUnusedR2Body(obj);
       return { result: null, unchanged: true, failed: false };
+    }
+    const objEtag = extractR2Etag(obj);
+    if (typeof obj.json !== "function") {
+      return { result: null, failed: false };
     }
     const envelope = (await obj.json()) as StoredEnvelope<unknown> | null;
     const forecast = parseRealForecast(envelope?.data);
@@ -221,6 +237,11 @@ function parseHeaderExpiresAt(response: Response): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function parseHeaderR2Etag(response: Response): string | undefined {
+  const raw = response.headers.get(CACHE_R2_ETAG_HEADER);
+  return raw && raw.length > 0 ? raw : undefined;
+}
+
 async function writeSerializedToCacheApi(params: {
   kind: "forecast" | "observations" | "alerts";
   slug: string;
@@ -228,6 +249,7 @@ async function writeSerializedToCacheApi(params: {
   expiresAt: number;
   now: number;
   backedByR2: boolean;
+  r2Etag?: string;
 }): Promise<void> {
   const cacheApi = getDefaultCacheApi();
   if (!cacheApi) return;
@@ -237,15 +259,18 @@ async function writeSerializedToCacheApi(params: {
       params.now,
       params.backedByR2,
     );
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "cache-control": `public, max-age=${maxAgeSec}`,
+      [CACHE_EXPIRES_AT_HEADER]: String(params.expiresAt),
+      [CACHE_CANONICAL_HEADER]: "1",
+    };
+    if (params.r2Etag) {
+      headers[CACHE_R2_ETAG_HEADER] = params.r2Etag;
+    }
     await cacheApi.put(
       buildCacheUrl(params.kind, params.slug),
-      new Response(params.serialized, {
-        headers: {
-          "content-type": "application/json",
-          "cache-control": `public, max-age=${maxAgeSec}`,
-          [CACHE_EXPIRES_AT_HEADER]: String(params.expiresAt),
-        },
-      }),
+      new Response(params.serialized, { headers }),
     );
   } catch (error) {
     warnStorageFailure("cache_api.put", error, { kind: params.kind, slug: params.slug });
@@ -337,25 +362,38 @@ export async function getCachedForecast(
         if (match) {
           const headerExpiresAt = parseHeaderExpiresAt(match);
           const isExpired = headerExpiresAt !== null && headerExpiresAt <= readNow;
-          const forecast = isExpired ? null : parseRealForecast(await match.json());
-          if (forecast) {
-            const effectiveExpiresAt = headerExpiresAt ?? readNow + FORECAST_TTL_MS;
-            const hitValue = withCacheStatus(forecast, "hit");
-            markImmutableJsonPayload(hitValue);
-            setBoundedMemoryEntry(
-              memoryForecastCache,
-              slug,
-              {
-                value: hitValue,
-                expiresAt: effectiveExpiresAt,
-                l1ExpiresAt: checkR2
-                  ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
-                  : effectiveExpiresAt,
-              },
-              readNow,
-              MAX_MEMORY_FORECAST_ENTRIES,
-            );
-            return hitValue;
+          if (isExpired) {
+            cancelUnusedR2Body(match);
+          } else {
+            const rawText = await match.text();
+            const forecast = parseRealForecast(JSON.parse(rawText));
+            if (forecast) {
+              const effectiveExpiresAt = headerExpiresAt ?? readNow + FORECAST_TTL_MS;
+              const alreadyHit = forecast.provenance.cacheStatus === "hit";
+              const hitValue = alreadyHit ? forecast : withCacheStatus(forecast, "hit");
+              const serialized =
+                alreadyHit && match.headers.get(CACHE_CANONICAL_HEADER) === "1"
+                  ? rawText
+                  : undefined;
+              const r2Etag = parseHeaderR2Etag(match);
+              markImmutableJsonPayload(hitValue, serialized);
+              setBoundedMemoryEntry(
+                memoryForecastCache,
+                slug,
+                {
+                  value: hitValue,
+                  expiresAt: effectiveExpiresAt,
+                  l1ExpiresAt: checkR2
+                    ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
+                    : effectiveExpiresAt,
+                  ...(r2Etag ? { r2Etag } : {}),
+                  ...(serialized !== undefined ? { serialized } : {}),
+                },
+                readNow,
+                MAX_MEMORY_FORECAST_ENTRIES,
+              );
+              return hitValue;
+            }
           }
         }
       } catch (error) {
@@ -385,6 +423,7 @@ export async function getCachedForecast(
           expiresAt: mem.expiresAt,
           now: readNow,
           backedByR2: true,
+          r2Etag: mem.r2Etag,
         });
         if (options?.waitUntil) {
           options.waitUntil(promote);
@@ -419,6 +458,7 @@ export async function getCachedForecast(
             expiresAt: envelopeExpiresAt,
             now: readNow,
             backedByR2: true,
+            r2Etag: stored.r2Etag,
           });
           if (options?.waitUntil) {
             options.waitUntil(promote);
@@ -485,17 +525,33 @@ export async function getKeptForecast(
   key: string,
   maxAgeMs: number,
 ): Promise<ForecastResponse | null> {
+  const now = Date.now();
   let kept = memoryLastForecasts.get(key)?.value ?? null;
+  let keptGeneratedAtMs = kept ? Date.parse(kept.provenance.generatedAt) : Number.NEGATIVE_INFINITY;
   try {
     const match = await getDefaultCacheApi()?.match(buildCacheUrl("forecast-last", key));
     // Another isolate may have stored a newer copy than this one remembers
-    if (match) kept = parseRealForecast(await match.json()) ?? kept;
+    if (match) {
+      const fromEdge = parseRealForecast(await match.json());
+      if (fromEdge) {
+        const edgeGeneratedAtMs = Date.parse(fromEdge.provenance.generatedAt);
+        if (!kept || (Number.isFinite(edgeGeneratedAtMs) && edgeGeneratedAtMs >= keptGeneratedAtMs)) {
+          kept = fromEdge;
+          keptGeneratedAtMs = edgeGeneratedAtMs;
+          setBoundedMemoryEntry(
+            memoryLastForecasts,
+            key,
+            { value: fromEdge, expiresAt: now + maxAgeMs },
+            now,
+            MAX_MEMORY_FORECAST_ENTRIES,
+          );
+        }
+      }
+    }
   } catch (error) {
     warnStorageFailure("cache_api.match", error, { kind: "forecast-last", slug: key });
   }
-  return kept && Date.now() - Date.parse(kept.provenance.generatedAt) <= maxAgeMs
-    ? withCacheStatus(kept, "stale")
-    : null;
+  return kept && now - keptGeneratedAtMs <= maxAgeMs ? withCacheStatus(kept, "stale") : null;
 }
 
 /** Remembers that the models just failed for `key`. Never touches the bucket. */
@@ -521,13 +577,24 @@ export async function recordForecastFailure(key: string): Promise<void> {
 }
 
 export async function hasRecentForecastFailure(key: string): Promise<boolean> {
+  const now = Date.now();
   const remembered = memoryForecastFailures.get(key);
-  if (remembered && remembered.expiresAt > Date.now()) return true;
+  if (remembered) {
+    if (remembered.expiresAt > now) return true;
+    memoryForecastFailures.delete(key);
+  }
   try {
     const match = await getDefaultCacheApi()?.match(buildCacheUrl("forecast-failure", key));
     if (!match) return false;
     const { failedAt } = (await match.json()) as { failedAt?: unknown };
-    return typeof failedAt === "number" && Date.now() < failedAt + FORECAST_FAILURE_TTL_MS;
+    if (typeof failedAt === "number" && Number.isFinite(failedAt)) {
+      const expiresAt = failedAt + FORECAST_FAILURE_TTL_MS;
+      if (now < expiresAt) {
+        setBoundedMemoryEntry(memoryForecastFailures, key, { value: true, expiresAt }, now);
+        return true;
+      }
+    }
+    return false;
   } catch (error) {
     warnStorageFailure("cache_api.match", error, { kind: "forecast-failure", slug: key });
     return false;
@@ -544,22 +611,26 @@ export async function putCachedForecast(
   const ttlMs = FORECAST_TTL_MS;
   const expiresAt = now + ttlMs;
   const writeR2 = options?.writeToR2 !== false && Boolean(env.FORECAST_BUCKET);
-  const hitValue = withCacheStatus(forecast, "hit");
-  markImmutableJsonPayload(hitValue);
+  const hitValue =
+    forecast.provenance.cacheStatus === "hit" ? forecast : withCacheStatus(forecast, "hit");
+  const serializedHit = JSON.stringify(hitValue);
+  markImmutableJsonPayload(hitValue, serializedHit);
 
   const memEntry: MemoryEntry<ForecastResponse> = {
     value: hitValue,
     expiresAt,
     l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
+    serialized: serializedHit,
   };
   setBoundedMemoryEntry(memoryForecastCache, slug, memEntry, now, MAX_MEMORY_FORECAST_ENTRIES);
 
-  const serializedForecast = JSON.stringify(forecast);
+  const serializedForR2 =
+    forecast.provenance.cacheStatus === "hit" ? serializedHit : JSON.stringify(forecast);
   const writes: Promise<void>[] = [];
 
   if (writeR2 && env.FORECAST_BUCKET) {
     const key = `forecasts/${slug}.json`;
-    const envelopeJson = `{"storedAt":${now},"ttlMs":${ttlMs},"expiresAt":${expiresAt},"data":${serializedForecast}}`;
+    const envelopeJson = `{"storedAt":${now},"ttlMs":${ttlMs},"expiresAt":${expiresAt},"data":${serializedForR2}}`;
     writes.push(
       env.FORECAST_BUCKET.put(key, envelopeJson, {
         httpMetadata: { contentType: "application/json" },
@@ -578,7 +649,7 @@ export async function putCachedForecast(
     writeSerializedToCacheApi({
       kind: "forecast",
       slug,
-      serialized: serializedForecast,
+      serialized: serializedHit,
       expiresAt,
       now,
       backedByR2: writeR2,
@@ -636,25 +707,35 @@ async function getCachedResource<T>(params: {
         if (match) {
           const headerExpiresAt = parseHeaderExpiresAt(match);
           const isExpired = headerExpiresAt !== null && headerExpiresAt <= readNow;
-          const parsed = isExpired ? null : schema.safeParse(await match.json());
-          if (parsed?.success) {
-            const effectiveExpiresAt = headerExpiresAt ?? readNow + ttlMs;
-            if (typeof parsed.data === "object" && parsed.data !== null) {
-              markImmutableJsonPayload(parsed.data);
+          if (isExpired) {
+            cancelUnusedR2Body(match);
+          } else {
+            const rawText = await match.text();
+            const parsed = schema.safeParse(JSON.parse(rawText));
+            if (parsed.success) {
+              const effectiveExpiresAt = headerExpiresAt ?? readNow + ttlMs;
+              const serialized =
+                match.headers.get(CACHE_CANONICAL_HEADER) === "1" ? rawText : undefined;
+              const r2Etag = parseHeaderR2Etag(match);
+              if (typeof parsed.data === "object" && parsed.data !== null) {
+                markImmutableJsonPayload(parsed.data, serialized);
+              }
+              setBoundedMemoryEntry(
+                memoryMap,
+                slug,
+                {
+                  value: parsed.data,
+                  expiresAt: effectiveExpiresAt,
+                  l1ExpiresAt: checkR2
+                    ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
+                    : effectiveExpiresAt,
+                  ...(r2Etag ? { r2Etag } : {}),
+                  ...(serialized !== undefined ? { serialized } : {}),
+                },
+                readNow,
+              );
+              return parsed.data;
             }
-            setBoundedMemoryEntry(
-              memoryMap,
-              slug,
-              {
-                value: parsed.data,
-                expiresAt: effectiveExpiresAt,
-                l1ExpiresAt: checkR2
-                  ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
-                  : effectiveExpiresAt,
-              },
-              readNow,
-            );
-            return parsed.data;
           }
         }
       } catch (error) {
@@ -662,14 +743,21 @@ async function getCachedResource<T>(params: {
       }
     }
 
-    // L3: R2 origin bucket with ETag-validated skip + read-through promotion into L1 + L2.
+    // L3: R2 origin bucket with conditional ETag skip + read-through promotion into L1 + L2.
     if (env.FORECAST_BUCKET) {
       let r2Failed = false;
+      const conditionalEtag =
+        mem?.r2Etag && mem.expiresAt > readNow ? mem.r2Etag : undefined;
       try {
-        const obj = (await env.FORECAST_BUCKET.get(r2Key)) as R2ObjectLike | null;
+        const obj = (
+          conditionalEtag
+            ? await env.FORECAST_BUCKET.get(r2Key, {
+                onlyIf: { etagDoesNotMatch: conditionalEtag },
+              })
+            : await env.FORECAST_BUCKET.get(r2Key)
+        ) as R2ObjectLike | null;
         if (obj) {
-          const objEtag = extractR2Etag(obj);
-          if (objEtag && mem?.r2Etag === objEtag && mem.expiresAt > readNow) {
+          if (isUnchangedR2Object(obj, conditionalEtag) && mem && mem.expiresAt > readNow) {
             cancelUnusedR2Body(obj);
             mem.l1ExpiresAt = Math.min(mem.expiresAt, readNow + MEMORY_L1_TTL_MS);
             memoryMap.delete(slug);
@@ -686,6 +774,7 @@ async function getCachedResource<T>(params: {
               expiresAt: mem.expiresAt,
               now: readNow,
               backedByR2: true,
+              r2Etag: mem.r2Etag,
             });
             if (waitUntil) {
               waitUntil(promote);
@@ -694,7 +783,11 @@ async function getCachedResource<T>(params: {
             }
             return mem.value;
           }
-          const envelope = (await obj.json()) as StoredEnvelope<unknown>;
+          const objEtag = extractR2Etag(obj);
+          const envelope =
+            typeof obj.json === "function"
+              ? ((await obj.json()) as StoredEnvelope<unknown>)
+              : null;
           if (
             envelope &&
             readNow - envelope.storedAt < ttlMs &&
@@ -726,6 +819,7 @@ async function getCachedResource<T>(params: {
                 expiresAt: envelopeExpiresAt,
                 now: readNow,
                 backedByR2: true,
+                r2Etag: objEtag,
               });
               if (waitUntil) {
                 waitUntil(promote);

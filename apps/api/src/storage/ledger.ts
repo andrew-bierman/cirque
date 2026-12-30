@@ -7,7 +7,6 @@ import {
   type LiveModelVerification,
   type LiveVerificationBreakdown,
   type LiveVerificationSummary,
-  LiveVerificationSummarySchema,
 } from "@cirque/contracts";
 import {
   THRESHOLD_12IN_CM,
@@ -25,6 +24,7 @@ import {
   verificationSnapshots,
 } from "../db/schema";
 import { roundTo } from "../pipeline/physics";
+import { markImmutableJsonPayload } from "../routes/http-cache";
 import type { Env } from "../types";
 import { warnStorageFailure } from "./cache";
 
@@ -80,6 +80,7 @@ const LIVE_SUMMARY_CACHE_TTL_MS = 5 * 60 * 1000;
 const LEDGER_CACHE_TTL_MS = 60 * 1000;
 const MAX_LEDGER_CACHE_ENTRIES = 128;
 const PARSED_ACCURACY_FIXTURE: AccuracyScorecard = AccuracyScorecardSchema.parse(accuracyFixture);
+markImmutableJsonPayload(PARSED_ACCURACY_FIXTURE);
 
 interface TtlEntry<T> {
   value: T;
@@ -183,6 +184,7 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
       if (row?.scorecardJson) {
         const parsed = AccuracyScorecardSchema.safeParse(JSON.parse(row.scorecardJson));
         if (parsed.success) {
+          markImmutableJsonPayload(parsed.data);
           if (getLedgerCacheGeneration(dbBinding) === startGen) {
             scorecardCache.set(dbBinding, {
               value: parsed.data,
@@ -250,8 +252,11 @@ export function parseNumericRecord(raw: unknown): Record<string, number> {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const record = parsed as Record<string, unknown>;
     const result: Record<string, number> = {};
-    for (const [key, value] of Object.entries(parsed)) {
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+      const value = record[key];
       if (typeof value === "number" && Number.isFinite(value)) {
         result[key] = value;
       }
@@ -261,6 +266,21 @@ export function parseNumericRecord(raw: unknown): Record<string, number> {
     warnStorageFailure("d1.parse_numeric_record", error);
     return {};
   }
+}
+
+function assertFiniteNumber(value: unknown, field: string): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Invalid numeric value for ${field}`);
+  }
+  return num;
+}
+
+function assertStringField(value: unknown, field: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`Invalid string value for ${field}`);
+  }
+  return value;
 }
 
 /**
@@ -326,17 +346,25 @@ export async function archiveForecastLedger(
     try {
       const db = createDb(env.DB);
 
+      const modelTotals24: Record<string, number> = {};
+      const modelTotals48: Record<string, number> = {};
+      for (let i = 0; i < forecast.models.length; i += 1) {
+        const m = forecast.models[i]!;
+        modelTotals24[m.modelId] = m.snow24hCm;
+        modelTotals48[m.modelId] = m.snow48hCm;
+      }
+
       const horizons = [
         {
           horizonHours: 24,
           range: mid.snow24h,
-          modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow24hCm])),
+          modelTotals: modelTotals24,
           modelVersion: edgeModelVersion,
         },
         {
           horizonHours: 48,
           range: mid.snow48h,
-          modelTotals: Object.fromEntries(forecast.models.map((m) => [m.modelId, m.snow48hCm])),
+          modelTotals: modelTotals48,
           modelVersion: multiHorizonEdgeModelVersion,
         },
       ];
@@ -458,23 +486,29 @@ export async function getVerificationLedger(
               .orderBy(desc(verificationScores.scoredAt))
               .limit(limit);
 
-            return scoreRows.map((row) =>
-              VerificationScoreEntrySchema.parse({
-                id: row.id,
-                ledgerId: row.ledgerId,
-                resortSlug: row.resortSlug,
-                observedSnowCm: Number(row.observedSnowCm),
-                observedSweMm:
-                  row.observedSweMm === null || row.observedSweMm === undefined
-                    ? null
-                    : Number(row.observedSweMm),
-                cirqueErrorCm: Number(row.cirqueErrorCm),
-                crpsCm: crpsFromMeanPinballCm(Number(row.crpsCm)),
-                withinP10P90: Boolean(row.withinP10P90),
-                rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
-                scoredAt: row.scoredAt,
-              }),
-            );
+            return scoreRows.map((row): VerificationScoreEntry => ({
+              id: assertStringField(row.id, "verification_scores.id"),
+              ledgerId: assertStringField(row.ledgerId, "verification_scores.ledgerId"),
+              resortSlug: assertStringField(row.resortSlug, "verification_scores.resortSlug"),
+              observedSnowCm: assertFiniteNumber(
+                row.observedSnowCm,
+                "verification_scores.observedSnowCm",
+              ),
+              observedSweMm:
+                row.observedSweMm === null || row.observedSweMm === undefined
+                  ? null
+                  : assertFiniteNumber(row.observedSweMm, "verification_scores.observedSweMm"),
+              cirqueErrorCm: assertFiniteNumber(
+                row.cirqueErrorCm,
+                "verification_scores.cirqueErrorCm",
+              ),
+              crpsCm: crpsFromMeanPinballCm(
+                assertFiniteNumber(row.crpsCm, "verification_scores.crpsCm"),
+              ),
+              withinP10P90: Boolean(row.withinP10P90),
+              rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
+              scoredAt: assertStringField(row.scoredAt, "verification_scores.scoredAt"),
+            }));
           } catch (error) {
             warnStorageFailure("d1.get_verification_scores", error, { resort });
             return [];
@@ -495,36 +529,53 @@ export async function getVerificationLedger(
         })(),
       ]);
 
-      const entries: LedgerEntry[] = ledgerRows.map((row) =>
-        LedgerEntrySchema.parse({
-          id: row.id,
-          resortSlug: row.resortSlug,
-          issuedAt: row.issuedAt,
-          targetWindowStart: row.targetWindowStart,
-          targetWindowEnd: row.targetWindowEnd,
-          horizonHours: Number(row.horizonHours),
-          bandKey: row.bandKey,
-          cirqueP10Cm: Number(row.cirqueP10Cm),
-          cirqueP50Cm: Number(row.cirqueP50Cm),
-          cirqueP90Cm: Number(row.cirqueP90Cm),
+      const entries: LedgerEntry[] = ledgerRows.map((row): LedgerEntry => {
+        const horizonHours = assertFiniteNumber(row.horizonHours, "forecast_ledger.horizonHours");
+        if (!Number.isInteger(horizonHours) || horizonHours <= 0) {
+          throw new Error("Invalid positive integer for forecast_ledger.horizonHours");
+        }
+        return {
+          id: assertStringField(row.id, "forecast_ledger.id"),
+          resortSlug: assertStringField(row.resortSlug, "forecast_ledger.resortSlug"),
+          issuedAt: assertStringField(row.issuedAt, "forecast_ledger.issuedAt"),
+          targetWindowStart: assertStringField(
+            row.targetWindowStart,
+            "forecast_ledger.targetWindowStart",
+          ),
+          targetWindowEnd: assertStringField(
+            row.targetWindowEnd,
+            "forecast_ledger.targetWindowEnd",
+          ),
+          horizonHours,
+          bandKey: assertStringField(row.bandKey, "forecast_ledger.bandKey"),
+          cirqueP10Cm: assertFiniteNumber(row.cirqueP10Cm, "forecast_ledger.cirqueP10Cm"),
+          cirqueP50Cm: assertFiniteNumber(row.cirqueP50Cm, "forecast_ledger.cirqueP50Cm"),
+          cirqueP90Cm: assertFiniteNumber(row.cirqueP90Cm, "forecast_ledger.cirqueP90Cm"),
           modelTotals: parseNumericRecord(row.modelTotalsJson),
-          edgeModelVersion: row.edgeModelVersion,
-          ...(row.createdAt ? { createdAt: row.createdAt } : {}),
-        }),
-      );
+          edgeModelVersion: assertStringField(
+            row.edgeModelVersion,
+            "forecast_ledger.edgeModelVersion",
+          ),
+          ...(row.createdAt ? { createdAt: assertStringField(row.createdAt, "forecast_ledger.createdAt") } : {}),
+        };
+      });
 
-      const totalArchived = countedTotal ?? entries.length;
+      const totalArchived =
+        countedTotal !== null && Number.isInteger(countedTotal) && countedTotal >= 0
+          ? countedTotal
+          : entries.length;
 
-      const response = VerificationLedgerResponseSchema.parse({
+      const response: VerificationLedgerResponse = {
         entries,
         scores,
         totalArchived,
         source: "d1",
-      });
+      };
       if (
         (entries.length > 0 || scores.length > 0) &&
         getLedgerCacheGeneration(dbBinding) === startGen
       ) {
+        markImmutableJsonPayload(response);
         if (!dbCache) {
           dbCache = new Map();
           ledgerReadCache.set(dbBinding, dbCache);
@@ -632,20 +683,23 @@ function accumulateBreakdown(
   covered: number,
   brier: number,
 ): void {
-  const entry = map.get(key) ?? {
-    label,
-    count: 0,
-    absErrSum: 0,
-    crpsSum: 0,
-    coverageSum: 0,
-    brierSum: 0,
-  };
+  let entry = map.get(key);
+  if (!entry) {
+    entry = {
+      label,
+      count: 0,
+      absErrSum: 0,
+      crpsSum: 0,
+      coverageSum: 0,
+      brierSum: 0,
+    };
+    map.set(key, entry);
+  }
   entry.count += 1;
   entry.absErrSum += absErr;
   entry.crpsSum += crps;
   entry.coverageSum += covered;
   entry.brierSum += brier;
-  map.set(key, entry);
 }
 
 function finalizeBreakdowns(map: Map<string, BreakdownAccumulator>): LiveVerificationBreakdown[] {
@@ -728,6 +782,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
       const regionAgg = new Map<string, BreakdownAccumulator>();
       const edgeModelAgg = new Map<string, BreakdownAccumulator>();
+      const regionBySlug = new Map<string, { key: string; label: string }>();
 
       for (const row of rows) {
         const obs = Number(row.observedSnowCm);
@@ -755,7 +810,11 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         const brier = (p12 - y12) ** 2;
         cirqueBrierSum += brier;
 
-        const region = classifyVerificationRegion(row.resortSlug);
+        let region = regionBySlug.get(row.resortSlug);
+        if (!region) {
+          region = classifyVerificationRegion(row.resortSlug);
+          regionBySlug.set(row.resortSlug, region);
+        }
         accumulateBreakdown(regionAgg, region.key, region.label, absErr, crps, covered, brier);
 
         const edgeModelKey = row.edgeModelVersion?.trim() || "unknown";
@@ -763,14 +822,19 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         accumulateBreakdown(edgeModelAgg, edgeModelKey, edgeModelLabel, absErr, crps, covered, brier);
 
         const rawErrors = parseNumericRecord(row.rawModelErrorsJson);
-        for (const [modelId, errCm] of Object.entries(rawErrors)) {
-          const entry = rawAgg.get(modelId) ?? { count: 0, absErrSum: 0, brierSum: 0 };
+        for (const modelId in rawErrors) {
+          if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+          const errCm = rawErrors[modelId]!;
+          let entry = rawAgg.get(modelId);
+          if (!entry) {
+            entry = { count: 0, absErrSum: 0, brierSum: 0 };
+            rawAgg.set(modelId, entry);
+          }
           const modelTotalCm = obs + errCm;
           const pModel12 = modelTotalCm >= THRESHOLD_12IN_CM ? 1 : 0;
           entry.count += 1;
           entry.absErrSum += Math.abs(errCm);
           entry.brierSum += (pModel12 - y12) ** 2;
-          rawAgg.set(modelId, entry);
         }
       }
 
@@ -800,14 +864,15 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         })
         .sort((a, b) => a.maeCm - b.maeCm);
 
-      const summary = LiveVerificationSummarySchema.parse({
+      const summary: LiveVerificationSummary = {
         sampleCount: n,
         lastVerifiedAt: rows[0]?.scoredAt ?? null,
         source: "d1",
         models: [cirqueMetric, ...rawMetrics],
         regions: finalizeBreakdowns(regionAgg),
         edgeModels: finalizeBreakdowns(edgeModelAgg),
-      });
+      };
+      markImmutableJsonPayload(summary);
 
       if (getLedgerCacheGeneration(dbBinding) === startGen) {
         liveSummaryCache.set(dbBinding, {
