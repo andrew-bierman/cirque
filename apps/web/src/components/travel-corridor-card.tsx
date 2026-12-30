@@ -12,6 +12,7 @@ import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Car, ExternalLink, ShieldAlert } from "lucide-react";
+import { useMemo } from "react";
 
 function TravelCorridorBadges({ view }: { view: TravelCorridorViewModel }) {
   if (!view.traction && !view.closure && !view.alertBadge) {
@@ -141,17 +142,22 @@ export function TravelCorridorCard({ resortSlug }: { resortSlug: string }) {
 
   const query = useQuery({
     queryKey: ["travel-corridor", corridorId],
-    queryFn: () => fetchTravelCorridor(corridorId ?? ""),
+    queryFn: ({ signal }) => fetchTravelCorridor(corridorId ?? "", { signal }),
     enabled: corridorId !== null,
     staleTime: 60_000,
     retry: 1,
   });
 
-  if (!isHydrated || !corridorId || !query.data || !hasVerifiedTravelData(query.data)) {
+  const view = useMemo(() => {
+    if (!query.data || !hasVerifiedTravelData(query.data)) {
+      return null;
+    }
+    return deriveTravelCorridorViewModel(query.data);
+  }, [query.data]);
+
+  if (!isHydrated || !corridorId || !view) {
     return null;
   }
-
-  const view = deriveTravelCorridorViewModel(query.data);
 
   return (
     <Card className={cn(view.hasHazard && "border-rose/30")}>

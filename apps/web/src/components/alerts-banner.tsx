@@ -9,7 +9,7 @@ import { type AlertsSource, formatLastChecked } from "@/lib/data-source";
 import { cn } from "@/lib/utils";
 import type { WeatherAlert } from "@cirque/contracts";
 import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 export interface AlertsBannerProps {
   source: AlertsSource;
@@ -17,7 +17,7 @@ export interface AlertsBannerProps {
   now: number | null;
 }
 
-function AlertBannerCard({
+const AlertBannerCard = memo(function AlertBannerCard({
   alert,
   isExpanded,
   timezone,
@@ -28,10 +28,13 @@ function AlertBannerCard({
   isExpanded: boolean;
   timezone: string;
   now: number | null;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
 }) {
   const severe = isSevereAlertSeverity(alert.severity);
-  const expiresLabel = formatAlertExpiry(alert.expiresAt, timezone);
+  const expiresLabel = useMemo(
+    () => formatAlertExpiry(alert.expiresAt, timezone),
+    [alert.expiresAt, timezone],
+  );
   const countdown = formatAlertCountdown(alert, now);
 
   return (
@@ -76,7 +79,7 @@ function AlertBannerCard({
         {alert.description && (
           <button
             type="button"
-            onClick={onToggle}
+            onClick={() => onToggle(alert.id)}
             aria-expanded={isExpanded}
             className={cn(
               "inline-flex shrink-0 items-center gap-1 self-start rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
@@ -107,24 +110,26 @@ function AlertBannerCard({
       )}
     </article>
   );
-}
+});
 
 export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const sortedAlerts = useMemo(() => sortWeatherAlertsBySeverity(source.alerts), [source.alerts]);
+  const expandableAlerts = useMemo(
+    () => sortedAlerts.filter((alert) => Boolean(alert.description)),
+    [sortedAlerts],
+  );
+  const toggleAlert = useCallback((id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
 
   if (sortedAlerts.length === 0) {
     return null;
   }
 
   const lastChecked = formatLastChecked(source, timezone, now);
-  const expandableAlerts = sortedAlerts.filter((alert) => Boolean(alert.description));
   const allExpanded =
     expandableAlerts.length > 1 && expandableAlerts.every((alert) => Boolean(expandedIds[alert.id]));
-
-  const toggleAlert = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
 
   const toggleAll = () => {
     if (allExpanded) {
@@ -165,7 +170,7 @@ export function AlertsBanner({ source, timezone, now }: AlertsBannerProps) {
           isExpanded={Boolean(expandedIds[alert.id])}
           timezone={timezone}
           now={now}
-          onToggle={() => toggleAlert(alert.id)}
+          onToggle={toggleAlert}
         />
       ))}
     </section>
