@@ -4,7 +4,17 @@ import SwiftUI
 struct SnowUncertaintySummaryView: View, Equatable {
     let range: SnowRange
     let modelAgreementPct: Double
-    var unitSystem: UnitSystem = .imperial
+    let unitSystem: UnitSystem
+
+    init(
+        range: SnowRange,
+        modelAgreementPct: Double,
+        unitSystem: UnitSystem = .imperial
+    ) {
+        self.range = range
+        self.modelAgreementPct = modelAgreementPct
+        self.unitSystem = unitSystem
+    }
 
     private var summary: SnowUncertaintySummary {
         SnowUncertaintySummary(range: range, modelAgreementPct: modelAgreementPct)
