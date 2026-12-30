@@ -13,6 +13,7 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { HourlyHighlights, HourlyPoint } from "@cirque/contracts";
+import { memo } from "react";
 import { ChevronLeft, ChevronRight, Snowflake, Thermometer, Wind } from "lucide-react";
 
 export type HourlyMetricLens = "snow" | "temp" | "wind" | "detail";
@@ -329,7 +330,7 @@ function HourCardTopBadge({
   return null;
 }
 
-export function HourlyHourCard({
+function HourlyHourCardImpl({
   point,
   timezone,
   unit,
@@ -389,6 +390,9 @@ export function HourlyHourCard({
     </button>
   );
 }
+
+/** Memoized: selecting one hour only re-renders the two cards whose `isSelected` flips. */
+export const HourlyHourCard = memo(HourlyHourCardImpl);
 
 export function HourlyInspectorBar({
   inspectedPoint,

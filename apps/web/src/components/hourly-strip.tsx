@@ -207,6 +207,17 @@ export function HourlyStrip({
     });
   }, [slice]);
 
+  // Day-boundary tags depend only on the slice, not on the selected hour; compute once per slice.
+  const dayTags = useMemo(() => {
+    let prevKey: string | null = null;
+    return slice.map((pt) => {
+      const key = getLocalDateKey(pt.time, timezone);
+      const tag = prevKey !== null && key !== prevKey ? dayLabelByDate.get(key) : undefined;
+      prevKey = key;
+      return tag;
+    });
+  }, [slice, timezone, dayLabelByDate]);
+
   const maxSnow = Math.max(0.5, ...slice.map((h) => h.snowfallCm));
   const totalSliceSnowCm = cumulativeSnowCm[cumulativeSnowCm.length - 1] ?? 0;
 
@@ -337,14 +348,6 @@ export function HourlyStrip({
           {slice.map((point, idx) => {
             const isNow = point.time === firstTime;
             const isSelected = point.time === inspectedPoint?.time;
-            const dateKey = getLocalDateKey(point.time, timezone);
-            const prevDateKey =
-              idx > 0 && slice[idx - 1]
-                ? getLocalDateKey(slice[idx - 1]!.time, timezone)
-                : dateKey;
-            const dayTag =
-              idx > 0 && dateKey !== prevDateKey ? dayLabelByDate.get(dateKey) : undefined;
-
             return (
               <HourlyHourCard
                 key={point.time}
@@ -356,7 +359,7 @@ export function HourlyStrip({
                 isNow={isNow}
                 isSelected={isSelected}
                 isPeakWaveHour={peakWaveTimes.has(point.time)}
-                dayTag={dayTag}
+                dayTag={dayTags[idx]}
                 cumulCm={cumulativeSnowCm[idx] ?? 0}
                 onSelect={setSelectedHourTime}
               />

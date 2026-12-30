@@ -210,3 +210,14 @@ describe("formatCompassDirection edge cases", () => {
     expect(formatCompassDirection(Number.NaN)).toBe("N");
   });
 });
+
+describe("formatResortTime memoization", () => {
+  test("repeated formatting is stable and invalid input still falls back", () => {
+    const t = "2026-12-26T09:00";
+    expect(formatHourShort(t, "America/Denver")).toBe(formatHourShort(t, "America/Denver"));
+    expect(formatHourShort(t, "America/Denver")).toBe("9 AM");
+    expect(formatHourShort("not-a-date", "America/Denver")).toBe("—");
+    expect(formatHourShort("not-a-date", "America/Denver")).toBe("—");
+    expect(getLocalDateKey(t, "America/Denver")).toBe("2026-12-26");
+  });
+});
