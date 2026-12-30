@@ -59,10 +59,14 @@ import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.MountainsFilter
+import com.biermancollective.cirque.util.MountainsSort
 import com.biermancollective.cirque.util.UnitSystem
 import com.biermancollective.cirque.util.countActiveStorms
 import com.biermancollective.cirque.util.filterAndPartitionResorts
 import com.biermancollective.cirque.util.filterChipLabel
+import com.biermancollective.cirque.util.formatPowderBadge
+import com.biermancollective.cirque.util.topStormLeaders
+import com.biermancollective.cirque.util.windHoldLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +83,7 @@ fun MountainsScreen(
     now: Long = rememberNow(),
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(MountainsFilter.ALL) }
+    var selectedSort by rememberSaveable { mutableStateOf(MountainsSort.CATALOG) }
     val unavailableSlugs = remember(state.dashboard?.unavailableSlugs) {
         state.dashboard?.unavailableSlugs.orEmpty().toSet()
     }
@@ -88,8 +93,8 @@ fun MountainsScreen(
     val activeStormCount = remember(state.resorts, leadersBySlug) {
         countActiveStorms(state.resorts, leadersBySlug)
     }
-    val partitioned = remember(state.resorts, savedSlugs, selectedFilter, leadersBySlug) {
-        filterAndPartitionResorts(state.resorts, savedSlugs, selectedFilter, leadersBySlug)
+    val partitioned = remember(state.resorts, savedSlugs, selectedFilter, selectedSort, leadersBySlug) {
+        filterAndPartitionResorts(state.resorts, savedSlugs, selectedFilter, leadersBySlug, selectedSort)
     }
     val savedResorts = partitioned.saved
     val otherResorts = partitioned.other
@@ -273,6 +278,19 @@ fun MountainsScreen(
                         }
                     }
 
+                    state.dashboard?.let { dashboard ->
+                        val topLeaders = topStormLeaders(dashboard.leaders, limit = 3)
+                        if (topLeaders.isNotEmpty()) {
+                            item(key = "mountains-storm-leaders") {
+                                TopStormLeadersRow(
+                                    leaders = topLeaders,
+                                    unitSystem = unitSystem,
+                                    onSelectResort = onSelectResort,
+                                )
+                            }
+                        }
+                    }
+
                     if (state.resorts.size > 1) {
                         item(key = "mountains-filters") {
                             Row(
@@ -290,6 +308,31 @@ fun MountainsScreen(
                                         onClick = { selectedFilter = filter },
                                         label = { Text(filterChipLabel(filter, activeStormCount)) },
                                     )
+                                }
+                            }
+                        }
+
+                        if (state.dashboard != null) {
+                            item(key = "mountains-sort") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Sort",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    MountainsSort.entries.forEach { sort ->
+                                        FilterChip(
+                                            selected = selectedSort == sort,
+                                            onClick = { selectedSort = sort },
+                                            label = { Text(sort.label) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -406,6 +449,46 @@ private fun DashboardSummaryCard(
 }
 
 @Composable
+private fun TopStormLeadersRow(
+    leaders: List<CompareResortItem>,
+    unitSystem: UnitSystem,
+    onSelectResort: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "TOP 7D STORM LEADERS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            leaders.forEachIndexed { index, leader ->
+                AssistChip(
+                    onClick = { onSelectResort(leader.slug) },
+                    label = {
+                        Text(
+                            text = "#${index + 1} ${leader.name} · ${
+                                CirqueUnits.formatSnow(
+                                    leader.snow7d.p50Cm,
+                                    unitSystem,
+                                    decimals = 0,
+                                )
+                            }",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SummaryStatChip(
     label: String,
     value: String,
@@ -483,6 +566,28 @@ private fun ResortRowCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    val riskText = windHoldLabel(compareItem.windHoldRisk)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatPowderBadge(compareItem),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        if (riskText != null) {
+                            Text(
+                                text = "• $riskText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (compareItem.windHoldRisk.equals("high", ignoreCase = true)) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                            )
+                        }
+                    }
                 }
                 val note = oldText ?: "No current forecast".takeIf { compareItem == null && hasNoForecast }
                 if (note != null) {

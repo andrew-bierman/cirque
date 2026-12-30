@@ -8,12 +8,18 @@ import com.biermancollective.cirque.model.ResortBands
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.util.MountainsFilter
+import com.biermancollective.cirque.util.MountainsSort
 import com.biermancollective.cirque.util.countActiveStorms
 import com.biermancollective.cirque.util.filterAndPartitionResorts
 import com.biermancollective.cirque.util.filterChipLabel
+import com.biermancollective.cirque.util.formatPowderBadge
 import com.biermancollective.cirque.util.isActiveStorm
+import com.biermancollective.cirque.util.sortResorts
+import com.biermancollective.cirque.util.topStormLeaders
+import com.biermancollective.cirque.util.windHoldLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,21 +55,27 @@ class MountainsFiltersTest {
         )
     }
 
-    private fun leader(slug: String, snow7dP50Cm: Double) = CompareResortItem(
+    private fun leader(
+        slug: String,
+        snow7dP50Cm: Double,
+        snow24hP50Cm: Double = 8.0,
+        powderScore: Double = 8.4,
+        windHoldRisk: String = "low",
+    ) = CompareResortItem(
         slug = slug,
         name = slug,
         region = "Test",
         country = "US",
         midElevationM = 2600.0,
-        snow24h = SnowRange(4.0, 8.0, 12.0),
+        snow24h = SnowRange(snow24hP50Cm * 0.5, snow24hP50Cm, snow24hP50Cm * 1.5),
         snow48h = SnowRange(8.0, 12.0, 18.0),
         snow7d = SnowRange(snow7dP50Cm * 0.7, snow7dP50Cm, snow7dP50Cm * 1.3),
         avgSlr24h = 13.0,
         snowQuality = SnowQuality.BLOWER,
-        powderScore = 8.4,
+        powderScore = powderScore,
         confidencePct = 85.0,
         currentTempC = -7.0,
-        windHoldRisk = "low",
+        windHoldRisk = windHoldRisk,
     )
 
     @Test
@@ -109,5 +121,55 @@ class MountainsFiltersTest {
 
         val southern = filterAndPartitionResorts(resorts, emptySet(), MountainsFilter.SOUTHERN, leaders)
         assertEquals(listOf("portillo"), southern.other.map { it.slug })
+    }
+
+    @Test
+    fun sortsResortsBy7dSnow24hSnowAndPowderScoreWithMissingLeadersLast() {
+        val alta = resort("alta", "Alta", "Utah · Wasatch", "US")
+        val jackson = resort("jackson", "Jackson Hole", "Wyoming", "US")
+        val niseko = resort("niseko", "Niseko", "Hokkaido", "JP")
+        val dryResort = resort("dry", "Dry Peak", "Colorado", "US")
+        val resorts = listOf(dryResort, niseko, jackson, alta)
+        val leaders = mapOf(
+            "alta" to leader("alta", snow7dP50Cm = 48.0, snow24hP50Cm = 12.0, powderScore = 8.8),
+            "jackson" to leader("jackson", snow7dP50Cm = 30.0, snow24hP50Cm = 24.0, powderScore = 9.5),
+            "niseko" to leader("niseko", snow7dP50Cm = 52.0, snow24hP50Cm = 6.0, powderScore = 8.2),
+        )
+
+        assertEquals(
+            listOf("dry", "niseko", "jackson", "alta"),
+            sortResorts(resorts, MountainsSort.CATALOG, leaders).map { it.slug },
+        )
+        assertEquals(
+            listOf("niseko", "alta", "jackson", "dry"),
+            sortResorts(resorts, MountainsSort.SNOW_7D, leaders).map { it.slug },
+        )
+        assertEquals(
+            listOf("jackson", "alta", "niseko", "dry"),
+            sortResorts(resorts, MountainsSort.SNOW_24H, leaders).map { it.slug },
+        )
+        assertEquals(
+            listOf("jackson", "alta", "niseko", "dry"),
+            sortResorts(resorts, MountainsSort.POWDER_SCORE, leaders).map { it.slug },
+        )
+    }
+
+    @Test
+    fun selectsTopStormLeadersAndFormatsPowderAndWindHoldLabels() {
+        val items = listOf(
+            leader("dry", snow7dP50Cm = 0.0, snow24hP50Cm = 0.0, powderScore = 4.0),
+            leader("jackson", snow7dP50Cm = 35.0, snow24hP50Cm = 15.0, powderScore = 9.1, windHoldRisk = "high"),
+            leader("alta", snow7dP50Cm = 50.0, snow24hP50Cm = 22.0, powderScore = 9.6, windHoldRisk = "moderate"),
+            leader("niseko", snow7dP50Cm = 42.0, snow24hP50Cm = 10.0, powderScore = 8.7, windHoldRisk = "low"),
+            leader("stowe", snow7dP50Cm = 18.0, snow24hP50Cm = 5.0, powderScore = 7.4),
+        )
+
+        val top3 = topStormLeaders(items, limit = 3)
+        assertEquals(listOf("alta", "niseko", "jackson"), top3.map { it.slug })
+        assertEquals("Powder 9.6", formatPowderBadge(top3.first()))
+        assertEquals("High wind hold", windHoldLabel("high"))
+        assertEquals("Mod wind hold", windHoldLabel("Moderate"))
+        assertNull(windHoldLabel("low"))
+        assertNull(windHoldLabel(""))
     }
 }
