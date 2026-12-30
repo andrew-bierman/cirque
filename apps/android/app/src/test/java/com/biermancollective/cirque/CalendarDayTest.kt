@@ -46,4 +46,15 @@ class CalendarDayTest {
         assertNull(CalendarDay.date("0000-01-01"))
         assertEquals("Sat, Jan 1", CalendarDay.label("1583-01-01"))
     }
+
+    @Test
+    fun cachesRepeatedValidAndInvalidLabelsConsistently() {
+        assertEquals("Sat, Jan 9", CalendarDay.label("2027-01-09"))
+        assertEquals("Sat, Jan 9", CalendarDay.label("2027-01-09"))
+        assertEquals("2026-02-30", CalendarDay.label("2026-02-30"))
+        assertEquals("2026-02-30", CalendarDay.label("2026-02-30"))
+        assertNull(CalendarDay.date("202a-01-01"))
+        assertNull(CalendarDay.date("2026-00-10"))
+        assertNull(CalendarDay.date("2026-01-00"))
+    }
 }

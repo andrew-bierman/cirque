@@ -90,12 +90,60 @@ data class PowderAlertRule(
 fun evaluatePowderAlerts(
     items: List<CompareResortItem>,
     rules: List<PowderAlertRule>,
-): List<CompareResortItem> = items
-    .filter { item -> rules.any { it.matches(item) } }
-    .sortedWith(
+): List<CompareResortItem> {
+    if (items.isEmpty() || rules.isEmpty()) return emptyList()
+
+    var globalRules: MutableList<PowderAlertRule>? = null
+    var rulesBySlug: HashMap<String, MutableList<PowderAlertRule>>? = null
+    for (rule in rules) {
+        if (!rule.isEnabled) continue
+        val slug = rule.resortSlug
+        if (slug == null) {
+            (globalRules ?: ArrayList<PowderAlertRule>().also { globalRules = it }).add(rule)
+        } else {
+            val map = rulesBySlug ?: HashMap<String, MutableList<PowderAlertRule>>().also { rulesBySlug = it }
+            map.getOrPut(slug) { ArrayList(2) }.add(rule)
+        }
+    }
+    val activeGlobal = globalRules
+    val activeBySlug = rulesBySlug
+    if (activeGlobal == null && activeBySlug == null) return emptyList()
+
+    val matched = ArrayList<CompareResortItem>()
+    for (item in items) {
+        val snow24 = item.snow24h.p50Cm
+        val score = item.powderScore
+        var isMatch = false
+        if (activeGlobal != null) {
+            for (rule in activeGlobal) {
+                if (snow24 >= rule.minSnow24hCm && score >= rule.minPowderScore) {
+                    isMatch = true
+                    break
+                }
+            }
+        }
+        if (!isMatch && activeBySlug != null) {
+            val slugRules = activeBySlug[item.slug]
+            if (slugRules != null) {
+                for (rule in slugRules) {
+                    if (snow24 >= rule.minSnow24hCm && score >= rule.minPowderScore) {
+                        isMatch = true
+                        break
+                    }
+                }
+            }
+        }
+        if (isMatch) {
+            matched.add(item)
+        }
+    }
+    if (matched.size <= 1) return matched
+    matched.sortWith(
         compareByDescending<CompareResortItem> { it.snow24h.p50Cm }
             .thenByDescending { it.powderScore },
     )
+    return matched
+}
 
 /** Clamps over-max snowfall, drops other invalid rules and keeps the first [PowderAlertRule.MAX_RULES], like `migrateUserState` on Web. */
 fun sanitizePowderAlertRules(rules: List<PowderAlertRule>): List<PowderAlertRule> =
@@ -120,8 +168,32 @@ fun sanitizePowderAlertRules(rules: List<PowderAlertRule>): List<PowderAlertRule
 fun mergeAlertResorts(
     leaders: List<CompareResortItem>,
     compareItems: List<CompareResortItem>,
-): List<CompareResortItem> =
-    (leaders + compareItems).groupBy { it.slug }.values.map { newestForecast(it.asReversed()) }
+): List<CompareResortItem> {
+    if (leaders.isEmpty() && compareItems.isEmpty()) return emptyList()
+    val merged = LinkedHashMap<String, CompareResortItem>(leaders.size + compareItems.size)
+    val timestamps = HashMap<String, Long>(leaders.size + compareItems.size)
+
+    fun record(item: CompareResortItem) {
+        val existing = merged[item.slug]
+        if (existing == null) {
+            merged[item.slug] = item
+            return
+        }
+        val existingTs = timestamps.getOrPut(item.slug) {
+            CirqueTime.parse(existing.generatedAt) ?: Long.MIN_VALUE
+        }
+        val incomingTs = CirqueTime.parse(item.generatedAt) ?: Long.MIN_VALUE
+        // Equal timestamps prefer the later entry (e.g. Compare over Dashboard), matching newestForecast(asReversed()).
+        if (incomingTs >= existingTs) {
+            merged[item.slug] = item
+            timestamps[item.slug] = incomingTs
+        }
+    }
+
+    for (item in leaders) record(item)
+    for (item in compareItems) record(item)
+    return ArrayList(merged.values)
+}
 
 /** The first of the rows with the latest forecast. A row that does not say when it was made is oldest. */
 internal fun newestForecast(rows: List<CompareResortItem>): CompareResortItem =

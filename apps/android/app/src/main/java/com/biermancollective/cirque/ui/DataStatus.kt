@@ -117,14 +117,29 @@ internal fun SnotelObservation.isMissing(reading: StationReading): Boolean = rea
 
 /** Moves stations whose last reading is over a day old to `unavailableStations`. */
 internal fun ObservationsResponse.keepingRecentReadings(now: Long): ObservationsResponse {
-    val (recent, silent) = stations.partition { station ->
-        CirqueTime.parse(station.observedAt)?.let { now - it <= DAY_MS } ?: false
+    var hasSilent = false
+    for (station in stations) {
+        val observedAt = CirqueTime.parse(station.observedAt)
+        if (observedAt == null || now - observedAt > DAY_MS) {
+            hasSilent = true
+            break
+        }
     }
-    if (silent.isEmpty()) return this
+    if (!hasSilent) return this
+    val recent = ArrayList<SnotelObservation>(stations.size)
+    val updatedUnavailable = ArrayList<UnavailableStation>(unavailableStations.size + stations.size)
+    updatedUnavailable.addAll(unavailableStations)
+    for (station in stations) {
+        val observedAt = CirqueTime.parse(station.observedAt)
+        if (observedAt != null && now - observedAt <= DAY_MS) {
+            recent.add(station)
+        } else {
+            updatedUnavailable.add(UnavailableStation(station.stationId, station.stationName))
+        }
+    }
     return copy(
         stations = recent,
-        unavailableStations = unavailableStations +
-            silent.map { UnavailableStation(it.stationId, it.stationName) },
+        unavailableStations = updatedUnavailable,
     )
 }
 
@@ -132,9 +147,23 @@ internal fun ObservationsResponse.keepingRecentReadings(now: Long): Observations
 internal object RankingStatus {
     /** "Forecasts made 12 min to 2 h ago". Null when no row says when it was made. */
     fun ageText(items: List<CompareResortItem>, now: Long): String? {
-        val dates = items.mapNotNull { CirqueTime.parse(it.generatedAt) }
-        val from = CirqueTime.duration(dates.maxOrNull() ?: return null, now)
-        val to = CirqueTime.duration(dates.min(), now)
+        var minMs = Long.MAX_VALUE
+        var maxMs = Long.MIN_VALUE
+        var found = false
+        for (item in items) {
+            val parsed = CirqueTime.parse(item.generatedAt) ?: continue
+            if (!found) {
+                minMs = parsed
+                maxMs = parsed
+                found = true
+            } else {
+                if (parsed < minMs) minMs = parsed
+                if (parsed > maxMs) maxMs = parsed
+            }
+        }
+        if (!found) return null
+        val from = CirqueTime.duration(maxMs, now)
+        val to = CirqueTime.duration(minMs, now)
         return if (from == to) "Forecasts made $from ago" else "Forecasts made $from to $to ago"
     }
 
