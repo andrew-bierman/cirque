@@ -1,6 +1,13 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { ML_HOLDOUT_LEADERBOARD } from "@/lib/ml-holdout-data";
+import {
+  HOLDOUT_SORT_OPTIONS,
+  type HoldoutSortKey,
+  computeBaselineImprovementPct,
+  computeHoldoutBarWidthPct,
+  sortHoldoutLeaderboard,
+} from "@/lib/holdout-utils";
+import { ML_HOLDOUT_LEADERBOARD, type MlHoldoutEntry } from "@/lib/ml-holdout-data";
 import { type UnitSystem, cmToIn } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import {
@@ -11,6 +18,7 @@ import {
 } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { useMemo, useState } from "react";
 
 export interface MlHoldoutLeaderboardProps {
   variant?: "compact" | "full";
@@ -74,6 +82,151 @@ function getMetricGlossary(unit: UnitSystem): ReadonlyArray<{ term: string; plai
   ];
 }
 
+function HoldoutFullDesktopTable({
+  entries,
+  maxCrpsCm,
+  baselineCrpsCm,
+  unit,
+  brierHeaderLabel,
+  brierSubLabel,
+}: {
+  entries: readonly MlHoldoutEntry[];
+  maxCrpsCm: number;
+  baselineCrpsCm: number;
+  unit: UnitSystem;
+  brierHeaderLabel: string;
+  brierSubLabel: string;
+}) {
+  return (
+    <div className="hidden overflow-x-auto sm:block">
+      <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary">
+            <th scope="col" className="py-3 pr-3 pl-6">
+              Model
+            </th>
+            <th scope="col" className="px-3 py-3 text-right">
+              <div>Holdout MAE</div>
+              <div className="text-[11px] font-normal text-ink-muted">avg miss</div>
+            </th>
+            <th scope="col" className="px-3 py-3 text-right">
+              <div>CRPS</div>
+              <div className="text-[11px] font-normal text-ink-muted">range accuracy</div>
+            </th>
+            <th scope="col" className="px-3 py-3 text-right">
+              <div>80% Cov</div>
+              <div className="text-[11px] font-normal text-ink-muted">storms in range</div>
+            </th>
+            <th scope="col" className="py-3 pr-6 pl-3 text-right">
+              <div>{brierHeaderLabel}</div>
+              <div className="text-[11px] font-normal text-ink-muted">{brierSubLabel}</div>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {entries.map((entry) => {
+            const isBestMae = entry.bestMetric === "mae" || entry.bestMetric === "both";
+            const isBestCrps = entry.bestMetric === "crps" || entry.bestMetric === "both";
+            const barWidthPct = computeHoldoutBarWidthPct(entry.crpsCm, maxCrpsCm);
+            const crpsGainPct = entry.isBaseline
+              ? null
+              : computeBaselineImprovementPct(entry.crpsCm, baselineCrpsCm);
+            return (
+              <tr
+                key={entry.id}
+                className={cn(
+                  "transition-colors hover:bg-surface-subtle/40",
+                  entry.isBaseline
+                    ? "bg-surface-subtle/35 text-ink-secondary"
+                    : "bg-glacier-soft/20",
+                )}
+              >
+                <td className="py-3.5 pr-3 pl-6">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        entry.isBaseline ? "text-ink-secondary" : "text-ink",
+                      )}
+                    >
+                      {entry.modelName}
+                    </span>
+                    <Badge variant={entry.tagVariant}>{entry.tag}</Badge>
+                  </div>
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-3.5 text-right tabular-nums",
+                    isBestMae
+                      ? "font-semibold text-alpine"
+                      : entry.isBaseline
+                        ? "text-ink-secondary"
+                        : "font-medium text-ink",
+                  )}
+                >
+                  {formatHoldoutError(entry.maeCm, unit)}
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-3.5 text-right tabular-nums",
+                    isBestCrps
+                      ? "font-semibold text-glacier"
+                      : entry.isBaseline
+                        ? "text-ink-secondary"
+                        : "font-medium text-ink",
+                  )}
+                >
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="flex items-center gap-1.5">
+                      <span>{formatHoldoutError(entry.crpsCm, unit)}</span>
+                      {crpsGainPct !== null && crpsGainPct > 0 && (
+                        <span className="text-[11px] font-medium text-alpine">
+                          -{crpsGainPct}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-subtle">
+                      <div
+                        className={cn(
+                          "h-full rounded-full",
+                          entry.isBaseline ? "bg-ink-muted/45" : "bg-glacier",
+                        )}
+                        style={{ width: `${barWidthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-3.5 text-right tabular-nums",
+                    entry.bestMetric === "coverage"
+                      ? "font-semibold text-glacier"
+                      : entry.isBaseline
+                        ? "text-rose"
+                        : "font-medium text-ink",
+                  )}
+                >
+                  {entry.coverage80Pct !== undefined ? `${entry.coverage80Pct.toFixed(1)}%` : "—"}
+                </td>
+                <td
+                  className={cn(
+                    "py-3.5 pr-6 pl-3 text-right tabular-nums",
+                    entry.brier12In !== undefined
+                      ? "font-semibold text-alpine"
+                      : "text-ink-muted",
+                  )}
+                >
+                  {entry.brier12In !== undefined ? entry.brier12In.toFixed(4) : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Displays the canonical Cirque-3.0 chronological research holdout leaderboard. */
 export function MlHoldoutLeaderboard({
   variant = "compact",
@@ -81,8 +234,21 @@ export function MlHoldoutLeaderboard({
   unit = "imperial",
   className,
 }: MlHoldoutLeaderboardProps) {
+  const [sortBy, setSortBy] = useState<HoldoutSortKey>("crps");
   const { conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
   const rawHrrrBaseline = ML_HOLDOUT_LEADERBOARD.find((entry) => entry.isBaseline);
+  const sortedEntries = useMemo(
+    () =>
+      variant === "full"
+        ? sortHoldoutLeaderboard(ML_HOLDOUT_LEADERBOARD, sortBy)
+        : ML_HOLDOUT_LEADERBOARD,
+    [sortBy, variant],
+  );
+  const maxCrpsCm = useMemo(
+    () => Math.max(1, ...ML_HOLDOUT_LEADERBOARD.map((entry) => entry.crpsCm)),
+    [],
+  );
+  const baselineCrpsCm = rawHrrrBaseline?.crpsCm ?? maxCrpsCm;
   const glossaryItems = getMetricGlossary(unit);
   const brierHeaderLabel = unit === "imperial" ? 'Brier 12"' : "Brier 30 cm";
   const brierSubLabel = unit === "imperial" ? '12"+ storm call' : "30 cm+ storm call";
@@ -122,112 +288,45 @@ export function MlHoldoutLeaderboard({
         </div>
 
         {variant === "full" && (
-          <div className="hidden overflow-x-auto sm:block">
-            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-y border-border bg-surface-subtle/50 text-xs font-medium text-ink-secondary">
-                  <th scope="col" className="py-3 pr-3 pl-6">
-                    Model
-                  </th>
-                  <th scope="col" className="px-3 py-3 text-right">
-                    <div>Holdout MAE</div>
-                    <div className="text-[11px] font-normal text-ink-muted">avg miss</div>
-                  </th>
-                  <th scope="col" className="px-3 py-3 text-right">
-                    <div>CRPS</div>
-                    <div className="text-[11px] font-normal text-ink-muted">range accuracy</div>
-                  </th>
-                  <th scope="col" className="px-3 py-3 text-right">
-                    <div>80% Cov</div>
-                    <div className="text-[11px] font-normal text-ink-muted">storms in range</div>
-                  </th>
-                  <th scope="col" className="py-3 pr-6 pl-3 text-right">
-                    <div>{brierHeaderLabel}</div>
-                    <div className="text-[11px] font-normal text-ink-muted">{brierSubLabel}</div>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {ML_HOLDOUT_LEADERBOARD.map((entry) => {
-                  const isBestMae = entry.bestMetric === "mae" || entry.bestMetric === "both";
-                  const isBestCrps = entry.bestMetric === "crps" || entry.bestMetric === "both";
-                  return (
-                    <tr
-                      key={entry.id}
-                      className={cn(
-                        "transition-colors hover:bg-surface-subtle/40",
-                        entry.isBaseline
-                          ? "bg-surface-subtle/35 text-ink-secondary"
-                          : "bg-glacier-soft/20",
-                      )}
-                    >
-                      <td className="py-3.5 pr-3 pl-6">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={cn(
-                              "font-semibold",
-                              entry.isBaseline ? "text-ink-secondary" : "text-ink",
-                            )}
-                          >
-                            {entry.modelName}
-                          </span>
-                          <Badge variant={entry.tagVariant}>{entry.tag}</Badge>
-                        </div>
-                      </td>
-                      <td
-                        className={cn(
-                          "px-3 py-3.5 text-right tabular-nums",
-                          isBestMae
-                            ? "font-semibold text-alpine"
-                            : entry.isBaseline
-                              ? "text-ink-secondary"
-                              : "font-medium text-ink",
-                        )}
-                      >
-                        {formatHoldoutError(entry.maeCm, unit)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-3 py-3.5 text-right tabular-nums",
-                          isBestCrps
-                            ? "font-semibold text-glacier"
-                            : entry.isBaseline
-                              ? "text-ink-secondary"
-                              : "font-medium text-ink",
-                        )}
-                      >
-                        {formatHoldoutError(entry.crpsCm, unit)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-3 py-3.5 text-right tabular-nums",
-                          entry.bestMetric === "coverage"
-                            ? "font-semibold text-glacier"
-                            : entry.isBaseline
-                              ? "text-rose"
-                              : "font-medium text-ink",
-                        )}
-                      >
-                        {entry.coverage80Pct !== undefined
-                          ? `${entry.coverage80Pct.toFixed(1)}%`
-                          : "—"}
-                      </td>
-                      <td
-                        className={cn(
-                          "py-3.5 pr-6 pl-3 text-right tabular-nums",
-                          entry.brier12In !== undefined
-                            ? "font-semibold text-alpine"
-                            : "text-ink-muted",
-                        )}
-                      >
-                        {entry.brier12In !== undefined ? entry.brier12In.toFixed(4) : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="mx-6 mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-ink-muted">Sort holdout benchmarks:</span>
+            <div
+              role="group"
+              aria-label="Sort holdout leaderboard"
+              className="flex flex-wrap items-center gap-1"
+            >
+              {HOLDOUT_SORT_OPTIONS.map((opt) => {
+                const active = sortBy === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSortBy(opt.key)}
+                    className={cn(
+                      "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                      active
+                        ? "border-glacier/50 bg-glacier-soft text-ink"
+                        : "border-border bg-surface text-ink-muted hover:border-border-strong hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+        )}
+
+        {variant === "full" && (
+          <HoldoutFullDesktopTable
+            entries={sortedEntries}
+            maxCrpsCm={maxCrpsCm}
+            baselineCrpsCm={baselineCrpsCm}
+            unit={unit}
+            brierHeaderLabel={brierHeaderLabel}
+            brierSubLabel={brierSubLabel}
+          />
         )}
         <div
           className={cn(
@@ -235,7 +334,7 @@ export function MlHoldoutLeaderboard({
             variant === "full" && "sm:hidden",
           )}
         >
-          {ML_HOLDOUT_LEADERBOARD.map((entry) => {
+          {sortedEntries.map((entry) => {
             const isBestMae = entry.bestMetric === "mae" || entry.bestMetric === "both";
             const isBestCrps = entry.bestMetric === "crps" || entry.bestMetric === "both";
             const thirdMetricLabel =
