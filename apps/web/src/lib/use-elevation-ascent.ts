@@ -1,5 +1,5 @@
 import { type UnitSystem, fToC, formatElevation } from "@/lib/units";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type ElevationStageKey = "base" | "mid" | "summit";
 
@@ -17,6 +17,26 @@ export interface ElevationStageChapter {
   links?: ReadonlyArray<{ label: string; to: "/map" | "/accuracy" }>;
 }
 
+export interface AscentVisualMetrics {
+  summitParallaxY: number;
+  midParallaxY: number;
+  baseParallaxY: number;
+  contourDashOffset: number;
+  beaconY: number;
+  railScale: number;
+}
+
+export interface ElevationAscentDomRefs {
+  altitudeReadoutRef: RefObject<HTMLSpanElement | null>;
+  summitLayerRef: RefObject<SVGGElement | null>;
+  midLayerRef: RefObject<SVGGElement | null>;
+  baseLayerRef: RefObject<SVGGElement | null>;
+  contourPrimaryRef: RefObject<SVGPathElement | null>;
+  contourSecondaryRef: RefObject<SVGPathElement | null>;
+  beaconLayerRef: RefObject<SVGGElement | null>;
+  railBarRef: RefObject<HTMLDivElement | null>;
+}
+
 export const BASE_ELEVATION_FT = 8530;
 export const BASE_ELEVATION_M = 2600;
 export const MID_ELEVATION_FT = 9662;
@@ -32,10 +52,38 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-function getActiveStageKey(progress: number): ElevationStageKey {
+export function getActiveStageKey(progress: number): ElevationStageKey {
   if (progress >= 0.72) return "summit";
   if (progress >= 0.34) return "mid";
   return "base";
+}
+
+export function computeAscentVisualMetrics(
+  progress: number,
+  prefersReducedMotion: boolean,
+): AscentVisualMetrics {
+  const clamped = clamp01(progress);
+  return {
+    summitParallaxY: prefersReducedMotion ? 0 : -clamped * 18,
+    midParallaxY: prefersReducedMotion ? 0 : -clamped * 10,
+    baseParallaxY: prefersReducedMotion ? 0 : -clamped * 4,
+    contourDashOffset: prefersReducedMotion ? 0 : Math.round((1 - clamped) * 260),
+    beaconY: 304 - clamped * 198,
+    railScale: 0.05 + clamped * 0.95,
+  };
+}
+
+export function getNextAscentStageIndex(
+  currentIndex: number,
+  key: string,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  if (key === "ArrowRight" || key === "ArrowDown") return (currentIndex + 1) % count;
+  if (key === "ArrowLeft" || key === "ArrowUp") return (currentIndex - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
 }
 
 function formatWetBulbBoundary(unit: UnitSystem): string {
@@ -45,7 +93,7 @@ function formatWetBulbBoundary(unit: UnitSystem): string {
   return `Wet-bulb ${fToC(WET_BULB_F).toFixed(1)} °C`;
 }
 
-export function getElevationChapters(unit: UnitSystem): ReadonlyArray<ElevationStageChapter> {
+function buildElevationChapters(unit: UnitSystem): ReadonlyArray<ElevationStageChapter> {
   return [
     {
       key: "base",
@@ -108,6 +156,20 @@ export function getElevationChapters(unit: UnitSystem): ReadonlyArray<ElevationS
   ];
 }
 
+const ELEVATION_CHAPTERS_BY_UNIT: Record<UnitSystem, ReadonlyArray<ElevationStageChapter>> = {
+  imperial: buildElevationChapters("imperial"),
+  metric: buildElevationChapters("metric"),
+};
+
+const ELEVATION_RANGE_BY_UNIT: Record<UnitSystem, string> = {
+  imperial: `${formatElevation(BASE_ELEVATION_M, "imperial", BASE_ELEVATION_FT)} → ${formatElevation(SUMMIT_ELEVATION_M, "imperial", SUMMIT_ELEVATION_FT)}`,
+  metric: `${formatElevation(BASE_ELEVATION_M, "metric", BASE_ELEVATION_FT)} → ${formatElevation(SUMMIT_ELEVATION_M, "metric", SUMMIT_ELEVATION_FT)}`,
+};
+
+export function getElevationChapters(unit: UnitSystem): ReadonlyArray<ElevationStageChapter> {
+  return ELEVATION_CHAPTERS_BY_UNIT[unit];
+}
+
 export function formatAscentElevation(progress: number, unit: UnitSystem): string {
   const clamped = clamp01(progress);
   const elevationFt = Math.round(
@@ -120,38 +182,122 @@ export function formatAscentElevation(progress: number, unit: UnitSystem): strin
 }
 
 export function formatAscentElevationRange(unit: UnitSystem): string {
-  return `${formatElevation(BASE_ELEVATION_M, unit, BASE_ELEVATION_FT)} → ${formatElevation(SUMMIT_ELEVATION_M, unit, SUMMIT_ELEVATION_FT)}`;
+  return ELEVATION_RANGE_BY_UNIT[unit];
 }
 
-/** Tracks scroll-driven elevation ascent progress, reduced-motion state, and parallax offsets. */
+function measureSectionProgress(el: HTMLElement): number {
+  const rect = el.getBoundingClientRect();
+  const viewportSpan = Math.max(1, window.innerHeight - STICKY_TOP_OFFSET_PX);
+  const travel = Math.max(1, rect.height - viewportSpan);
+  return clamp01((STICKY_TOP_OFFSET_PX - rect.top) / travel);
+}
+
+function applyAscentDomStyles(
+  domRefs: ElevationAscentDomRefs,
+  progress: number,
+  unit: UnitSystem,
+  prefersReducedMotion: boolean,
+): void {
+  const metrics = computeAscentVisualMetrics(progress, prefersReducedMotion);
+  if (domRefs.altitudeReadoutRef.current) {
+    const label = formatAscentElevation(progress, unit);
+    if (domRefs.altitudeReadoutRef.current.textContent !== label) {
+      domRefs.altitudeReadoutRef.current.textContent = label;
+    }
+  }
+  if (domRefs.summitLayerRef.current) {
+    domRefs.summitLayerRef.current.style.transform = `translate3d(0, ${metrics.summitParallaxY.toFixed(2)}px, 0)`;
+  }
+  if (domRefs.midLayerRef.current) {
+    domRefs.midLayerRef.current.style.transform = `translate3d(0, ${metrics.midParallaxY.toFixed(2)}px, 0)`;
+  }
+  if (domRefs.baseLayerRef.current) {
+    domRefs.baseLayerRef.current.style.transform = `translate3d(0, ${metrics.baseParallaxY.toFixed(2)}px, 0)`;
+  }
+  if (domRefs.contourPrimaryRef.current) {
+    domRefs.contourPrimaryRef.current.setAttribute(
+      "stroke-dashoffset",
+      String(metrics.contourDashOffset),
+    );
+  }
+  if (domRefs.contourSecondaryRef.current) {
+    domRefs.contourSecondaryRef.current.setAttribute(
+      "stroke-dashoffset",
+      String(Math.round(metrics.contourDashOffset * 0.75)),
+    );
+  }
+  if (domRefs.beaconLayerRef.current) {
+    domRefs.beaconLayerRef.current.style.transform = `translate3d(0, ${metrics.beaconY.toFixed(1)}px, 0)`;
+  }
+  if (domRefs.railBarRef.current) {
+    domRefs.railBarRef.current.style.transform = `scaleX(${metrics.railScale.toFixed(4)})`;
+  }
+}
+
+/**
+ * Tracks scroll-driven elevation ascent progress, reduced-motion state, and parallax offsets.
+ * Continuous 60fps scroll transforms and altitude text update directly via DOM refs so React
+ * only re-renders on the two discrete stage boundary crossings (`base` <-> `mid` <-> `summit`).
+ */
 export function useElevationAscent(unit: UnitSystem = "imperial") {
-  const [stageProgress, setStageProgress] = useState(0);
+  const [scrollStageKey, setScrollStageKey] = useState<ElevationStageKey>("base");
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(true);
   const [manualStageKey, setManualStageKey] = useState<ElevationStageKey>("base");
   const stageSectionRef = useRef<HTMLElement | null>(null);
+  const altitudeReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const summitLayerRef = useRef<SVGGElement | null>(null);
+  const midLayerRef = useRef<SVGGElement | null>(null);
+  const baseLayerRef = useRef<SVGGElement | null>(null);
+  const contourPrimaryRef = useRef<SVGPathElement | null>(null);
+  const contourSecondaryRef = useRef<SVGPathElement | null>(null);
+  const beaconLayerRef = useRef<SVGGElement | null>(null);
+  const railBarRef = useRef<HTMLDivElement | null>(null);
+
+  const domRefs = useMemo<ElevationAscentDomRefs>(
+    () => ({
+      altitudeReadoutRef,
+      summitLayerRef,
+      midLayerRef,
+      baseLayerRef,
+      contourPrimaryRef,
+      contourSecondaryRef,
+      beaconLayerRef,
+      railBarRef,
+    }),
+    [],
+  );
+
+  const scrollProgressRef = useRef(0);
+  const unitRef = useRef<UnitSystem>(unit);
+  const reducedMotionRef = useRef(prefersReducedMotion);
+  const desktopRef = useRef(isDesktopViewport);
   const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    unitRef.current = unit;
+    reducedMotionRef.current = prefersReducedMotion;
+    desktopRef.current = isDesktopViewport;
+  }, [unit, prefersReducedMotion, isDesktopViewport]);
 
   useEffect(() => {
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const desktopQuery = window.matchMedia("(min-width: 768px)");
-    const handleMediaChange = () => {
-      setPrefersReducedMotion(motionQuery.matches);
-      setIsDesktopViewport(desktopQuery.matches);
-    };
-    handleMediaChange();
-    motionQuery.addEventListener("change", handleMediaChange);
-    desktopQuery.addEventListener("change", handleMediaChange);
 
     const updateProgress = () => {
       rafRef.current = null;
       const el = stageSectionRef.current;
       if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const viewportSpan = Math.max(1, window.innerHeight - STICKY_TOP_OFFSET_PX);
-      const travel = Math.max(1, rect.height - viewportSpan);
-      const next = clamp01((STICKY_TOP_OFFSET_PX - rect.top) / travel);
-      setStageProgress((prev) => (Math.abs(next - prev) >= 0.002 ? next : prev));
+      const next = measureSectionProgress(el);
+      const prev = scrollProgressRef.current;
+      if (Math.abs(next - prev) >= 0.002) {
+        scrollProgressRef.current = next;
+      }
+      const nextKey = getActiveStageKey(scrollProgressRef.current);
+      setScrollStageKey((cur) => (cur === nextKey ? cur : nextKey));
+      if (desktopRef.current && !reducedMotionRef.current) {
+        applyAscentDomStyles(domRefs, scrollProgressRef.current, unitRef.current, false);
+      }
     };
 
     const scheduleUpdate = () => {
@@ -159,7 +305,17 @@ export function useElevationAscent(unit: UnitSystem = "imperial") {
       rafRef.current = window.requestAnimationFrame(updateProgress);
     };
 
-    updateProgress();
+    const handleMediaChange = () => {
+      reducedMotionRef.current = motionQuery.matches;
+      desktopRef.current = desktopQuery.matches;
+      setPrefersReducedMotion(motionQuery.matches);
+      setIsDesktopViewport(desktopQuery.matches);
+      scheduleUpdate();
+    };
+
+    handleMediaChange();
+    motionQuery.addEventListener("change", handleMediaChange);
+    desktopQuery.addEventListener("change", handleMediaChange);
     window.addEventListener("scroll", scheduleUpdate, { passive: true });
     window.addEventListener("resize", scheduleUpdate, { passive: true });
 
@@ -170,26 +326,26 @@ export function useElevationAscent(unit: UnitSystem = "imperial") {
       window.removeEventListener("resize", scheduleUpdate);
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
     };
-  }, []);
+  }, [domRefs]);
 
-  const chapters = useMemo(() => getElevationChapters(unit), [unit]);
-
+  const chapters = getElevationChapters(unit);
   const useScrollStage = isDesktopViewport && !prefersReducedMotion;
-  const activeStageKey = useScrollStage
-    ? getActiveStageKey(stageProgress)
-    : manualStageKey;
+  const activeStageKey = useScrollStage ? scrollStageKey : manualStageKey;
+  const activeChapter = chapters.find((c) => c.key === activeStageKey) ?? chapters[0]!;
+  const fallbackProgress = activeChapter.targetProgress;
 
-  const activeChapter =
-    chapters.find((c) => c.key === activeStageKey) ?? chapters[0];
+  useEffect(() => {
+    const progress = useScrollStage ? scrollProgressRef.current : fallbackProgress;
+    applyAscentDomStyles(domRefs, progress, unit, prefersReducedMotion);
+  }, [domRefs, useScrollStage, fallbackProgress, unit, prefersReducedMotion, activeStageKey]);
 
-  const effectiveProgress = useScrollStage ? stageProgress : activeChapter.targetProgress;
-
-  const currentElevationLabel = formatAscentElevation(effectiveProgress, unit);
+  const currentElevationLabel = formatAscentElevation(fallbackProgress, unit);
   const elevationRangeLabel = formatAscentElevationRange(unit);
 
-  const handleSelectStage = (stage: ElevationStageChapter) => {
+  const handleSelectStage = useCallback((stage: ElevationStageChapter) => {
     setManualStageKey(stage.key);
     const el = stageSectionRef.current;
     if (!el || window.innerWidth < 768) {
@@ -206,31 +362,25 @@ export function useElevationAscent(unit: UnitSystem = "imperial") {
 
     window.scrollTo({
       top: Math.max(0, targetScrollY),
-      behavior: prefersReducedMotion ? "auto" : "smooth",
+      behavior: reducedMotionRef.current ? "auto" : "smooth",
     });
-  };
+  }, []);
 
-  const summitParallaxY = prefersReducedMotion ? 0 : -effectiveProgress * 18;
-  const midParallaxY = prefersReducedMotion ? 0 : -effectiveProgress * 10;
-  const baseParallaxY = prefersReducedMotion ? 0 : -effectiveProgress * 4;
-  const contourDashOffset = prefersReducedMotion
-    ? 0
-    : Math.round((1 - effectiveProgress) * 260);
-  const beaconY = 304 - effectiveProgress * 198;
-  const railScale = 0.05 + effectiveProgress * 0.95;
+  const visual = computeAscentVisualMetrics(fallbackProgress, prefersReducedMotion);
 
   return {
     stageSectionRef,
+    domRefs,
     chapters,
     activeStageKey,
     currentElevationLabel,
     elevationRangeLabel,
     handleSelectStage,
-    summitParallaxY,
-    midParallaxY,
-    baseParallaxY,
-    contourDashOffset,
-    beaconY,
-    railScale,
+    summitParallaxY: visual.summitParallaxY,
+    midParallaxY: visual.midParallaxY,
+    baseParallaxY: visual.baseParallaxY,
+    contourDashOffset: visual.contourDashOffset,
+    beaconY: visual.beaconY,
+    railScale: visual.railScale,
   };
 }

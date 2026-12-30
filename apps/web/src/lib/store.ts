@@ -123,6 +123,18 @@ function readLegacySnapshot(
 }
 
 /**
+ * Tracks `UserStateV1` snapshots constructed by our typed preference atoms so `setItem`
+ * can skip redundant full-tree Zod `migrateUserState` parsing while still validating
+ * any external or untrusted state passed directly to `createUserStateStorage().setItem`.
+ */
+const trustedUserStates = new WeakSet<UserStateV1>();
+
+function markTrustedUserState(state: UserStateV1): UserStateV1 {
+  trustedUserStates.add(state);
+  return state;
+}
+
+/**
  * Creates a versioned, Zod-validated storage adapter for `UserStateV1`.
  * Defaults to browser `localStorage`, and accepts any synchronous storage
  * implementation for tests or future sync backends.
@@ -146,7 +158,7 @@ export function createUserStateStorage(
           ) {
             storage.setItem(key, serializeUserState(migrated));
           }
-          return migrated;
+          return markTrustedUserState(migrated);
         } catch {
           return initialValue;
         }
@@ -160,22 +172,24 @@ export function createUserStateStorage(
         legacy.selectedResortSlug !== undefined;
 
       if (!hasLegacyData) {
-        return {
+        return markTrustedUserState({
           ...initialValue,
           preferences: {
             ...initialValue.preferences,
             theme: getSystemTheme(),
           },
-        };
+        });
       }
 
       const migrated = migrateUserState(null, legacy);
       storage.setItem(key, serializeUserState(migrated));
-      return migrated;
+      return markTrustedUserState(migrated);
     },
     setItem(key: string, newValue: UserStateV1): void {
       const storage = getStorage();
-      const validated = migrateUserState(newValue, { defaultResortSlug });
+      const validated = trustedUserStates.has(newValue)
+        ? newValue
+        : migrateUserState(newValue, { defaultResortSlug });
       storage.setItem(key, serializeUserState(validated));
     },
     removeItem(key: string): void {
@@ -301,14 +315,21 @@ export const unitAtom = atom(
   (get, set, action: SetStateAction<UnitSystem>) => {
     const current = get(userStateAtom);
     const next = resolveNextValue(action, current.preferences.unit);
-    set(userStateAtom, {
+    if (next === current.preferences.unit) {
+      return;
+    }
+    const nextState: UserStateV1 = {
       ...current,
       updatedAt: new Date().toISOString(),
       preferences: {
         ...current.preferences,
         unit: next,
       },
-    });
+    };
+    if (trustedUserStates.has(current) && (next === "imperial" || next === "metric")) {
+      markTrustedUserState(nextState);
+    }
+    set(userStateAtom, nextState);
   },
 );
 
@@ -317,14 +338,21 @@ export const themeAtom = atom(
   (get, set, action: SetStateAction<ThemeMode>) => {
     const current = get(userStateAtom);
     const next = resolveNextValue(action, current.preferences.theme);
-    set(userStateAtom, {
+    if (next === current.preferences.theme) {
+      return;
+    }
+    const nextState: UserStateV1 = {
       ...current,
       updatedAt: new Date().toISOString(),
       preferences: {
         ...current.preferences,
         theme: next,
       },
-    });
+    };
+    if (trustedUserStates.has(current) && (next === "light" || next === "dark")) {
+      markTrustedUserState(nextState);
+    }
+    set(userStateAtom, nextState);
   },
 );
 
@@ -333,17 +361,21 @@ export const selectedResortAtom = atom(
   (get, set, action: SetStateAction<string>) => {
     const current = get(userStateAtom);
     const next = resolveNextValue(action, current.preferences.selectedResortSlug).trim();
-    if (!next) {
+    if (!next || next === current.preferences.selectedResortSlug) {
       return;
     }
-    set(userStateAtom, {
+    const nextState: UserStateV1 = {
       ...current,
       updatedAt: new Date().toISOString(),
       preferences: {
         ...current.preferences,
         selectedResortSlug: next,
       },
-    });
+    };
+    if (trustedUserStates.has(current)) {
+      markTrustedUserState(nextState);
+    }
+    set(userStateAtom, nextState);
   },
 );
 
@@ -355,14 +387,21 @@ export const seasonAtom = atom(
       action,
       current.preferences.season ?? "winter",
     );
-    set(userStateAtom, {
+    if (next === current.preferences.season) {
+      return;
+    }
+    const nextState: UserStateV1 = {
       ...current,
       updatedAt: new Date().toISOString(),
       preferences: {
         ...current.preferences,
         season: next,
       },
-    });
+    };
+    if (trustedUserStates.has(current) && (next === "winter" || next === "summer")) {
+      markTrustedUserState(nextState);
+    }
+    set(userStateAtom, nextState);
   },
 );
 

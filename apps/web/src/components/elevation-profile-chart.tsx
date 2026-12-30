@@ -48,13 +48,13 @@ interface BandAxisTickProps {
   x?: number | string;
   y?: number | string;
   payload?: { value?: string };
-  bands: BandBarDatum[];
+  bandByKey: Partial<Record<ElevationBandKey, BandBarDatum>>;
   selectedBand: ElevationBandKey;
 }
 
-function BandAxisTick({ x = 0, y = 0, payload, bands, selectedBand }: BandAxisTickProps) {
+function BandAxisTick({ x = 0, y = 0, payload, bandByKey, selectedBand }: BandAxisTickProps) {
   const bandKey = payload?.value as ElevationBandKey | undefined;
-  const item = bands.find((b) => b.bandKey === bandKey);
+  const item = bandKey ? bandByKey[bandKey] : undefined;
   const isSelected = bandKey === selectedBand;
 
   return (
@@ -184,17 +184,26 @@ const BandAccumulationChartCanvas = memo(function BandAccumulationChartCanvas({
     [bandData, unit],
   );
 
+  const bandByKey = useMemo(() => {
+    const map: Partial<Record<ElevationBandKey, BandBarDatum>> = {};
+    for (let i = 0; i < bandData.length; i++) {
+      const datum = bandData[i]!;
+      map[datum.bandKey] = datum;
+    }
+    return map;
+  }, [bandData]);
+
   const renderBandTick = useCallback(
     (tickProps: { x?: number | string; y?: number | string; payload?: { value?: string } }) => (
       <BandAxisTick
         x={tickProps.x}
         y={tickProps.y}
         payload={tickProps.payload}
-        bands={bandData}
+        bandByKey={bandByKey}
         selectedBand={selectedBand}
       />
     ),
-    [bandData, selectedBand],
+    [bandByKey, selectedBand],
   );
 
   return (
@@ -415,7 +424,7 @@ function DensityHighlights({
   );
 }
 
-export function ElevationProfileChart({
+export const ElevationProfileChart = memo(function ElevationProfileChart({
   forecast,
   selectedBand,
   unit,
@@ -570,4 +579,4 @@ export function ElevationProfileChart({
       <CardContent>{content}</CardContent>
     </Card>
   );
-}
+});
