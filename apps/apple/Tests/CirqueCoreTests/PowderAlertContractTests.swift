@@ -135,4 +135,26 @@ struct PowderAlertContractTests {
         #expect(rules.count == PowderAlertContract.maxRules)
         #expect(rules.last?.id == "r20")
     }
+
+    @Test("ignores non-object JSON array entries and malformed envelope fields")
+    func ignoresMalformedEntries() {
+        let data = Data("""
+        [123, "bad", true, [], {}, \(ruleJSON(id: "valid-1")), null, {"id": 42}, \(ruleJSON(id: "valid-2"))]
+        """.utf8)
+        #expect(PowderAlertContract.decodeRules(from: data).map(\.id) == ["valid-1", "valid-2"])
+        #expect(PowderAlertContract.decodeRules(from: Data(#"{"not":"array"}"#.utf8)).isEmpty)
+        #expect(PowderAlertContract.decodeRules(inUserStateJSON: Data(#"{"powderAlertRules":"bad"}"#.utf8)).isEmpty)
+    }
+
+    @Test("preserves input order on ties across global and scoped rules")
+    func stableTieOrderAcrossGlobalAndScopedRules() {
+        let tied = [item("first", 20, 8.0), item("second", 20, 8.0), item("third", 20, 8.0)]
+        let rules = [
+            rule(id: "scoped-third", resortSlug: "third"),
+            rule(id: "scoped-first", resortSlug: "first"),
+            rule(id: "disabled-global", resortSlug: nil, isEnabled: false),
+            rule(id: "scoped-second", resortSlug: "second")
+        ]
+        #expect(PowderAlertContract.evaluate(items: tied, rules: rules).map(\.slug) == ["first", "second", "third"])
+    }
 }

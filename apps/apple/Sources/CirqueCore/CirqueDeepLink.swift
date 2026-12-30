@@ -8,12 +8,18 @@ public enum CirqueDeepLink: Sendable, Equatable {
     private static let resortHost = "resort"
 
     public init?(url: URL) {
-        guard url.scheme?.lowercased() == Self.scheme,
-              url.host()?.lowercased() == Self.resortHost else {
+        guard let scheme = url.scheme,
+              Self.equalsASCIILowercase(scheme, Self.scheme),
+              let host = url.host(),
+              Self.equalsASCIILowercase(host, Self.resortHost) else {
             return nil
         }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard parts.count == 1, let slug = parts.first, Self.isValidSlug(slug) else {
+        var slug: String?
+        for component in url.pathComponents where component != "/" {
+            guard slug == nil else { return nil }
+            slug = component
+        }
+        guard let slug, Self.isValidSlug(slug) else {
             return nil
         }
         self = .resort(slug: slug)
@@ -26,6 +32,17 @@ public enum CirqueDeepLink: Sendable, Equatable {
             guard Self.isValidSlug(slug) else { return nil }
             return URL(string: "\(Self.scheme)://\(Self.resortHost)/\(slug)")
         }
+    }
+
+    private static func equalsASCIILowercase(_ value: String, _ lowercaseASCII: String) -> Bool {
+        let lhs = value.utf8
+        let rhs = lowercaseASCII.utf8
+        guard lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) {
+            let lowered = (a >= UInt8(ascii: "A") && a <= UInt8(ascii: "Z")) ? (a | 0x20) : a
+            if lowered != b { return false }
+        }
+        return true
     }
 
     /// Resort slugs are lowercase ASCII words joined by hyphens.
