@@ -18,7 +18,24 @@ import {
 } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
+
+const EN_US_NUMBER_FORMAT = new Intl.NumberFormat("en-US");
+const RAW_HRRR_BASELINE = ML_HOLDOUT_LEADERBOARD.find((entry) => entry.isBaseline);
+const MAX_CRPS_CM = ML_HOLDOUT_LEADERBOARD.reduce(
+  (max, entry) => (entry.crpsCm > max ? entry.crpsCm : max),
+  1,
+);
+const BASELINE_CRPS_CM = RAW_HRRR_BASELINE?.crpsCm ?? MAX_CRPS_CM;
+const FORMATTED_TOTAL_HOLDOUT_STORMS_V3 = EN_US_NUMBER_FORMAT.format(
+  CIRQUE_BENCHMARK_SUMMARY.totalHoldoutStormsV3,
+);
+const FORMATTED_TOTAL_STORM_ROWS = EN_US_NUMBER_FORMAT.format(
+  CIRQUE_BENCHMARK_SUMMARY.totalStormRows,
+);
+const FORMATTED_CONUS_HOLDOUT_STORMS = EN_US_NUMBER_FORMAT.format(
+  CIRQUE_BENCHMARKS.conus2026Unseen.holdoutStorms,
+);
 
 export interface MlHoldoutLeaderboardProps {
   variant?: "compact" | "full";
@@ -34,7 +51,9 @@ function formatHoldoutError(cm: number, unit: UnitSystem): string {
   return `${cm.toFixed(2)} cm`;
 }
 
-function getMetricGlossary(unit: UnitSystem): ReadonlyArray<{ term: string; plain: string }> {
+type MetricGlossaryItem = { term: string; plain: string };
+
+function buildMetricGlossary(unit: UnitSystem): readonly MetricGlossaryItem[] {
   const { conus2026Unseen } = CIRQUE_BENCHMARKS;
   const thresholdLabel = unit === "imperial" ? '12"+ (30 cm)' : '30 cm+ (12")';
   return [
@@ -68,7 +87,7 @@ function getMetricGlossary(unit: UnitSystem): ReadonlyArray<{ term: string; plai
     },
     {
       term: "Unseen 2025–26 Winter & NOAA NBM 2.5km",
-      plain: `On unseen 2025–26 storms across ${conus2026Unseen.days} storm days (n = ${conus2026Unseen.holdoutStorms.toLocaleString("en-US")}), ${conus2026Unseen.model} reaches ${formatHoldoutError(conus2026Unseen.crpsCm, unit)} CRPS (${conus2026Unseen.heavyStormCovPct}% >=30 cm cov) vs operational NOAA NBM 2.5km (${formatHoldoutError(conus2026Unseen.noaaNbmCrpsCm, unit)} CRPS).`,
+      plain: `On unseen 2025–26 storms across ${conus2026Unseen.days} storm days (n = ${FORMATTED_CONUS_HOLDOUT_STORMS}), ${conus2026Unseen.model} reaches ${formatHoldoutError(conus2026Unseen.crpsCm, unit)} CRPS (${conus2026Unseen.heavyStormCovPct}% >=30 cm cov) vs operational NOAA NBM 2.5km (${formatHoldoutError(conus2026Unseen.noaaNbmCrpsCm, unit)} CRPS).`,
     },
     {
       term: "Statistical Baselines & DM Significance",
@@ -82,7 +101,12 @@ function getMetricGlossary(unit: UnitSystem): ReadonlyArray<{ term: string; plai
   ];
 }
 
-function HoldoutFullDesktopTable({
+const METRIC_GLOSSARY_BY_UNIT: Record<UnitSystem, readonly MetricGlossaryItem[]> = {
+  imperial: buildMetricGlossary("imperial"),
+  metric: buildMetricGlossary("metric"),
+};
+
+const HoldoutFullDesktopTable = memo(function HoldoutFullDesktopTable({
   entries,
   maxCrpsCm,
   baselineCrpsCm,
@@ -225,10 +249,10 @@ function HoldoutFullDesktopTable({
       </table>
     </div>
   );
-}
+});
 
 /** Displays the canonical Cirque-3.0 chronological research holdout leaderboard. */
-export function MlHoldoutLeaderboard({
+export const MlHoldoutLeaderboard = memo(function MlHoldoutLeaderboard({
   variant = "compact",
   showAccuracyLink = false,
   unit = "imperial",
@@ -236,7 +260,6 @@ export function MlHoldoutLeaderboard({
 }: MlHoldoutLeaderboardProps) {
   const [sortBy, setSortBy] = useState<HoldoutSortKey>("crps");
   const { conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
-  const rawHrrrBaseline = ML_HOLDOUT_LEADERBOARD.find((entry) => entry.isBaseline);
   const sortedEntries = useMemo(
     () =>
       variant === "full"
@@ -244,12 +267,7 @@ export function MlHoldoutLeaderboard({
         : ML_HOLDOUT_LEADERBOARD,
     [sortBy, variant],
   );
-  const maxCrpsCm = useMemo(
-    () => Math.max(1, ...ML_HOLDOUT_LEADERBOARD.map((entry) => entry.crpsCm)),
-    [],
-  );
-  const baselineCrpsCm = rawHrrrBaseline?.crpsCm ?? maxCrpsCm;
-  const glossaryItems = getMetricGlossary(unit);
+  const glossaryItems = METRIC_GLOSSARY_BY_UNIT[unit];
   const brierHeaderLabel = unit === "imperial" ? 'Brier 12"' : "Brier 30 cm";
   const brierSubLabel = unit === "imperial" ? '12"+ storm call' : "30 cm+ storm call";
   const brierCompactLabel =
@@ -262,9 +280,8 @@ export function MlHoldoutLeaderboard({
           <CardTitle>Cirque ML Research Holdout Leaderboard</CardTitle>
           <CardDescription>
             {conus2026Unseen.stations} US SNOTEL &amp; {globalV4.stations} global stations ·{" "}
-            {CIRQUE_BENCHMARK_SUMMARY.totalHoldoutStormsV3.toLocaleString("en-US")} unseen holdout
-            storms ({CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US")} total) vs raw
-            3km NOAA HRRR
+            {FORMATTED_TOTAL_HOLDOUT_STORMS_V3} unseen holdout storms ({FORMATTED_TOTAL_STORM_ROWS}{" "}
+            total) vs raw 3km NOAA HRRR
           </CardDescription>
         </div>
         <Badge variant="alpine" className="shrink-0 tabular-nums">
@@ -283,7 +300,7 @@ export function MlHoldoutLeaderboard({
               Offline 2025–26 CONUS holdout: {formatHoldoutError(conus2026Unseen.maeCm, unit)} MAE (
               {formatHoldoutError(conus2026Unseen.crpsCm, unit)} CRPS)
             </span>
-            {` vs ${formatHoldoutError(rawHrrrBaseline?.maeCm ?? 7.19, unit)} raw NOAA HRRR (${(conus2026Unseen.coverage80pct * 100).toFixed(1)}% storm-filtered holdout coverage; live operational coverage is tracked separately in the Live Verification Ledger).`}
+            {` vs ${formatHoldoutError(RAW_HRRR_BASELINE?.maeCm ?? 7.19, unit)} raw NOAA HRRR (${(conus2026Unseen.coverage80pct * 100).toFixed(1)}% storm-filtered holdout coverage; live operational coverage is tracked separately in the Live Verification Ledger).`}
           </p>
         </div>
 
@@ -321,8 +338,8 @@ export function MlHoldoutLeaderboard({
         {variant === "full" && (
           <HoldoutFullDesktopTable
             entries={sortedEntries}
-            maxCrpsCm={maxCrpsCm}
-            baselineCrpsCm={baselineCrpsCm}
+            maxCrpsCm={MAX_CRPS_CM}
+            baselineCrpsCm={BASELINE_CRPS_CM}
             unit={unit}
             brierHeaderLabel={brierHeaderLabel}
             brierSubLabel={brierSubLabel}
@@ -456,8 +473,7 @@ export function MlHoldoutLeaderboard({
       {showAccuracyLink && (
         <CardFooter className="justify-between gap-3">
           <span className="text-xs text-ink-muted">
-            Chronological {CIRQUE_BENCHMARK_SUMMARY.totalStormRows.toLocaleString("en-US")}-storm
-            SNOTEL + ARCO-ERA5 research holdout
+            Chronological {FORMATTED_TOTAL_STORM_ROWS}-storm SNOTEL + ARCO-ERA5 research holdout
           </span>
           <Link
             to="/accuracy"
@@ -470,4 +486,4 @@ export function MlHoldoutLeaderboard({
       )}
     </Card>
   );
-}
+});

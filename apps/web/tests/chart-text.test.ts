@@ -190,4 +190,27 @@ describe("track record day labels", () => {
     expect(text.rows[0]?.[0]).toBe("2026-02-30");
     expect(text.summary).toContain("2026-02-30");
   });
+
+  test("single-pass chart descriptions preserve first-occurrence tie-breaking and cached day labels", () => {
+    const tiedSnow = [
+      { label: "H1", p10: 1, p50: 4, p90: 6, cumulative: 4, snowLine: 6000 },
+      { label: "H2", p10: 2, p50: 4, p90: 7, cumulative: 8, snowLine: 5500 },
+    ];
+    expect(describeSnowfall(tiedSnow, "24h", IMPERIAL).summary).toContain(
+      "Most in one hour: 4 in (1 to 6), H1. Snow line 5,500 to 6,000 ft.",
+    );
+
+    const tiedModels = [
+      { displayName: "Model A", raw24hCm: 10, raw48hCm: 20 },
+      { displayName: "Model B", raw24hCm: 10, raw48hCm: 20 },
+    ];
+    expect(describeModels(tiedModels, "metric").summary).toBe(
+      "Snowfall from 2 models. 24 hours: 10 cm (Model A) to 10 cm (Model A). 48 hours: 20 cm (Model A) to 20 cm (Model A).",
+    );
+
+    expect(describeAtmosphere([], "temp", "metric").summary).toBe("No forecast hours to show.");
+    expect(describeDensity([], "metric").summary).toBe("No forecast hours to show.");
+    expect(formatTrackRecordDay("2027-01-09")).toBe("Sat, Jan 9");
+    expect(formatTrackRecordDay("2027-01-09")).toBe("Sat, Jan 9");
+  });
 });
