@@ -1,6 +1,9 @@
 package com.biermancollective.cirque.util
 
 import com.biermancollective.cirque.model.SnowRange
+import java.math.RoundingMode
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -31,6 +34,35 @@ object CirqueUnits {
         override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
     }
 
+    private fun createFixedFormatter(pattern: String): DecimalFormat =
+        DecimalFormat(pattern, DecimalFormatSymbols(Locale.US)).apply {
+            roundingMode = RoundingMode.HALF_UP
+        }
+
+    private val fixed0Formatter = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = createFixedFormatter("0")
+    }
+
+    private val fixed1Formatter = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = createFixedFormatter("0.0")
+    }
+
+    private val fixed2Formatter = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = createFixedFormatter("0.00")
+    }
+
+    private fun formatFixed(value: Double, decimals: Int): String {
+        if (!value.isFinite()) {
+            return String.format(Locale.US, "%.${decimals}f", value)
+        }
+        return when (decimals) {
+            0 -> (fixed0Formatter.get() ?: createFixedFormatter("0")).format(value)
+            1 -> (fixed1Formatter.get() ?: createFixedFormatter("0.0")).format(value)
+            2 -> (fixed2Formatter.get() ?: createFixedFormatter("0.00")).format(value)
+            else -> String.format(Locale.US, "%.${decimals}f", value)
+        }
+    }
+
     fun cmToInches(cm: Double): Double = cm / 2.54
 
     fun inchesToCm(inches: Double): Double = inches * 2.54
@@ -52,8 +84,7 @@ object CirqueUnits {
     }
 
     fun formatSnow(cm: Double, unit: UnitSystem, decimals: Int = 1): String {
-        val value = snowValue(cm, unit)
-        val formatted = String.format(Locale.US, "%.${decimals}f", value)
+        val formatted = formatFixed(snowValue(cm, unit), decimals)
         return when (unit) {
             UnitSystem.IMPERIAL -> "$formatted\""
             UnitSystem.METRIC -> "$formatted cm"
@@ -88,14 +119,25 @@ object CirqueUnits {
     }
 
     fun formatPrecip(mm: Double, unit: UnitSystem): String = when (unit) {
-        UnitSystem.IMPERIAL -> String.format(Locale.US, "%.2f in", mm / 25.4)
-        UnitSystem.METRIC -> String.format(Locale.US, "%.1f mm", mm)
+        UnitSystem.IMPERIAL -> "${formatFixed(mm / 25.4, 2)} in"
+        UnitSystem.METRIC -> "${formatFixed(mm, 1)} mm"
     }
 
+    fun formatUnitPreview(unit: UnitSystem): String =
+        "Preview: ${formatSnow(30.48, unit)} · ${formatTemp(-10.0, unit)} · " +
+            "${formatWind(40.0, unit)} · ${formatElevation(3000.0, unit)}"
+
     fun formatShortHour(isoTime: String): String {
-        val timePart = isoTime.substringAfter("T", "")
-        if (timePart.length < 5) return isoTime
-        val hh = timePart.substring(0, 2).toIntOrNull() ?: return timePart.take(5)
+        val tIndex = isoTime.indexOf('T')
+        if (tIndex < 0 || isoTime.length - tIndex - 1 < 5) return isoTime
+        val c0 = isoTime[tIndex + 1]
+        val c1 = isoTime[tIndex + 2]
+        val hh = if (c0 in '0'..'9' && c1 in '0'..'9') {
+            (c0 - '0') * 10 + (c1 - '0')
+        } else {
+            isoTime.substring(tIndex + 1, tIndex + 3).toIntOrNull()
+                ?: return isoTime.substring(tIndex + 1, tIndex + 6)
+        }
         return when {
             hh == 0 -> "12a"
             hh < 12 -> "${hh}a"

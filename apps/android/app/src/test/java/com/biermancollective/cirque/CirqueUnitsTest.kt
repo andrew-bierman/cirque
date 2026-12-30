@@ -168,4 +168,16 @@ class CirqueUnitsTest {
         assertEquals("87p", CirqueUnits.formatShortHour("2026-12-19T99:00:00Z"))
         assertEquals("-1a", CirqueUnits.formatShortHour("2026-12-19T-1:00:00Z"))
     }
+
+    @Test
+    fun formatUnitPreviewReflectsSelectedUnitSystem() {
+        assertEquals(
+            "Preview: 12.0\" · 14°F · 25 mph · 9,843 ft",
+            CirqueUnits.formatUnitPreview(UnitSystem.IMPERIAL),
+        )
+        assertEquals(
+            "Preview: 30.5 cm · -10°C · 40 km/h · 3,000 m",
+            CirqueUnits.formatUnitPreview(UnitSystem.METRIC),
+        )
+    }
 }
