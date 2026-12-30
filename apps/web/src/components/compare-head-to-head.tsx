@@ -2,6 +2,10 @@ import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  deriveHeadToHeadVerdict,
+  formatHeadToHeadBriefing,
+} from "@/lib/compare-h2h-brief";
 import { deriveHeadToHeadSummary } from "@/lib/compare-utils";
 import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { WIND_RISK_VARIANT } from "@/lib/resort-header-utils";
@@ -16,8 +20,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { CompareResortItem, SnowRange } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Columns3, Wind, X } from "lucide-react";
-import { memo, useMemo } from "react";
+import { ArrowUpRight, Check, Columns3, Copy, Wind, X } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 function SnowComparisonRow({
   label,
@@ -58,6 +62,59 @@ function SnowComparisonRow({
   );
 }
 
+function HeadToHeadCopyButton({
+  items,
+  unit,
+}: {
+  items: readonly CompareResortItem[];
+  unit: UnitSystem;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    const text = formatHeadToHeadBriefing(items, unit);
+    if (!text || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors in restricted contexts.
+    }
+  }, [items, unit]);
+
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      data-testid="h2h-copy-button"
+      onClick={handleCopy}
+      aria-label={copied ? "Comparison summary copied" : "Copy comparison summary"}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+      )}
+      <span>{copied ? "Copied" : "Copy summary"}</span>
+    </Button>
+  );
+}
+
 export interface CompareHeadToHeadProps {
   items: readonly CompareResortItem[];
   unit: UnitSystem;
@@ -73,6 +130,7 @@ export const CompareHeadToHead = memo(function CompareHeadToHead({
 }: CompareHeadToHeadProps) {
   const prefetchResort = usePrefetchResort();
   const summary = useMemo(() => deriveHeadToHeadSummary(items), [items]);
+  const verdict = useMemo(() => deriveHeadToHeadVerdict(items, unit), [items, unit]);
 
   if (items.length === 0) {
     return null;
@@ -108,12 +166,21 @@ export const CompareHeadToHead = memo(function CompareHeadToHead({
             <span>Head-to-Head Storm Comparison ({items.length})</span>
           </CardTitle>
           <CardDescription>
-            Side-by-side snowfall intervals, crystal density, wind-hold risk, and model confidence.
+            {verdict ? (
+              <span data-testid="h2h-verdict" className="font-medium text-ink tabular-nums">
+                {verdict}
+              </span>
+            ) : (
+              "Side-by-side snowfall intervals, crystal density, wind-hold risk, and model confidence."
+            )}
           </CardDescription>
         </div>
-        <Button size="sm" variant="secondary" onClick={onClearAll}>
-          Clear comparison
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <HeadToHeadCopyButton items={items} unit={unit} />
+          <Button size="sm" variant="secondary" onClick={onClearAll}>
+            Clear comparison
+          </Button>
+        </div>
       </CardHeader>
 
       <CardContent>

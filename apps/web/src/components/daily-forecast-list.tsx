@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type DailyOutlookSummary,
+  STORM_DAY_THRESHOLD_CM,
   classifyDailyWindSeverity,
   summarizeDailyOutlook,
 } from "@/lib/daily-outlook";
@@ -18,7 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { DailySummary } from "@cirque/contracts";
 import { CloudSnow, Moon, Wind } from "lucide-react";
-import { type ReactNode, memo, useMemo, useState } from "react";
+import { type ReactNode, memo, useCallback, useMemo, useState } from "react";
 
 export interface DailyForecastListProps {
   daily: DailySummary[];
@@ -93,6 +94,8 @@ const DailyOutlookSummaryStrip = memo(function DailyOutlookSummaryStrip({
   selectedDate,
   canSelectPeakDay,
   canSelectGustDay,
+  snowDaysOnly,
+  onToggleSnowDaysOnly,
   onSelectDay,
 }: {
   summary: DailyOutlookSummary;
@@ -101,11 +104,15 @@ const DailyOutlookSummaryStrip = memo(function DailyOutlookSummaryStrip({
   selectedDate: string | null;
   canSelectPeakDay: boolean;
   canSelectGustDay: boolean;
+  snowDaysOnly: boolean;
+  onToggleSnowDaysOnly: () => void;
   onSelectDay?: (date: string | null) => void;
 }) {
   if (!summary.peakDayName && summary.windyDayCount === 0 && summary.totalOvernightSnowCm < 1) {
     return null;
   }
+
+  const canFilterStormDays = summary.stormDayCount > 0 && summary.stormDayCount < dayCount;
 
   return (
     <div
@@ -130,14 +137,35 @@ const DailyOutlookSummaryStrip = memo(function DailyOutlookSummaryStrip({
           </span>
         </DailySummaryJumpChip>
       )}
-      {summary.stormDayCount > 0 && (
-        <span>
-          Storm days:{" "}
-          <strong className="font-semibold text-ink">
-            {summary.stormDayCount} of {dayCount}
-          </strong>
-        </span>
-      )}
+      {summary.stormDayCount > 0 &&
+        (canFilterStormDays ? (
+          <button
+            type="button"
+            data-testid="daily-storm-days-filter"
+            aria-pressed={snowDaysOnly}
+            onClick={onToggleSnowDaysOnly}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+              snowDaysOnly
+                ? "border-glacier/50 bg-glacier-soft text-ink"
+                : "border-border/60 bg-surface/70 hover:border-glacier/40 hover:bg-glacier-soft/50 hover:text-ink",
+            )}
+          >
+            <span>
+              Storm days:{" "}
+              <strong className="font-semibold text-ink">
+                {summary.stormDayCount} of {dayCount}
+              </strong>
+            </span>
+          </button>
+        ) : (
+          <span>
+            Storm days:{" "}
+            <strong className="font-semibold text-ink">
+              {summary.stormDayCount} of {dayCount}
+            </strong>
+          </span>
+        ))}
       {summary.totalOvernightSnowCm >= 1 && (
         <span className="inline-flex items-center gap-1">
           <Moon className="h-3 w-3 text-glacier" aria-hidden="true" />
@@ -375,7 +403,7 @@ const DailyRowItem = memo(function DailyRowItem({
   return <div className={rowClassName}>{rowContent}</div>;
 });
 
-export function DailyForecastList({
+export const DailyForecastList = memo(function DailyForecastList({
   daily,
   unit,
   selectedDate = null,
@@ -383,12 +411,23 @@ export function DailyForecastList({
   availableHourlyDates,
 }: DailyForecastListProps) {
   const [horizon, setHorizon] = useState<HorizonWindow>("7d");
+  const [snowDaysOnly, setSnowDaysOnly] = useState(false);
+  const handleToggleSnowDaysOnly = useCallback(() => setSnowDaysOnly((prev) => !prev), []);
   const hasExtended = daily.length > 7;
   const visibleDays = useMemo(
     () => (horizon === "7d" ? daily.slice(0, 7) : daily),
     [daily, horizon],
   );
   const summary = useMemo(() => summarizeDailyOutlook(visibleDays), [visibleDays]);
+  const effectiveSnowDaysOnly =
+    snowDaysOnly && summary.stormDayCount > 0 && summary.stormDayCount < visibleDays.length;
+  const displayedDays = useMemo(
+    () =>
+      effectiveSnowDaysOnly
+        ? visibleDays.filter((day) => day.snow.p50Cm >= STORM_DAY_THRESHOLD_CM)
+        : visibleDays,
+    [effectiveSnowDaysOnly, visibleDays],
+  );
   const tempSpan = Math.max(1, summary.maxTempC - summary.minTempC);
 
   if (daily.length === 0) {
@@ -449,10 +488,12 @@ export function DailyForecastList({
               summary.maxGustDayDate &&
               (!availableHourlyDates || availableHourlyDates.has(summary.maxGustDayDate)),
           )}
+          snowDaysOnly={effectiveSnowDaysOnly}
+          onToggleSnowDaysOnly={handleToggleSnowDaysOnly}
           onSelectDay={onSelectDay}
         />
         <div className="divide-y divide-border/60 border-t border-border/60">
-          {visibleDays.map((day, idx) => {
+          {displayedDays.map((day, idx) => {
             const isHourlyAvailable =
               Boolean(onSelectDay) &&
               (!availableHourlyDates || availableHourlyDates.has(day.date));
@@ -476,4 +517,4 @@ export function DailyForecastList({
       </CardContent>
     </Card>
   );
-}
+});
