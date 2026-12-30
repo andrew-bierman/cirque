@@ -3,6 +3,11 @@ import { Elysia } from "elysia";
 import { getRequestRuntime } from "./runtime";
 import { resolveEngineVersion } from "../version";
 
+const HEALTH_DATA_SOURCES = [
+  "Open-Meteo (ECMWF IFS, NOAA HRRR, NOAA NBM, DWD ICON, NOAA GFS)",
+  "USDA NRCS SNOTEL AWDB",
+] as const;
+
 export function createHealthRouter() {
   return new Elysia({ prefix: "/v1/health", aot: false }).get("/", () => {
     const { env } = getRequestRuntime();
@@ -16,10 +21,7 @@ export function createHealthRouter() {
       version: resolveEngineVersion(env),
       mlModelVersion: env.ML_MODEL_VERSION ?? CIRQUE_HEALTH_MODEL_VERSION,
       timestamp: new Date().toISOString(),
-      dataSources: [
-        "Open-Meteo (ECMWF IFS, NOAA HRRR, NOAA NBM, DWD ICON, NOAA GFS)",
-        "USDA NRCS SNOTEL AWDB",
-      ],
+      dataSources: HEALTH_DATA_SOURCES,
       bindings: {
         d1: Boolean(env.DB),
         r2: Boolean(env.FORECAST_BUCKET),

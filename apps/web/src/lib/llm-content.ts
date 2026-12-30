@@ -42,17 +42,22 @@ interface PageRouteSpec {
   title: string;
   description: string;
   section: "docs" | "live" | "meta";
+  isStatic?: boolean;
   indexLabel?: string;
   indexSummary?: string;
   build: (ctx: PageBuildContext) => Promise<StructuredPageDoc> | StructuredPageDoc;
 }
+
+const RESORT_BY_SLUG = new Map<string, ResortCatalogItem>(
+  RESORTS_CATALOG.map((item) => [item.slug, item]),
+);
 
 function canonicalFor(pagePath: string): string {
   return `${SITE_ORIGIN}${pagePath === "/" ? "" : pagePath}`;
 }
 
 function findResort(slug: string): ResortCatalogItem | undefined {
-  return RESORTS_CATALOG.find((item) => item.slug === slug);
+  return RESORT_BY_SLUG.get(slug);
 }
 
 async function fetchJsonSafe<T = unknown>(url: string, timeoutMs = 3500): Promise<T | null> {
@@ -94,6 +99,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     description:
       "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands. Free, open-source, and verified against SNOTEL.",
     section: "meta",
+    isStatic: true,
     build: () => {
       const { conus2025, conus2026Unseen, globalV4 } = CIRQUE_BENCHMARKS;
       return {
@@ -139,6 +145,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     title: "Cirque Research — White Paper & Engineering Overview",
     description: `${CIRQUE_MODEL_DISPLAY_NAME} research white paper, statistical baselines, Diebold-Mariano significance tests, and engineering architecture.`,
     section: "docs",
+    isStatic: true,
     indexLabel: "Technical White Paper & Engineering Overview",
     indexSummary: `Full ${CIRQUE_MODEL_DISPLAY_NAME} research paper, Diebold-Mariano significance tests, feature ablations, and architecture.`,
     build: () => {
@@ -257,6 +264,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     description:
       "How Cirque combines multi-model NWP consensus with learned snow-liquid ratios across Base, Mid, and Summit elevations.",
     section: "docs",
+    isStatic: true,
     indexLabel: "About Cirque",
     indexSummary: "Data sources, open-source licenses, and physical modeling summary.",
     build: () => ({
@@ -302,6 +310,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     description:
       "Cirque privacy commitments: no tracking cookies, no data brokers, public weather telemetry only.",
     section: "meta",
+    isStatic: true,
     build: () => ({
       path: "/privacy",
       canonicalUrl: canonicalFor("/privacy"),
@@ -388,6 +397,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     title: "Compare Mountain Resorts — Cirque",
     description: "Side-by-side multi-resort snowfall, wind, and temperature comparison.",
     section: "live",
+    isStatic: true,
     indexLabel: "Compare Resorts",
     indexSummary: "Multi-resort forecast comparison.",
     build: () => ({
@@ -410,6 +420,7 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
     description:
       "Interactive map of Cirque-monitored mountain resorts with Base, Mid, and Summit coordinates.",
     section: "live",
+    isStatic: true,
     indexLabel: "Global Resort Map & Catalog",
     indexSummary: "Full resort metadata and elevation bands.",
     build: () => ({
@@ -442,6 +453,9 @@ const PAGE_REGISTRY: readonly PageRouteSpec[] = [
 ];
 
 const PAGE_MAP = new Map<string, PageRouteSpec>(PAGE_REGISTRY.map((spec) => [spec.path, spec]));
+const staticPageDocCache = new Map<string, LlmPageDocument>();
+let cachedLlmsTxtIndex: string | undefined;
+let cachedLlmsFullTxt: string | undefined;
 
 export function normalizePagePath(rawPathname: string): {
   pagePath: string;
@@ -501,8 +515,16 @@ export async function buildLlmPageDocument(
 ): Promise<LlmPageDocument | null> {
   const spec = PAGE_MAP.get(pagePath);
   if (spec) {
+    if (spec.isStatic) {
+      const cached = staticPageDocCache.get(pagePath);
+      if (cached) return cached;
+    }
     const structured = await spec.build({ apiOrigin });
-    return toLlmDocument(structured);
+    const doc = toLlmDocument(structured);
+    if (spec.isStatic) {
+      staticPageDocCache.set(pagePath, doc);
+    }
+    return doc;
   }
 
   if (pagePath.startsWith("/forecast/")) {
@@ -557,11 +579,14 @@ export function formatLlmResponse(doc: LlmPageDocument, format: LlmFormat): Resp
 }
 
 export function buildLlmsTxtIndex(): string {
+  if (cachedLlmsTxtIndex !== undefined) {
+    return cachedLlmsTxtIndex;
+  }
   const featuredResorts = RESORTS_CATALOG.filter((r) => r.featured).slice(0, 12);
   const docsEntries = PAGE_REGISTRY.filter((p) => p.section === "docs" && p.indexLabel);
   const liveEntries = PAGE_REGISTRY.filter((p) => p.section === "live" && p.indexLabel);
 
-  return [
+  cachedLlmsTxtIndex = [
     "# Cirque",
     "",
     `> Elevation-calibrated mountain snowfall forecasting across Base, Mid, and Summit bands, powered by free public NWP models and ${CIRQUE_MODEL_DISPLAY_NAME} distilled quantile ML.`,
@@ -584,10 +609,14 @@ export function buildLlmsTxtIndex(): string {
     ),
     "",
   ].join("\n");
+  return cachedLlmsTxtIndex;
 }
 
 export function buildLlmsFullTxt(): string {
-  return [
+  if (cachedLlmsFullTxt !== undefined) {
+    return cachedLlmsFullTxt;
+  }
+  cachedLlmsFullTxt = [
     buildLlmsTxtIndex(),
     "---",
     "",
@@ -598,4 +627,5 @@ export function buildLlmsFullTxt(): string {
     engineeringOverviewMarkdown.trim(),
     "",
   ].join("\n");
+  return cachedLlmsFullTxt;
 }

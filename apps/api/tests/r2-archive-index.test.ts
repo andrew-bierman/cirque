@@ -60,5 +60,23 @@ describe("GET /v1/accuracy/archive", () => {
       {},
     );
     expect(missingDate.status).toBe(400);
+
+    const badKind = await app.fetch(
+      new Request("http://localhost/v1/accuracy/archive?kind=unknown"),
+      {},
+    );
+    expect(badKind.status).toBe(400);
+
+    const badLimit = await app.fetch(
+      new Request("http://localhost/v1/accuracy/archive?limit=0x10"),
+      {},
+    );
+    expect(badLimit.status).toBe(400);
+
+    const badResort = await app.fetch(
+      new Request("http://localhost/v1/accuracy/archive?date=2026-12-29&resort=bad!slug"),
+      {},
+    );
+    expect(badResort.status).toBe(400);
   });
 });

@@ -18,7 +18,25 @@ export const BASE_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "X-Frame-Options": "DENY",
 };
 
+const BASE_SECURITY_HEADER_ENTRIES = Object.entries(BASE_SECURITY_HEADERS);
 const HSTS_HEADER = "max-age=31536000; includeSubDomains";
+const LLMS_TXT_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "Cache-Control": "public, max-age=3600",
+};
+
+function isHttpsRequestUrl(url: string): boolean {
+  if (url.length >= 6 && (url[0] === "h" || url[0] === "H")) {
+    const prefix = url.slice(0, 6).toLowerCase();
+    if (prefix === "https:") return true;
+    if (prefix.startsWith("http:")) return false;
+  }
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Attach baseline security headers without clobbering stricter downstream headers,
@@ -29,20 +47,17 @@ export async function applySecurityHeaders(
   request: Request,
 ): Promise<Response> {
   const headers = new Headers(response.headers);
-  for (const [key, value] of Object.entries(BASE_SECURITY_HEADERS)) {
+  for (let i = 0; i < BASE_SECURITY_HEADER_ENTRIES.length; i++) {
+    const [key, value] = BASE_SECURITY_HEADER_ENTRIES[i]!;
     if (!headers.has(key)) {
       headers.set(key, value);
     }
   }
-  try {
-    if (
-      new URL(request.url).protocol === "https:" &&
-      !headers.has("Strict-Transport-Security")
-    ) {
-      headers.set("Strict-Transport-Security", HSTS_HEADER);
-    }
-  } catch {
-    // Ignore malformed request URLs; keep non-HSTS security headers.
+  if (
+    isHttpsRequestUrl(request.url) &&
+    !headers.has("Strict-Transport-Security")
+  ) {
+    headers.set("Strict-Transport-Security", HSTS_HEADER);
   }
 
   if (request.method === "HEAD") {
@@ -67,23 +82,18 @@ export async function handleWebRequest(
 ): Promise<Response> {
   if (request.method === "GET" || request.method === "HEAD") {
     const url = new URL(request.url);
+    const isHead = request.method === "HEAD";
     if (url.pathname === "/llms.txt") {
-      const response = new Response(buildLlmsTxtIndex(), {
+      const response = new Response(isHead ? null : buildLlmsTxtIndex(), {
         status: 200,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "public, max-age=3600",
-        },
+        headers: LLMS_TXT_HEADERS,
       });
       return applySecurityHeaders(response, request);
     }
     if (url.pathname === "/llms-full.txt") {
-      const response = new Response(buildLlmsFullTxt(), {
+      const response = new Response(isHead ? null : buildLlmsFullTxt(), {
         status: 200,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "public, max-age=3600",
-        },
+        headers: LLMS_TXT_HEADERS,
       });
       return applySecurityHeaders(response, request);
     }

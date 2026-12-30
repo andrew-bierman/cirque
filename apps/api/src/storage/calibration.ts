@@ -1,4 +1,4 @@
-import { getResortBySlug } from "@cirque/contracts";
+import { RESORTS_CATALOG } from "@cirque/contracts";
 import {
   type CalibrationObservationRecord,
   type FitOnlineCalibrationOptions,
@@ -37,9 +37,24 @@ export function clearCalibrationMemoryCache(): void {
 const CALIBRATION_LOOKBACK_DAYS = 90;
 const CALIBRATION_QUERY_LIMIT = 2000;
 
+let snotelStationSlugs: ReadonlySet<string> | undefined;
+
+function getSnotelStationSlugs(): ReadonlySet<string> {
+  if (!snotelStationSlugs) {
+    const slugs = new Set<string>();
+    for (const resort of RESORTS_CATALOG) {
+      if (hasSnotelStation(resort)) {
+        slugs.add(resort.slug);
+      }
+    }
+    snotelStationSlugs = slugs;
+  }
+  return snotelStationSlugs;
+}
+
 async function readVerificationRecordsForCalibration(
   env: Env,
-  options?: { nowMs?: number; maxAgeDays?: number; limit?: number },
+  options?: { nowMs?: number; maxAgeDays?: number; limit?: number; stationOnly?: boolean },
 ): Promise<CalibrationObservationRecord[]> {
   if (!env.DB) return [];
   const nowMs = options?.nowMs ?? Date.now();
@@ -68,10 +83,13 @@ async function readVerificationRecordsForCalibration(
     .orderBy(desc(forecastLedger.targetWindowEnd))
     .limit(options?.limit ?? CALIBRATION_QUERY_LIMIT);
 
-  return rows.map((row) => {
-    const resort = getResortBySlug(row.resortSlug);
-    const truthSource = resort && hasSnotelStation(resort) ? "station" : "model_analysis";
-    return {
+  const stationSlugs = getSnotelStationSlugs();
+  const stationOnly = options?.stationOnly === true;
+  const records: CalibrationObservationRecord[] = [];
+  for (const row of rows) {
+    const isStation = stationSlugs.has(row.resortSlug);
+    if (stationOnly && !isStation) continue;
+    records.push({
       resortSlug: row.resortSlug,
       horizonHours: Number(row.horizonHours),
       issuedAt: row.issuedAt,
@@ -84,10 +102,11 @@ async function readVerificationRecordsForCalibration(
       cirqueP90Cm: Number(row.cirqueP90Cm),
       withinP10P90: Boolean(row.withinP10P90),
       rawModelErrors: parseNumericRecord(row.rawModelErrorsJson),
-      truthSource,
+      truthSource: isStation ? "station" : "model_analysis",
       edgeModelVersion: row.edgeModelVersion,
-    };
-  });
+    });
+  }
+  return records;
 }
 
 /**
@@ -121,9 +140,10 @@ export async function loadResortCalibrationProfiles(
   const loadPromise = (async (): Promise<Map<string, OnlineCalibrationProfile>> => {
     try {
       const records = await readVerificationRecordsForCalibration(env, {
-      nowMs,
-      maxAgeDays: options?.maxAgeDays ?? CALIBRATION_LOOKBACK_DAYS,
-    });
+        nowMs,
+        maxAgeDays: options?.maxAgeDays ?? CALIBRATION_LOOKBACK_DAYS,
+        stationOnly: true,
+      });
     const byResort = new Map<string, CalibrationObservationRecord[]>();
     for (const record of records) {
       if (record.truthSource !== "station") continue;
