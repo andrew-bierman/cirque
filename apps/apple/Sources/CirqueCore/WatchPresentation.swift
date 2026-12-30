@@ -60,16 +60,33 @@ public struct WatchDashboardContent: Sendable, Equatable {
         if let dashboard {
             return Array(dashboard.leaders.prefix(topSnowLimit))
         }
-        let ranked = compareItems.sorted { lhs, rhs in
-            if lhs.snow7d.p50Cm != rhs.snow7d.p50Cm {
-                return lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
+        guard !compareItems.isEmpty else { return [] }
+        var top: [CompareResortItem] = []
+        top.reserveCapacity(min(compareItems.count, topSnowLimit))
+        for candidate in compareItems {
+            if top.count == topSnowLimit, !ranksBefore(candidate, top[topSnowLimit - 1]) {
+                continue
             }
-            if lhs.powderScore != rhs.powderScore {
-                return lhs.powderScore > rhs.powderScore
+            var insertAt = top.count
+            while insertAt > 0 && ranksBefore(candidate, top[insertAt - 1]) {
+                insertAt -= 1
             }
-            return lhs.slug < rhs.slug
+            if top.count == topSnowLimit {
+                top.removeLast()
+            }
+            top.insert(candidate, at: insertAt)
         }
-        return Array(ranked.prefix(topSnowLimit))
+        return top
+    }
+
+    private static func ranksBefore(_ lhs: CompareResortItem, _ rhs: CompareResortItem) -> Bool {
+        if lhs.snow7d.p50Cm != rhs.snow7d.p50Cm {
+            return lhs.snow7d.p50Cm > rhs.snow7d.p50Cm
+        }
+        if lhs.powderScore != rhs.powderScore {
+            return lhs.powderScore > rhs.powderScore
+        }
+        return lhs.slug < rhs.slug
     }
 }
 

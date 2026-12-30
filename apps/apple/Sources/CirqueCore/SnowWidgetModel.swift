@@ -196,8 +196,17 @@ public struct SnowWidgetModel: Sendable, Equatable {
     /// WidgetKit may refresh late, and a frozen "1h ago" would understate the real age.
     public func timelineDates(from now: Date) -> [Date] {
         guard let updatedAt else { return [now] }
-        let steps = stride(from: Self.hour, through: Self.maximumAge, by: Self.hour)
-        return [now] + steps.map { updatedAt.addingTimeInterval($0) }.filter { $0 > now }
+        var dates: [Date] = [now]
+        dates.reserveCapacity(Int(Self.maximumAge / Self.hour) + 1)
+        var offset = Self.hour
+        while offset <= Self.maximumAge {
+            let candidate = updatedAt.addingTimeInterval(offset)
+            if candidate > now {
+                dates.append(candidate)
+            }
+            offset += Self.hour
+        }
+        return dates
     }
 
     // MARK: Text
@@ -403,8 +412,19 @@ public struct SnowWidgetCatalog: Sendable {
     /// Resolves configured slugs. The system asks on every timeline reload, so the network is
     /// only used for slugs the bundled catalog does not know.
     public func resorts(for slugs: [String]) async -> [SnowWidgetResort] {
-        if !slugs.contains(where: { Self.cachedBundledIndex[$0] == nil }) {
-            return slugs.map { Self.cachedBundledIndex[$0] ?? SnowWidgetResort(unlistedSlug: $0) }
+        var resolved: [SnowWidgetResort] = []
+        resolved.reserveCapacity(slugs.count)
+        var missingAny = false
+        for slug in slugs {
+            if let resort = Self.cachedBundledIndex[slug] {
+                resolved.append(resort)
+            } else {
+                missingAny = true
+                break
+            }
+        }
+        if !missingAny {
+            return resolved
         }
         var known = Self.cachedBundledIndex
         known.merge(Self.index(await resorts())) { bundled, _ in bundled }
