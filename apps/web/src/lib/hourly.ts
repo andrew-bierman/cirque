@@ -31,6 +31,33 @@ export function formatCompassDirection(deg: number): string {
 
 const ZONE_SUFFIX = /(Z|[+-]\d{2}:?\d{2})$/;
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
+/** Serialized option keys, memoized per options object so hot loops never re-stringify. */
+const optionsKeyCache = new WeakMap<object, string>();
+/** Bounded memo of fully formatted strings: hour strips re-format the same ~168 stamps per render. */
+const formattedCache = new Map<string, string>();
+const FORMATTED_CACHE_LIMIT = 4096;
+
+function optionsKey(options: Intl.DateTimeFormatOptions): string {
+  let key = optionsKeyCache.get(options);
+  if (key === undefined) {
+    key = JSON.stringify(options);
+    optionsKeyCache.set(options, key);
+  }
+  return key;
+}
+
+const DATE_KEY_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+};
+const WEEKDAY_OPTIONS: Intl.DateTimeFormatOptions = { weekday: "short" };
+const HOUR_OPTIONS: Intl.DateTimeFormatOptions = { hour: "numeric" };
+const HOUR_WITH_DAY_OPTIONS: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+};
 
 /**
  * Formats a forecast timestamp in the resort's timezone. The API passes Open-Meteo's
@@ -45,13 +72,20 @@ export function formatResortTime(
 ): string {
   const isWallClock = isoTime.includes("T") && !ZONE_SUFFIX.test(isoTime);
   const timeZone = isWallClock ? "UTC" : timezone;
-  const key = `${locale}|${timeZone}|${JSON.stringify(options)}`;
+  const key = `${locale}|${timeZone}|${optionsKey(options)}`;
+  const resultKey = `${key}|${isoTime}`;
+  const cached = formattedCache.get(resultKey);
+  if (cached !== undefined) return cached;
   let formatter = formatterCache.get(key);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone });
     formatterCache.set(key, formatter);
   }
-  return formatter.format(new Date(isWallClock ? `${isoTime}Z` : isoTime));
+  // Throws RangeError on unparseable input, so failures are never cached.
+  const result = formatter.format(new Date(isWallClock ? `${isoTime}Z` : isoTime));
+  if (formattedCache.size >= FORMATTED_CACHE_LIMIT) formattedCache.clear();
+  formattedCache.set(resultKey, result);
+  return result;
 }
 
 export function getLocalDateKey(isoTime: string, timezone: string): string {
@@ -59,7 +93,7 @@ export function getLocalDateKey(isoTime: string, timezone: string): string {
     return formatResortTime(
       isoTime,
       timezone,
-      { year: "numeric", month: "2-digit", day: "2-digit" },
+      DATE_KEY_OPTIONS,
       "en-CA",
     );
   } catch {
@@ -72,7 +106,7 @@ export function getDayShortLabel(isoTime: string, timezone: string, isFirstDay: 
     return "Today";
   }
   try {
-    return formatResortTime(isoTime, timezone, { weekday: "short" });
+    return formatResortTime(isoTime, timezone, WEEKDAY_OPTIONS);
   } catch {
     return isoTime.slice(5, 10);
   }
@@ -88,7 +122,7 @@ const UNKNOWN_TIME_LABEL = "—";
 
 export function formatHourShort(isoTime: string, timezone: string): string {
   try {
-    return formatResortTime(isoTime, timezone, { hour: "numeric" });
+    return formatResortTime(isoTime, timezone, HOUR_OPTIONS);
   } catch {
     return toUtcIsoOrNull(isoTime)?.slice(11, 16) ?? UNKNOWN_TIME_LABEL;
   }
@@ -96,11 +130,7 @@ export function formatHourShort(isoTime: string, timezone: string): string {
 
 export function formatHourWithDay(isoTime: string, timezone: string): string {
   try {
-    return formatResortTime(isoTime, timezone, {
-      weekday: "short",
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    return formatResortTime(isoTime, timezone, HOUR_WITH_DAY_OPTIONS);
   } catch {
     return toUtcIsoOrNull(isoTime)?.slice(0, 16).replace("T", " ") ?? UNKNOWN_TIME_LABEL;
   }
