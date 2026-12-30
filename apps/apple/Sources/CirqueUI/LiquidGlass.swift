@@ -1,6 +1,37 @@
 import SwiftUI
 
+/// Centralizes Reduce Motion animation gating so interactive transitions degrade cleanly for accessibility.
+public enum CirqueMotionPolicy: Sendable, Equatable {
+    public static func shouldAnimate(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+}
+
+/// Applies numeric text content transitions with `.snappy` animation when Reduce Motion is disabled.
+public struct CirqueNumericTransitionModifier<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    public let value: V
+
+    public init(value: V) {
+        self.value = value
+    }
+
+    public func body(content: Content) -> some View {
+        if CirqueMotionPolicy.shouldAnimate(reduceMotion: reduceMotion) {
+            content
+                .contentTransition(.numericText())
+                .animation(.snappy, value: value)
+        } else {
+            content
+        }
+    }
+}
+
 public extension View {
+    func cirqueNumericTransition<V: Equatable>(value: V) -> some View {
+        modifier(CirqueNumericTransitionModifier(value: value))
+    }
+
     func cirqueGlassCard(cornerRadius: CGFloat = 16) -> some View {
         background(cirqueSystemGroupedCardColor)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))

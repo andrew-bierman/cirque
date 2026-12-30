@@ -144,14 +144,15 @@ public struct DashboardView: View {
                 }
 
                 if let dashboard {
+                    let missingResorts = store.dashboardResortsWithoutForecast
                     stormSummaryCard(dashboard)
                         .column(.leading)
                     savedMountainsCard(savedItems, now: now)
                         .column(.leading)
                     stormLeadersCard(dashboard, now: now)
                         .column(.trailing)
-                    if !store.dashboardResortsWithoutForecast.isEmpty {
-                        unavailableResortsCard(store.dashboardResortsWithoutForecast)
+                    if !missingResorts.isEmpty {
+                        unavailableResortsCard(missingResorts)
                             .column(.trailing)
                     }
                 }
@@ -231,32 +232,16 @@ public struct DashboardView: View {
     }
 
     private func activeAlertRow(_ match: PowderAlertMatch) -> some View {
-        Button {
+        let row = DashboardActiveAlertRow(
+            resortName: match.resortName,
+            subtitle: "\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))",
+            snowText: store.formatSnow(match.snow24hCm)
+        )
+        return Button {
             onSelectResort?(match.resortSlug)
         } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(match.resortName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text("\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Text(store.formatSnow(match.snow24hCm))
-                    .font(.subheadline.weight(.bold).monospacedDigit())
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Color.cyan.opacity(0.16), in: Capsule())
-                    .foregroundStyle(.cyan)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
+            row.equatable()
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("dashboard-alert-\(match.resortSlug)")
@@ -572,5 +557,36 @@ private struct DashboardMountainRowLabel: View, Equatable {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(color)
             .accessibilityLabel("\(risk.displayName) wind hold risk")
+    }
+}
+
+private struct DashboardActiveAlertRow: View, Equatable {
+    let resortName: String
+    let subtitle: String
+    let snowText: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(resortName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Text(snowText)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .cirqueGlassSurface(in: Capsule(), tint: .cyan)
+                .foregroundStyle(.cyan)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
     }
 }
