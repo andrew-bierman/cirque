@@ -364,7 +364,7 @@ const DensitySlrChartCanvas = memo(function DensitySlrChartCanvas({
   );
 });
 
-export function ElevationProfileChart({
+function ElevationProfileChartView({
   forecast,
   selectedBand,
   unit,
@@ -499,3 +499,7 @@ export function ElevationProfileChart({
     </Card>
   );
 }
+
+/** See {@link SnowfallChart}: the minute tick must not walk the chart again. */
+export const ElevationProfileChart = memo(ElevationProfileChartView);
+ElevationProfileChart.displayName = "ElevationProfileChart";

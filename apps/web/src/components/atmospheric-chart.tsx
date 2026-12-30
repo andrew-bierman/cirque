@@ -359,7 +359,7 @@ function AtmosphericChartLegend({
   );
 }
 
-export function AtmosphericChart({
+function AtmosphericChartView({
   band,
   timezone,
   unit,
@@ -473,3 +473,7 @@ export function AtmosphericChart({
     </Card>
   );
 }
+
+/** See {@link SnowfallChart}: the minute tick must not walk the chart again. */
+export const AtmosphericChart = memo(AtmosphericChartView);
+AtmosphericChart.displayName = "AtmosphericChart";

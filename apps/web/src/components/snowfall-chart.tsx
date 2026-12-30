@@ -203,7 +203,7 @@ const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
   );
 });
 
-export function SnowfallChart({
+function SnowfallChartView({
   band,
   timezone,
   unit,
@@ -376,3 +376,10 @@ export function SnowfallChart({
     </Card>
   );
 }
+
+/**
+ * The forecast page keeps a clock that ticks once a minute. Memoizing the whole chart
+ * keeps that tick from walking the chart, its data table, and its Recharts tree again.
+ */
+export const SnowfallChart = memo(SnowfallChartView);
+SnowfallChart.displayName = "SnowfallChart";
