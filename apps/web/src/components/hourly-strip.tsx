@@ -7,6 +7,7 @@ import {
 } from "@/components/hourly-card";
 import { StormWavePills } from "@/components/storm-wave-pills";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { preferredScrollBehavior } from "@/lib/a11y";
 import {
   FORECAST_HORIZONS,
   type ForecastHorizon,
@@ -229,11 +230,11 @@ export function HourlyStrip({
         `[data-hour-time="${CSS.escape(targetHour)}"]`,
       );
       if (btn) {
-        btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+        btn.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "center" });
         return;
       }
     }
-    el.scrollTo({ left: 0, behavior: "smooth" });
+    el.scrollTo({ left: 0, behavior: preferredScrollBehavior() });
   }, [horizon, selectedDate, effectiveSelectedHourTime]);
 
   const activeDaySummary = selectedDate
@@ -266,7 +267,7 @@ export function HourlyStrip({
     );
     if (btn) {
       pendingScrollHourRef.current = null;
-      btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      btn.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "center" });
     }
   };
 
@@ -274,7 +275,7 @@ export function HourlyStrip({
     const el = scrollRef.current;
     if (!el) return;
     const distance = Math.max(240, Math.round(el.clientWidth * 0.72));
-    el.scrollBy({ left: direction * distance, behavior: "smooth" });
+    el.scrollBy({ left: direction * distance, behavior: preferredScrollBehavior() });
   };
 
   const handleStripKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -289,7 +290,7 @@ export function HourlyStrip({
       `[data-hour-time="${CSS.escape(targetPt.time)}"]`,
     );
     btn?.focus({ preventScroll: true });
-    btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    btn?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "nearest" });
   };
 
   const firstTime = hourly[0]?.time;

@@ -1,3 +1,4 @@
+import { getFocusableElements, trapTabKey } from "@/lib/a11y";
 import { Button } from "@/components/ui/button";
 import { BASEMAP_OPTIONS, type BasemapMode } from "@/lib/map-helpers";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,7 @@ import {
   Snowflake,
   X,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 
 interface LayerToggleItem {
   key: string;
@@ -184,31 +185,42 @@ function buildMapLayerSections({
 }
 
 function MapLayersDrawer({
+  drawerRef,
+  closeButtonRef,
   basemap,
   layerSections,
   onCloseLayers,
   onSelectBasemap,
 }: {
+  drawerRef: RefObject<HTMLDialogElement | null>;
+  closeButtonRef: RefObject<HTMLButtonElement | null>;
   basemap: BasemapMode;
   layerSections: Array<{ title: string; items: LayerToggleItem[] }>;
   onCloseLayers: () => void;
   onSelectBasemap: (mode: BasemapMode) => void;
 }) {
   return (
-    <div
+    <dialog
+      open
+      ref={drawerRef}
       id="map-layers-drawer"
       data-testid="map-layers-drawer"
-      role="region"
-      aria-label="Map layers"
-      className="pointer-events-auto max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
+      aria-labelledby="map-layers-title"
+      onKeyDown={(event) => {
+        trapTabKey(event, drawerRef.current);
+      }}
+      className="pointer-events-auto static m-0 text-ink max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
     >
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold tracking-wide text-ink uppercase">Map Layers</span>
+        <span id="map-layers-title" className="text-xs font-semibold tracking-wide text-ink uppercase">
+          Map Layers
+        </span>
         <button
+          ref={closeButtonRef}
           type="button"
           onClick={onCloseLayers}
           aria-label="Close layers drawer"
-          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -275,7 +287,7 @@ function MapLayersDrawer({
           </div>
         </div>
       ))}
-    </div>
+    </dialog>
   );
 }
 
@@ -294,6 +306,29 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
     activeOverlayCount,
   } = props;
   const layerSections = buildMapLayerSections(props);
+  const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLDialogElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasLayersOpenRef = useRef(layersOpen);
+
+  useEffect(() => {
+    if (layersOpen && !wasLayersOpenRef.current) {
+      const raf = window.requestAnimationFrame(() => {
+        const target = closeButtonRef.current ?? getFocusableElements(drawerRef.current)[0];
+        target?.focus();
+      });
+      wasLayersOpenRef.current = true;
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (!layersOpen && wasLayersOpenRef.current) {
+      wasLayersOpenRef.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || layersOverlayRef.current?.contains(active)) {
+        toggleButtonRef.current?.focus();
+      }
+    }
+    return undefined;
+  }, [layersOpen, layersOverlayRef]);
 
   return (
     <div
@@ -349,6 +384,7 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
         )}
 
         <Button
+          ref={toggleButtonRef}
           data-testid="map-layers-toggle"
           variant={layersOpen ? "primary" : "outline"}
           size="sm"
@@ -375,6 +411,8 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
 
       {layersOpen && (
         <MapLayersDrawer
+          drawerRef={drawerRef}
+          closeButtonRef={closeButtonRef}
           basemap={basemap}
           layerSections={layerSections}
           onCloseLayers={onCloseLayers}
