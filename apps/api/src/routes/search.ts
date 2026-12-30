@@ -6,7 +6,11 @@ import {
 import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { getWaitUntil } from "./runtime";
 
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
@@ -48,21 +52,33 @@ const CURATED_SEARCH_INDEX: readonly IndexedCuratedSearchEntry[] = RESORTS_CATAL
   }),
 }));
 
+const EMPTY_SEARCH_RESULTS: SearchLocationResult[] = [];
+markImmutableJsonPayload(EMPTY_SEARCH_RESULTS, "[]");
+
+const SINGLE_CHAR_SEARCH_CACHE = new Map<string, SearchLocationResult[]>();
+
 interface GeocodingCacheEntry {
-  locations: SearchLocationResult[];
+  entries: NormalizedSearchEntry[];
+  expiresAt: number;
+}
+
+interface SearchResponseCacheEntry {
+  results: SearchLocationResult[];
   expiresAt: number;
 }
 
 type GeocodingFetchOutcome =
-  | { degraded: false; locations: SearchLocationResult[] }
-  | { degraded: true; locations: SearchLocationResult[] };
+  | { degraded: false; entries: NormalizedSearchEntry[]; expiresAt: number }
+  | { degraded: true; entries: NormalizedSearchEntry[] };
 
 let geocodingMemoryCaches = new WeakMap<object, Map<string, GeocodingCacheEntry>>();
 let geocodingInFlight = new WeakMap<object, Map<string, Promise<GeocodingFetchOutcome>>>();
+let searchResponseCaches = new WeakMap<object, Map<string, SearchResponseCacheEntry>>();
 
 export function clearSearchGeocodingCache(): void {
   geocodingMemoryCaches = new WeakMap();
   geocodingInFlight = new WeakMap();
+  searchResponseCaches = new WeakMap();
 }
 
 function getDefaultCacheApi(): Cache | null {
@@ -87,10 +103,10 @@ function getScopedMap<T>(store: WeakMap<object, Map<string, T>>, scope: object):
   return map;
 }
 
-function setBoundedGeocodingCacheEntry(
-  cache: Map<string, GeocodingCacheEntry>,
+function setBoundedTtlMapEntry<T extends { expiresAt: number }>(
+  cache: Map<string, T>,
   key: string,
-  entry: GeocodingCacheEntry,
+  entry: T,
   now: number,
 ): void {
   cache.delete(key);
@@ -167,9 +183,10 @@ function isDuplicateLocation(
   );
 }
 
-function parseGeocodingLocations(items: OpenMeteoGeocodingResult[]): SearchLocationResult[] {
-  const locations: SearchLocationResult[] = [];
-  for (const item of items) {
+function parseGeocodingEntries(items: OpenMeteoGeocodingResult[]): NormalizedSearchEntry[] {
+  const entries: NormalizedSearchEntry[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     // One malformed entry must not throw out of the loop and drop every valid global match.
     if (!item || typeof item !== "object") continue;
     const parsed = SearchLocationResultSchema.safeParse({
@@ -183,10 +200,10 @@ function parseGeocodingLocations(items: OpenMeteoGeocodingResult[]): SearchLocat
       isCurated: false,
     });
     if (parsed.success) {
-      locations.push(parsed.data);
+      entries.push(normalizeSearchEntry(parsed.data));
     }
   }
-  return locations;
+  return entries;
 }
 
 async function fetchGeocodingLocations(params: {
@@ -203,7 +220,7 @@ async function fetchGeocodingLocations(params: {
   if (cached && cached.expiresAt > now) {
     memCache.delete(queryLower);
     memCache.set(queryLower, cached);
-    return { degraded: false, locations: cached.locations };
+    return { degraded: false, entries: cached.entries, expiresAt: cached.expiresAt };
   }
   if (cached) {
     memCache.delete(queryLower);
@@ -223,20 +240,17 @@ async function fetchGeocodingLocations(params: {
         if (edgeMatch) {
           const edgeJson = (await edgeMatch.json()) as unknown;
           if (Array.isArray(edgeJson)) {
-            const locations: SearchLocationResult[] = [];
-            for (let i = 0; i < edgeJson.length; i++) {
+            const entries: NormalizedSearchEntry[] = [];
+            for (let i = 0; i < edgeJson.length; i += 1) {
               const parsed = SearchLocationResultSchema.safeParse(edgeJson[i]);
               if (parsed.success) {
-                locations.push(parsed.data);
+                entries.push(normalizeSearchEntry(parsed.data));
               }
             }
-            setBoundedGeocodingCacheEntry(
-              memCache,
-              queryLower,
-              { locations, expiresAt: Date.now() + GEOCODING_CACHE_TTL_MS },
-              Date.now(),
-            );
-            return { degraded: false, locations };
+            const loadedAt = Date.now();
+            const expiresAt = loadedAt + GEOCODING_CACHE_TTL_MS;
+            setBoundedTtlMapEntry(memCache, queryLower, { entries, expiresAt }, loadedAt);
+            return { degraded: false, entries, expiresAt };
           }
         }
       } catch {
@@ -257,27 +271,24 @@ async function fetchGeocodingLocations(params: {
       });
 
       if (!response.ok) {
-        return { degraded: true, locations: [] };
+        return { degraded: true, entries: [] };
       }
 
       const payload = (await response.json()) as OpenMeteoGeocodingPayload;
       // Open-Meteo omits `results` when nothing matches; only a non-object body is a failure.
       if (payload === null || typeof payload !== "object") {
-        return { degraded: true, locations: [] };
+        return { degraded: true, entries: [] };
       }
 
-      const locations = Array.isArray(payload.results)
-        ? parseGeocodingLocations(payload.results)
+      const entries = Array.isArray(payload.results)
+        ? parseGeocodingEntries(payload.results)
         : [];
       const fetchedAt = Date.now();
-      setBoundedGeocodingCacheEntry(
-        memCache,
-        queryLower,
-        { locations, expiresAt: fetchedAt + GEOCODING_CACHE_TTL_MS },
-        fetchedAt,
-      );
+      const expiresAt = fetchedAt + GEOCODING_CACHE_TTL_MS;
+      setBoundedTtlMapEntry(memCache, queryLower, { entries, expiresAt }, fetchedAt);
 
       if (cacheApi) {
+        const locations = entries.map((entry) => entry.location);
         const putTask = cacheApi
           .put(
             buildGeocodingCacheUrl(queryLower),
@@ -296,9 +307,9 @@ async function fetchGeocodingLocations(params: {
         }
       }
 
-      return { degraded: false, locations };
+      return { degraded: false, entries, expiresAt };
     } catch {
-      return { degraded: true, locations: [] };
+      return { degraded: true, entries: [] };
     }
   })().finally(() => {
     if (inFlight.get(queryLower) === loadPromise) {
@@ -329,15 +340,62 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         return respondWithConditionalJson({
           request,
           set,
-          payload: [] as SearchLocationResult[],
+          payload: EMPTY_SEARCH_RESULTS,
           cacheControl: EDGE_CACHE_CONTROL,
         });
       }
 
       const queryLower = q.toLowerCase();
+
+      if (q.length < 2) {
+        let cachedSingle = SINGLE_CHAR_SEARCH_CACHE.get(queryLower);
+        if (!cachedSingle) {
+          cachedSingle = [];
+          for (let i = 0; i < CURATED_SEARCH_INDEX.length; i += 1) {
+            const item = CURATED_SEARCH_INDEX[i]!;
+            if (
+              item.nameLower.includes(queryLower) ||
+              item.slugLower.includes(queryLower) ||
+              item.regionLower.includes(queryLower)
+            ) {
+              cachedSingle.push(item.location);
+            }
+          }
+          markImmutableJsonPayload(cachedSingle);
+          if (SINGLE_CHAR_SEARCH_CACHE.size < MAX_GEOCODING_CACHE_ENTRIES) {
+            SINGLE_CHAR_SEARCH_CACHE.set(queryLower, cachedSingle);
+          }
+        }
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: cachedSingle,
+          cacheControl: EDGE_CACHE_CONTROL,
+        });
+      }
+
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const responseCache = getScopedMap(searchResponseCaches, fetchFn);
+      const now = Date.now();
+      const cachedResponse = responseCache.get(queryLower);
+      if (cachedResponse && cachedResponse.expiresAt > now) {
+        responseCache.delete(queryLower);
+        responseCache.set(queryLower, cachedResponse);
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: cachedResponse.results,
+          cacheControl: EDGE_CACHE_CONTROL,
+        });
+      }
+      if (cachedResponse) {
+        responseCache.delete(queryLower);
+      }
+
       const matchedEntries: NormalizedSearchEntry[] = [];
       const results: SearchLocationResult[] = [];
-      for (const item of CURATED_SEARCH_INDEX) {
+      for (let i = 0; i < CURATED_SEARCH_INDEX.length; i += 1) {
+        const item = CURATED_SEARCH_INDEX[i]!;
         if (
           item.nameLower.includes(queryLower) ||
           item.slugLower.includes(queryLower) ||
@@ -348,16 +406,6 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         }
       }
 
-      if (q.length < 2) {
-        return respondWithConditionalJson({
-          request,
-          set,
-          payload: results,
-          cacheControl: EDGE_CACHE_CONTROL,
-        });
-      }
-
-      const fetchFn = deps?.fetchFn ?? fetch;
       const outcome = await fetchGeocodingLocations({
         query: q,
         queryLower,
@@ -371,10 +419,10 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         return results;
       }
 
-      for (let i = 0; i < outcome.locations.length; i++) {
-        const normalizedCandidate = normalizeSearchEntry(outcome.locations[i]!);
+      for (let i = 0; i < outcome.entries.length; i += 1) {
+        const normalizedCandidate = outcome.entries[i]!;
         let duplicate = false;
-        for (let j = 0; j < matchedEntries.length; j++) {
+        for (let j = 0; j < matchedEntries.length; j += 1) {
           if (isDuplicateLocation(matchedEntries[j]!, normalizedCandidate)) {
             duplicate = true;
             break;
@@ -384,6 +432,14 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         matchedEntries.push(normalizedCandidate);
         results.push(normalizedCandidate.location);
       }
+
+      markImmutableJsonPayload(results);
+      setBoundedTtlMapEntry(
+        responseCache,
+        queryLower,
+        { results, expiresAt: outcome.expiresAt },
+        Date.now(),
+      );
 
       return respondWithConditionalJson({
         request,

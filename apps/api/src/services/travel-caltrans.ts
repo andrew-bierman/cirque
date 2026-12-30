@@ -45,15 +45,19 @@ const COMMA_NBSP_RE = /[,\u00a0]/g;
 const MULTI_SPACE_RE = / +/g;
 const ACTIVE_R_CODE_RE = /^R-[123]$/;
 const PT_ZONES = ["-07:00", "-08:00"] as const;
+const MAX_PT_WALL_TIME_CACHE = 512;
+const ptWallTimeCache = new Map<string, number | null>();
 
-function timestamp(row: Row | undefined, dateName: string, timeName: string): number | null {
-  const date = row?.[dateName], time = row?.[timeName];
-  if (typeof date !== "string" || typeof time !== "string" ||
-    !DATE_RE.test(date) || !TIME_RE.test(time)) return null;
+function resolvePtWallTimeMs(date: string, time: string): number | null {
   const wallTime = `${date} ${time}`;
+  const cached = ptWallTimeCache.get(wallTime);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   let matchedMs = Number.NaN;
   let matchCount = 0;
-  for (let i = 0; i < PT_ZONES.length; i++) {
+  for (let i = 0; i < PT_ZONES.length; i += 1) {
     const ms = Date.parse(`${date}T${time}${PT_ZONES[i]}`);
     if (
       Number.isFinite(ms) &&
@@ -64,7 +68,22 @@ function timestamp(row: Row | undefined, dateName: string, timeName: string): nu
     }
   }
   // Fall-back duplicated times and impossible DST times stay unknown.
-  return matchCount === 1 ? matchedMs : null;
+  const resolved = matchCount === 1 ? matchedMs : null;
+  if (ptWallTimeCache.size >= MAX_PT_WALL_TIME_CACHE) {
+    const oldestKey = ptWallTimeCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      ptWallTimeCache.delete(oldestKey);
+    }
+  }
+  ptWallTimeCache.set(wallTime, resolved);
+  return resolved;
+}
+
+function timestamp(row: Row | undefined, dateName: string, timeName: string): number | null {
+  const date = row?.[dateName], time = row?.[timeName];
+  if (typeof date !== "string" || typeof time !== "string" ||
+    !DATE_RE.test(date) || !TIME_RE.test(time)) return null;
+  return resolvePtWallTimeMs(date, time);
 }
 
 export function parseCaltransCheckpoints(payload: unknown, now: number) {

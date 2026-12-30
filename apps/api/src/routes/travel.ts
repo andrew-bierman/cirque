@@ -2,7 +2,11 @@ import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { RuntimeDeps } from "../types";
 import { createCaltransProvider } from "../services/travel-caltrans";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { getRequestRuntime } from "./runtime";
 import {
   corridors,
@@ -16,6 +20,7 @@ const CORRIDOR_BY_ID = new Map<string, Corridor>(
   corridors.map((corridor) => [corridor.id, corridor]),
 );
 const CORRIDORS_LIST_PAYLOAD = { corridors };
+markImmutableJsonPayload(CORRIDORS_LIST_PAYLOAD);
 
 export function createTravelRouter(deps?: RuntimeDeps) {
   // Wrap global fetch so Cloudflare Workers never throws Illegal invocation when unbound.
