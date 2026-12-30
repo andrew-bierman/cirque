@@ -137,6 +137,7 @@ struct FollowStormButton: View {
         let icon = isFollowing ? "pin.fill" : "pin"
         Button(title, systemImage: icon, action: toggle)
             .disabled(!isFollowing && !canFollow)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: isFollowing)
             .accessibilityIdentifier("follow-storm-button")
     }
 
