@@ -186,9 +186,11 @@ struct SnowWidgetEntryView: View {
                     .monospacedDigit()
                     .foregroundStyle(highlight)
                     .widgetAccentable()
-                Text("48h: \(model.snow48hText())")
+                Text(model.report != nil ? "48h: \(model.snow48hText()) • \(model.tempText())" : "48h: \(model.snow48hText())")
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
     }
@@ -211,13 +213,7 @@ struct SnowWidgetEntryView: View {
                 }
                 Spacer(minLength: 4)
                 if model.report?.powderDayAlert == true {
-                    Label("Powder Alert", systemImage: "snowflake")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(highlight.opacity(0.16), in: Capsule())
-                        .foregroundStyle(highlight)
-                        .widgetAccentable()
+                    powderAlertPill
                 } else {
                     Image(systemName: statusSymbol)
                         .font(.subheadline)
@@ -332,6 +328,22 @@ struct SnowWidgetEntryView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var powderAlertPill: some View {
+        let label = Label("Powder Alert", systemImage: "snowflake")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .foregroundStyle(highlight)
+            .widgetAccentable()
+
+        if #available(iOS 26.0, macOS 26.0, *), renderingMode == .fullColor {
+            label.glassEffect(.regular.tint(highlight.opacity(0.28)), in: Capsule())
+        } else {
+            label.background(highlight.opacity(0.16), in: Capsule())
+        }
     }
 
     private func windHoldColor(_ risk: WindHoldRisk) -> Color {

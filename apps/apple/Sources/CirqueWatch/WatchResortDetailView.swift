@@ -110,6 +110,7 @@ struct WatchResortDetailView: View {
                             Text(key.title).tag(key)
                         }
                     }
+                    .sensoryFeedback(.selection, trigger: selectedBand)
                 }
 
                 Section("Snow Forecast") {
@@ -137,12 +138,33 @@ struct WatchResortDetailView: View {
                     LabeledContent("SLR", value: String(format: "%.0f:1", band.avgSlr24h))
                 }
 
+                if !storm.stormWaves.isEmpty {
+                    Section("Storm Waves") {
+                        ForEach(storm.stormWaves) { wave in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Label("Wave \(wave.index)", systemImage: wave.isMajor ? "cloud.snow.fill" : "snowflake")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.cyan)
+                                    Spacer()
+                                    Text(store.formatSnow(wave.totalSnowCm, decimals: 0))
+                                        .font(.footnote.weight(.bold).monospacedDigit())
+                                }
+                                Text("\(wave.durationHours)h • Peak \(store.formatSnow(wave.peakRateCmPerHour))/h")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 Section("Briefing") {
                     Text(storm.formattedHeadline)
                         .font(.footnote)
                     if let bestWindow = storm.formattedBestWindow {
                         LabeledContent("Best Window", value: bestWindow)
                     }
+                    LabeledContent("Consensus", value: "\(storm.modelAgreementPct)%")
                 }
             } else if !load.hasFinished(slug) {
                 Section {
@@ -185,6 +207,7 @@ struct WatchResortDetailView: View {
                         systemImage: store.isFavorite(slug) ? "star.fill" : "star"
                     )
                 }
+                .sensoryFeedback(.impact, trigger: store.isFavorite(slug))
             }
         }
         .refreshable {
