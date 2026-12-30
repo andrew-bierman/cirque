@@ -4,10 +4,7 @@ import SwiftUI
 
 extension ResortDetailView {
     func modelComparisonSection(models: [ModelBreakdown]) -> some View {
-        var maxSnow = 1.0
-        for model in models where model.snow48hCm > maxSnow {
-            maxSnow = model.snow48hCm
-        }
+        let summary = EnsembleSpreadSummary(models: models)
         let rows = models.map { model in
             ModelComparisonRowData(
                 id: model.id,
@@ -15,10 +12,15 @@ extension ResortDetailView {
                 resolutionText: "(\(String(format: "%.1f", model.resolutionKm)) km)",
                 weightText: "Wt \(Int((model.weight * 100).rounded()))%",
                 snowText: store.formatSnow(model.snow48hCm),
-                snow48hCm: model.snow48hCm
+                snow48hCm: model.snow48hCm.isFinite ? max(0, model.snow48hCm) : 0
             )
         }
-        return ModelComparisonCard(rows: rows, maxSnow: maxSnow).equatable()
+        return ModelComparisonCard(
+            rows: rows,
+            maxSnow: summary.maxGaugeSnowCm,
+            spreadBadge: summary.badgeText(unit: store.unitSystem)
+        )
+        .equatable()
     }
 
     func snotelObservationsSection(observations: ObservationsResponse?) -> some View {
@@ -94,55 +96,27 @@ extension ResortDetailView {
     ) -> some View {
         let base = forecast.bands.base
         let summit = forecast.bands.summit
-        let extendedDays = Array(band.daily.dropFirst(2).prefix(5))
-        let extendedSnowCm = extendedDays.reduce(0.0) { $0 + $1.snow.p50Cm }
+        var extendedSnowCm = 0.0
+        for day in band.daily.dropFirst(2).prefix(5) {
+            extendedSnowCm += day.snow.p50Cm
+        }
         let primaryStation = observations?.stations.first
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Mountain Weather Report", systemImage: "doc.text.magnifyingglass")
-                    .font(.headline)
-                Spacer()
-                Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% Consensus")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .cirqueGlassSurface(in: Capsule())
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(
-                    "Short-Term (0–48h): Expect \(store.formatSnowRange(band.snow48h)) at \(store.formatElevation(band.elevationM)) (\(store.formatSnow(base.snow48h.p50Cm)) base to \(store.formatSnow(summit.snow48h.p50Cm)) summit). Best window: \(formattedBriefingText(forecast.briefing.bestWindow)). \(formattedBriefingText(forecast.briefing.snowQualityNote))"
-                )
-                .font(.caption)
-
-                Text(
-                    "Extended (Days 3–7): \(store.formatSnow(extendedSnowCm)) additional snow expected."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                if let station = primaryStation {
-                    Text(snowpackText(station))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(16)
-        .cirqueGlassCard(cornerRadius: 18)
+        return MountainReportCard(
+            consensusText: "\(Int(forecast.briefing.modelAgreementPct.rounded()))% Consensus",
+            shortTermText: "Short-Term (0–48h): Expect \(store.formatSnowRange(band.snow48h)) at \(store.formatElevation(band.elevationM)) (\(store.formatSnow(base.snow48h.p50Cm)) base to \(store.formatSnow(summit.snow48h.p50Cm)) summit). Best window: \(formattedBriefingText(forecast.briefing.bestWindow)). \(formattedBriefingText(forecast.briefing.snowQualityNote))",
+            extendedText: "Extended (Days 3–7): \(store.formatSnow(extendedSnowCm)) additional snow expected.",
+            snowpackSummary: primaryStation.map(snowpackText)
+        )
+        .equatable()
     }
 
     func provenanceFooter(provenance: Provenance) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Cirque Engine \(provenance.engineVersion) • ML \(provenance.mlModelVersion)")
-            Text("Sources: \(provenance.dataSources.joined(separator: ", "))")
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
+        ProvenanceFooterView(
+            versionLine: "Cirque Engine \(provenance.engineVersion) • ML \(provenance.mlModelVersion)",
+            sourcesLine: "Sources: \(provenance.dataSources.joined(separator: ", "))"
+        )
+        .equatable()
     }
 
 
@@ -180,18 +154,20 @@ private struct SnotelStationCard: View, Equatable {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 Label("Depth \(depthText)", systemImage: "ruler")
                 Label("24h \(snow24hText)", systemImage: "snowflake")
                     .accessibilityLabel("24h snow \(snow24hSpoken)")
                 Label("SWE \(sweText)", systemImage: "drop.fill")
                     .accessibilityLabel("Snow water \(sweSpoken)")
-                Spacer()
+                Spacer(minLength: 4)
                 Text(tempText)
                     .accessibilityLabel("Temperature \(tempSpoken)")
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
         .padding(12)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -207,14 +183,83 @@ private struct ModelComparisonRowData: Identifiable, Equatable, Sendable {
     let snow48hCm: Double
 }
 
+private struct MountainReportCard: View, Equatable {
+    let consensusText: String
+    let shortTermText: String
+    let extendedText: String
+    let snowpackSummary: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Mountain Weather Report", systemImage: "doc.text.magnifyingglass")
+                    .font(.headline)
+                Spacer()
+                Text(consensusText)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .cirqueGlassSurface(in: Capsule())
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(shortTermText)
+                    .font(.caption)
+
+                Text(extendedText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let snowpackSummary {
+                    Text(snowpackSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(16)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+}
+
+private struct ProvenanceFooterView: View, Equatable {
+    let versionLine: String
+    let sourcesLine: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(versionLine)
+            Text(sourcesLine)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+    }
+}
+
 private struct ModelComparisonCard: View, Equatable {
     let rows: [ModelComparisonRowData]
     let maxSnow: Double
+    let spreadBadge: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Multi-Model Ensemble (48h)", systemImage: "square.stack.3d.up.fill")
-                .font(.headline)
+            HStack(spacing: 8) {
+                Label("Multi-Model Ensemble (48h)", systemImage: "square.stack.3d.up.fill")
+                    .font(.headline)
+                Spacer()
+                if let spreadBadge {
+                    Text(spreadBadge)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .cirqueGlassSurface(in: Capsule())
+                }
+            }
 
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 6) {
