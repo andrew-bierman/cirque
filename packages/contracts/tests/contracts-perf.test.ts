@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CompareResortItem,
+  MAX_POWDER_ALERT_RULES,
+  MAX_POWDER_ALERT_SNOW_CM,
   type PowderAlertRule,
   RESORTS_CATALOG,
+  type SavedMountain,
+  dedupeSavedMountains,
   evaluatePowderAlerts,
   getResortBySlug,
   isCalendarDate,
+  migrateUserState,
 } from "../src";
 
 function sampleItem(slug: string, snow24hCm: number, powderScore: number): CompareResortItem {
@@ -75,5 +80,58 @@ describe("contracts O(1) lookup and indexed powder alerts", () => {
     expect(isCalendarDate("2026-01-00")).toBe(false);
     expect(isCalendarDate("2026-1-01")).toBe(false);
     expect(isCalendarDate("202a-01-01")).toBe(false);
+  });
+
+  test("dedupeSavedMountains handles 0/1/2/N items preserving first-seen order", () => {
+    const alta: SavedMountain = {
+      kind: "curated",
+      slug: "alta",
+      name: "Alta",
+      region: "Utah",
+      country: "US",
+    };
+    const altaDup: SavedMountain = { ...alta, name: "Alta Duplicate" };
+    const point: SavedMountain = {
+      kind: "point",
+      id: "pt-1",
+      name: "Backcountry Bowl",
+      latitude: 40.58,
+      longitude: -111.64,
+      elevationM: 3100,
+    };
+    const pointDup: SavedMountain = { ...point, name: "Backcountry Dup" };
+
+    expect(dedupeSavedMountains([])).toEqual([]);
+    const single = [alta];
+    const dedupedSingle = dedupeSavedMountains(single);
+    expect(dedupedSingle).toEqual([alta]);
+    expect(dedupedSingle).not.toBe(single);
+
+    expect(dedupeSavedMountains([alta, altaDup])).toEqual([alta]);
+    expect(dedupeSavedMountains([alta, point])).toEqual([alta, point]);
+    expect(dedupeSavedMountains([alta, point, altaDup, pointDup])).toEqual([alta, point]);
+  });
+
+  test("migrateUserState clamps oversized legacy alert thresholds and caps rules early", () => {
+    const oversizedRules = Array.from({ length: MAX_POWDER_ALERT_RULES + 5 }, (_, idx) => ({
+      id: `rule-${idx}`,
+      resortSlug: idx % 2 === 0 ? "alta" : null,
+      minSnow24hCm: idx === 0 ? MAX_POWDER_ALERT_SNOW_CM + 50 : 20,
+      minPowderScore: 7,
+      isEnabled: true,
+    }));
+    const migrated = migrateUserState({
+      schemaVersion: 0,
+      preferences: { unit: "metric", theme: "dark", selectedResortSlug: "alta" },
+      savedMountains: [
+        { kind: "curated", slug: "alta", name: "Alta", region: "Utah", country: "US" },
+        { kind: "curated", slug: "alta", name: "Alta 2", region: "Utah", country: "US" },
+      ],
+      powderAlertRules: [{ invalid: true }, ...oversizedRules],
+    });
+
+    expect(migrated.savedMountains).toHaveLength(1);
+    expect(migrated.powderAlertRules).toHaveLength(MAX_POWDER_ALERT_RULES);
+    expect(migrated.powderAlertRules?.[0]?.minSnow24hCm).toBe(MAX_POWDER_ALERT_SNOW_CM);
   });
 });

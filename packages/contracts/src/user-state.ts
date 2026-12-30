@@ -76,9 +76,20 @@ export function getSavedMountainKey(mountain: SavedMountain): string {
 
 /** Deduplicates saved mountains while preserving their first-seen order. */
 export function dedupeSavedMountains(items: SavedMountain[]): SavedMountain[] {
+  const count = items.length;
+  if (count === 0) return [];
+  if (count === 1) return [items[0]!];
+  if (count === 2) {
+    const first = items[0]!;
+    const second = items[1]!;
+    return getSavedMountainKey(first) === getSavedMountainKey(second)
+      ? [first]
+      : [first, second];
+  }
   const seen = new Set<string>();
   const result: SavedMountain[] = [];
-  for (const item of items) {
+  for (let i = 0; i < count; i += 1) {
+    const item = items[i]!;
     const key = getSavedMountainKey(item);
     if (!seen.has(key)) {
       seen.add(key);
@@ -106,17 +117,22 @@ export function createDefaultUserState(
 }
 
 function parseSavedMountainsArray(raw: unknown): SavedMountain[] {
-  if (!Array.isArray(raw)) {
+  if (!Array.isArray(raw) || raw.length === 0) {
     return [];
   }
-  const valid: SavedMountain[] = [];
-  for (const entry of raw) {
-    const parsed = SavedMountainSchema.safeParse(entry);
+  const seen = new Set<string>();
+  const result: SavedMountain[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const parsed = SavedMountainSchema.safeParse(raw[i]);
     if (parsed.success) {
-      valid.push(parsed.data);
+      const key = getSavedMountainKey(parsed.data);
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(parsed.data);
+      }
     }
   }
-  return dedupeSavedMountains(valid);
+  return result;
 }
 
 /**
@@ -135,15 +151,20 @@ function clampStoredSnowThreshold(entry: unknown): unknown {
 }
 
 function parsePowderAlertRules(raw: unknown): PowderAlertRule[] {
-  if (!Array.isArray(raw)) {
+  if (!Array.isArray(raw) || raw.length === 0) {
     return [];
   }
-  return raw
-    .flatMap((entry) => {
-      const parsed = PowderAlertRuleSchema.safeParse(clampStoredSnowThreshold(entry));
-      return parsed.success ? [parsed.data] : [];
-    })
-    .slice(0, MAX_POWDER_ALERT_RULES);
+  const rules: PowderAlertRule[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const parsed = PowderAlertRuleSchema.safeParse(clampStoredSnowThreshold(raw[i]));
+    if (parsed.success) {
+      rules.push(parsed.data);
+      if (rules.length >= MAX_POWDER_ALERT_RULES) {
+        break;
+      }
+    }
+  }
+  return rules;
 }
 
 function migrateV0ToV1(
@@ -216,11 +237,19 @@ export function migrateUserState(
 ): UserStateV1 {
   const direct = UserStateV1Schema.safeParse(raw);
   if (direct.success) {
-    const { powderAlertRules, ...rest } = direct.data;
+    const data = direct.data;
+    const savedMountains = dedupeSavedMountains(data.savedMountains);
+    const rules = data.powderAlertRules;
+    const cappedRules =
+      rules && rules.length > MAX_POWDER_ALERT_RULES
+        ? rules.slice(0, MAX_POWDER_ALERT_RULES)
+        : rules;
     return {
-      ...rest,
-      savedMountains: dedupeSavedMountains(direct.data.savedMountains),
-      ...(powderAlertRules ? { powderAlertRules: powderAlertRules.slice(0, MAX_POWDER_ALERT_RULES) } : {}),
+      schemaVersion: data.schemaVersion,
+      updatedAt: data.updatedAt,
+      preferences: data.preferences,
+      savedMountains,
+      ...(cappedRules ? { powderAlertRules: cappedRules } : {}),
     };
   }
 

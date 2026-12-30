@@ -10,11 +10,7 @@ import {
   output,
   toolResult,
 } from "./api-client";
-import {
-  evaluatePowderAlerts,
-  type PowderAlertCandidate,
-  type PowderAlertRule,
-} from "./powder-alerts";
+import type { PowderAlertCandidate, PowderAlertRule } from "./powder-alerts";
 import { registerCirqueResourcesAndPrompts } from "./resources";
 import {
   ALERT_NOTES,
@@ -334,19 +330,30 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ rules, slugs }, ctx) => {
-      const normalized: PowderAlertRule[] = rules.map((rule, index) => ({
-        id: rule.id ?? `rule-${index + 1}`,
-        resortSlug: rule.resortSlug ?? null,
-        minSnow24hCm: rule.minSnow24hCm,
-        minPowderScore: rule.minPowderScore,
-        isEnabled: rule.isEnabled,
-      }));
-      const enabled = normalized.filter((rule) => rule.isEnabled);
+      const enabled: PowderAlertRule[] = [];
+      let allEnabledScoped = true;
+      let scopedSet: Set<string> | undefined;
+      for (let i = 0; i < rules.length; i += 1) {
+        const rule = rules[i]!;
+        if (!rule.isEnabled) continue;
+        const resortSlug = rule.resortSlug ?? null;
+        enabled.push({
+          id: rule.id ?? `rule-${i + 1}`,
+          resortSlug,
+          minSnow24hCm: rule.minSnow24hCm,
+          minPowderScore: rule.minPowderScore,
+          isEnabled: true,
+        });
+        if (resortSlug === null) {
+          allEnabledScoped = false;
+        } else if (allEnabledScoped) {
+          if (!scopedSet) scopedSet = new Set();
+          scopedSet.add(resortSlug);
+        }
+      }
       // Scoped rules only need their own resorts; a wildcard rule needs the API's default set.
       const scoped =
-        enabled.length > 0 && enabled.every((rule) => rule.resortSlug !== null)
-          ? [...new Set(enabled.map((rule) => rule.resortSlug as string))]
-          : [];
+        enabled.length > 0 && allEnabledScoped && scopedSet ? Array.from(scopedSet) : [];
       const requested =
         slugs !== undefined ? formatSlugsQuery(slugs).split(",").filter(Boolean) : scoped;
       // Every requested resort has to be compared, so a long list is split across requests
@@ -358,60 +365,98 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
       const responses = await Promise.all(
         queries.map((query) => get("/v1/compare", query, true, ctx.mcpReq.signal)),
       );
-      const failed = responses.find((res) => !res.data || !Array.isArray(res.data.results));
-      // A partial answer would read as a check of every rule, so one failed request fails the call.
-      if (failed) {
-        return toolResult({
-          source: failed.source,
-          reason: failed.data ? "invalid_response" : failed.reason,
-        });
+      for (let i = 0; i < responses.length; i += 1) {
+        const res = responses[i]!;
+        if (!res.data || !Array.isArray(res.data.results)) {
+          // A partial answer would read as a check of every rule, so one failed request fails the call.
+          return toolResult({
+            source: res.source,
+            reason: res.data ? "invalid_response" : res.reason,
+          });
+        }
       }
-      const compared = responses.flatMap((res) =>
-        Array.isArray(res.data?.results) ? res.data.results : [],
-      );
-      const candidates = compared.filter(
-        (item): item is JsonObject & PowderAlertCandidate =>
-          isPlainObject(item) &&
-          typeof item.slug === "string" &&
-          typeof item.powderScore === "number" &&
-          Number.isFinite(item.powderScore) &&
-          isPlainObject(item.snow24h) &&
-          typeof item.snow24h.p50Cm === "number" &&
-          Number.isFinite(item.snow24h.p50Cm),
-      );
-      const matches = evaluatePowderAlerts(candidates, normalized).map((item) => ({
-        slug: item.slug,
-        name: typeof item.name === "string" ? item.name : item.slug,
-        snow24hP50Cm: item.snow24h.p50Cm,
-        powderScore: item.powderScore,
-        ...(typeof item.generatedAt === "string" ? { generatedAt: item.generatedAt } : {}),
-        ...(isStale(item) ? { stale: true } : {}),
-        matchedRuleIds: enabled
-          .filter(
-            (rule) =>
+
+      const candidates: Array<JsonObject & PowderAlertCandidate> = [];
+      const staleSlugs: string[] = [];
+      let unavailableSet: Set<string> | undefined;
+      for (let i = 0; i < responses.length; i += 1) {
+        const data = responses[i]!.data!;
+        const results = data.results as unknown[];
+        for (let j = 0; j < results.length; j += 1) {
+          const item = results[j];
+          if (
+            isPlainObject(item) &&
+            typeof item.slug === "string" &&
+            typeof item.powderScore === "number" &&
+            Number.isFinite(item.powderScore) &&
+            isPlainObject(item.snow24h) &&
+            typeof item.snow24h.p50Cm === "number" &&
+            Number.isFinite(item.snow24h.p50Cm)
+          ) {
+            const candidate = item as JsonObject & PowderAlertCandidate;
+            candidates.push(candidate);
+            if (isStale(candidate)) staleSlugs.push(candidate.slug);
+          }
+        }
+        const rawUnavailable = data.unavailableSlugs;
+        if (Array.isArray(rawUnavailable)) {
+          for (let j = 0; j < rawUnavailable.length; j += 1) {
+            const slug = rawUnavailable[j];
+            if (typeof slug === "string") {
+              if (!unavailableSet) unavailableSet = new Set();
+              unavailableSet.add(slug);
+            }
+          }
+        }
+      }
+
+      const matches: Array<{
+        slug: string;
+        name: string;
+        snow24hP50Cm: number;
+        powderScore: number;
+        generatedAt?: string;
+        stale?: true;
+        matchedRuleIds: string[];
+      }> = [];
+      if (enabled.length > 0) {
+        for (let i = 0; i < candidates.length; i += 1) {
+          const item = candidates[i]!;
+          const snow = item.snow24h.p50Cm;
+          const score = item.powderScore;
+          let matchedRuleIds: string[] | undefined;
+          for (let j = 0; j < enabled.length; j += 1) {
+            const rule = enabled[j]!;
+            if (
               (rule.resortSlug === null || rule.resortSlug === item.slug) &&
-              item.snow24h.p50Cm >= rule.minSnow24hCm &&
-              item.powderScore >= rule.minPowderScore,
-          )
-          .map((rule) => rule.id),
-      }));
-      const unavailableSlugs = [
-        ...new Set(
-          responses.flatMap((res) => {
-            const value = res.data?.unavailableSlugs;
-            return Array.isArray(value)
-              ? value.filter((slug): slug is string => typeof slug === "string")
-              : [];
-          }),
-        ),
-      ];
-      const staleSlugs = candidates.filter(isStale).map((item) => item.slug);
+              snow >= rule.minSnow24hCm &&
+              score >= rule.minPowderScore
+            ) {
+              if (!matchedRuleIds) matchedRuleIds = [];
+              matchedRuleIds.push(rule.id);
+            }
+          }
+          if (matchedRuleIds) {
+            matches.push({
+              slug: item.slug,
+              name: typeof item.name === "string" ? item.name : item.slug,
+              snow24hP50Cm: snow,
+              powderScore: score,
+              ...(typeof item.generatedAt === "string" ? { generatedAt: item.generatedAt } : {}),
+              ...(isStale(item) ? { stale: true } : {}),
+              matchedRuleIds,
+            });
+          }
+        }
+        matches.sort((a, b) => b.snow24hP50Cm - a.snow24hP50Cm || b.powderScore - a.powderScore);
+      }
+      const unavailableSlugs = unavailableSet ? Array.from(unavailableSet) : [];
       const source =
         responses.length === 1
-          ? responses[0]?.source
+          ? responses[0]!.source
           : {
               urls: responses.map((res) => res.source.url),
-              retrievedAt: responses[responses.length - 1]?.source.retrievedAt,
+              retrievedAt: responses[responses.length - 1]!.source.retrievedAt,
             };
       return toolResult({
         source,
