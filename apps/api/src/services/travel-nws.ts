@@ -181,6 +181,17 @@ function parseUploadedMs(data: object): number | null {
   return null;
 }
 
+interface ConditionalR2BucketLike {
+  get(
+    key: string,
+    options?: { onlyIf?: { etagDoesNotMatch?: string } },
+  ): Promise<unknown>;
+}
+
+interface JsonBodyR2Object {
+  json(): Promise<unknown>;
+}
+
 export async function readTravelR2Snapshot(
   env: Env,
   key: string,
@@ -199,10 +210,13 @@ export async function readTravelR2Snapshot(
     try {
       const cached = etagCache.get(key);
       const data = cached
-        ? await bucket.get(key, { onlyIf: { etagDoesNotMatch: cached.etag } })
+        ? await (bucket as unknown as ConditionalR2BucketLike).get(key, {
+            onlyIf: { etagDoesNotMatch: cached.etag },
+          })
         : await bucket.get(key);
       if (
         data &&
+        typeof data === "object" &&
         "size" in data &&
         typeof data.size === "number" &&
         Number.isFinite(data.size) &&
@@ -234,7 +248,7 @@ export async function readTravelR2Snapshot(
           return { payload: cached.payload, uploadedMs: uploadedMs ?? cached.uploadedMs };
         }
 
-        const payload = await (data as R2ObjectBody).json();
+        const payload = await (data as JsonBodyR2Object).json();
         if (etag) {
           setBoundedTravelR2Etag(etagCache, key, { etag, payload, uploadedMs });
         } else {
