@@ -49,8 +49,10 @@ extension ResortDetailView {
 
             SnowUncertaintySummaryView(
                 range: band.snow24h,
-                modelAgreementPct: forecast.briefing.modelAgreementPct
+                modelAgreementPct: forecast.briefing.modelAgreementPct,
+                unitSystem: store.unitSystem
             )
+            .equatable()
 
             let stormWaves = StormWaveAnalyzer.detectWaves(in: band.hourly)
             if !stormWaves.isEmpty {

@@ -1,9 +1,10 @@
 import CirqueCore
 import SwiftUI
 
-struct SnowUncertaintySummaryView: View {
+struct SnowUncertaintySummaryView: View, Equatable {
     let range: SnowRange
     let modelAgreementPct: Double
+    var unitSystem: UnitSystem = .imperial
 
     private var summary: SnowUncertaintySummary {
         SnowUncertaintySummary(range: range, modelAgreementPct: modelAgreementPct)
@@ -18,26 +19,28 @@ struct SnowUncertaintySummaryView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Label(summary.confidenceTier.label, systemImage: "chart.bar.xaxis")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(tierColor)
+        let badges = summary.exceedanceBadges(unit: unitSystem)
 
-            if summary.prob6InPct >= 10 {
-                Text("6\"+ \(summary.prob6InPct)%")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+        CirqueGlassContainer(spacing: 6) {
+            HStack(spacing: 8) {
+                Label(summary.confidenceTier.label, systemImage: "chart.bar.xaxis")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(tierColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .cirqueGlassSurface(in: Capsule(), tint: tierColor)
+
+                ForEach(badges, id: \.self) { badge in
+                    Text(badge)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .cirqueGlassSurface(in: Capsule())
+                }
+
+                Spacer(minLength: 0)
             }
-
-            if summary.prob12InPct >= 10 {
-                Text("12\"+ \(summary.prob12InPct)%")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
     }
