@@ -2,56 +2,31 @@ import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { ChartDataTable } from "@/components/chart-data-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  BAND_LABELS,
+  type BandBarDatum,
+  type DensityDatum,
+  buildDensitySeries,
+  buildElevationBandSeries,
+} from "@/lib/chart-metrics";
 import { describeBands, describeDensity } from "@/lib/chart-text";
-import { formatResortTime } from "@/lib/hourly";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
-  cmToIn,
   formatElevation,
   formatSlr,
   formatSnow,
   formatSwe,
-  mmToIn,
   snowUnitLabel,
 } from "@/lib/units";
 import type { ElevationBandKey, ForecastResponse } from "@cirque/contracts";
-import { Suspense, use, useMemo, useRef } from "react";
+import { Suspense, memo, use, useCallback, useMemo, useRef } from "react";
 
 export interface ElevationProfileChartProps {
   forecast: ForecastResponse;
   selectedBand: ElevationBandKey;
   unit: UnitSystem;
   embedded?: boolean;
-}
-
-const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
-
-const BAND_LABELS: Record<ElevationBandKey, string> = {
-  base: "Base",
-  mid: "Mid",
-  summit: "Summit",
-};
-
-interface BandBarDatum {
-  bandKey: ElevationBandKey;
-  bandLabel: string;
-  elevationLabel: string;
-  snow24h: number;
-  snow48h: number;
-  snow7d: number;
-  raw24hCm: number;
-  raw48hCm: number;
-  raw7dCm: number;
-}
-
-interface DensityDatum {
-  label: string;
-  precip: number;
-  slr: number | null;
-  rawPrecipMm: number;
-  rawSlr: number;
-  rawSnowCm: number;
 }
 
 interface BandTooltipProps {
@@ -73,19 +48,6 @@ interface BandAxisTickProps {
   payload?: { value?: string };
   bands: BandBarDatum[];
   selectedBand: ElevationBandKey;
-}
-
-function roundMetric(n: number, decimals = 1): number {
-  const factor = 10 ** decimals;
-  return Math.round(n * factor) / factor;
-}
-
-function formatHourAxisLabel(isoTime: string, timezone: string, index: number): string {
-  try {
-    return formatResortTime(isoTime, timezone, { weekday: "short", hour: "numeric" });
-  } catch {
-    return `${index}h`;
-  }
 }
 
 function BandAxisTick({ x = 0, y = 0, payload, bands, selectedBand }: BandAxisTickProps) {
@@ -189,7 +151,7 @@ function DensityTooltip({ active, payload, label, unit }: DensityTooltipProps) {
   );
 }
 
-function BandAccumulationChartCanvas({
+const BandAccumulationChartCanvas = memo(function BandAccumulationChartCanvas({
   bandData,
   selectedBand,
   unit,
@@ -204,14 +166,38 @@ function BandAccumulationChartCanvas({
     Bar,
     BarChart,
     CartesianGrid,
+    ReferenceLine,
     ResponsiveContainer,
     Tooltip,
     XAxis,
     YAxis,
   } = use(loadRecharts());
 
+  const points: ScrubPoint[] = useMemo(
+    () =>
+      bandData.map((d) => ({
+        label: d.bandKey,
+        readout: `${d.bandLabel} (${d.elevationLabel}): 24h ${formatSnow(d.raw24hCm, unit)}, 48h ${formatSnow(d.raw48hCm, unit)}, 7d ${formatSnow(d.raw7dCm, unit)}`,
+      })),
+    [bandData, unit],
+  );
+
+  const renderBandTick = useCallback(
+    (tickProps: { x?: number | string; y?: number | string; payload?: { value?: string } }) => (
+      <BandAxisTick
+        x={tickProps.x}
+        y={tickProps.y}
+        payload={tickProps.payload}
+        bands={bandData}
+        selectedBand={selectedBand}
+      />
+    ),
+    [bandData, selectedBand],
+  );
+
   return (
-    <div role="img" aria-label={summary} className="h-full w-full">
+    <ChartScrub summary={summary} points={points}>
+      {(activeLabel) => (
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={bandData} margin={{ top: 10, right: 10, left: -12, bottom: 18 }}>
           <CartesianGrid
@@ -225,15 +211,7 @@ function BandAccumulationChartCanvas({
           tickLine={false}
           interval={0}
           height={36}
-          tick={(tickProps) => (
-            <BandAxisTick
-              x={tickProps.x}
-              y={tickProps.y}
-              payload={tickProps.payload}
-              bands={bandData}
-              selectedBand={selectedBand}
-            />
-          )}
+          tick={renderBandTick}
         />
         <YAxis
           tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
@@ -269,18 +247,24 @@ function BandAccumulationChartCanvas({
           maxBarSize={22}
           isAnimationActive={false}
         />
+        {activeLabel !== null && (
+          <ReferenceLine x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
+        )}
       </BarChart>
     </ResponsiveContainer>
-    </div>
+      )}
+    </ChartScrub>
   );
-}
+});
 
-function DensitySlrChartCanvas({
+const DensitySlrChartCanvas = memo(function DensitySlrChartCanvas({
   densityData,
+  slrDomainMax,
   unit,
   summary,
 }: {
   densityData: DensityDatum[];
+  slrDomainMax: number;
   unit: UnitSystem;
   summary: string;
 }) {
@@ -346,7 +330,7 @@ function DensitySlrChartCanvas({
           axisLine={false}
           tickLine={false}
           width={42}
-          domain={[0, (dataMax: number) => Math.max(20, Math.ceil(dataMax + 2))]}
+          domain={[0, slrDomainMax]}
           tickFormatter={(v: number) => `${Math.round(v)}:1`}
         />
         <Tooltip content={<DensityTooltip unit={unit} />} />
@@ -378,7 +362,7 @@ function DensitySlrChartCanvas({
       )}
     </ChartScrub>
   );
-}
+});
 
 export function ElevationProfileChart({
   forecast,
@@ -394,42 +378,15 @@ export function ElevationProfileChart({
   const snowLabel = snowUnitLabel(unit);
   const sweUnit = unit === "imperial" ? "in" : "mm";
 
-  const bandData: BandBarDatum[] = useMemo(() => {
-    const convertSnow = (cm: number) =>
-      roundMetric(unit === "imperial" ? cmToIn(cm) : cm, unit === "imperial" ? 1 : 0);
+  const { bandData, summit7dBonusCm } = useMemo(
+    () => buildElevationBandSeries(forecast.bands, unit),
+    [forecast.bands, unit],
+  );
 
-    return BAND_ORDER.map((bandKey) => {
-      const b = forecast.bands[bandKey];
-      return {
-        bandKey,
-        bandLabel: BAND_LABELS[bandKey],
-        elevationLabel: formatElevation(b.elevationM, unit, b.elevationFt),
-        snow24h: convertSnow(b.snow24h.p50Cm),
-        snow48h: convertSnow(b.snow48h.p50Cm),
-        snow7d: convertSnow(b.snow7d.p50Cm),
-        raw24hCm: b.snow24h.p50Cm,
-        raw48hCm: b.snow48h.p50Cm,
-        raw7dCm: b.snow7d.p50Cm,
-      };
-    });
-  }, [forecast.bands, unit]);
-
-  const { densityData, totalSweMm } = useMemo(() => {
-    const slice = activeBand.hourly.slice(0, 48);
-    const points: DensityDatum[] = slice.map((h, idx) => ({
-      label: formatHourAxisLabel(h.time, forecast.timezone, idx),
-      precip: roundMetric(
-        unit === "imperial" ? mmToIn(h.precipMm) : h.precipMm,
-        unit === "imperial" ? 2 : 1,
-      ),
-      slr: h.slr > 0 ? roundMetric(h.slr, 1) : null,
-      rawPrecipMm: h.precipMm,
-      rawSlr: h.slr,
-      rawSnowCm: h.snowfallCm,
-    }));
-    const sweSum = slice.reduce((acc, h) => acc + h.precipMm, 0);
-    return { densityData: points, totalSweMm: sweSum };
-  }, [activeBand.hourly, forecast.timezone, unit]);
+  const { densityData, totalSweMm, slrDomainMax } = useMemo(
+    () => buildDensitySeries(activeBand.hourly, forecast.timezone, unit),
+    [activeBand.hourly, forecast.timezone, unit],
+  );
 
   const bandText = useMemo(() => describeBands(bandData, unit), [bandData, unit]);
   const densityText = useMemo(() => describeDensity(densityData, unit), [densityData, unit]);
@@ -460,19 +417,26 @@ export function ElevationProfileChart({
           )}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs text-ink-muted">
-          <span className="inline-flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
-            24h p50
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
-            48h p50
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
-            7d p50
-          </span>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+              24h p50
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-xs bg-powder" />
+              48h p50
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
+              7d p50
+            </span>
+          </div>
+          {summit7dBonusCm >= 1 && (
+            <span className="font-medium text-ink-secondary tabular-nums">
+              +{formatSnow(summit7dBonusCm, unit)} summit vs base (7d)
+            </span>
+          )}
         </div>
 
         <ChartDataTable title="Snow by elevation" text={bandText} />
@@ -491,6 +455,7 @@ export function ElevationProfileChart({
             <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
               <DensitySlrChartCanvas
                 densityData={densityData}
+                slrDomainMax={slrDomainMax}
                 unit={unit}
                 summary={densityText.summary}
               />

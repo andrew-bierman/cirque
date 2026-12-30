@@ -3,24 +3,24 @@ import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type ChartText, describeSnowfall } from "@/lib/chart-text";
 import {
-  FORECAST_HORIZONS,
-  type ForecastHorizon,
-  formatResortTime,
-  getHorizonHours,
-} from "@/lib/hourly";
-import { loadRecharts } from "@/lib/recharts-loader";
+  type SnowfallChartDatum,
+  type SnowfallChartWindow,
+  buildSnowfallSeries,
+  roundMetric,
+} from "@/lib/chart-metrics";
+import { type ChartText, describeSnowfall } from "@/lib/chart-text";
+import { FORECAST_HORIZONS, type ForecastHorizon } from "@/lib/hourly";
+import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
   cmToIn,
   elevationUnitLabel,
   formatSnowDisplayValue,
-  mToFt,
   snowUnitLabel,
 } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
-import { Suspense, use, useMemo, useState } from "react";
+import { Suspense, memo, use, useMemo, useRef, useState } from "react";
 
 export interface SnowfallChartProps {
   band: BandForecast;
@@ -31,24 +31,7 @@ export interface SnowfallChartProps {
   onHorizonChange?: (horizon: ForecastHorizon) => void;
 }
 
-type ChartWindow = ForecastHorizon | "daily";
-
-interface ChartDatum {
-  label: string;
-  p10: number;
-  p50: number;
-  p90: number;
-  spread: number;
-  cumulative: number;
-  snowLine: number;
-}
-
-function roundMetric(n: number, decimals = 1): number {
-  const factor = 10 ** decimals;
-  return Math.round(n * factor) / factor;
-}
-
-function SnowfallChartCanvas({
+const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
   data,
   windowMode,
   unit,
@@ -57,8 +40,8 @@ function SnowfallChartCanvas({
   bandElevation,
   summary,
 }: {
-  data: ChartDatum[];
-  windowMode: ChartWindow;
+  data: SnowfallChartDatum[];
+  windowMode: SnowfallChartWindow;
   unit: UnitSystem;
   snowLabel: string;
   elevLabel: string;
@@ -140,7 +123,7 @@ function SnowfallChartCanvas({
             color: "var(--cirque-ink)",
           }}
           formatter={(value, name, item) => {
-            const payload = item?.payload as ChartDatum | undefined;
+            const payload = item?.payload as SnowfallChartDatum | undefined;
             if (name === "p50" && payload) {
               return [
                 `${payload.p50} ${snowLabel} (p10–p90: ${payload.p10}–${payload.p90} ${snowLabel})`,
@@ -218,7 +201,7 @@ function SnowfallChartCanvas({
       )}
     </ChartScrub>
   );
-}
+});
 
 export function SnowfallChart({
   band,
@@ -228,20 +211,22 @@ export function SnowfallChart({
   horizon: controlledHorizon,
   onHorizonChange,
 }: SnowfallChartProps) {
-  const [internalWindow, setInternalWindow] = useState<ChartWindow>("24h");
+  const [internalWindow, setInternalWindow] = useState<SnowfallChartWindow>("24h");
   const [prevControlledHorizon, setPrevControlledHorizon] = useState<ForecastHorizon | undefined>(
     controlledHorizon,
   );
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartReady = useDeferredRecharts(chartContainerRef);
   if (controlledHorizon !== prevControlledHorizon) {
     setPrevControlledHorizon(controlledHorizon);
     if (controlledHorizon !== undefined) {
       setInternalWindow(controlledHorizon);
     }
   }
-  const windowMode: ChartWindow =
+  const windowMode: SnowfallChartWindow =
     internalWindow === "daily" ? "daily" : (controlledHorizon ?? internalWindow);
 
-  const handleWindowChange = (next: ChartWindow) => {
+  const handleWindowChange = (next: SnowfallChartWindow) => {
     setInternalWindow(next);
     if (next !== "daily" && onHorizonChange) {
       onHorizonChange(next);
@@ -254,54 +239,10 @@ export function SnowfallChart({
     return unit === "imperial" ? Math.round(band.elevationFt) : Math.round(band.elevationM);
   }, [band.elevationFt, band.elevationM, unit]);
 
-  const data: ChartDatum[] = useMemo(() => {
-    const convertSnow = (cm: number) =>
-      roundMetric(unit === "imperial" ? cmToIn(cm) : cm, unit === "imperial" ? 2 : 1);
-    const convertElev = (m: number) => Math.round(unit === "imperial" ? mToFt(m) : m);
-
-    if (windowMode !== "daily") {
-      const hours = getHorizonHours(windowMode);
-      let runningCm = 0;
-      return band.hourly.slice(0, hours).map((h, idx) => {
-        const p10 = convertSnow(h.snowP10Cm);
-        const p50 = convertSnow(h.snowfallCm);
-        const p90 = convertSnow(h.snowP90Cm);
-        runningCm += h.snowfallCm;
-        let label = `${idx}h`;
-        try {
-          label = formatResortTime(h.time, timezone, { weekday: "short", hour: "numeric" });
-        } catch {
-          // Keep fallback index label.
-        }
-        return {
-          label,
-          p10,
-          p50,
-          p90,
-          spread: roundMetric(Math.max(0, p90 - p10), 2),
-          cumulative: convertSnow(runningCm),
-          snowLine: convertElev(h.snowLineM),
-        };
-      });
-    }
-
-    let runningDailyCm = 0;
-    return band.daily.map((d) => {
-      const p10 = convertSnow(d.snow.p10Cm);
-      const p50 = convertSnow(d.snow.p50Cm);
-      const p90 = convertSnow(d.snow.p90Cm);
-      runningDailyCm += d.snow.p50Cm;
-      return {
-        label: d.dayName,
-        p10,
-        p50,
-        p90,
-        spread: roundMetric(Math.max(0, p90 - p10), 2),
-        cumulative: convertSnow(runningDailyCm),
-        snowLine: convertElev((d.snowLineMinM + d.snowLineMaxM) / 2),
-      };
-    });
-  }, [band.daily, band.hourly, timezone, unit, windowMode]);
+  const { data, totalCumulative, peakPoint } = useMemo(
+    () => buildSnowfallSeries(band.hourly, band.daily, windowMode, timezone, unit),
+    [band.daily, band.hourly, timezone, unit, windowMode],
+  );
 
   const text: ChartText = useMemo(() => {
     const windowRange =
@@ -324,10 +265,8 @@ export function SnowfallChart({
     );
   }, [band.snow24h, band.snow48h, band.snow7d, data, elevLabel, snowLabel, unit, windowMode]);
 
-  const totalCumulative = data[data.length - 1]?.cumulative ?? 0;
-
   const windowTabs = (
-    <Tabs value={windowMode} onValueChange={(v) => handleWindowChange(v as ChartWindow)}>
+    <Tabs value={windowMode} onValueChange={(v) => handleWindowChange(v as SnowfallChartWindow)}>
       <TabsList
         aria-label="Snowfall chart horizon"
         className="grid w-full grid-cols-5 sm:inline-flex sm:w-fit"
@@ -360,41 +299,54 @@ export function SnowfallChart({
         </div>
       )}
 
-      <div className="min-h-[260px] w-full flex-1">
-        <Suspense fallback={<Skeleton className="h-[260px] w-full rounded-xl" />}>
-          <SnowfallChartCanvas
-            data={data}
-            windowMode={windowMode}
-            unit={unit}
-            snowLabel={snowLabel}
-            elevLabel={elevLabel}
-            bandElevation={bandElevation}
-            summary={text.summary}
-          />
-        </Suspense>
+      <div ref={chartContainerRef} className="min-h-[260px] w-full flex-1">
+        {chartReady ? (
+          <Suspense fallback={<Skeleton className="h-[260px] w-full rounded-xl" />}>
+            <SnowfallChartCanvas
+              data={data}
+              windowMode={windowMode}
+              unit={unit}
+              snowLabel={snowLabel}
+              elevLabel={elevLabel}
+              bandElevation={bandElevation}
+              summary={text.summary}
+            />
+          </Suspense>
+        ) : (
+          <Skeleton className="h-[260px] w-full rounded-xl" />
+        )}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-5 border-t border-border pt-3 text-xs text-ink-muted">
-        <span className="inline-flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
-          Expected p50 ({snowLabel})
-        </span>
-        <span className="inline-flex items-center gap-2">
-          <span className="h-0.5 w-4 border-t-2 border-dashed border-glacier" />
-          Cumulative ({formatSnowDisplayValue(totalCumulative, unit)} {snowLabel})
-        </span>
-        <span className="inline-flex items-center gap-2">
-          <span className="h-2.5 w-4 rounded-xs bg-glacier/25" />
-          Calibrated p10–p90 range
-        </span>
-        <span className="inline-flex items-center gap-2">
-          <span className="h-0.5 w-4 bg-alpine" />
-          Snow line ({elevLabel})
-        </span>
-        <span className="inline-flex items-center gap-2">
-          <span className="h-0.5 w-4 border-t border-dashed border-ink-muted" />
-          Selected elevation ({bandElevation.toLocaleString("en-US")} {elevLabel})
-        </span>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-ink-muted">
+        <div className="flex flex-wrap items-center gap-5">
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+            Expected p50 ({snowLabel})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-glacier" />
+            Cumulative ({formatSnowDisplayValue(totalCumulative, unit)} {snowLabel})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-4 rounded-xs bg-glacier/25" />
+            Calibrated p10–p90 range
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 bg-alpine" />
+            Snow line ({elevLabel})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 border-t border-dashed border-ink-muted" />
+            Selected elevation ({bandElevation.toLocaleString("en-US")} {elevLabel})
+          </span>
+        </div>
+        {peakPoint && (
+          <span className="font-medium text-ink-secondary tabular-nums">
+            Peak {windowMode === "daily" ? "day" : "rate"}:{" "}
+            {formatSnowDisplayValue(peakPoint.p50, unit)} {snowLabel}
+            {windowMode === "daily" ? "" : "/hr"} ({peakPoint.label})
+          </span>
+        )}
       </div>
 
       <ChartDataTable title="Snowfall forecast" text={text} />
