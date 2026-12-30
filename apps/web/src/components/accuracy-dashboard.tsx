@@ -352,6 +352,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
         unit={unit}
         expandedStormIds={expandedStormIds}
         onToggleStorm={toggleStorm}
+        onSetExpandedStormIds={setExpandedStormIds}
       />
 
       {scorecard.notes.length > 0 && (

@@ -1,3 +1,4 @@
+import { DashboardFilterBar } from "@/components/dashboard-filter-bar";
 import {
   DashboardHeaderBar,
   DashboardQuickJumpStrip,
@@ -12,7 +13,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getCirqueCollections } from "@/lib/collections";
 import { formatRankingAge } from "@/lib/data-source";
 import {
+  type DashboardContinentFilter,
   type DashboardSortKey,
+  countActiveStormResorts,
+  filterDashboardResorts,
+  hasActiveDashboardFilters,
   mergeDashboardResorts,
   sortDashboardResorts,
 } from "@/lib/dashboard-utils";
@@ -96,6 +101,16 @@ function DashboardRankingsPanel({
   onScopeChange,
   sortBy,
   onSortByChange,
+  filterQuery,
+  onFilterQueryChange,
+  continentFilter,
+  onContinentFilterChange,
+  stormsOnly,
+  onToggleStormsOnly,
+  activeStormCount,
+  scopedTotalCount,
+  hasActiveFilters,
+  onResetFilters,
   featuredCount,
   allCount,
   savedCount,
@@ -116,6 +131,16 @@ function DashboardRankingsPanel({
   onScopeChange: (scope: DashboardScope) => void;
   sortBy: DashboardSortKey;
   onSortByChange: (sortBy: DashboardSortKey) => void;
+  filterQuery: string;
+  onFilterQueryChange: (value: string) => void;
+  continentFilter: DashboardContinentFilter;
+  onContinentFilterChange: (value: DashboardContinentFilter) => void;
+  stormsOnly: boolean;
+  onToggleStormsOnly: () => void;
+  activeStormCount: number;
+  scopedTotalCount: number;
+  hasActiveFilters: boolean;
+  onResetFilters: () => void;
   featuredCount: number;
   allCount: number;
   savedCount: number;
@@ -217,6 +242,23 @@ function DashboardRankingsPanel({
           </div>
         </CardHeader>
 
+        {allCount > 0 && (
+          <DashboardFilterBar
+            query={filterQuery}
+            onQueryChange={onFilterQueryChange}
+            continent={continentFilter}
+            onContinentChange={onContinentFilterChange}
+            stormsOnly={stormsOnly}
+            onToggleStormsOnly={onToggleStormsOnly}
+            activeStormCount={activeStormCount}
+            filteredCount={rankedItems.length}
+            scopedTotalCount={scopedTotalCount}
+            hasActiveFilters={hasActiveFilters}
+            onResetFilters={onResetFilters}
+            unit={unit}
+          />
+        )}
+
         <CardContent className="px-0 pb-2">
           {isLoading && allCount === 0 ? (
             <div
@@ -274,6 +316,9 @@ export function DashboardView({
 }: DashboardViewProps) {
   const [scope, setScope] = useState<DashboardScope>("featured");
   const [sortBy, setSortBy] = useState<DashboardSortKey>("snow48h");
+  const [filterQuery, setFilterQuery] = useState("");
+  const [continentFilter, setContinentFilter] = useState<DashboardContinentFilter>("all");
+  const [stormsOnly, setStormsOnly] = useState(false);
   const isHydrated = useIsHydrated();
   const [defaultToDashboard, setDefaultToDashboard] = useAtom(defaultToDashboardAtom);
 
@@ -340,7 +385,7 @@ export function DashboardView({
     [featuredSlugs, savedCuratedSlugs, scope],
   );
 
-  const rankedItems = useMemo(() => {
+  const scopedItems = useMemo(() => {
     const sourceItems =
       scope === "featured" &&
       isHydrated &&
@@ -349,15 +394,25 @@ export function DashboardView({
       effectiveCompareItems.length === 0
         ? liveLeadersQuery.data
         : effectiveCompareItems;
-    return sortDashboardResorts(sourceItems.filter(isInScope), sortBy);
-  }, [
-    effectiveCompareItems,
-    isHydrated,
-    isInScope,
-    liveLeadersQuery.data,
-    scope,
-    sortBy,
-  ]);
+    return sourceItems.filter(isInScope);
+  }, [effectiveCompareItems, isHydrated, isInScope, liveLeadersQuery.data, scope]);
+
+  const filterCriteria = useMemo(
+    () => ({ query: filterQuery, continent: continentFilter, stormsOnly }),
+    [continentFilter, filterQuery, stormsOnly],
+  );
+  const activeFilters = hasActiveDashboardFilters(filterCriteria);
+  const activeStormCount = useMemo(() => countActiveStormResorts(scopedItems), [scopedItems]);
+  const rankedItems = useMemo(
+    () => sortDashboardResorts(filterDashboardResorts(scopedItems, filterCriteria), sortBy),
+    [filterCriteria, scopedItems, sortBy],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setFilterQuery("");
+    setContinentFilter("all");
+    setStormsOnly(false);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -390,11 +445,21 @@ export function DashboardView({
             onScopeChange={setScope}
             sortBy={sortBy}
             onSortByChange={setSortBy}
+            filterQuery={filterQuery}
+            onFilterQueryChange={setFilterQuery}
+            continentFilter={continentFilter}
+            onContinentFilterChange={setContinentFilter}
+            stormsOnly={stormsOnly}
+            onToggleStormsOnly={() => setStormsOnly((prev) => !prev)}
+            activeStormCount={activeStormCount}
+            scopedTotalCount={scopedItems.length}
+            hasActiveFilters={activeFilters}
+            onResetFilters={handleResetFilters}
             featuredCount={featuredSlugs.size}
             allCount={effectiveCompareItems.length + unavailableResorts.length}
             savedCount={savedCuratedSlugs.size}
             rankedItems={rankedItems}
-            unavailableResorts={unavailableResorts.filter(isInScope)}
+            unavailableResorts={activeFilters ? [] : unavailableResorts.filter(isInScope)}
             now={now}
             savedCuratedSlugs={savedCuratedSlugs}
             selectedSlug={selectedSlug}
