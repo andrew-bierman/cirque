@@ -5,6 +5,7 @@ import SwiftUI
 struct TravelCorridorCard: View, Equatable {
     let data: TravelCorridorResponse
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAllObservations = false
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -21,6 +22,7 @@ struct TravelCorridorCard: View, Equatable {
         }
         .padding(16)
         .cirqueGlassCard(cornerRadius: 18)
+        .sensoryFeedback(.selection, trigger: showAllObservations)
     }
 
     private var headerRow: some View {
@@ -76,7 +78,7 @@ struct TravelCorridorCard: View, Equatable {
             let total = data.road.observations.count
             let visibleLimit = showAllObservations ? min(total, 12) : 4
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(data.road.observations.prefix(visibleLimit))) { obs in
+                ForEach(data.road.observations.prefix(visibleLimit)) { obs in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(obs.segment): ")
                             .font(.caption.weight(.semibold))
@@ -87,7 +89,7 @@ struct TravelCorridorCard: View, Equatable {
                 }
                 if total > 4 {
                     Button {
-                        withAnimation(.snappy) {
+                        withAnimation(reduceMotion ? nil : .snappy) {
                             showAllObservations.toggle()
                         }
                     } label: {
@@ -105,7 +107,7 @@ struct TravelCorridorCard: View, Equatable {
     private var alertsSection: some View {
         if data.alerts.status == .reported && !data.alerts.items.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(data.alerts.items.prefix(2))) { alert in
+                ForEach(data.alerts.items.prefix(2)) { alert in
                     Label(alert.message, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.secondary)

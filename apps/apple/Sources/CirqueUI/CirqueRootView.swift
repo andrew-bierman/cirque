@@ -615,19 +615,12 @@ public struct CirqueRootView: View {
                 await store.selectResort(resort.slug)
             }
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(resort.name)
-                        .font(.body.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                    Text(resort.region)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
+            ResortSidebarRowContent(
+                name: resort.name,
+                region: resort.region,
+                isSelected: isSelected
+            )
+            .equatable()
         }
         .buttonStyle(.plain)
         .listRowBackground(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
@@ -638,31 +631,12 @@ public struct CirqueRootView: View {
     }
 
     private func searchResultRow(_ result: SearchLocationResult) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(result.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                Text("\(result.region), \(result.country) • \(store.formatElevation(result.elevationM))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if result.isCurated {
-                Text("Curated")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.cyan.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.cyan)
-            } else {
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        SearchResultRowContent(
+            name: result.name,
+            subtitle: "\(result.region), \(result.country) • \(store.formatElevation(result.elevationM))",
+            isCurated: result.isCurated
+        )
+        .equatable()
     }
 
     /// Menus draw an "on" toggle as a checked item; choosing any item selects that resort.
@@ -707,7 +681,8 @@ public struct CirqueRootView: View {
     }
 
     private var sharedOptionsMenu: some View {
-        Menu {
+        let alertCount = store.alertMatches.count
+        return Menu {
             Picker("Units", selection: $store.unitSystem) {
                 ForEach(UnitSystem.allCases) { unit in
                     Text(unit.title).tag(unit)
@@ -722,10 +697,10 @@ public struct CirqueRootView: View {
             Button {
                 activeMoreSheet = .alerts
             } label: {
-                if store.alertMatches.isEmpty {
+                if alertCount == 0 {
                     Label("Powder Alerts", systemImage: "bell.badge")
                 } else {
-                    Label("Powder Alerts (\(store.alertMatches.count))", systemImage: "bell.badge.fill")
+                    Label("Powder Alerts (\(alertCount))", systemImage: "bell.badge.fill")
                 }
             }
             if !store.resorts.isEmpty {
@@ -744,5 +719,61 @@ public struct CirqueRootView: View {
             Label(store.unitSystem.shortLabel, systemImage: "slider.horizontal.3")
         }
         .accessibilityHint("Units, model accuracy, powder alerts and resort options")
+    }
+}
+
+private struct ResortSidebarRowContent: View, Equatable {
+    let name: String
+    let region: String
+    let isSelected: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                Text(region)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SearchResultRowContent: View, Equatable {
+    let name: String
+    let subtitle: String
+    let isCurated: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if isCurated {
+                Text("Curated")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .cirqueGlassSurface(in: Capsule(), tint: .cyan)
+                    .foregroundStyle(.cyan)
+            } else {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
