@@ -114,7 +114,7 @@ const SCRATCH_SCOUR_OPTS: {
   aspectDeg: undefined,
 };
 
-function computeModelHourForBandInto(
+export function computeModelHourForBandInto(
   series: RawModelSeries,
   hourIdx: number,
   gridElevM: number,

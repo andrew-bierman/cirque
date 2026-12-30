@@ -1,8 +1,11 @@
 import {
+  AnchoredCalibrationWindow,
   type CalibrationObservationRecord,
   type FitOnlineCalibrationOptions,
+  type PreparsedCalibrationRecord,
   applyCalibratedSnowRange,
   fitOnlineCalibrationProfile,
+  preparseCalibrationRecord,
   resolveCalibratedHorizonModelWeights,
 } from "./calibration";
 import { clamp, roundTo } from "./physics";
@@ -156,76 +159,139 @@ export interface ForecastEvalSample {
   p90Cm: number;
 }
 
+interface VerificationMetricAccumulator {
+  sampleCount: number;
+  absErrSum: number;
+  sqErrSum: number;
+  biasSum: number;
+  crpsSum: number;
+  winklerSum: number;
+  coveredCount: number;
+  lowerMissCount: number;
+  upperMissCount: number;
+  widthSum: number;
+  brier6Sum: number;
+  brier12Sum: number;
+  snowDayCount: number;
+  snowDayAbsErrSum: number;
+  snowDayCoveredCount: number;
+}
+
+function createVerificationAccumulator(): VerificationMetricAccumulator {
+  return {
+    sampleCount: 0,
+    absErrSum: 0,
+    sqErrSum: 0,
+    biasSum: 0,
+    crpsSum: 0,
+    winklerSum: 0,
+    coveredCount: 0,
+    lowerMissCount: 0,
+    upperMissCount: 0,
+    widthSum: 0,
+    brier6Sum: 0,
+    brier12Sum: 0,
+    snowDayCount: 0,
+    snowDayAbsErrSum: 0,
+    snowDayCoveredCount: 0,
+  };
+}
+
+function addSampleToVerificationAccumulator(
+  acc: VerificationMetricAccumulator,
+  err: number,
+  absErr: number,
+  sqErr: number,
+  crps: number,
+  winkler: number,
+  covered: boolean,
+  lowerMiss: boolean,
+  upperMiss: boolean,
+  width: number,
+  brier6: number,
+  brier12: number,
+  isSnowDay: boolean,
+): void {
+  acc.sampleCount += 1;
+  acc.absErrSum += absErr;
+  acc.sqErrSum += sqErr;
+  acc.biasSum += err;
+  acc.crpsSum += crps;
+  acc.winklerSum += winkler;
+  if (covered) acc.coveredCount += 1;
+  if (lowerMiss) acc.lowerMissCount += 1;
+  if (upperMiss) acc.upperMissCount += 1;
+  acc.widthSum += width;
+  acc.brier6Sum += brier6;
+  acc.brier12Sum += brier12;
+  if (isSnowDay) {
+    acc.snowDayCount += 1;
+    acc.snowDayAbsErrSum += absErr;
+    if (covered) acc.snowDayCoveredCount += 1;
+  }
+}
+
+function finalizeVerificationAccumulator(
+  acc: VerificationMetricAccumulator,
+): VerificationMetrics | null {
+  const n = acc.sampleCount;
+  if (n === 0) return null;
+  return {
+    sampleCount: n,
+    maeCm: roundTo(acc.absErrSum / n, 3),
+    rmseCm: roundTo(Math.sqrt(acc.sqErrSum / n), 3),
+    biasCm: roundTo(acc.biasSum / n, 3),
+    crpsCm: roundTo(acc.crpsSum / n, 3),
+    winkler80Cm: roundTo(acc.winklerSum / n, 3),
+    coverage80pct: roundTo(acc.coveredCount / n, 4),
+    lowerMissRate: roundTo(acc.lowerMissCount / n, 4),
+    upperMissRate: roundTo(acc.upperMissCount / n, 4),
+    meanWidthCm: roundTo(acc.widthSum / n, 3),
+    brier6in: roundTo(acc.brier6Sum / n, 4),
+    brier12in: roundTo(acc.brier12Sum / n, 4),
+    snowDayCount: acc.snowDayCount,
+    snowDayMaeCm:
+      acc.snowDayCount > 0 ? roundTo(acc.snowDayAbsErrSum / acc.snowDayCount, 3) : null,
+    snowDayCoverage80pct:
+      acc.snowDayCount > 0 ? roundTo(acc.snowDayCoveredCount / acc.snowDayCount, 4) : null,
+  };
+}
+
 export function computeVerificationMetrics(
   samples: readonly ForecastEvalSample[],
 ): VerificationMetrics | null {
   if (samples.length === 0) return null;
-
-  let absErrSum = 0;
-  let sqErrSum = 0;
-  let biasSum = 0;
-  let crpsSum = 0;
-  let winklerSum = 0;
-  let coveredCount = 0;
-  let lowerMissCount = 0;
-  let upperMissCount = 0;
-  let widthSum = 0;
-  let brier6Sum = 0;
-  let brier12Sum = 0;
-  let snowDayCount = 0;
-  let snowDayAbsErrSum = 0;
-  let snowDayCoveredCount = 0;
-
-  for (const s of samples) {
+  const acc = createVerificationAccumulator();
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i]!;
     const err = s.p50Cm - s.observedSnowCm;
     const absErr = Math.abs(err);
-    absErrSum += absErr;
-    sqErrSum += err * err;
-    biasSum += err;
-    crpsSum += crpsFromMeanPinballCm(
+    const crps = crpsFromMeanPinballCm(
       computePinballCrpsCm(s.p10Cm, s.p50Cm, s.p90Cm, s.observedSnowCm),
     );
-    winklerSum += computeWinklerScore80(s.p10Cm, s.p90Cm, s.observedSnowCm);
+    const winkler = computeWinklerScore80(s.p10Cm, s.p90Cm, s.observedSnowCm);
     const covered = s.observedSnowCm >= s.p10Cm && s.observedSnowCm <= s.p90Cm;
-    if (covered) coveredCount += 1;
-    if (s.observedSnowCm < s.p10Cm) lowerMissCount += 1;
-    if (s.observedSnowCm > s.p90Cm) upperMissCount += 1;
-    widthSum += Math.max(0, s.p90Cm - s.p10Cm);
-
     const p6 = estimateExceedanceProbability(THRESHOLD_6IN_CM, s.p10Cm, s.p50Cm, s.p90Cm);
     const y6 = s.observedSnowCm >= THRESHOLD_6IN_CM ? 1 : 0;
-    brier6Sum += (p6 - y6) ** 2;
-
     const p12 = estimateExceedanceProbability(THRESHOLD_12IN_CM, s.p10Cm, s.p50Cm, s.p90Cm);
     const y12 = s.observedSnowCm >= THRESHOLD_12IN_CM ? 1 : 0;
-    brier12Sum += (p12 - y12) ** 2;
-
-    if (Math.max(s.observedSnowCm, s.p50Cm) >= SNOW_DAY_THRESHOLD_CM) {
-      snowDayCount += 1;
-      snowDayAbsErrSum += absErr;
-      if (covered) snowDayCoveredCount += 1;
-    }
+    addSampleToVerificationAccumulator(
+      acc,
+      err,
+      absErr,
+      err * err,
+      crps,
+      winkler,
+      covered,
+      s.observedSnowCm < s.p10Cm,
+      s.observedSnowCm > s.p90Cm,
+      Math.max(0, s.p90Cm - s.p10Cm),
+      (p6 - y6) ** 2,
+      (p12 - y12) ** 2,
+      Math.max(s.observedSnowCm, s.p50Cm) >= SNOW_DAY_THRESHOLD_CM,
+    );
   }
-
-  const n = samples.length;
-  return {
-    sampleCount: n,
-    maeCm: roundTo(absErrSum / n, 3),
-    rmseCm: roundTo(Math.sqrt(sqErrSum / n), 3),
-    biasCm: roundTo(biasSum / n, 3),
-    crpsCm: roundTo(crpsSum / n, 3),
-    winkler80Cm: roundTo(winklerSum / n, 3),
-    coverage80pct: roundTo(coveredCount / n, 4),
-    lowerMissRate: roundTo(lowerMissCount / n, 4),
-    upperMissRate: roundTo(upperMissCount / n, 4),
-    meanWidthCm: roundTo(widthSum / n, 3),
-    brier6in: roundTo(brier6Sum / n, 4),
-    brier12in: roundTo(brier12Sum / n, 4),
-    snowDayCount,
-    snowDayMaeCm: snowDayCount > 0 ? roundTo(snowDayAbsErrSum / snowDayCount, 3) : null,
-    snowDayCoverage80pct:
-      snowDayCount > 0 ? roundTo(snowDayCoveredCount / snowDayCount, 4) : null,
-  };
+  return finalizeVerificationAccumulator(acc);
 }
 
 function computeSkillScore(modelError: number, referenceError: number): number | null {
@@ -235,12 +301,14 @@ function computeSkillScore(modelError: number, referenceError: number): number |
   return roundTo(1 - modelError / referenceError, 4);
 }
 
-function validateRecordIntegrity(record: CalibrationObservationRecord): string[] {
-  const issues: string[] = [];
+function collectRecordIntegrityIssues(
+  record: CalibrationObservationRecord,
+  issues: string[],
+): void {
   const endMs = Date.parse(record.targetWindowEnd);
   if (!Number.isFinite(endMs)) {
     issues.push(`${record.resortSlug}: invalid targetWindowEnd "${record.targetWindowEnd}"`);
-    return issues;
+    return;
   }
   if (record.issuedAt) {
     const issuedMs = Date.parse(record.issuedAt);
@@ -266,7 +334,6 @@ function validateRecordIntegrity(record: CalibrationObservationRecord): string[]
       `${record.resortSlug}: crossed quantiles [${record.cirqueP10Cm}, ${record.cirqueP50Cm}, ${record.cirqueP90Cm}]`,
     );
   }
-  return issues;
 }
 
 /**
@@ -277,17 +344,17 @@ export function summarizeVerificationDataset(
   records: readonly CalibrationObservationRecord[],
 ): VerificationDatasetSummary {
   const integrityIssues: string[] = [];
-  const allSamples: ForecastEvalSample[] = [];
-  const byHorizonMap = new Map<string, ForecastEvalSample[]>();
-  const byRegimeMap: Record<StormIntensityRegime, ForecastEvalSample[]> = {
-    dry: [],
-    light: [],
-    moderate: [],
-    heavy: [],
+  const overallAcc = createVerificationAccumulator();
+  const byHorizonMap = new Map<string, VerificationMetricAccumulator>();
+  const byRegimeMap: Record<StormIntensityRegime, VerificationMetricAccumulator> = {
+    dry: createVerificationAccumulator(),
+    light: createVerificationAccumulator(),
+    moderate: createVerificationAccumulator(),
+    heavy: createVerificationAccumulator(),
   };
-  const byTruthMap: Record<"station" | "model_analysis", ForecastEvalSample[]> = {
-    station: [],
-    model_analysis: [],
+  const byTruthMap: Record<"station" | "model_analysis", VerificationMetricAccumulator> = {
+    station: createVerificationAccumulator(),
+    model_analysis: createVerificationAccumulator(),
   };
 
   interface DetAgg {
@@ -301,14 +368,18 @@ export function summarizeVerificationDataset(
   const modelAggs = new Map<string, DetAgg>();
   const accumulateModel = (modelId: string, predCm: number, obsCm: number) => {
     const err = predCm - obsCm;
-    const agg = modelAggs.get(modelId) ?? {
-      count: 0,
-      absErrSum: 0,
-      sqErrSum: 0,
-      biasSum: 0,
-      brier6Sum: 0,
-      brier12Sum: 0,
-    };
+    let agg = modelAggs.get(modelId);
+    if (!agg) {
+      agg = {
+        count: 0,
+        absErrSum: 0,
+        sqErrSum: 0,
+        biasSum: 0,
+        brier6Sum: 0,
+        brier12Sum: 0,
+      };
+      modelAggs.set(modelId, agg);
+    }
     agg.count += 1;
     agg.absErrSum += Math.abs(err);
     agg.sqErrSum += err * err;
@@ -319,11 +390,11 @@ export function summarizeVerificationDataset(
     const p12 = predCm >= THRESHOLD_12IN_CM ? 1 : 0;
     const y12 = obsCm >= THRESHOLD_12IN_CM ? 1 : 0;
     agg.brier12Sum += (p12 - y12) ** 2;
-    modelAggs.set(modelId, agg);
   };
 
-  for (const r of records) {
-    integrityIssues.push(...validateRecordIntegrity(r));
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i]!;
+    collectRecordIntegrityIssues(r, integrityIssues);
     if (
       !Number.isFinite(r.observedSnowCm) ||
       !Number.isFinite(r.cirqueP10Cm) ||
@@ -333,45 +404,120 @@ export function summarizeVerificationDataset(
       continue;
     }
 
-    const sample: ForecastEvalSample = {
-      observedSnowCm: r.observedSnowCm,
-      p10Cm: r.cirqueP10Cm,
-      p50Cm: r.cirqueP50Cm,
-      p90Cm: r.cirqueP90Cm,
-    };
-    allSamples.push(sample);
+    // Compute per-sample probabilistic scores once and fan out into all 4 stratifications.
+    const obs = r.observedSnowCm;
+    const err = r.cirqueP50Cm - obs;
+    const absErr = Math.abs(err);
+    const sqErr = err * err;
+    const crps = crpsFromMeanPinballCm(
+      computePinballCrpsCm(r.cirqueP10Cm, r.cirqueP50Cm, r.cirqueP90Cm, obs),
+    );
+    const winkler = computeWinklerScore80(r.cirqueP10Cm, r.cirqueP90Cm, obs);
+    const covered = obs >= r.cirqueP10Cm && obs <= r.cirqueP90Cm;
+    const lowerMiss = obs < r.cirqueP10Cm;
+    const upperMiss = obs > r.cirqueP90Cm;
+    const width = Math.max(0, r.cirqueP90Cm - r.cirqueP10Cm);
+    const p6 = estimateExceedanceProbability(THRESHOLD_6IN_CM, r.cirqueP10Cm, r.cirqueP50Cm, r.cirqueP90Cm);
+    const y6 = obs >= THRESHOLD_6IN_CM ? 1 : 0;
+    const brier6 = (p6 - y6) ** 2;
+    const p12 = estimateExceedanceProbability(THRESHOLD_12IN_CM, r.cirqueP10Cm, r.cirqueP50Cm, r.cirqueP90Cm);
+    const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
+    const brier12 = (p12 - y12) ** 2;
+    const isSnowDay = Math.max(obs, r.cirqueP50Cm) >= SNOW_DAY_THRESHOLD_CM;
+
+    addSampleToVerificationAccumulator(
+      overallAcc,
+      err,
+      absErr,
+      sqErr,
+      crps,
+      winkler,
+      covered,
+      lowerMiss,
+      upperMiss,
+      width,
+      brier6,
+      brier12,
+      isSnowDay,
+    );
 
     const hKey = `${r.horizonHours}h`;
-    const hBucket = byHorizonMap.get(hKey);
-    if (hBucket) hBucket.push(sample);
-    else byHorizonMap.set(hKey, [sample]);
+    let hAcc = byHorizonMap.get(hKey);
+    if (!hAcc) {
+      hAcc = createVerificationAccumulator();
+      byHorizonMap.set(hKey, hAcc);
+    }
+    addSampleToVerificationAccumulator(
+      hAcc,
+      err,
+      absErr,
+      sqErr,
+      crps,
+      winkler,
+      covered,
+      lowerMiss,
+      upperMiss,
+      width,
+      brier6,
+      brier12,
+      isSnowDay,
+    );
 
-    byRegimeMap[classifyStormIntensityRegime(r.observedSnowCm)].push(sample);
-    byTruthMap[r.truthSource ?? "station"].push(sample);
+    addSampleToVerificationAccumulator(
+      byRegimeMap[classifyStormIntensityRegime(obs)],
+      err,
+      absErr,
+      sqErr,
+      crps,
+      winkler,
+      covered,
+      lowerMiss,
+      upperMiss,
+      width,
+      brier6,
+      brier12,
+      isSnowDay,
+    );
+
+    addSampleToVerificationAccumulator(
+      byTruthMap[r.truthSource ?? "station"],
+      err,
+      absErr,
+      sqErr,
+      crps,
+      winkler,
+      covered,
+      lowerMiss,
+      upperMiss,
+      width,
+      brier6,
+      brier12,
+      isSnowDay,
+    );
 
     const rawErrors = r.rawModelErrors;
     let ensSum = 0;
     let ensCount = 0;
     for (const modelId in rawErrors) {
-      if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+      if (!Object.hasOwn(rawErrors, modelId)) continue;
       const errCm = rawErrors[modelId]!;
       if (!Number.isFinite(errCm)) continue;
-      const predCm = Math.max(0, r.observedSnowCm + errCm);
-      accumulateModel(modelId, predCm, r.observedSnowCm);
+      const predCm = Math.max(0, obs + errCm);
+      accumulateModel(modelId, predCm, obs);
       ensSum += predCm;
       ensCount += 1;
     }
     if (ensCount > 0) {
-      accumulateModel("raw_ensemble_mean", ensSum / ensCount, r.observedSnowCm);
+      accumulateModel("raw_ensemble_mean", ensSum / ensCount, obs);
     }
   }
 
-  const overall = computeVerificationMetrics(allSamples);
+  const overall = finalizeVerificationAccumulator(overallAcc);
   const byHorizon: Record<string, VerificationMetrics> = {};
-  for (const [key, samples] of [...byHorizonMap.entries()].sort(
+  for (const [key, acc] of [...byHorizonMap.entries()].sort(
     ([a], [b]) => Number.parseInt(a, 10) - Number.parseInt(b, 10),
   )) {
-    const m = computeVerificationMetrics(samples);
+    const m = finalizeVerificationAccumulator(acc);
     if (m) byHorizon[key] = m;
   }
 
@@ -416,18 +562,18 @@ export function summarizeVerificationDataset(
   modelLeaderboard.sort((a, b) => a.crpsCm - b.crpsCm || a.maeCm - b.maeCm);
 
   return {
-    sampleCount: allSamples.length,
+    sampleCount: overallAcc.sampleCount,
     overall,
     byHorizon,
     byRegime: {
-      dry: computeVerificationMetrics(byRegimeMap.dry),
-      light: computeVerificationMetrics(byRegimeMap.light),
-      moderate: computeVerificationMetrics(byRegimeMap.moderate),
-      heavy: computeVerificationMetrics(byRegimeMap.heavy),
+      dry: finalizeVerificationAccumulator(byRegimeMap.dry),
+      light: finalizeVerificationAccumulator(byRegimeMap.light),
+      moderate: finalizeVerificationAccumulator(byRegimeMap.moderate),
+      heavy: finalizeVerificationAccumulator(byRegimeMap.heavy),
     },
     byTruthSource: {
-      station: computeVerificationMetrics(byTruthMap.station),
-      model_analysis: computeVerificationMetrics(byTruthMap.model_analysis),
+      station: finalizeVerificationAccumulator(byTruthMap.station),
+      model_analysis: finalizeVerificationAccumulator(byTruthMap.model_analysis),
     },
     modelLeaderboard,
     cirqueMaeSkillVsEnsemble:
@@ -491,8 +637,10 @@ interface EligibleBacktestEntry {
   index: number;
   resortKey: string;
   record: CalibrationObservationRecord;
+  preparsed: PreparsedCalibrationRecord | null;
   issueMs: number;
   endMs: number;
+  availableMs: number;
 }
 
 const BACKTEST_DAY_MS = 24 * 3600_000;
@@ -500,8 +648,8 @@ const BACKTEST_DAY_MS = 24 * 3600_000;
 /**
  * Replays verified ledger records strictly chronologically with zero future leakage:
  * at each forecast issuance time `t`, fits online calibration ONLY from observations whose
- * `targetWindowEnd <= t`, then compares uncalibrated baseline vs calibrated predictions and
- * equal-weight vs skill-weighted raw NWP ensembles.
+ * `targetWindowEnd <= t` (and `scoredAt <= t` when present), then compares uncalibrated baseline
+ * vs calibrated predictions and equal-weight vs skill-weighted raw NWP ensembles.
  */
 export function runWalkForwardCalibrationBacktest(
   records: readonly CalibrationObservationRecord[],
@@ -510,6 +658,13 @@ export function runWalkForwardCalibrationBacktest(
   const allowPooledFallback = options.allowPooledFallback ?? true;
   const stationOnly = options.stationOnly ?? true;
   const resortFilter = options.resortSlug?.trim().toLowerCase() || undefined;
+  const halfLifeDays = clamp(
+    options.halfLifeDays !== undefined && Number.isFinite(options.halfLifeDays)
+      ? options.halfLifeDays
+      : 14,
+    1,
+    180,
+  );
   const maxAgeDays = clamp(
     options.maxAgeDays !== undefined && Number.isFinite(options.maxAgeDays)
       ? options.maxAgeDays
@@ -517,10 +672,17 @@ export function runWalkForwardCalibrationBacktest(
     1,
     365,
   );
+  const minEffectiveSamples = Math.max(1, options.minEffectiveSamples ?? 5);
+  const minSpreadEffectiveSamples = Math.max(
+    minEffectiveSamples,
+    options.minSpreadEffectiveSamples ?? 8,
+  );
+  const targetCoverage = clamp(options.targetCoverage80pct ?? 0.8, 0.5, 0.95);
   const maxAgeMs = maxAgeDays * BACKTEST_DAY_MS;
 
   const eligible: EligibleBacktestEntry[] = [];
-  for (const record of records) {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
     const resortKey = record.resortSlug.trim().toLowerCase();
     if (resortFilter && resortKey !== resortFilter) continue;
     if (stationOnly && record.truthSource === "model_analysis") continue;
@@ -528,7 +690,16 @@ export function runWalkForwardCalibrationBacktest(
     if (!Number.isFinite(endMs)) continue;
     const issueMs = resolveCausalIssueMs(record, endMs);
     if (!Number.isFinite(issueMs)) continue;
-    eligible.push({ index: 0, resortKey, record, issueMs, endMs });
+    const preparsed = preparseCalibrationRecord(record);
+    eligible.push({
+      index: 0,
+      resortKey,
+      record,
+      preparsed,
+      issueMs,
+      endMs,
+      availableMs: preparsed ? preparsed.availableMs : endMs,
+    });
   }
   eligible.sort((a, b) => a.issueMs - b.issueMs || a.endMs - b.endMs);
 
@@ -540,13 +711,6 @@ export function runWalkForwardCalibrationBacktest(
       hasOutOfOrderIssue = true;
     }
   }
-
-  // Sliding causal window sorted by targetWindowEnd so each observation enters & expires O(1) amortized.
-  const eligibleByEndMs = [...eligible].sort((a, b) => a.endMs - b.endMs || a.index - b.index);
-  let closedCursor = 0;
-  const pooledClosed: EligibleBacktestEntry[] = [];
-  let pooledWindowStart = 0;
-  const byResortClosed = new Map<string, { items: EligibleBacktestEntry[]; start: number }>();
 
   const baselineRecords: CalibrationObservationRecord[] = [];
   const calibratedRecords: CalibrationObservationRecord[] = [];
@@ -563,6 +727,35 @@ export function runWalkForwardCalibrationBacktest(
   let cachedResortIssueMs = Number.NaN;
   const cachedResortProfiles = new Map<string, ReturnType<typeof fitOnlineCalibrationProfile>>();
 
+  // O(N) anchored exponential-decay incremental windows when causal issuance order is clean;
+  // falls back to explicit index-gated history slicing when corrupted rows have issuedAt > endMs.
+  const windowConfig = {
+    halfLifeDays,
+    minEffectiveSamples,
+    minSpreadEffectiveSamples,
+    targetCoverage,
+    stationOnly,
+  };
+  const enterOrder = !hasOutOfOrderIssue
+    ? [...eligible].sort((a, b) => a.availableMs - b.availableMs || a.index - b.index)
+    : [];
+  const expireOrder = !hasOutOfOrderIssue
+    ? [...eligible].sort((a, b) => a.endMs - b.endMs || a.index - b.index)
+    : [];
+  let enterCursor = 0;
+  let expireCursor = 0;
+  const pooledWindow = !hasOutOfOrderIssue ? new AnchoredCalibrationWindow(windowConfig) : null;
+  const resortWindows = new Map<string, AnchoredCalibrationWindow>();
+
+  // Fallback structures for corrupted out-of-order datasets (`issuedAt > targetWindowEnd`).
+  const eligibleByEndMs = hasOutOfOrderIssue
+    ? [...eligible].sort((a, b) => a.endMs - b.endMs || a.index - b.index)
+    : [];
+  let closedCursor = 0;
+  const pooledClosed: EligibleBacktestEntry[] = [];
+  let pooledWindowStart = 0;
+  const byResortClosed = new Map<string, { items: EligibleBacktestEntry[]; start: number }>();
+
   const sliceActiveRecords = (
     items: readonly EligibleBacktestEntry[],
     start: number,
@@ -571,7 +764,7 @@ export function runWalkForwardCalibrationBacktest(
     const active: CalibrationObservationRecord[] = [];
     for (let k = start; k < items.length; k++) {
       const entry = items[k]!;
-      if (!hasOutOfOrderIssue || entry.index < currentIndex) {
+      if (entry.index < currentIndex) {
         active.push(entry.record);
       }
     }
@@ -583,38 +776,95 @@ export function runWalkForwardCalibrationBacktest(
     const { record, issueMs, resortKey } = current;
     const minEndMs = issueMs - maxAgeMs;
 
-    while (closedCursor < eligibleByEndMs.length && eligibleByEndMs[closedCursor]!.endMs <= issueMs) {
-      const closed = eligibleByEndMs[closedCursor++]!;
-      pooledClosed.push(closed);
-      let resortBucket = byResortClosed.get(closed.resortKey);
-      if (!resortBucket) {
-        resortBucket = { items: [], start: 0 };
-        byResortClosed.set(closed.resortKey, resortBucket);
+    let profile: ReturnType<typeof fitOnlineCalibrationProfile>;
+
+    if (!hasOutOfOrderIssue) {
+      // Advance O(1)-amortized causal entry and expiration pointers across all resorts + pooled.
+      while (enterCursor < enterOrder.length && enterOrder[enterCursor]!.availableMs <= issueMs) {
+        const entering = enterOrder[enterCursor++]!;
+        if (entering.preparsed && entering.endMs >= minEndMs) {
+          pooledWindow!.add(entering.preparsed);
+          let rw = resortWindows.get(entering.resortKey);
+          if (!rw) {
+            rw = new AnchoredCalibrationWindow({
+              ...windowConfig,
+              resortSlug: entering.resortKey,
+            });
+            resortWindows.set(entering.resortKey, rw);
+          }
+          rw.add(entering.preparsed);
+        }
       }
-      resortBucket.items.push(closed);
-    }
+      while (expireCursor < expireOrder.length && expireOrder[expireCursor]!.endMs < minEndMs) {
+        const expiring = expireOrder[expireCursor++]!;
+        if (expiring.preparsed) {
+          pooledWindow!.remove(expiring.preparsed);
+          resortWindows.get(expiring.resortKey)?.remove(expiring.preparsed);
+        }
+      }
 
-    while (pooledWindowStart < pooledClosed.length && pooledClosed[pooledWindowStart]!.endMs < minEndMs) {
-      pooledWindowStart++;
-    }
+      if (cachedResortIssueMs !== issueMs) {
+        cachedResortIssueMs = issueMs;
+        cachedResortProfiles.clear();
+      }
 
-    const resortBucket = byResortClosed.get(resortKey);
-    if (resortBucket) {
+      let resortProfile = cachedResortProfiles.get(resortKey);
+      if (!resortProfile) {
+        const rw = resortWindows.get(resortKey);
+        resortProfile = rw
+          ? rw.snapshot(issueMs)
+          : fitOnlineCalibrationProfile([], {
+              ...options,
+              asOf: issueMs,
+              resortSlug: record.resortSlug,
+            });
+        cachedResortProfiles.set(resortKey, resortProfile);
+      }
+      profile = resortProfile;
+
+      const bucket =
+        record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
+      if (!profile.horizons[bucket].active && allowPooledFallback) {
+        if (cachedPooledIssueMs === issueMs && cachedPooledProfile) {
+          profile = cachedPooledProfile;
+        } else {
+          profile = pooledWindow!.snapshot(issueMs);
+          cachedPooledIssueMs = issueMs;
+          cachedPooledProfile = profile;
+        }
+      }
+    } else {
       while (
-        resortBucket.start < resortBucket.items.length &&
-        resortBucket.items[resortBucket.start]!.endMs < minEndMs
+        closedCursor < eligibleByEndMs.length &&
+        eligibleByEndMs[closedCursor]!.endMs <= issueMs
       ) {
-        resortBucket.start++;
+        const closed = eligibleByEndMs[closedCursor++]!;
+        pooledClosed.push(closed);
+        let resortBucket = byResortClosed.get(closed.resortKey);
+        if (!resortBucket) {
+          resortBucket = { items: [], start: 0 };
+          byResortClosed.set(closed.resortKey, resortBucket);
+        }
+        resortBucket.items.push(closed);
       }
-    }
 
-    if (cachedResortIssueMs !== issueMs) {
-      cachedResortIssueMs = issueMs;
-      cachedResortProfiles.clear();
-    }
+      while (
+        pooledWindowStart < pooledClosed.length &&
+        pooledClosed[pooledWindowStart]!.endMs < minEndMs
+      ) {
+        pooledWindowStart++;
+      }
 
-    let profile = !hasOutOfOrderIssue ? cachedResortProfiles.get(resortKey) : undefined;
-    if (!profile) {
+      const resortBucket = byResortClosed.get(resortKey);
+      if (resortBucket) {
+        while (
+          resortBucket.start < resortBucket.items.length &&
+          resortBucket.items[resortBucket.start]!.endMs < minEndMs
+        ) {
+          resortBucket.start++;
+        }
+      }
+
       const resortHistory = resortBucket
         ? sliceActiveRecords(resortBucket.items, resortBucket.start, i)
         : [];
@@ -623,29 +873,21 @@ export function runWalkForwardCalibrationBacktest(
         asOf: issueMs,
         resortSlug: record.resortSlug,
       });
-      if (!hasOutOfOrderIssue) {
-        cachedResortProfiles.set(resortKey, profile);
-      }
-    }
 
-    const bucket = record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
-    if (!profile.horizons[bucket].active && allowPooledFallback) {
-      if (!hasOutOfOrderIssue && cachedPooledIssueMs === issueMs && cachedPooledProfile) {
-        profile = cachedPooledProfile;
-      } else {
+      const bucket =
+        record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
+      if (!profile.horizons[bucket].active && allowPooledFallback) {
         const pooledHistory = sliceActiveRecords(pooledClosed, pooledWindowStart, i);
         profile = fitOnlineCalibrationProfile(pooledHistory, {
           ...options,
           asOf: issueMs,
           resortSlug: undefined,
         });
-        if (!hasOutOfOrderIssue) {
-          cachedPooledIssueMs = issueMs;
-          cachedPooledProfile = profile;
-        }
       }
     }
 
+    const bucket =
+      record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
     const adjusted = applyCalibratedSnowRange(
       {
         p10Cm: record.cirqueP10Cm,
@@ -688,7 +930,7 @@ export function runWalkForwardCalibrationBacktest(
     const validPreds: number[] = [];
     let equalSum = 0;
     for (const modelId in rawErrors) {
-      if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+      if (!Object.hasOwn(rawErrors, modelId)) continue;
       const err = rawErrors[modelId]!;
       if (!Number.isFinite(err)) continue;
       const pred = Math.max(0, record.observedSnowCm + err);

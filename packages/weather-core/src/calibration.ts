@@ -175,6 +175,7 @@ function emptyHorizonAdjustment(horizonBucket: HorizonBucket): HorizonCalibratio
 }
 
 interface ModelAccumulator {
+  count: number;
   weightSum: number;
   weightSqSum: number;
   weightedSqErrSum: number;
@@ -208,6 +209,144 @@ function createHorizonAccumulator(): HorizonAccumulator {
   };
 }
 
+function resetHorizonAccumulator(acc: HorizonAccumulator): void {
+  acc.sampleCount = 0;
+  acc.allSumW = 0;
+  acc.allSumW2 = 0;
+  acc.snowSumW = 0;
+  acc.snowSumW2 = 0;
+  acc.biasNum = 0;
+  acc.covNum = 0;
+  acc.obsSum = 0;
+  acc.predSum = 0;
+  acc.modelStats.clear();
+}
+
+export interface PreparsedModelErrorEntry {
+  modelId: string;
+  errSq: number;
+  weightFactor: number;
+}
+
+export interface PreparsedCalibrationRecord {
+  resortKey: string;
+  horizonBucket: HorizonBucket;
+  endMs: number;
+  scoredMs: number;
+  availableMs: number;
+  errCm: number;
+  withinP10P90: boolean;
+  isSnowEvent: boolean;
+  eventFactor: number;
+  obsPos: number;
+  predPos: number;
+  modelEntries: readonly PreparsedModelErrorEntry[];
+}
+
+/**
+ * Pre-parses timestamps and numeric fields of a calibration record once so repeated or incremental
+ * walk-forward fits avoid redundant `Date.parse`, string normalization, and `for..in` scans.
+ */
+export function preparseCalibrationRecord(
+  record: CalibrationObservationRecord,
+): PreparsedCalibrationRecord | null {
+  if (
+    !Number.isFinite(record.observedSnowCm) ||
+    !Number.isFinite(record.cirqueP10Cm) ||
+    !Number.isFinite(record.cirqueP50Cm) ||
+    !Number.isFinite(record.cirqueP90Cm) ||
+    !Number.isFinite(record.horizonHours) ||
+    record.horizonHours <= 0
+  ) {
+    return null;
+  }
+  const endMs = Date.parse(record.targetWindowEnd);
+  if (!Number.isFinite(endMs)) return null;
+  const scoredMs = record.scoredAt ? Date.parse(record.scoredAt) : Number.NaN;
+  const availableMs = Number.isFinite(scoredMs) && scoredMs > endMs ? scoredMs : endMs;
+  const isSnowEvent =
+    Math.max(record.observedSnowCm, record.cirqueP50Cm) >= SNOW_EVENT_THRESHOLD_CM;
+  const obsPos = Math.max(0, record.observedSnowCm);
+  const predPos = Math.max(0, record.cirqueP50Cm);
+  const modelEntries: PreparsedModelErrorEntry[] = [];
+  const rawErrors = record.rawModelErrors;
+  for (const modelId in rawErrors) {
+    if (!Object.hasOwn(rawErrors, modelId)) continue;
+    const errCm = rawErrors[modelId]!;
+    if (!Number.isFinite(errCm)) continue;
+    const modelPredCm = record.observedSnowCm + errCm;
+    const isModelSnow =
+      Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >= SNOW_EVENT_THRESHOLD_CM;
+    modelEntries.push({
+      modelId,
+      errSq: errCm * errCm,
+      weightFactor: isModelSnow ? 1.0 : DRY_EVENT_WEIGHT,
+    });
+  }
+  return {
+    resortKey: record.resortSlug.trim().toLowerCase(),
+    horizonBucket: resolveHorizonBucket(record.horizonHours),
+    endMs,
+    scoredMs,
+    availableMs,
+    errCm: record.cirqueP50Cm - record.observedSnowCm,
+    withinP10P90: record.withinP10P90,
+    isSnowEvent,
+    eventFactor: isSnowEvent ? 1.0 : DRY_EVENT_WEIGHT,
+    obsPos,
+    predPos,
+    modelEntries,
+  };
+}
+
+function updateHorizonAccumulatorFromPreparsed(
+  acc: HorizonAccumulator,
+  rec: PreparsedCalibrationRecord,
+  u: number,
+  sign: 1 | -1,
+): void {
+  acc.sampleCount += sign;
+  const eventW = u * rec.eventFactor;
+  if (Number.isFinite(eventW) && eventW > 0) {
+    acc.allSumW += sign * eventW;
+    acc.allSumW2 += sign * eventW * eventW;
+  }
+  acc.biasNum += sign * eventW * rec.errCm;
+  if (rec.withinP10P90) {
+    acc.covNum += sign * eventW;
+  }
+  if (rec.isSnowEvent) {
+    if (Number.isFinite(u) && u > 0) {
+      acc.snowSumW += sign * u;
+      acc.snowSumW2 += sign * u * u;
+    }
+    acc.obsSum += sign * u * rec.obsPos;
+    acc.predSum += sign * u * rec.predPos;
+  }
+
+  const entries = rec.modelEntries;
+  for (let i = 0; i < entries.length; i++) {
+    const m = entries[i]!;
+    const w = u * m.weightFactor;
+    let stats = acc.modelStats.get(m.modelId);
+    if (!stats) {
+      if (sign < 0) continue;
+      stats = { count: 0, weightSum: 0, weightSqSum: 0, weightedSqErrSum: 0 };
+      acc.modelStats.set(m.modelId, stats);
+    }
+    stats.count += sign;
+    if (sign < 0 && stats.count <= 0) {
+      acc.modelStats.delete(m.modelId);
+      continue;
+    }
+    if (Number.isFinite(w) && w > 0) {
+      stats.weightSum += sign * w;
+      stats.weightSqSum += sign * w * w;
+    }
+    stats.weightedSqErrSum += sign * w * m.errSq;
+  }
+}
+
 function accumulateHorizonRecord(
   acc: HorizonAccumulator,
   record: CalibrationObservationRecord,
@@ -235,7 +374,7 @@ function accumulateHorizonRecord(
 
   const rawErrors = record.rawModelErrors;
   for (const modelId in rawErrors) {
-    if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+    if (!Object.hasOwn(rawErrors, modelId)) continue;
     const errCm = rawErrors[modelId]!;
     if (!Number.isFinite(errCm)) continue;
     const modelPredCm = record.observedSnowCm + errCm;
@@ -244,9 +383,10 @@ function accumulateHorizonRecord(
     const w = recencyWeight * (isModelSnow ? 1.0 : DRY_EVENT_WEIGHT);
     let entry = acc.modelStats.get(modelId);
     if (!entry) {
-      entry = { weightSum: 0, weightSqSum: 0, weightedSqErrSum: 0 };
+      entry = { count: 0, weightSum: 0, weightSqSum: 0, weightedSqErrSum: 0 };
       acc.modelStats.set(modelId, entry);
     }
+    entry.count++;
     if (Number.isFinite(w) && w > 0) {
       entry.weightSum += w;
       entry.weightSqSum += w * w;
@@ -263,20 +403,26 @@ function finalizeHorizonBucket(
     minSpreadEffectiveSamples: number;
     targetCoverage: number;
   },
+  scale = 1,
 ): HorizonCalibrationAdjustment {
   if (acc.sampleCount === 0) {
     return emptyHorizonAdjustment(horizonBucket);
   }
 
-  const effectiveSampleSize = kishFromSums(acc.allSumW, acc.allSumW2);
-  const snowEffectiveSampleSize = kishFromSums(acc.snowSumW, acc.snowSumW2);
+  const effectiveSampleSize = kishFromSums(Math.max(0, acc.allSumW), Math.max(0, acc.allSumW2));
+  const snowEffectiveSampleSize = kishFromSums(
+    Math.max(0, acc.snowSumW),
+    Math.max(0, acc.snowSumW2),
+  );
   const weightedBiasCm = acc.allSumW > 0 ? roundTo(acc.biasNum / acc.allSumW, 3) : null;
   const empiricalCoverage80pct = acc.allSumW > 0 ? roundTo(acc.covNum / acc.allSumW, 4) : null;
 
   // 1. Empirical-Bayes multiplicative snow bias correction (ratio of recency-weighted means)
   let biasMultiplier = 1;
   if (snowEffectiveSampleSize >= options.minEffectiveSamples) {
-    const rawRatio = (acc.obsSum + BIAS_PRIOR_PSEUDO_CM) / (acc.predSum + BIAS_PRIOR_PSEUDO_CM);
+    const obsSum = Math.max(0, acc.obsSum * scale);
+    const predSum = Math.max(0, acc.predSum * scale);
+    const rawRatio = (obsSum + BIAS_PRIOR_PSEUDO_CM) / (predSum + BIAS_PRIOR_PSEUDO_CM);
     const shrinkage = snowEffectiveSampleSize / (snowEffectiveSampleSize + BIAS_SHRINKAGE_K);
     biasMultiplier = roundTo(
       clamp(1 + shrinkage * (rawRatio - 1), MIN_BIAS_MULTIPLIER, MAX_BIAS_MULTIPLIER),
@@ -300,11 +446,11 @@ function finalizeHorizonBucket(
   const modelRmseCm: Record<string, number> = {};
   const eligibleModels: Array<{ modelId: string; nEff: number; invMse: number }> = [];
   for (const [modelId, stats] of acc.modelStats.entries()) {
-    if (stats.weightSum <= 0) continue;
-    const mse = stats.weightedSqErrSum / stats.weightSum;
-    const rmse = Math.sqrt(Math.max(0, mse));
+    if (stats.count <= 0 || stats.weightSum <= 0) continue;
+    const mse = Math.max(0, stats.weightedSqErrSum / stats.weightSum);
+    const rmse = Math.sqrt(mse);
     modelRmseCm[modelId] = roundTo(rmse, 3);
-    const nEff = kishFromSums(stats.weightSum, stats.weightSqSum);
+    const nEff = kishFromSums(stats.weightSum, Math.max(0, stats.weightSqSum));
     if (nEff >= options.minEffectiveSamples) {
       eligibleModels.push({
         modelId,
@@ -353,6 +499,163 @@ function finalizeHorizonBucket(
   };
 }
 
+function finalizeCalibrationProfile(
+  safeAsOfMs: number,
+  halfLifeDays: number,
+  stationOnly: boolean,
+  resortFilter: string | undefined,
+  buckets: Record<HorizonBucket, HorizonAccumulator>,
+  fitOpts: {
+    minEffectiveSamples: number;
+    minSpreadEffectiveSamples: number;
+    targetCoverage: number;
+  },
+  scale = 1,
+): OnlineCalibrationProfile {
+  const shortAdj = finalizeHorizonBucket("short", buckets.short, fitOpts, scale);
+  const midAdj = finalizeHorizonBucket("mid", buckets.mid, fitOpts, scale);
+  let extendedAdj = finalizeHorizonBucket("extended", buckets.extended, fitOpts, scale);
+
+  // D1 currently archives 24h and 48h windows; when extended has insufficient direct samples,
+  // conservatively inherit damped 48h model-skill weights without extrapolating short-range bias.
+  if (!extendedAdj.active && Object.keys(midAdj.modelSkillMultipliers).length > 0) {
+    const dampedMultipliers: Record<string, number> = {};
+    for (const [modelId, mult] of Object.entries(midAdj.modelSkillMultipliers)) {
+      dampedMultipliers[modelId] = roundTo(1 + 0.5 * (mult - 1), 4);
+    }
+    extendedAdj = {
+      ...extendedAdj,
+      modelSkillMultipliers: dampedMultipliers,
+      active: Object.keys(dampedMultipliers).length > 0,
+    };
+  }
+
+  return {
+    asOf: new Date(safeAsOfMs).toISOString(),
+    ...(resortFilter ? { resortSlug: resortFilter } : {}),
+    truthSource: stationOnly ? "station" : "mixed",
+    halfLifeDays,
+    horizons: {
+      short: shortAdj,
+      mid: midAdj,
+      extended: extendedAdj,
+    },
+  };
+}
+
+/**
+ * O(1)-amortized sliding-window online calibration accumulator using anchored exponential decay:
+ * `2^(-(t - t_k)/H) = exp(-lambda * (t - anchor)) * exp(lambda * (t_k - anchor))`.
+ * Periodically re-anchors so anchored weights stay bounded in `[exp(-4 ln 2), exp(4 ln 2)]`,
+ * preventing overflow and floating-point subtraction drift across multi-season walk-forward runs.
+ */
+export class AnchoredCalibrationWindow {
+  private readonly lambdaPerMs: number;
+  private readonly maxAnchorSpanMs: number;
+  private readonly halfLifeDays: number;
+  private readonly stationOnly: boolean;
+  private readonly resortSlug: string | undefined;
+  private readonly fitOpts: {
+    minEffectiveSamples: number;
+    minSpreadEffectiveSamples: number;
+    targetCoverage: number;
+  };
+  private readonly buckets: Record<HorizonBucket, HorizonAccumulator> = {
+    short: createHorizonAccumulator(),
+    mid: createHorizonAccumulator(),
+    extended: createHorizonAccumulator(),
+  };
+  private readonly activeU = new Map<PreparsedCalibrationRecord, number>();
+  private anchorMs = Number.NaN;
+  private removalsSinceRebuild = 0;
+
+  constructor(params: {
+    halfLifeDays: number;
+    minEffectiveSamples: number;
+    minSpreadEffectiveSamples: number;
+    targetCoverage: number;
+    stationOnly: boolean;
+    resortSlug?: string;
+  }) {
+    this.halfLifeDays = params.halfLifeDays;
+    this.lambdaPerMs = Math.LN2 / (params.halfLifeDays * DAY_MS);
+    // Keep exp(lambda * delta) in [1/16, 16] (u^2 in [1/256, 256]) for full float64 precision.
+    this.maxAnchorSpanMs = 4 * params.halfLifeDays * DAY_MS;
+    this.stationOnly = params.stationOnly;
+    this.resortSlug = params.resortSlug;
+    this.fitOpts = {
+      minEffectiveSamples: params.minEffectiveSamples,
+      minSpreadEffectiveSamples: params.minSpreadEffectiveSamples,
+      targetCoverage: params.targetCoverage,
+    };
+  }
+
+  private clearBuckets(): void {
+    resetHorizonAccumulator(this.buckets.short);
+    resetHorizonAccumulator(this.buckets.mid);
+    resetHorizonAccumulator(this.buckets.extended);
+  }
+
+  private rebuild(newAnchorMs: number): void {
+    this.clearBuckets();
+    this.anchorMs = newAnchorMs;
+    this.removalsSinceRebuild = 0;
+    for (const rec of this.activeU.keys()) {
+      const u = Math.exp(this.lambdaPerMs * (rec.endMs - newAnchorMs));
+      this.activeU.set(rec, u);
+      updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, 1);
+    }
+  }
+
+  add(rec: PreparsedCalibrationRecord): void {
+    if (this.activeU.has(rec)) return;
+    if (!Number.isFinite(this.anchorMs)) {
+      this.anchorMs = rec.endMs;
+    } else if (Math.abs(rec.endMs - this.anchorMs) > this.maxAnchorSpanMs) {
+      this.activeU.set(rec, 0);
+      this.rebuild(rec.endMs);
+      return;
+    }
+    const u = Math.exp(this.lambdaPerMs * (rec.endMs - this.anchorMs));
+    this.activeU.set(rec, u);
+    updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, 1);
+  }
+
+  remove(rec: PreparsedCalibrationRecord): void {
+    const u = this.activeU.get(rec);
+    if (u === undefined) return;
+    this.activeU.delete(rec);
+    if (this.activeU.size === 0) {
+      this.clearBuckets();
+      this.anchorMs = Number.NaN;
+      this.removalsSinceRebuild = 0;
+      return;
+    }
+    updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, -1);
+    this.removalsSinceRebuild += 1;
+    if (this.removalsSinceRebuild >= Math.max(64, this.activeU.size)) {
+      this.rebuild(this.anchorMs);
+    }
+  }
+
+  snapshot(asOfMs: number): OnlineCalibrationProfile {
+    if (this.activeU.size > 0 && Math.abs(asOfMs - this.anchorMs) > this.maxAnchorSpanMs) {
+      this.rebuild(asOfMs);
+    }
+    const scale =
+      this.activeU.size > 0 ? Math.exp(-this.lambdaPerMs * (asOfMs - this.anchorMs)) : 1;
+    return finalizeCalibrationProfile(
+      asOfMs,
+      this.halfLifeDays,
+      this.stationOnly,
+      this.resortSlug,
+      this.buckets,
+      this.fitOpts,
+      scale,
+    );
+  }
+}
+
 /**
  * Fits a strictly causal, empirical-Bayes online calibration profile from verified historical
  * forecast scores. Safe under sparse or noisy samples: shrinks smoothly toward neutral priors
@@ -386,7 +689,7 @@ export function fitOnlineCalibrationProfile(
   const stationOnly = options.stationOnly ?? true;
   const targetCoverage = clamp(options.targetCoverage80pct ?? 0.8, 0.5, 0.95);
   const resortFilter = options.resortSlug?.trim().toLowerCase() || undefined;
-  const invHalfLifeDays = 1 / halfLifeDays;
+  const negLn2OverHalfLifeMs = -Math.LN2 / (halfLifeDays * DAY_MS);
   const minWindowEndMs = safeAsOfMs - maxAgeDays * DAY_MS;
 
   const buckets: Record<HorizonBucket, HorizonAccumulator> = {
@@ -395,7 +698,8 @@ export function fitOnlineCalibrationProfile(
     extended: createHorizonAccumulator(),
   };
 
-  for (const record of records) {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
     if (resortFilter && record.resortSlug.trim().toLowerCase() !== resortFilter) continue;
     if (stationOnly && record.truthSource === "model_analysis") continue;
     if (
@@ -418,8 +722,7 @@ export function fitOnlineCalibrationProfile(
       if (Number.isFinite(scoredMs) && scoredMs > safeAsOfMs) continue;
     }
 
-    const ageDays = (safeAsOfMs - windowEndMs) / DAY_MS;
-    const recencyWeight = Math.pow(0.5, ageDays * invHalfLifeDays);
+    const recencyWeight = Math.exp((safeAsOfMs - windowEndMs) * negLn2OverHalfLifeMs);
     const isSnowEvent =
       Math.max(record.observedSnowCm, record.cirqueP50Cm) >= SNOW_EVENT_THRESHOLD_CM;
     const eventWeight = recencyWeight * (isSnowEvent ? 1.0 : DRY_EVENT_WEIGHT);
@@ -427,36 +730,14 @@ export function fitOnlineCalibrationProfile(
     accumulateHorizonRecord(buckets[bucket], record, recencyWeight, eventWeight, isSnowEvent);
   }
 
-  const fitOpts = { minEffectiveSamples, minSpreadEffectiveSamples, targetCoverage };
-  const shortAdj = finalizeHorizonBucket("short", buckets.short, fitOpts);
-  const midAdj = finalizeHorizonBucket("mid", buckets.mid, fitOpts);
-  let extendedAdj = finalizeHorizonBucket("extended", buckets.extended, fitOpts);
-
-  // D1 currently archives 24h and 48h windows; when extended has insufficient direct samples,
-  // conservatively inherit damped 48h model-skill weights without extrapolating short-range bias.
-  if (!extendedAdj.active && Object.keys(midAdj.modelSkillMultipliers).length > 0) {
-    const dampedMultipliers: Record<string, number> = {};
-    for (const [modelId, mult] of Object.entries(midAdj.modelSkillMultipliers)) {
-      dampedMultipliers[modelId] = roundTo(1 + 0.5 * (mult - 1), 4);
-    }
-    extendedAdj = {
-      ...extendedAdj,
-      modelSkillMultipliers: dampedMultipliers,
-      active: Object.keys(dampedMultipliers).length > 0,
-    };
-  }
-
-  return {
-    asOf: new Date(safeAsOfMs).toISOString(),
-    ...(resortFilter ? { resortSlug: resortFilter } : {}),
-    truthSource: stationOnly ? "station" : "mixed",
+  return finalizeCalibrationProfile(
+    safeAsOfMs,
     halfLifeDays,
-    horizons: {
-      short: shortAdj,
-      mid: midAdj,
-      extended: extendedAdj,
-    },
-  };
+    stationOnly,
+    resortFilter,
+    buckets,
+    { minEffectiveSamples, minSpreadEffectiveSamples, targetCoverage },
+  );
 }
 
 /**
@@ -474,9 +755,10 @@ export function resolveCalibratedHorizonModelWeights(
   const bucket = resolveHorizonBucket(horizonHours);
   const multipliers = calibration?.horizons[bucket]?.modelSkillMultipliers;
 
-  const rawWeights: Array<{ modelId: string; weight: number }> = [];
+  const rawWeights = new Float64Array(models.length);
   let sum = 0;
-  for (const m of models) {
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i]!;
     const prior = getPriorHorizonModelWeight(m.modelId, m.baseWeight, horizonHours);
     const mult = multipliers?.[m.modelId];
     const safeMult =
@@ -484,27 +766,27 @@ export function resolveCalibratedHorizonModelWeights(
         ? clamp(mult, MIN_MODEL_MULTIPLIER, MAX_MODEL_MULTIPLIER)
         : 1.0;
     const w = Math.max(1e-6, prior * safeMult);
-    rawWeights.push({ modelId: m.modelId, weight: w });
+    rawWeights[i] = w;
     sum += w;
   }
 
   if (sum <= 0) {
     const uniform = 1 / models.length;
-    for (const m of models) result.set(m.modelId, uniform);
+    for (let i = 0; i < models.length; i++) result.set(models[i]!.modelId, uniform);
     return result;
   }
 
   // Enforce a safe minimum weight floor when multiple models are active so no feed is silenced
   const floor = models.length > 1 ? Math.min(MIN_NORMALIZED_MODEL_WEIGHT, 0.5 / models.length) : 0;
   let flooredSum = 0;
-  const floored = rawWeights.map(({ modelId, weight }) => {
-    const normalized = Math.max(floor, weight / sum);
+  for (let i = 0; i < models.length; i++) {
+    const normalized = Math.max(floor, rawWeights[i]! / sum);
+    rawWeights[i] = normalized;
     flooredSum += normalized;
-    return { modelId, weight: normalized };
-  });
+  }
 
-  for (const { modelId, weight } of floored) {
-    result.set(modelId, weight / flooredSum);
+  for (let i = 0; i < models.length; i++) {
+    result.set(models[i]!.modelId, rawWeights[i]! / flooredSum);
   }
   return result;
 }

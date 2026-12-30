@@ -586,11 +586,16 @@ export function findAnchorHourIndex(
   now: Date,
   utcOffsetSeconds = 0,
 ): number {
-  const nowMs = now.getTime();
-  const idx = times.findIndex((t) => {
-    const parsed = parseOpenMeteoTimestampMs(t, utcOffsetSeconds);
-    return Number.isFinite(parsed) && parsed >= nowMs - 30 * 60 * 1000;
-  });
+  const thresholdMs = now.getTime() - 30 * 60 * 1000;
+  const offsetSeconds = Number.isFinite(utcOffsetSeconds) ? utcOffsetSeconds : 0;
+  let idx = -1;
+  for (let i = 0; i < times.length; i++) {
+    const parsed = parseOpenMeteoTimestampMs(times[i]!, offsetSeconds);
+    if (Number.isFinite(parsed) && parsed >= thresholdMs) {
+      idx = i;
+      break;
+    }
+  }
   if (idx <= 0) return 0;
   return times.length - idx >= 24 ? idx : 0;
 }
