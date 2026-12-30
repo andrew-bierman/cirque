@@ -190,7 +190,7 @@ export async function generateResortForecast(
     fetchFn?: FetcherLike;
     now?: Date;
     edgeModels?: RegionalEdgeModels | Promise<RegionalEdgeModels | undefined>;
-    calibration?: OnlineCalibrationProfile;
+    calibration?: OnlineCalibrationProfile | Promise<OnlineCalibrationProfile | undefined>;
   },
 ): Promise<ForecastResponse> {
   const now = options?.now ?? new Date();
@@ -230,8 +230,9 @@ export async function generateResortForecast(
 
   let response: Response;
   let loadedEdgeModels: RegionalEdgeModels | undefined;
+  let loadedCalibration: OnlineCalibrationProfile | undefined;
   try {
-    [response, loadedEdgeModels] = await Promise.all([
+    [response, loadedEdgeModels, loadedCalibration] = await Promise.all([
       fetchOpenMeteoWithRetry(fetchFn, url.toString()),
       options?.edgeModels !== undefined
         ? // ML is an enhancement: a failed lookup must not discard live weather
@@ -239,6 +240,10 @@ export async function generateResortForecast(
         : env.FORECAST_BUCKET
           ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country)
           : Promise.resolve(undefined),
+      options?.calibration !== undefined
+        ? // Online calibration is an enhancement: a failed D1 lookup must not discard live weather
+          Promise.resolve(options.calibration).catch(() => undefined)
+        : Promise.resolve(undefined),
     ]);
   } catch (error) {
     throw new ForecastUnavailableError(resort.slug, "upstream_unreachable", {
@@ -429,7 +434,7 @@ export async function generateResortForecast(
       cacheStatus: "live",
       dataSources,
       edgeModels: loadedEdgeModels,
-      calibration: options?.calibration,
+      calibration: loadedCalibration,
     });
   } catch (error) {
     if (error instanceof ForecastUnavailableError) throw error;
