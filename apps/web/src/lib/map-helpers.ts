@@ -437,20 +437,26 @@ export interface PinMarkerConfig {
   onClick?: () => void;
 }
 
-export function createSnowPinMarker({
-  map,
+/** The rendered content of a pin, kept separate so it can be recomputed for an update. */
+interface PinContent {
+  snowLabel: string | null;
+  colors: { bg: string; border: string; label: string };
+  badgeText: string;
+  description: string;
+  tooltipHtml: string;
+}
+
+function buildPinContent({
   name,
   latitude,
   longitude,
   snowCm,
   powderScore,
-  hasNoForecast = false,
+  hasNoForecast,
   snowWindow,
   unit,
-  isSelected,
-  isCustomPoint = false,
-  onClick,
-}: PinMarkerConfig): Marker {
+  isCustomPoint,
+}: Omit<PinMarkerConfig, "map" | "onClick">): PinContent {
   const snowLabel = snowCm !== null ? formatSnow(snowCm, unit) : null;
   const colors =
     powderScore !== null
@@ -466,32 +472,6 @@ export function createSnowPinMarker({
     : hasNoForecast
       ? `${name}: no current forecast`
       : name;
-  const wrapper = document.createElement("button");
-  wrapper.type = "button";
-  wrapper.className = "cirque-map-pin-wrapper";
-  wrapper.setAttribute("aria-label", description);
-  wrapper.title = description;
-  wrapper.style.zIndex = isSelected ? "10" : "2";
-
-  const pill = document.createElement("span");
-  pill.className = cn("cirque-map-pin", isSelected && "cirque-map-pin-selected");
-  pill.style.background = colors.bg;
-  pill.style.border = `2px solid ${isSelected ? "#ffffff" : colors.border}`;
-  pill.style.color = "#ffffff";
-  if (isSelected) {
-    pill.style.boxShadow = `0 0 0 2px ${colors.bg}, 0 6px 18px rgba(2, 132, 199, 0.48)`;
-  }
-
-  const snowEl = document.createElement("span");
-  snowEl.className = "cirque-map-pin-snow";
-  snowEl.textContent = badgeText;
-
-  const nameEl = document.createElement("span");
-  nameEl.className = "cirque-map-pin-name";
-  nameEl.textContent = isCustomPoint ? `Custom: ${name}` : name;
-
-  pill.append(snowEl, nameEl);
-  wrapper.append(pill);
 
   const tooltipLines = [`<strong>${escapeHtml(name)}</strong>${isCustomPoint ? " <span>(Custom Peak)</span>" : ""}`];
   if (snowLabel !== null) {
@@ -506,15 +486,85 @@ export function createSnowPinMarker({
     tooltipLines.push(`<span class="tabular-nums">${latitude.toFixed(3)}°, ${longitude.toFixed(3)}°</span>`);
   }
 
+  return { snowLabel, colors, badgeText, description, tooltipHtml: `<div>${tooltipLines.join("<br/>")}</div>` };
+}
+
+/**
+ * A resort pin that can be re-rendered in place.
+ *
+ * `update` swaps the visible content of an existing pin instead of removing and
+ * recreating the marker, its DOM nodes, its listeners and its popup.
+ */
+export interface SnowPinMarker {
+  marker: Marker;
+  update: (next: Omit<PinMarkerConfig, "map" | "onClick">) => void;
+}
+
+export function createSnowPinMarker({
+  map,
+  name,
+  latitude,
+  longitude,
+  snowCm,
+  powderScore,
+  hasNoForecast = false,
+  snowWindow,
+  unit,
+  isSelected,
+  isCustomPoint = false,
+  onClick,
+}: PinMarkerConfig): SnowPinMarker {
+  const content = buildPinContent({
+    name,
+    latitude,
+    longitude,
+    snowCm,
+    powderScore,
+    hasNoForecast,
+    snowWindow,
+    unit,
+    isSelected,
+    isCustomPoint,
+  });
+  const { colors } = content;
+  const wrapper = document.createElement("button");
+  wrapper.type = "button";
+  wrapper.className = "cirque-map-pin-wrapper";
+  wrapper.setAttribute("aria-label", content.description);
+  wrapper.title = content.description;
+  wrapper.style.zIndex = isSelected ? "10" : "2";
+
+  const pill = document.createElement("span");
+  pill.className = cn("cirque-map-pin", isSelected && "cirque-map-pin-selected");
+  pill.style.background = colors.bg;
+  pill.style.border = `2px solid ${isSelected ? "#ffffff" : colors.border}`;
+  pill.style.color = "#ffffff";
+  if (isSelected) {
+    pill.style.boxShadow = `0 0 0 2px ${colors.bg}, 0 6px 18px rgba(2, 132, 199, 0.48)`;
+  }
+
+  const snowEl = document.createElement("span");
+  snowEl.className = "cirque-map-pin-snow";
+  snowEl.textContent = content.badgeText;
+
+  const nameEl = document.createElement("span");
+  nameEl.className = "cirque-map-pin-name";
+  nameEl.textContent = isCustomPoint ? `Custom: ${name}` : name;
+
+  pill.append(snowEl, nameEl);
+  wrapper.append(pill);
+
   const tooltip = new Popup({
     offset: 18,
     closeButton: false,
     closeOnClick: false,
     className: "cirque-maplibre-tooltip",
-  }).setHTML(`<div>${tooltipLines.join("<br/>")}</div>`);
+  }).setHTML(content.tooltipHtml);
 
+  let currentLatitude = latitude;
+  let currentLongitude = longitude;
   const showTooltip = () => {
-    tooltip.setLngLat([longitude, latitude]).addTo(map);
+    tooltip.setLngLat([currentLongitude, currentLatitude]).addTo(map);
   };
   const hideTooltip = () => {
     tooltip.remove();
@@ -540,7 +590,28 @@ export function createSnowPinMarker({
     return originalRemove();
   };
 
-  return marker;
+  const update = (next: Omit<PinMarkerConfig, "map" | "onClick">) => {
+    const nextContent = buildPinContent(next);
+    wrapper.setAttribute("aria-label", nextContent.description);
+    wrapper.title = nextContent.description;
+    wrapper.style.zIndex = next.isSelected ? "10" : "2";
+    pill.className = cn("cirque-map-pin", next.isSelected && "cirque-map-pin-selected");
+    pill.style.background = nextContent.colors.bg;
+    pill.style.border = `2px solid ${next.isSelected ? "#ffffff" : nextContent.colors.border}`;
+    pill.style.boxShadow = next.isSelected
+      ? `0 0 0 2px ${nextContent.colors.bg}, 0 6px 18px rgba(2, 132, 199, 0.48)`
+      : "";
+    snowEl.textContent = nextContent.badgeText;
+    nameEl.textContent = next.isCustomPoint ? `Custom: ${next.name}` : next.name;
+    tooltip.setHTML(nextContent.tooltipHtml);
+    if (next.latitude !== currentLatitude || next.longitude !== currentLongitude) {
+      currentLatitude = next.latitude;
+      currentLongitude = next.longitude;
+      marker.setLngLat([currentLongitude, currentLatitude]);
+    }
+  };
+
+  return { marker, update };
 }
 
 function formatDualElevation(elevationM: number, unit: UnitSystem): string {

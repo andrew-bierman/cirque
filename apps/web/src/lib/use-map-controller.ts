@@ -10,6 +10,7 @@ import {
   type RegionPreset,
   type ResortPinDatum,
   type SnowWindow,
+  type SnowPinMarker,
   applyMapVisualState,
   attachClickedPointOverlay,
   createInitialMapStyle,
@@ -26,6 +27,7 @@ import {
   summarizeRadarFrame,
   terrainElevationM,
 } from "@/lib/map-helpers";
+import { type PinState, diffPinStates, pinFingerprint } from "@/lib/map-pin-state";
 import {
   createGeoCircleRing,
   registerAspectProtocol,
@@ -74,6 +76,14 @@ export interface UseMapControllerOptions {
 }
 
 const EMPTY_RADAR_FRAMES: RadarTimelineFrame[] = [];
+
+/** A resort pin that is currently on the map, together with the content it was rendered with. */
+interface ResortPinEntry {
+  marker: Marker;
+  update: SnowPinMarker["update"];
+  /** The fingerprint of the content the marker was last rendered with. */
+  fingerprint: string;
+}
 
 /** Manages MapLibre GL 3D terrain state, overlays, radar loop, SNOTEL pins, and point inspection. */
 export function useMapController({
@@ -153,8 +163,17 @@ export function useMapController({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersOverlayRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const resortMarkersRef = useRef<Marker[]>([]);
   const snotelMarkersRef = useRef<Marker[]>([]);
+  /**
+   * Resort pins that are currently on the map, keyed by a stable pin key.
+   *
+   * Pins are reused across renders: a unit switch, a snow-window toggle or a new
+   * selection only re-renders the pins whose visible content changed instead of
+   * tearing down every marker, its DOM nodes, its listeners and its popup.
+   */
+  const resortPinRegistryRef = useRef<Map<string, ResortPinEntry>>(new Map());
+  /** The map instance the registry belongs to, so pins are rebuilt when the map is replaced. */
+  const resortPinMapRef = useRef<MapLibreMap | null>(null);
 
   const onSelectLocationRef = useRef(onSelectLocation);
   const onSelectResortRef = useRef(onSelectResort);
@@ -283,6 +302,10 @@ export function useMapController({
       return;
     }
 
+    // The registry map object is stable for the lifetime of the hook, so the
+    // cleanup below can close over it instead of reading the ref.
+    const pinRegistry = resortPinRegistryRef.current;
+
     registerSlopeProtocol();
     registerAspectProtocol();
     registerSnowlineProtocol();
@@ -371,8 +394,9 @@ export function useMapController({
       map.off("moveend", syncBearingState);
       map.off("click", handleMapClick);
       map.off("error", handleMapError);
-      for (const m of resortMarkersRef.current) m.remove();
-      resortMarkersRef.current = [];
+      for (const entry of pinRegistry.values()) entry.marker.remove();
+      pinRegistry.clear();
+      resortPinMapRef.current = null;
       for (const m of snotelMarkersRef.current) m.remove();
       snotelMarkersRef.current = [];
       map.remove();
@@ -548,15 +572,19 @@ export function useMapController({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    for (const m of resortMarkersRef.current) m.remove();
-    resortMarkersRef.current = [];
+
+    // The map was replaced, so the old markers belong to a map that no longer exists.
+    if (resortPinMapRef.current !== map) {
+      for (const entry of resortPinRegistryRef.current.values()) entry.marker.remove();
+      resortPinRegistryRef.current.clear();
+      resortPinMapRef.current = map;
+    }
 
     const haloFeatures: Array<{
       type: "Feature";
       properties: { fillColor: string; borderColor: string; fillOpacity: number; lineWidth: number };
       geometry: { type: "Polygon"; coordinates: [number, number][][] };
     }> = [];
-    const createdMarkers: Marker[] = [];
     let hasSelectedMarkerInPins = false;
 
     const pushHalo = (lon: number, lat: number, snowCm: number | null, score: number | null, isCustom: boolean) => {
@@ -569,46 +597,52 @@ export function useMapController({
       });
     };
 
+    /** The pins that should be on the map right now, in a form that can be compared cheaply. */
+    const desired: PinState[] = [];
+    /** Click handlers, keyed the same way as the pins they belong to. */
+    const handlers = new Map<string, () => void>();
+
     for (const pin of pins) {
       const { item, latitude, longitude } = pin;
       const isSelected = !activePointLocation && item.slug === selectedSlug;
       if (isSelected) hasSelectedMarkerInPins = true;
       const snowCm = getSnowCmForWindow(item, snowWindow);
       pushHalo(longitude, latitude, snowCm, item.powderScore, false);
-      createdMarkers.push(
-        createSnowPinMarker({
-          map,
-          name: item.name,
-          latitude,
-          longitude,
-          snowCm,
-          powderScore: item.powderScore,
-          snowWindow,
-          unit,
-          isSelected,
-          onClick: () => onSelectResortRef.current(item.slug),
-        }),
-      );
+      const key = `resort:${item.slug}`;
+      desired.push({
+        key,
+        name: item.name,
+        latitude,
+        longitude,
+        snowCm,
+        powderScore: item.powderScore,
+        hasNoForecast: false,
+        snowWindow,
+        unit,
+        isSelected,
+        isCustomPoint: false,
+      });
+      handlers.set(key, () => onSelectResortRef.current(item.slug));
     }
 
     for (const resort of unavailableResorts) {
       const isSelected = !activePointLocation && resort.slug === selectedSlug;
       if (isSelected) hasSelectedMarkerInPins = true;
-      createdMarkers.push(
-        createSnowPinMarker({
-          map,
-          name: resort.name,
-          latitude: resort.latitude,
-          longitude: resort.longitude,
-          snowCm: null,
-          powderScore: null,
-          hasNoForecast: true,
-          snowWindow,
-          unit,
-          isSelected,
-          onClick: () => onSelectResortRef.current(resort.slug),
-        }),
-      );
+      const key = `missing:${resort.slug}`;
+      desired.push({
+        key,
+        name: resort.name,
+        latitude: resort.latitude,
+        longitude: resort.longitude,
+        snowCm: null,
+        powderScore: null,
+        hasNoForecast: true,
+        snowWindow,
+        unit,
+        isSelected,
+        isCustomPoint: false,
+      });
+      handlers.set(key, () => onSelectResortRef.current(resort.slug));
     }
 
     if (selectedTarget && (selectedTarget.isCustomPoint || !hasSelectedMarkerInPins)) {
@@ -616,24 +650,75 @@ export function useMapController({
       const snowCm = midBand ? getSnowCmForWindow(midBand, snowWindow) : null;
       const powderScore = midBand ? midBand.powderScore : null;
       pushHalo(selectedTarget.longitude, selectedTarget.latitude, snowCm, powderScore, selectedTarget.isCustomPoint);
-      createdMarkers.push(
-        createSnowPinMarker({
-          map,
-          name: selectedTarget.name,
-          latitude: selectedTarget.latitude,
-          longitude: selectedTarget.longitude,
-          snowCm,
-          powderScore,
-          snowWindow,
-          unit,
-          isSelected: true,
-          isCustomPoint: selectedTarget.isCustomPoint,
-          onClick: selectedTarget.isCustomPoint ? undefined : () => onSelectResortRef.current(selectedSlug),
-        }),
-      );
+      const key = selectedTarget.isCustomPoint ? "target:custom" : `target:${selectedSlug}`;
+      desired.push({
+        key,
+        name: selectedTarget.name,
+        latitude: selectedTarget.latitude,
+        longitude: selectedTarget.longitude,
+        snowCm,
+        powderScore,
+        hasNoForecast: false,
+        snowWindow,
+        unit,
+        isSelected: true,
+        isCustomPoint: selectedTarget.isCustomPoint,
+      });
+      if (!selectedTarget.isCustomPoint) {
+        handlers.set(key, () => onSelectResortRef.current(selectedSlug));
+      }
     }
 
-    resortMarkersRef.current = createdMarkers;
+    // Only the pins whose visible content changed are re-rendered; the rest of
+    // the markers, their DOM nodes, their listeners and their popups are kept.
+    const registry = resortPinRegistryRef.current;
+    const previous = new Map<string, string>();
+    for (const [key, entry] of registry) previous.set(key, entry.fingerprint);
+    const diff = diffPinStates(previous, desired);
+
+    for (const key of diff.removed) {
+      const entry = registry.get(key);
+      if (!entry) continue;
+      entry.marker.remove();
+      registry.delete(key);
+    }
+
+    for (const state of diff.added) {
+      const created = createSnowPinMarker({
+        map,
+        name: state.name,
+        latitude: state.latitude,
+        longitude: state.longitude,
+        snowCm: state.snowCm,
+        powderScore: state.powderScore,
+        hasNoForecast: state.hasNoForecast,
+        snowWindow: state.snowWindow,
+        unit: state.unit,
+        isSelected: state.isSelected,
+        isCustomPoint: state.isCustomPoint,
+        onClick: handlers.get(state.key),
+      });
+      registry.set(state.key, { marker: created.marker, update: created.update, fingerprint: pinFingerprint(state) });
+    }
+
+    for (const state of diff.updated) {
+      const entry = registry.get(state.key);
+      if (!entry) continue;
+      entry.update({
+        name: state.name,
+        latitude: state.latitude,
+        longitude: state.longitude,
+        snowCm: state.snowCm,
+        powderScore: state.powderScore,
+        hasNoForecast: state.hasNoForecast,
+        snowWindow: state.snowWindow,
+        unit: state.unit,
+        isSelected: state.isSelected,
+        isCustomPoint: state.isCustomPoint,
+      });
+      entry.fingerprint = pinFingerprint(state);
+    }
+
     const haloSource = map.getSource("snow-halos") as GeoJSONSource | undefined;
     if (haloSource && typeof haloSource.setData === "function") {
       haloSource.setData({ type: "FeatureCollection", features: haloFeatures });
@@ -642,10 +727,6 @@ export function useMapController({
       hasFittedInitialRef.current = true;
       fitToPreset(regionPreset);
     }
-    return () => {
-      for (const m of createdMarkers) m.remove();
-      if (resortMarkersRef.current === createdMarkers) resortMarkersRef.current = [];
-    };
   }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unavailableResorts, unit]);
 
   const handleSelectPreset = (preset: RegionPreset) => {
