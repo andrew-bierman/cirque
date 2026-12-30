@@ -28,8 +28,39 @@ import { fetchResortObservations } from "./snotel";
 
 /** How old a forecast may be before we say "unavailable" instead of showing it. */
 export const MAX_STALE_FORECAST_AGE_MS = 12 * 3600_000;
+const MAX_OBSERVATION_AGE_MS = 24 * 3600_000;
 
 const DEFAULT_FETCH_COALESCE_KEY = {};
+const observationEarliestExpiryMs = new WeakMap<ObservationsResponse, number>();
+
+function getEarliestObservationExpiryMs(observations: ObservationsResponse): number {
+  const cached = observationEarliestExpiryMs.get(observations);
+  if (cached !== undefined) return cached;
+  const stations = observations.stations;
+  let earliest = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < stations.length; i += 1) {
+    const parsed = Date.parse(stations[i]!.observedAt);
+    if (!Number.isFinite(parsed)) {
+      earliest = Number.NEGATIVE_INFINITY;
+      break;
+    }
+    const expiry = parsed + MAX_OBSERVATION_AGE_MS;
+    if (expiry < earliest) {
+      earliest = expiry;
+    }
+  }
+  observationEarliestExpiryMs.set(observations, earliest);
+  return earliest;
+}
+
+function recentObservationsFast(
+  observations: ObservationsResponse,
+  nowMs: number,
+): ObservationsResponse {
+  if (observations.stations.length === 0) return observations;
+  if (nowMs <= getEarliestObservationExpiryMs(observations)) return observations;
+  return withRecentReadingsOnly(observations, nowMs);
+}
 const inFlightForecasts = new WeakMap<object, Map<string, Promise<ForecastResponse>>>();
 const inFlightObservations = new WeakMap<
   object,
@@ -143,7 +174,8 @@ async function resolveForecastMiss(
   if (!resolvedEdgeModels && options?.resolveEdgeModels) {
     resolvedEdgeModels = options.resolveEdgeModels();
   } else if (!resolvedEdgeModels && env.FORECAST_BUCKET && options?.edgeModelsByCountry) {
-    const regionKey = resort.country.trim().toUpperCase() === "US" ? "US" : "GLOBAL";
+    const regionKey =
+      resort.country === "US" || resort.country.trim().toUpperCase() === "US" ? "US" : "GLOBAL";
     let pending = options.edgeModelsByCountry.get(regionKey);
     if (!pending) {
       pending = loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country);
@@ -217,7 +249,7 @@ export async function getOrFetchObservationsWithStatus(
       waitUntil: options?.waitUntil,
     });
     if (cached) {
-      return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
+      return { observations: recentObservationsFast(cached, Date.now()), live: true };
     }
     return coalesceInFlight(inFlightObservations, options?.fetchFn, resort.slug, () =>
       resolveObservationsMiss(resort, env, options?.fetchFn, options?.waitUntil),
@@ -251,11 +283,11 @@ async function resolveObservationsMiss(
 
   const cached = await getCachedObservations(env, resort.slug, { waitUntil });
   if (cached) {
-    return { observations: withRecentReadingsOnly(cached, Date.now()), live: true };
+    return { observations: recentObservationsFast(cached, Date.now()), live: true };
   }
   const saved = await getSavedObservations(env, resort.slug);
   if (saved) {
-    const recent = withRecentReadingsOnly(saved, Date.now());
+    const recent = recentObservationsFast(saved, Date.now());
     if (recent.stations.length > 0) return { observations: recent, live: false };
   }
 
