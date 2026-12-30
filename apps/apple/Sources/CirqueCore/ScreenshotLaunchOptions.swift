@@ -143,7 +143,7 @@ public struct ScreenshotLaunchOptions: Equatable, Sendable {
         let dir = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(markerFileName(for: screen))
-        let stamp = ISO8601DateFormatter().string(from: date) + "\n"
+        let stamp = date.ISO8601Format() + "\n"
         try stamp.write(to: url, atomically: true, encoding: .utf8)
         return url
     }

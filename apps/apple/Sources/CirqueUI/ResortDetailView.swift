@@ -33,6 +33,7 @@ public struct ResortDetailView: View {
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var isCompactWidth: Bool {
         #if os(macOS)
@@ -225,7 +226,7 @@ public struct ResortDetailView: View {
                         alerts: rows,
                         isExpanded: screen.alertsExpanded,
                         onToggle: {
-                            withAnimation(.snappy) {
+                            withAnimation(reduceMotion ? nil : .snappy) {
                                 screen.alertsExpanded.toggle()
                             }
                         }
