@@ -51,6 +51,10 @@ function getCachedContinentByCountry(country: string): ContinentKey {
   return continent;
 }
 
+function matchesDashboardQuery(item: CompareResortItem, needle: string): boolean {
+  return getCachedDashboardHaystack(item).indexOf(needle) !== -1;
+}
+
 export function filterDashboardResorts(
   items: readonly CompareResortItem[],
   criteria: DashboardFilterCriteria,
@@ -72,7 +76,7 @@ export function filterDashboardResorts(
     ) {
       continue;
     }
-    if (needle && !getCachedDashboardHaystack(item).includes(needle)) {
+    if (needle && !matchesDashboardQuery(item, needle)) {
       continue;
     }
     filtered.push(item);
