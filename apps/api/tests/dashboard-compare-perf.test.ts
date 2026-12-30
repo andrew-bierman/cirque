@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { DashboardResponseSchema } from "@cirque/contracts";
 import { createApp } from "../src/app";
+import { createDb } from "../src/db/client";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { resolveResortsFromSlugs } from "../src/routes/compare";
-import { clearInMemoryCaches } from "../src/storage/cache";
+import { clearInMemoryCaches, getForecastCacheGeneration } from "../src/storage/cache";
 
 function makeOpenMeteoPayload(snowScale = 1) {
   const totalHours = 168;
@@ -120,5 +121,79 @@ describe("dashboard and compare route hot-path optimizations", () => {
     expect(parsed.totalResortsTracked).toBe(2);
     expect(parsed.unavailableSlugs).toEqual(["not-a-resort"]);
     expect(parsed.topResortSlug).toBe(parsed.leaders[0]?.slug ?? null);
+  });
+
+  it("caches createDb(d1) wrappers per D1Database binding via WeakMap", () => {
+    const d1A = { prepare: () => ({}) } as unknown as D1Database;
+    const d1B = { prepare: () => ({}) } as unknown as D1Database;
+
+    const firstA = createDb(d1A);
+    const secondA = createDb(d1A);
+    const firstB = createDb(d1B);
+
+    expect(secondA).toBe(firstA);
+    expect(firstB).not.toBe(firstA);
+  });
+
+  it("serves warm /v1/dashboard and /v1/compare hits with deterministic ETags and invalidates on cache generation bump", async () => {
+    clearInMemoryCaches();
+    let snowScale = 1.0;
+    let upstreamCalls = 0;
+    const fetchFn: FetcherLike = async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify(makeOpenMeteoPayload(snowScale)), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const app = createApp({ fetchFn });
+    const genBefore = getForecastCacheGeneration();
+
+    const firstDash = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=2");
+    expect(firstDash.status).toBe(200);
+    const firstEtag = firstDash.headers.get("ETag");
+    expect(firstEtag).toBeTruthy();
+    expect(getForecastCacheGeneration()).toBeGreaterThan(genBefore);
+    const callsAfterFirst = upstreamCalls;
+
+    // Warm 304 hit reuses precomputed immutable JSON & ETag without touching upstream.
+    const warmDash304 = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=2", {
+      headers: { "If-None-Match": firstEtag ?? "" },
+    });
+    expect(warmDash304.status).toBe(304);
+    expect(warmDash304.headers.get("ETag")).toBe(firstEtag);
+    expect(upstreamCalls).toBe(callsAfterFirst);
+
+    // Different limit variant on the same warm ranked set builds cleanly without re-fetching.
+    const limitOneDash = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=1");
+    expect(limitOneDash.status).toBe(200);
+    const limitOneBody = DashboardResponseSchema.parse(await limitOneDash.json());
+    expect(limitOneBody.leaders).toHaveLength(1);
+    expect(upstreamCalls).toBe(callsAfterFirst);
+
+    // Warm /v1/compare preserves distinct caller orderings while reusing immutable L1 cache & 304.
+    const cmpAB = await app.request("/v1/compare?slugs=alta,snowbird");
+    expect(cmpAB.status).toBe(200);
+    const cmpEtag = cmpAB.headers.get("ETag");
+    const cmpBA = await app.request("/v1/compare?slugs=snowbird,alta");
+    expect(cmpBA.status).toBe(200);
+    expect(((await cmpBA.json()) as Array<{ slug: string }>).map((i) => i.slug)).toEqual([
+      "snowbird",
+      "alta",
+    ]);
+    const cmp304 = await app.request("/v1/compare?slugs=alta,snowbird", {
+      headers: { "If-None-Match": cmpEtag ?? "" },
+    });
+    expect(cmp304.status).toBe(304);
+    expect(upstreamCalls).toBe(callsAfterFirst);
+
+    // Clearing L1 caches bumps forecastCacheGeneration and forces fresh evaluation on next request.
+    snowScale = 2.5;
+    clearInMemoryCaches();
+    const refreshedDash = await app.request("/v1/dashboard?slugs=alta,snowbird&limit=2");
+    expect(refreshedDash.status).toBe(200);
+    expect(refreshedDash.headers.get("ETag")).not.toBe(firstEtag);
+    expect(upstreamCalls).toBeGreaterThan(callsAfterFirst);
   });
 });
