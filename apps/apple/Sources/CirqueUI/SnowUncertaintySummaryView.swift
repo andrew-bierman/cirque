@@ -16,12 +16,8 @@ struct SnowUncertaintySummaryView: View, Equatable {
         self.unitSystem = unitSystem
     }
 
-    private var summary: SnowUncertaintySummary {
-        SnowUncertaintySummary(range: range, modelAgreementPct: modelAgreementPct)
-    }
-
-    private var tierColor: Color {
-        switch summary.confidenceTier {
+    private func tierColor(for tier: ConfidenceTier) -> Color {
+        switch tier {
         case .high: .green
         case .moderate: .orange
         case .low: .secondary
@@ -29,16 +25,18 @@ struct SnowUncertaintySummaryView: View, Equatable {
     }
 
     var body: some View {
+        let summary = SnowUncertaintySummary(range: range, modelAgreementPct: modelAgreementPct)
+        let color = tierColor(for: summary.confidenceTier)
         let badges = summary.exceedanceBadges(unit: unitSystem)
 
         CirqueGlassContainer(spacing: 6) {
             HStack(spacing: 8) {
                 Label(summary.confidenceTier.label, systemImage: "chart.bar.xaxis")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(tierColor)
+                    .foregroundStyle(color)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .cirqueGlassSurface(in: Capsule(), tint: tierColor)
+                    .cirqueGlassSurface(in: Capsule(), tint: color)
 
                 ForEach(badges, id: \.self) { badge in
                     Text(badge)

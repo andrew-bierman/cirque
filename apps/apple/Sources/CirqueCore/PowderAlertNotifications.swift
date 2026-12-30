@@ -125,11 +125,14 @@ public enum PowderAlertNotificationPlanner: Sendable {
     ) -> [PowderAlertNotificationPlan] {
         guard !matches.isEmpty else { return [] }
 
-        // Multiple user rules can match the same resort and band; send one notification per pair,
-        // keeping the highest snowfall (ties broken by powder score).
+        // Multiple user rules can match the same resort and band; skip cooldown-throttled pairs
+        // up front and send one notification per pair keeping the highest snowfall (ties by score).
         var bestByKey: [String: PowderAlertMatch] = [:]
         for match in matches {
             let key = cooldownKey(resortSlug: match.resortSlug, band: match.band)
+            if let previous = lastNotifiedAt[key], now.timeIntervalSince(previous) < cooldown {
+                continue
+            }
             if let existing = bestByKey[key] {
                 if match.snow24hCm > existing.snow24hCm
                     || (match.snow24hCm == existing.snow24hCm && match.powderScore > existing.powderScore) {
@@ -140,19 +143,17 @@ public enum PowderAlertNotificationPlanner: Sendable {
             }
         }
 
-        let ordered = bestByKey.values.sorted { lhs, rhs in
-            if lhs.snow24hCm != rhs.snow24hCm { return lhs.snow24hCm > rhs.snow24hCm }
-            if lhs.powderScore != rhs.powderScore { return lhs.powderScore > rhs.powderScore }
-            if lhs.resortSlug != rhs.resortSlug { return lhs.resortSlug < rhs.resortSlug }
-            return lhs.band.rawValue < rhs.band.rawValue
+        guard !bestByKey.isEmpty else { return [] }
+
+        let ordered = bestByKey.sorted { lhs, rhs in
+            let (a, b) = (lhs.value, rhs.value)
+            if a.snow24hCm != b.snow24hCm { return a.snow24hCm > b.snow24hCm }
+            if a.powderScore != b.powderScore { return a.powderScore > b.powderScore }
+            if a.resortSlug != b.resortSlug { return a.resortSlug < b.resortSlug }
+            return a.band.rawValue < b.band.rawValue
         }
 
-        return ordered.compactMap { match in
-            let key = cooldownKey(resortSlug: match.resortSlug, band: match.band)
-            if let previous = lastNotifiedAt[key], now.timeIntervalSince(previous) < cooldown {
-                return nil
-            }
-
+        return ordered.map { key, match in
             let snowText = CirqueUnits.formatSnow(match.snow24hCm, unit: unit)
             let subtitle = "\(snowText) / 24h (\(match.band.title)) • Score \(String(format: "%.1f", match.powderScore))"
             let headline = CirqueUnits.formatText(match.headline, unit: unit)

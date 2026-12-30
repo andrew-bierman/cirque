@@ -125,7 +125,7 @@ public struct AlertsView: View {
             HStack {
                 Text("Alert Rules")
                 Spacer()
-                let enabledCount = store.alertRules.filter(\.isEnabled).count
+                let enabledCount = store.alertRules.count(where: \.isEnabled)
                 if !store.alertRules.isEmpty {
                     Text("\(enabledCount)/\(store.alertRules.count) enabled")
                 }
@@ -284,7 +284,7 @@ private struct TriggeredAlertMatchRow: View, Equatable {
                         .font(.subheadline.weight(.bold).monospacedDigit())
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
-                        .background(Color.cyan.opacity(0.16), in: Capsule())
+                        .cirqueGlassSurface(in: Capsule(), tint: .cyan)
                         .foregroundStyle(.cyan)
                 }
 
@@ -326,6 +326,7 @@ private struct TriggeredAlertMatchRow: View, Equatable {
 
 private struct AlertRuleEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: ResortStore
     private let existingRule: PowderAlertRule?
 
@@ -457,7 +458,7 @@ private struct AlertRuleEditorSheet: View {
             && minScore == preset.minPowderScore
 
         return Button {
-            withAnimation(.snappy) {
+            withAnimation(reduceMotion ? nil : .snappy) {
                 band = preset.band
                 minSnowCm = preset.minSnow24hCm
                 minScore = preset.minPowderScore
