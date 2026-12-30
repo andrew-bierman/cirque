@@ -1,7 +1,9 @@
+import { summarizeStormWaves } from "@/lib/compare-h2h-brief";
 import type { StormWave } from "@/lib/storm-intelligence";
 import { type UnitSystem, formatSlr, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { CloudSnow } from "lucide-react";
+import { memo, useMemo } from "react";
 
 export interface StormWavePillsProps {
   waves: readonly StormWave[];
@@ -10,12 +12,14 @@ export interface StormWavePillsProps {
   onSelectWave: (wave: StormWave) => void;
 }
 
-export function StormWavePills({
+export const StormWavePills = memo(function StormWavePills({
   waves,
   activeWaveId,
   unit,
   onSelectWave,
 }: StormWavePillsProps) {
+  const summary = useMemo(() => summarizeStormWaves(waves), [waves]);
+
   if (waves.length === 0) {
     return null;
   }
@@ -27,12 +31,17 @@ export function StormWavePills({
       role="group"
       aria-label="Storm waves"
     >
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted tabular-nums">
         <CloudSnow className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
-        <span>Storm waves:</span>
+        <span>
+          {summary.count > 1
+            ? `${summary.count} storm waves (${formatSnow(summary.totalSnowCm, unit)}):`
+            : "Storm waves:"}
+        </span>
       </span>
       {waves.map((wave) => {
         const isActive = wave.id === activeWaveId;
+        const isHeaviest = summary.heaviestWaveId === wave.id;
         return (
           <button
             key={wave.id}
@@ -54,6 +63,11 @@ export function StormWavePills({
             <span className="font-semibold text-glacier">
               {formatSnow(wave.totalSnowCm, unit)}
             </span>
+            {isHeaviest && (
+              <span className="rounded-full bg-glacier/15 px-1.5 py-0.25 text-[10px] font-semibold text-glacier">
+                Peak
+              </span>
+            )}
             <span className="hidden text-ink-muted sm:inline">
               (peak {formatSnow(wave.peakRateCmHr, unit, { decimals: 1 })}/hr ·{" "}
               {formatSlr(wave.avgSlr)})
@@ -63,4 +77,4 @@ export function StormWavePills({
       })}
     </div>
   );
-}
+});
