@@ -11,10 +11,13 @@ import {
 import { ASPECT_LEGEND, SLOPE_ANGLE_LEGEND } from "@/lib/map-terrain";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import type { Resort } from "@cirque/contracts";
+import { type Resort } from "@cirque/contracts";
 import { AlertTriangle } from "lucide-react";
+import { memo } from "react";
 
-export function MapWebglFallback({
+const POWDER_SCORE_LEGEND = [9.2, 8.2, 7.0, 5.5].map((sample) => getPowderScoreColors(sample));
+
+export const MapWebglFallback = memo(function MapWebglFallback({
   basemap,
   is3d,
   filteredFallbackPins,
@@ -91,9 +94,9 @@ export function MapWebglFallback({
       <UnavailableResorts resorts={unavailableResorts} />
     </div>
   );
-}
+});
 
-export function MapLegendFooter({
+export const MapLegendFooter = memo(function MapLegendFooter({
   showSnotel,
   observationsCount,
   showSnowLine,
@@ -120,15 +123,12 @@ export function MapLegendFooter({
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 text-xs text-ink-muted">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="font-medium text-ink-secondary">Powder Score:</span>
-        {[9.2, 8.2, 7.0, 5.5].map((sample) => {
-          const c = getPowderScoreColors(sample);
-          return (
-            <span key={c.label} className="inline-flex items-center gap-1.5 tabular-nums">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.bg }} aria-hidden="true" />
-              {c.label}
-            </span>
-          );
-        })}
+        {POWDER_SCORE_LEGEND.map((c) => (
+          <span key={c.label} className="inline-flex items-center gap-1.5 tabular-nums">
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.bg }} aria-hidden="true" />
+            {c.label}
+          </span>
+        ))}
         {showSnotel && observationsCount > 0 && (
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full border border-white" style={{ backgroundColor: "#0d9488" }} aria-hidden="true" />
@@ -180,4 +180,4 @@ export function MapLegendFooter({
       </div>
     </div>
   );
-}
+});

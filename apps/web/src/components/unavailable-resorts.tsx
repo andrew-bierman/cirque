@@ -1,8 +1,13 @@
 import type { Resort } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
+import { memo } from "react";
 
 /** Closes a ranking with the resorts that have no current forecast, so they never look like 0. */
-export function UnavailableResorts({ resorts }: { resorts: readonly Resort[] }) {
+export const UnavailableResorts = memo(function UnavailableResorts({
+  resorts,
+}: {
+  resorts: readonly Resort[];
+}) {
   if (resorts.length === 0) return null;
   return (
     <ul
@@ -29,4 +34,4 @@ export function UnavailableResorts({ resorts }: { resorts: readonly Resort[] }) 
       ))}
     </ul>
   );
-}
+});

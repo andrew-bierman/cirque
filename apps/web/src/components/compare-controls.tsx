@@ -13,6 +13,13 @@ import { memo } from "react";
 
 export type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
 
+const QUICK_SORT_OPTIONS: ReadonlyArray<readonly [QuickSortKey, string]> = [
+  ["powderScore", "Powder Score"],
+  ["snow24h", "24h Snow"],
+  ["snow48h", "48h Snow"],
+  ["snow7d", "7d Snow"],
+];
+
 export interface CompareControlsProps {
   searchQuery: string;
   onSearchQueryChange: (next: string) => void;
@@ -167,14 +174,7 @@ export const CompareControls = memo(function CompareControls({
             <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
             Sort:
           </span>
-          {(
-            [
-              ["powderScore", "Powder Score"],
-              ["snow24h", "24h Snow"],
-              ["snow48h", "48h Snow"],
-              ["snow7d", "7d Snow"],
-            ] as const
-          ).map(([key, label]) => (
+          {QUICK_SORT_OPTIONS.map(([key, label]) => (
             <Button
               key={key}
               size="sm"

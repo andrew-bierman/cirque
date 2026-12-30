@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import type { RadarFrameSummary, RegionPreset } from "@/lib/map-helpers";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import { ChevronLeft, ChevronRight, LocateFixed, Pause, Play, Radio } from "lucide-react";
+import { memo } from "react";
 
 const REGION_PRESET_ENTRIES: ReadonlyArray<readonly [RegionPreset, string]> = [
   ["all", "All"],
@@ -18,7 +19,7 @@ interface RadarScrubberProps {
   onStepRadarFrame: (delta: number) => void;
 }
 
-function RadarTimelineScrubber({
+const RadarTimelineScrubber = memo(function RadarTimelineScrubber({
   radarFrameCount,
   activeRadarIdx,
   radarFrameSummary,
@@ -74,9 +75,9 @@ function RadarTimelineScrubber({
       )}
     </div>
   );
-}
+});
 
-function RadarStatusControls({
+const RadarStatusControls = memo(function RadarStatusControls({
   radarQueryPending,
   radarAvailable,
   showRadar,
@@ -158,9 +159,9 @@ function RadarStatusControls({
       )}
     </div>
   );
-}
+});
 
-export function MapRegionAndRadarBar({
+export const MapRegionAndRadarBar = memo(function MapRegionAndRadarBar({
   regionPreset,
   onSelectPreset,
   radarQueryPending,
@@ -224,5 +225,5 @@ export function MapRegionAndRadarBar({
       />
     </div>
   );
-}
+});
 
