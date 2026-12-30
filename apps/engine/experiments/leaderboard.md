@@ -4,6 +4,7 @@ Chronological holdout benchmarks (`2024-25` winter and unseen `2025-26` CONUS ba
 
 | Run ID | Date (UTC) | Dataset | Hardware | EdgeV3 MAE | EdgeV3 CRPS | 80% Cov | Raw NWP MAE |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `run-20261230-cirque311-global` | 2026-12-30 | `global_mountain_era5_v7` (ARCO-ERA5, 301 stns, `v5/v6` `n=15,074`; **promoted** `3.0981 cm` CRPS) | Colab T4 (`7bin_g` `ha=0.21` on `3.10-global`, `256.97 KB`) | 4.70 cm | 3.10 cm | 81.0% | 6.45 cm |
 | `run-20261229-cirque312-conus` | 2026-12-29 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `2.6836 cm` CRPS, `43.5%` `>=30cm`) | Colab T4 (`160->80->40`, `tw=0.04`, `wd=5e-4`, `seed=314`, `round6` `261.15 KB`) | 4.27 cm | 2.68 cm | 80.1% | 6.97 cm |
 | `run-20261229-cirque311-conus` | 2026-12-29 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `2.6858 cm` CRPS, `42.5%` `>=30cm`) | Colab T4 (`b50_tw0.04_wd5e-4`, `seed=314`, `6bin` `ha=0.08`, `336.27 KB`) | 4.28 cm | 2.69 cm | 80.3% | 6.97 cm |
 | `run-20261229-cirque310-conus` | 2026-12-29 | `snotel_hrrr_3km_2026_backfill` (unseen `n=11,654`; **promoted** `2.6877 cm` CRPS, `41.2%` `>=30cm`) | Colab T4 (`b50_tw0.06_wd5e-4`, `seed=314`, `6bin` `ha=0.08`, `336.30 KB`) | 4.28 cm | 2.69 cm | 79.6% | 6.97 cm |
