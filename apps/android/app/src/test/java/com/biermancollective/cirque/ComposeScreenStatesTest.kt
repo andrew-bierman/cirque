@@ -474,7 +474,7 @@ class ComposeScreenStatesTest {
         firstList().performScrollToNode(hasTestTag("hourly_forecast_section"))
         composeRule.onNodeWithTag("hourly_forecast_section").assertIsDisplayed()
         firstList().performScrollToNode(hasText("Bars: Snowfall (in/hr)"))
-        composeRule.onNodeWithText("Bars: Snowfall (in/hr)").assertIsDisplayed()
+        composeRule.onNodeWithText("Bars: Snowfall (in/hr)").performScrollTo().assertIsDisplayed()
     }
 
     // endregion

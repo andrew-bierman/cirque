@@ -1,6 +1,7 @@
 package com.biermancollective.cirque.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,12 +12,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,22 +35,48 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.BandForecast
 import com.biermancollective.cirque.model.HourlyHighlights
 import com.biermancollective.cirque.model.HourlyPoint
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.ForecastHorizon
+import com.biermancollective.cirque.util.StormWaves
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** A request to show an hour. Compared by identity, so picking the same wave again scrolls again. */
+private class HourScrollRequest(val index: Int)
 
 @Composable
 internal fun HourlyForecastSection(
     band: BandForecast,
     unitSystem: UnitSystem,
 ) {
-    val points = remember(band.hourly) { band.hourly.take(24) }
+    var chosenHorizon by rememberSaveable { mutableStateOf(ForecastHorizon.HOURS_24) }
+    var selectedWaveId by rememberSaveable { mutableStateOf<String?>(null) }
+    var scrollRequest by remember { mutableStateOf<HourScrollRequest?>(null) }
+    val hourListState = rememberLazyListState()
+
+    val horizons = remember(band.hourly) { ForecastHorizon.available(band.hourly.size) }
+    // Another band or a refresh can bring a shorter series than the one the horizon was chosen for.
+    val horizon = minOf(chosenHorizon, horizons.last())
+    val points = remember(band.hourly, horizon) { band.hourly.take(horizon.hours) }
+    // Only hours the longest horizon shows, so every wave can be scrolled to.
+    val waves = remember(band.hourly) {
+        StormWaves.extract(band.hourly.take(ForecastHorizon.DAYS_7.hours))
+    }
+
+    // Runs after the wider horizon is composed, when the strip already holds the wave's hours.
+    LaunchedEffect(scrollRequest) {
+        scrollRequest?.let { hourListState.animateScrollToItem(it.index) }
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -51,9 +87,35 @@ internal fun HourlyForecastSection(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Hourly Snow & Temp (Next 24h)",
+                text = "Hourly Snow & Temp (Next ${horizon.label})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            if (horizons.size > 1) {
+                HorizonChips(
+                    horizons = horizons,
+                    selected = horizon,
+                    onSelect = { picked ->
+                        chosenHorizon = picked
+                        val selectedWave = waves.firstOrNull { it.id == selectedWaveId }
+                        if (selectedWave != null && selectedWave.requiredHorizon > picked) {
+                            selectedWaveId = null
+                        }
+                    },
+                )
+            }
+
+            StormWavesRow(
+                waves = waves,
+                selectedWaveId = selectedWaveId,
+                unitSystem = unitSystem,
+                onSelectWave = { wave ->
+                    selectedWaveId = wave.id
+                    chosenHorizon = maxOf(horizon, wave.requiredHorizon)
+                    scrollRequest = HourScrollRequest(wave.startIndex)
+                },
             )
 
             band.hourlyHighlights?.let { highlights ->
@@ -66,14 +128,45 @@ internal fun HourlyForecastSection(
 
             if (points.isNotEmpty()) {
                 LazyRow(
+                    state = hourListState,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // Index in the key: a DST fall-back repeats a local hour, and duplicate keys crash.
-                    itemsIndexed(points, key = { index, hour -> "$index-${hour.time}" }) { _, hour ->
-                        HourlyStripCard(hour = hour, unitSystem = unitSystem)
+                    itemsIndexed(points, key = { index, hour -> "$index-${hour.time}" }) { index, hour ->
+                        HourlyStripCard(
+                            hour = hour,
+                            unitSystem = unitSystem,
+                            modifier = Modifier.testTag("hourly_hour_$index"),
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HorizonChips(
+    horizons: List<ForecastHorizon>,
+    selected: ForecastHorizon,
+    onSelect: (ForecastHorizon) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        horizons.forEach { horizon ->
+            FilterChip(
+                selected = horizon == selected,
+                onClick = { onSelect(horizon) },
+                modifier = Modifier
+                    .testTag("hourly_horizon_${horizon.label}")
+                    .semantics { contentDescription = horizon.spokenLabel },
+                label = { Text(horizon.label) },
+            )
         }
     }
 }
@@ -187,7 +280,8 @@ private fun HourlySnowTempChart(
             drawLine(gridColor, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1.dp.toPx())
 
             val stepX = w / points.size.toFloat()
-            val barW = (stepX * 0.55f).coerceAtLeast(2.dp.toPx())
+            // At 168 hours a step can be under 2 dp; wider bars would overlap and look like more snow.
+            val barW = (stepX * 0.55f).coerceAtLeast(2.dp.toPx()).coerceAtMost(stepX)
             tempPath.reset()
 
             points.forEachIndexed { idx, pt ->
@@ -240,8 +334,10 @@ private fun HourlySnowTempChart(
 private fun HourlyStripCard(
     hour: HourlyPoint,
     unitSystem: UnitSystem,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
+        modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
