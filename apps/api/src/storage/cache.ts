@@ -8,6 +8,7 @@ import {
   ObservationsResponseSchema,
 } from "@cirque/contracts";
 import type { z } from "zod";
+import { markImmutableJsonPayload } from "../routes/http-cache";
 import type { Env } from "../types";
 import { clearCalibrationMemoryCache } from "./calibration";
 
@@ -19,6 +20,64 @@ interface MemoryEntry<T> {
    * scheduled refreshes or updates on other isolates propagate quickly.
    */
   l1ExpiresAt?: number;
+  /** Strong R2 ETag (when provided by R2) to skip JSON/Zod re-parsing on unchanged L1 revalidations. */
+  r2Etag?: string;
+  /** Pre-serialized JSON for zero-stringify L2 promotion when available. */
+  serialized?: string;
+}
+
+interface R2ObjectLike {
+  etag?: unknown;
+  httpEtag?: unknown;
+  body?: { cancel?: () => Promise<unknown> } | null;
+  json: () => Promise<unknown>;
+}
+
+function extractR2Etag(
+  obj: { etag?: unknown; httpEtag?: unknown } | null | undefined,
+): string | undefined {
+  if (!obj) return undefined;
+  if (typeof obj.etag === "string" && obj.etag.length > 0) return obj.etag;
+  if (typeof obj.httpEtag === "string" && obj.httpEtag.length > 0) return obj.httpEtag;
+  return undefined;
+}
+
+function cancelUnusedR2Body(
+  obj: { body?: { cancel?: () => Promise<unknown> } | null } | null | undefined,
+): void {
+  const body = obj?.body;
+  const cancel = body?.cancel;
+  if (body && typeof cancel === "function") {
+    void Promise.resolve(cancel.call(body)).catch(() => undefined);
+  }
+}
+
+const DEFAULT_CACHE_COALESCE_SCOPE = {};
+let inFlightForecastReads = new WeakMap<object, Map<string, Promise<ForecastResponse | null>>>();
+let inFlightResourceReads = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+function coalesceCacheRead<T>(
+  registry: WeakMap<object, Map<string, Promise<T>>>,
+  scope: object,
+  key: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  let scopeMap = registry.get(scope);
+  if (!scopeMap) {
+    scopeMap = new Map();
+    registry.set(scope, scopeMap);
+  }
+  const existing = scopeMap.get(key);
+  if (existing) {
+    return existing;
+  }
+  const pending = load().finally(() => {
+    if (scopeMap.get(key) === pending) {
+      scopeMap.delete(key);
+    }
+  });
+  scopeMap.set(key, pending);
+  return pending;
 }
 
 interface StoredEnvelope<T> {
@@ -100,18 +159,34 @@ function parseRealForecast(raw: unknown): ForecastResponse | null {
 async function readForecastEnvelopeWithStatus(
   env: Env,
   slug: string,
+  previous?: MemoryEntry<ForecastResponse>,
+  now?: number,
 ): Promise<{
-  result: { envelope: StoredEnvelope<unknown>; forecast: ForecastResponse } | null;
+  result: { envelope: StoredEnvelope<unknown>; forecast: ForecastResponse; r2Etag?: string } | null;
+  unchanged?: boolean;
   failed: boolean;
 }> {
   if (!env.FORECAST_BUCKET) return { result: null, failed: false };
   const key = `forecasts/${slug}.json`;
   try {
-    const obj = await env.FORECAST_BUCKET.get(key);
-    const envelope = obj ? ((await obj.json()) as StoredEnvelope<unknown> | null) : null;
+    const obj = (await env.FORECAST_BUCKET.get(key)) as R2ObjectLike | null;
+    if (!obj) {
+      return { result: null, failed: false };
+    }
+    const objEtag = extractR2Etag(obj);
+    if (
+      objEtag &&
+      previous?.r2Etag === objEtag &&
+      now !== undefined &&
+      previous.expiresAt > now
+    ) {
+      cancelUnusedR2Body(obj);
+      return { result: null, unchanged: true, failed: false };
+    }
+    const envelope = (await obj.json()) as StoredEnvelope<unknown> | null;
     const forecast = parseRealForecast(envelope?.data);
     return {
-      result: envelope && forecast ? { envelope, forecast } : null,
+      result: envelope && forecast ? { envelope, forecast, r2Etag: objEtag } : null,
       failed: false,
     };
   } catch (error) {
@@ -223,6 +298,8 @@ export function clearInMemoryCaches(): void {
   memoryForecastFailures.clear();
   memoryObservationsCache.clear();
   memoryAlertsCache.clear();
+  inFlightForecastReads = new WeakMap();
+  inFlightResourceReads = new WeakMap();
   clearCalibrationMemoryCache();
 }
 
@@ -242,65 +319,71 @@ export async function getCachedForecast(
     } else if (!checkR2 || (mem.l1ExpiresAt ?? mem.expiresAt) > now) {
       memoryForecastCache.delete(slug);
       memoryForecastCache.set(slug, mem);
-      return withCacheStatus(mem.value, "hit");
+      return mem.value;
     }
   }
 
-  // L2: POP-local Cloudflare Cache API (sub-ms, avoids R2 Class B read cost).
-  const cacheApi = getDefaultCacheApi();
-  if (cacheApi) {
-    try {
-      const match = await cacheApi.match(buildCacheUrl("forecast", slug));
-      if (match) {
-        const headerExpiresAt = parseHeaderExpiresAt(match);
-        const isExpired = headerExpiresAt !== null && headerExpiresAt <= now;
-        const forecast = isExpired ? null : parseRealForecast(await match.json());
-        if (forecast) {
-          const effectiveExpiresAt = headerExpiresAt ?? now + FORECAST_TTL_MS;
-          setBoundedMemoryEntry(
-            memoryForecastCache,
-            slug,
-            {
-              value: forecast,
-              expiresAt: effectiveExpiresAt,
-              l1ExpiresAt: checkR2
-                ? Math.min(effectiveExpiresAt, now + MEMORY_L1_TTL_MS)
-                : effectiveExpiresAt,
-            },
-            now,
-            MAX_MEMORY_FORECAST_ENTRIES,
-          );
-          return withCacheStatus(forecast, "hit");
+  const coalesceScope: object =
+    checkR2 && env.FORECAST_BUCKET ? env.FORECAST_BUCKET : DEFAULT_CACHE_COALESCE_SCOPE;
+  const coalesceKey = `${checkR2 ? "r2" : "edge"}:${slug}`;
+
+  return coalesceCacheRead(inFlightForecastReads, coalesceScope, coalesceKey, async () => {
+    const readNow = Date.now();
+    // L2: POP-local Cloudflare Cache API (sub-ms, avoids R2 Class B read cost).
+    const cacheApi = getDefaultCacheApi();
+    if (cacheApi) {
+      try {
+        const match = await cacheApi.match(buildCacheUrl("forecast", slug));
+        if (match) {
+          const headerExpiresAt = parseHeaderExpiresAt(match);
+          const isExpired = headerExpiresAt !== null && headerExpiresAt <= readNow;
+          const forecast = isExpired ? null : parseRealForecast(await match.json());
+          if (forecast) {
+            const effectiveExpiresAt = headerExpiresAt ?? readNow + FORECAST_TTL_MS;
+            const hitValue = withCacheStatus(forecast, "hit");
+            markImmutableJsonPayload(hitValue);
+            setBoundedMemoryEntry(
+              memoryForecastCache,
+              slug,
+              {
+                value: hitValue,
+                expiresAt: effectiveExpiresAt,
+                l1ExpiresAt: checkR2
+                  ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
+                  : effectiveExpiresAt,
+              },
+              readNow,
+              MAX_MEMORY_FORECAST_ENTRIES,
+            );
+            return hitValue;
+          }
         }
+      } catch (error) {
+        warnStorageFailure("cache_api.match", error, { kind: "forecast", slug });
       }
-    } catch (error) {
-      warnStorageFailure("cache_api.match", error, { kind: "forecast", slug });
     }
-  }
 
-  // L3: R2 origin bucket with read-through promotion into L1 + L2.
-  if (checkR2) {
-    const { result: stored, failed } = await readForecastEnvelopeWithStatus(env, slug);
-    if (stored) {
-      const envelopeExpiresAt = resolveEnvelopeExpiresAt(stored.envelope, FORECAST_TTL_MS);
-      if (now < envelopeExpiresAt) {
-        setBoundedMemoryEntry(
-          memoryForecastCache,
-          slug,
-          {
-            value: stored.forecast,
-            expiresAt: envelopeExpiresAt,
-            l1ExpiresAt: Math.min(envelopeExpiresAt, now + MEMORY_L1_TTL_MS),
-          },
-          now,
-          MAX_MEMORY_FORECAST_ENTRIES,
-        );
+    // L3: R2 origin bucket with ETag-validated skip + read-through promotion into L1 + L2.
+    if (checkR2) {
+      const { result: stored, unchanged, failed } = await readForecastEnvelopeWithStatus(
+        env,
+        slug,
+        mem,
+        readNow,
+      );
+      if (unchanged && mem && mem.expiresAt > readNow) {
+        mem.l1ExpiresAt = Math.min(mem.expiresAt, readNow + MEMORY_L1_TTL_MS);
+        memoryForecastCache.delete(slug);
+        memoryForecastCache.set(slug, mem);
+        const serialized = mem.serialized ?? JSON.stringify(mem.value);
+        mem.serialized = serialized;
+        markImmutableJsonPayload(mem.value, serialized);
         const promote = writeSerializedToCacheApi({
           kind: "forecast",
           slug,
-          serialized: JSON.stringify(stored.forecast),
-          expiresAt: envelopeExpiresAt,
-          now,
+          serialized,
+          expiresAt: mem.expiresAt,
+          now: readNow,
           backedByR2: true,
         });
         if (options?.waitUntil) {
@@ -308,17 +391,52 @@ export async function getCachedForecast(
         } else {
           await promote;
         }
-        return withCacheStatus(stored.forecast, "hit");
+        return mem.value;
+      }
+      if (stored) {
+        const envelopeExpiresAt = resolveEnvelopeExpiresAt(stored.envelope, FORECAST_TTL_MS);
+        if (readNow < envelopeExpiresAt) {
+          const hitValue = withCacheStatus(stored.forecast, "hit");
+          const serialized = JSON.stringify(hitValue);
+          markImmutableJsonPayload(hitValue, serialized);
+          setBoundedMemoryEntry(
+            memoryForecastCache,
+            slug,
+            {
+              value: hitValue,
+              expiresAt: envelopeExpiresAt,
+              l1ExpiresAt: Math.min(envelopeExpiresAt, readNow + MEMORY_L1_TTL_MS),
+              r2Etag: stored.r2Etag,
+              serialized,
+            },
+            readNow,
+            MAX_MEMORY_FORECAST_ENTRIES,
+          );
+          const promote = writeSerializedToCacheApi({
+            kind: "forecast",
+            slug,
+            serialized,
+            expiresAt: envelopeExpiresAt,
+            now: readNow,
+            backedByR2: true,
+          });
+          if (options?.waitUntil) {
+            options.waitUntil(promote);
+          } else {
+            await promote;
+          }
+          return hitValue;
+        }
+      }
+      if (failed && mem && mem.expiresAt > readNow) {
+        memoryForecastCache.delete(slug);
+        memoryForecastCache.set(slug, mem);
+        return mem.value;
       }
     }
-    if (failed && mem && mem.expiresAt > now) {
-      memoryForecastCache.delete(slug);
-      memoryForecastCache.set(slug, mem);
-      return withCacheStatus(mem.value, "hit");
-    }
-  }
 
-  return null;
+    return null;
+  });
 }
 
 /** The last real forecast in the bucket, marked `stale`, if it was made within `maxAgeMs`. */
@@ -426,18 +544,15 @@ export async function putCachedForecast(
   const ttlMs = FORECAST_TTL_MS;
   const expiresAt = now + ttlMs;
   const writeR2 = options?.writeToR2 !== false && Boolean(env.FORECAST_BUCKET);
+  const hitValue = withCacheStatus(forecast, "hit");
+  markImmutableJsonPayload(hitValue);
 
-  setBoundedMemoryEntry(
-    memoryForecastCache,
-    slug,
-    {
-      value: forecast,
-      expiresAt,
-      l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
-    },
-    now,
-    MAX_MEMORY_FORECAST_ENTRIES,
-  );
+  const memEntry: MemoryEntry<ForecastResponse> = {
+    value: hitValue,
+    expiresAt,
+    l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
+  };
+  setBoundedMemoryEntry(memoryForecastCache, slug, memEntry, now, MAX_MEMORY_FORECAST_ENTRIES);
 
   const serializedForecast = JSON.stringify(forecast);
   const writes: Promise<void>[] = [];
@@ -449,7 +564,10 @@ export async function putCachedForecast(
       env.FORECAST_BUCKET.put(key, envelopeJson, {
         httpMetadata: { contentType: "application/json" },
       })
-        .then(() => undefined)
+        .then((putObj) => {
+          const etag = extractR2Etag(putObj as { etag?: unknown; httpEtag?: unknown } | null);
+          if (etag) memEntry.r2Etag = etag;
+        })
         .catch((error) => {
           warnStorageFailure("r2.put", error, { kind: "forecast", slug, key });
         }),
@@ -505,64 +623,68 @@ async function getCachedResource<T>(params: {
     }
   }
 
-  // L2: POP-local Cache API.
-  const cacheApi = getDefaultCacheApi();
-  if (cacheApi) {
-    try {
-      const match = await cacheApi.match(buildCacheUrl(kind, slug));
-      if (match) {
-        const headerExpiresAt = parseHeaderExpiresAt(match);
-        const isExpired = headerExpiresAt !== null && headerExpiresAt <= now;
-        const parsed = isExpired ? null : schema.safeParse(await match.json());
-        if (parsed?.success) {
-          const effectiveExpiresAt = headerExpiresAt ?? now + ttlMs;
-          setBoundedMemoryEntry(
-            memoryMap,
-            slug,
-            {
-              value: parsed.data,
-              expiresAt: effectiveExpiresAt,
-              l1ExpiresAt: checkR2
-                ? Math.min(effectiveExpiresAt, now + MEMORY_L1_TTL_MS)
-                : effectiveExpiresAt,
-            },
-            now,
-          );
-          return parsed.data;
-        }
-      }
-    } catch (error) {
-      warnStorageFailure("cache_api.match", error, { kind, slug });
-    }
-  }
+  const coalesceScope: object = env.FORECAST_BUCKET ?? DEFAULT_CACHE_COALESCE_SCOPE;
+  const coalesceKey = `${kind}:${slug}`;
 
-  // L3: R2 origin bucket with read-through promotion into L1 + L2.
-  if (env.FORECAST_BUCKET) {
-    let r2Failed = false;
-    try {
-      const obj = await env.FORECAST_BUCKET.get(r2Key);
-      if (obj) {
-        const envelope = (await obj.json()) as StoredEnvelope<unknown>;
-        if (envelope && now - envelope.storedAt < ttlMs && !hidesMissingReadings(kind, envelope)) {
-          const parsed = schema.safeParse(envelope.data);
-          if (parsed.success) {
-            const envelopeExpiresAt = envelope.storedAt + ttlMs;
+  return (await coalesceCacheRead(inFlightResourceReads, coalesceScope, coalesceKey, async () => {
+    const readNow = Date.now();
+    // L2: POP-local Cache API.
+    const cacheApi = getDefaultCacheApi();
+    if (cacheApi) {
+      try {
+        const match = await cacheApi.match(buildCacheUrl(kind, slug));
+        if (match) {
+          const headerExpiresAt = parseHeaderExpiresAt(match);
+          const isExpired = headerExpiresAt !== null && headerExpiresAt <= readNow;
+          const parsed = isExpired ? null : schema.safeParse(await match.json());
+          if (parsed?.success) {
+            const effectiveExpiresAt = headerExpiresAt ?? readNow + ttlMs;
+            if (typeof parsed.data === "object" && parsed.data !== null) {
+              markImmutableJsonPayload(parsed.data);
+            }
             setBoundedMemoryEntry(
               memoryMap,
               slug,
               {
                 value: parsed.data,
-                expiresAt: envelopeExpiresAt,
-                l1ExpiresAt: Math.min(envelopeExpiresAt, now + MEMORY_L1_TTL_MS),
+                expiresAt: effectiveExpiresAt,
+                l1ExpiresAt: checkR2
+                  ? Math.min(effectiveExpiresAt, readNow + MEMORY_L1_TTL_MS)
+                  : effectiveExpiresAt,
               },
-              now,
+              readNow,
             );
+            return parsed.data;
+          }
+        }
+      } catch (error) {
+        warnStorageFailure("cache_api.match", error, { kind, slug });
+      }
+    }
+
+    // L3: R2 origin bucket with ETag-validated skip + read-through promotion into L1 + L2.
+    if (env.FORECAST_BUCKET) {
+      let r2Failed = false;
+      try {
+        const obj = (await env.FORECAST_BUCKET.get(r2Key)) as R2ObjectLike | null;
+        if (obj) {
+          const objEtag = extractR2Etag(obj);
+          if (objEtag && mem?.r2Etag === objEtag && mem.expiresAt > readNow) {
+            cancelUnusedR2Body(obj);
+            mem.l1ExpiresAt = Math.min(mem.expiresAt, readNow + MEMORY_L1_TTL_MS);
+            memoryMap.delete(slug);
+            memoryMap.set(slug, mem);
+            const serialized = mem.serialized ?? JSON.stringify(mem.value);
+            mem.serialized = serialized;
+            if (typeof mem.value === "object" && mem.value !== null) {
+              markImmutableJsonPayload(mem.value, serialized);
+            }
             const promote = writeSerializedToCacheApi({
               kind,
               slug,
-              serialized: JSON.stringify(parsed.data),
-              expiresAt: envelopeExpiresAt,
-              now,
+              serialized,
+              expiresAt: mem.expiresAt,
+              now: readNow,
               backedByR2: true,
             });
             if (waitUntil) {
@@ -570,22 +692,63 @@ async function getCachedResource<T>(params: {
             } else {
               await promote;
             }
-            return parsed.data;
+            return mem.value;
+          }
+          const envelope = (await obj.json()) as StoredEnvelope<unknown>;
+          if (
+            envelope &&
+            readNow - envelope.storedAt < ttlMs &&
+            !hidesMissingReadings(kind, envelope)
+          ) {
+            const parsed = schema.safeParse(envelope.data);
+            if (parsed.success) {
+              const envelopeExpiresAt = envelope.storedAt + ttlMs;
+              const serialized = JSON.stringify(parsed.data);
+              if (typeof parsed.data === "object" && parsed.data !== null) {
+                markImmutableJsonPayload(parsed.data, serialized);
+              }
+              setBoundedMemoryEntry(
+                memoryMap,
+                slug,
+                {
+                  value: parsed.data,
+                  expiresAt: envelopeExpiresAt,
+                  l1ExpiresAt: Math.min(envelopeExpiresAt, readNow + MEMORY_L1_TTL_MS),
+                  r2Etag: objEtag,
+                  serialized,
+                },
+                readNow,
+              );
+              const promote = writeSerializedToCacheApi({
+                kind,
+                slug,
+                serialized,
+                expiresAt: envelopeExpiresAt,
+                now: readNow,
+                backedByR2: true,
+              });
+              if (waitUntil) {
+                waitUntil(promote);
+              } else {
+                await promote;
+              }
+              return parsed.data;
+            }
           }
         }
+      } catch (error) {
+        r2Failed = true;
+        warnStorageFailure("r2.get", error, { kind, slug, key: r2Key });
       }
-    } catch (error) {
-      r2Failed = true;
-      warnStorageFailure("r2.get", error, { kind, slug, key: r2Key });
+      if (r2Failed && mem && mem.expiresAt > readNow) {
+        memoryMap.delete(slug);
+        memoryMap.set(slug, mem);
+        return mem.value;
+      }
     }
-    if (r2Failed && mem && mem.expiresAt > now) {
-      memoryMap.delete(slug);
-      memoryMap.set(slug, mem);
-      return mem.value;
-    }
-  }
 
-  return null;
+    return null;
+  })) as T | null;
 }
 
 async function putCachedResource<T>(params: {
@@ -600,19 +763,19 @@ async function putCachedResource<T>(params: {
   const now = Date.now();
   const expiresAt = now + ttlMs;
   const writeR2 = Boolean(env.FORECAST_BUCKET);
-
-  setBoundedMemoryEntry(
-    memoryMap,
-    slug,
-    {
-      value,
-      expiresAt,
-      l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
-    },
-    now,
-  );
-
   const serializedValue = JSON.stringify(value);
+  if (typeof value === "object" && value !== null) {
+    markImmutableJsonPayload(value, serializedValue);
+  }
+
+  const memEntry: MemoryEntry<T> = {
+    value,
+    expiresAt,
+    l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
+    serialized: serializedValue,
+  };
+  setBoundedMemoryEntry(memoryMap, slug, memEntry, now);
+
   const writes: Promise<void>[] = [];
 
   if (env.FORECAST_BUCKET) {
@@ -625,7 +788,10 @@ async function putCachedResource<T>(params: {
       env.FORECAST_BUCKET.put(key, envelopeJson, {
         httpMetadata: { contentType: "application/json" },
       })
-        .then(() => undefined)
+        .then((putObj) => {
+          const etag = extractR2Etag(putObj as { etag?: unknown; httpEtag?: unknown } | null);
+          if (etag) memEntry.r2Etag = etag;
+        })
         .catch((error) => {
           warnStorageFailure("r2.put", error, { kind, slug, key });
         }),

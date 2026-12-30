@@ -4,6 +4,40 @@ export const EDGE_SW_CACHE_CONTROL =
   "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600";
 
 const WEAK_PREFIX_RE = /^[Ww]\//;
+const TEXT_ENCODER = new TextEncoder();
+const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, "0"),
+);
+
+interface PrecomputedConditionalPayload {
+  serialized?: string;
+  strongEtag?: Promise<string>;
+  weakEtag?: Promise<string>;
+}
+
+const precomputedJsonCache = new WeakMap<object, PrecomputedConditionalPayload>();
+
+/**
+ * Marks an immutable cached response object so repeated `respondWithConditionalJson` calls
+ * reuse its JSON serialization and SHA-256 ETag instead of re-stringifying and re-hashing
+ * on every warm L1 hit.
+ */
+export function markImmutableJsonPayload(payload: object, serialized?: string): void {
+  const existing = precomputedJsonCache.get(payload);
+  if (!existing) {
+    precomputedJsonCache.set(payload, serialized !== undefined ? { serialized } : {});
+  } else if (serialized !== undefined && existing.serialized === undefined) {
+    existing.serialized = serialized;
+  }
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += HEX_TABLE[bytes[i]!]!;
+  }
+  return out;
+}
 
 function normalizeEtagToken(tag: string): string {
   return tag.trim().replace(WEAK_PREFIX_RE, "");
@@ -36,11 +70,9 @@ export async function computeEtag(
   options?: { weak?: boolean },
 ): Promise<string> {
   const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
-  const bytes = new TextEncoder().encode(serialized);
+  const bytes = TEXT_ENCODER.encode(serialized);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = Array.from(new Uint8Array(digest.slice(0, 16)))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const hex = bytesToHex(new Uint8Array(digest, 0, 16));
   const tag = `"${hex}"`;
   return options?.weak ? `W/${tag}` : tag;
 }
@@ -100,8 +132,38 @@ export async function respondWithConditionalJson<T>({
   weak = false,
   vary,
 }: ConditionalJsonOptions<T>): Promise<Response> {
-  const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
-  const etag = await computeEtag(serialized, { weak });
+  let serialized: string;
+  let etag: string;
+  const cachedEntry =
+    typeof payload === "object" && payload !== null ? precomputedJsonCache.get(payload) : undefined;
+
+  if (cachedEntry) {
+    if (cachedEntry.serialized === undefined) {
+      cachedEntry.serialized = JSON.stringify(payload);
+    }
+    serialized = cachedEntry.serialized;
+    if (weak) {
+      if (!cachedEntry.weakEtag) {
+        cachedEntry.weakEtag = computeEtag(serialized, { weak: true }).catch((error) => {
+          cachedEntry.weakEtag = undefined;
+          throw error;
+        });
+      }
+      etag = await cachedEntry.weakEtag;
+    } else {
+      if (!cachedEntry.strongEtag) {
+        cachedEntry.strongEtag = computeEtag(serialized, { weak: false }).catch((error) => {
+          cachedEntry.strongEtag = undefined;
+          throw error;
+        });
+      }
+      etag = await cachedEntry.strongEtag;
+    }
+  } else {
+    serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
+    etag = await computeEtag(serialized, { weak });
+  }
+
   set.headers["ETag"] = etag;
   set.headers["Cache-Control"] = cacheControl;
   if (vary !== undefined) {

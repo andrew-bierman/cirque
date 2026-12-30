@@ -12,6 +12,7 @@ import {
   MAX_CONCURRENT_RESORT_FETCHES,
   fetchCompareForecasts,
 } from "../src/routes/compare";
+import { markImmutableJsonPayload, respondWithConditionalJson } from "../src/routes/http-cache";
 import {
   CACHE_API_REVALIDATE_TTL_MS,
   FORECAST_TTL_MS,
@@ -341,5 +342,194 @@ describe("tiered L1/L2/L3 edge cache and parallel fan-out", () => {
     });
     expect(second.status).toBe(304);
     expect(second.headers.get("ETag")).toBe(etag);
+  });
+
+  it("coalesces concurrent cold L2/L3 cache reads for forecasts and observations into a single R2 get", async () => {
+    const forecast = await sampleForecast("alta");
+    clearInMemoryCaches();
+
+    const bucket = createTrackedBucket({ delayMs: 15 });
+    await putCachedForecast(bucket.env, "alta", forecast);
+    const obs: ObservationsResponse = {
+      resortSlug: "alta",
+      resortName: "Alta Ski Area",
+      updatedAt: new Date(NOW).toISOString(),
+      stations: [],
+    };
+    await putCachedObservations(bucket.env, "alta", obs);
+    clearInMemoryCaches();
+
+    const forecastReads = await Promise.all([
+      getCachedForecast(bucket.env, "alta"),
+      getCachedForecast(bucket.env, "alta"),
+      getCachedForecast(bucket.env, "alta"),
+      getCachedForecast(bucket.env, "alta"),
+    ]);
+    expect(bucket.gets).toBe(1);
+    for (const hit of forecastReads) {
+      expect(hit?.provenance.cacheStatus).toBe("hit");
+      expect(hit?.resortSlug).toBe("alta");
+    }
+
+    const obsReads = await Promise.all([
+      getCachedObservations(bucket.env, "alta"),
+      getCachedObservations(bucket.env, "alta"),
+      getCachedObservations(bucket.env, "alta"),
+    ]);
+    expect(bucket.gets).toBe(2);
+    for (const hit of obsReads) {
+      expect(hit).toEqual(obs);
+    }
+  });
+
+  it("skips R2 JSON/Zod re-parsing and cancels the stream when R2 ETag is unchanged on L1 revalidation", async () => {
+    const original = await sampleForecast("alta");
+    clearInMemoryCaches();
+
+    const store = new Map<string, { raw: string; etag: string }>();
+    let gets = 0;
+    let jsonReads = 0;
+    let bodyCancels = 0;
+
+    const r2Bucket = {
+      get: async (key: string) => {
+        gets += 1;
+        const entry = store.get(key);
+        if (!entry) return null;
+        return {
+          etag: entry.etag,
+          body: {
+            cancel: async () => {
+              bodyCancels += 1;
+            },
+          },
+          json: async () => {
+            jsonReads += 1;
+            return JSON.parse(entry.raw);
+          },
+        };
+      },
+      put: async (key: string, value: string) => {
+        const etag = `"etag-v${store.size + 1}"`;
+        store.set(key, { raw: value, etag });
+        return { etag };
+      },
+    } as unknown as R2Bucket;
+
+    const env: Env = { FORECAST_BUCKET: r2Bucket };
+    await putCachedForecast(env, "alta", original);
+
+    // Expire L1 while R2 still holds the exact same ETag
+    setSystemTime(NOW + MEMORY_L1_TTL_MS + 1);
+    const revalidated = await getCachedForecast(env, "alta");
+    expect(revalidated?.provenance.generatedAt).toBe(original.provenance.generatedAt);
+    expect(gets).toBe(1);
+    expect(jsonReads).toBe(0);
+    expect(bodyCancels).toBe(1);
+
+    // Update R2 with a new ETag -> must parse the new body cleanly
+    const nextGeneratedAt = new Date(NOW + 2 * MEMORY_L1_TTL_MS).toISOString();
+    const updated: ForecastResponse = {
+      ...original,
+      provenance: { ...original.provenance, generatedAt: nextGeneratedAt, cacheStatus: "live" },
+    };
+    store.set("forecasts/alta.json", {
+      etag: '"etag-v2"',
+      raw: JSON.stringify({
+        storedAt: NOW + 2 * MEMORY_L1_TTL_MS,
+        ttlMs: FORECAST_TTL_MS,
+        expiresAt: NOW + 2 * MEMORY_L1_TTL_MS + FORECAST_TTL_MS,
+        data: updated,
+      }),
+    });
+
+    setSystemTime(NOW + 2 * MEMORY_L1_TTL_MS + 2);
+    const refreshed = await getCachedForecast(env, "alta");
+    expect(refreshed?.provenance.generatedAt).toBe(nextGeneratedAt);
+    expect(gets).toBe(2);
+    expect(jsonReads).toBe(1);
+  });
+
+  it("reuses pre-serialized JSON and SHA-256 ETag for immutable L1 payloads while preserving mutable object freshness", async () => {
+    const immutablePayload = { slug: "alta", snow24hCm: 24 };
+    markImmutableJsonPayload(immutablePayload);
+
+    const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+    let digestCalls = 0;
+    crypto.subtle.digest = (async (...args: Parameters<SubtleCrypto["digest"]>) => {
+      digestCalls += 1;
+      return originalDigest(...args);
+    }) as SubtleCrypto["digest"];
+
+    try {
+      const set1 = { headers: {} as Record<string, string | number> };
+      const res1 = await respondWithConditionalJson({
+        request: new Request("http://localhost/v1/test"),
+        set: set1,
+        payload: immutablePayload,
+      });
+      expect(res1.status).toBe(200);
+      const etag1 = String(set1.headers["ETag"]);
+      expect(etag1).toBeTruthy();
+      expect(digestCalls).toBe(1);
+
+      const set2 = { headers: {} as Record<string, string | number> };
+      const res2 = await respondWithConditionalJson({
+        request: new Request("http://localhost/v1/test", {
+          headers: { "if-none-match": etag1 },
+        }),
+        set: set2,
+        payload: immutablePayload,
+      });
+      expect(res2.status).toBe(304);
+      expect(set2.headers["ETag"]).toBe(etag1);
+      // Warm immutable hit must reuse cached ETag without re-hashing
+      expect(digestCalls).toBe(1);
+
+      // Unmarked mutable object must always reflect mutations cleanly
+      const mutablePayload = { value: 1 };
+      const setA = { headers: {} as Record<string, string | number> };
+      await respondWithConditionalJson({
+        request: new Request("http://localhost/v1/mut"),
+        set: setA,
+        payload: mutablePayload,
+      });
+      mutablePayload.value = 2;
+      const setB = { headers: {} as Record<string, string | number> };
+      await respondWithConditionalJson({
+        request: new Request("http://localhost/v1/mut"),
+        set: setB,
+        payload: mutablePayload,
+      });
+      expect(setA.headers["ETag"]).not.toBe(setB.headers["ETag"]);
+    } finally {
+      crypto.subtle.digest = originalDigest;
+    }
+  });
+
+  it("serves static /v1/resorts catalog with pre-serialized ETag reuse across repeated requests", async () => {
+    const app = createApp();
+    const first = await app.request("/v1/resorts");
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("ETag");
+    expect(etag).toBeTruthy();
+
+    const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+    let digestCalls = 0;
+    crypto.subtle.digest = (async (...args: Parameters<SubtleCrypto["digest"]>) => {
+      digestCalls += 1;
+      return originalDigest(...args);
+    }) as SubtleCrypto["digest"];
+
+    try {
+      const second = await app.request("/v1/resorts", {
+        headers: { "If-None-Match": etag! },
+      });
+      expect(second.status).toBe(304);
+      expect(second.headers.get("ETag")).toBe(etag);
+      expect(digestCalls).toBe(0);
+    } finally {
+      crypto.subtle.digest = originalDigest;
+    }
   });
 });
