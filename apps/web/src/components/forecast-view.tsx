@@ -23,7 +23,15 @@ import type {
   SearchLocationResult,
 } from "@cirque/contracts";
 import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useStableCallback } from "@/lib/use-stable-callback";
+import { memo, useMemo, useRef, useState } from "react";
+
+// Horizon/day selection lives in ForecastView, so every change re-renders it. These sections do
+// not depend on that state; memoizing keeps their (chart/query-heavy) subtrees out of the update.
+const MemoResortHeader = memo(ResortHeader);
+const MemoDailyForecastList = memo(DailyForecastList);
+const MemoTrackRecordCard = memo(TrackRecordCard);
+const MemoTravelCorridorCard = memo(TravelCorridorCard);
 
 export interface ForecastViewProps {
   resort: Resort;
@@ -214,12 +222,12 @@ export function ForecastView({
     );
   }, [activeBandForecast, forecast]);
 
-  const handleHorizonChange = (next: ForecastHorizon) => {
+  const handleHorizonChange = useStableCallback((next: ForecastHorizon) => {
     setHorizon(next);
     setSelectedDate(null);
-  };
+  });
 
-  const handleDailyDrilldown = (date: string | null) => {
+  const handleDailyDrilldown = useStableCallback((date: string | null) => {
     setSelectedDate(date);
     if (date) {
       hourlySectionRef.current?.scrollIntoView({
@@ -227,7 +235,9 @@ export function ForecastView({
         block: "nearest",
       });
     }
-  };
+  });
+  const stableSelectBand = useStableCallback(onSelectBand);
+  const stableToggleSave = useStableCallback(onToggleSave);
   if (isError && (!forecast || !activeBandForecast)) {
     return (
       <ForecastErrorCard
@@ -270,16 +280,16 @@ export function ForecastView({
           <AlertsBanner source={alerts} timezone={forecast.timezone} now={now} />
         )}
 
-        <ResortHeader
+        <MemoResortHeader
           resort={resort}
           forecast={forecast}
           madeLabel={source.madeLabel}
           observations={observations}
           selectedBand={selectedBand}
-          onSelectBand={onSelectBand}
+          onSelectBand={stableSelectBand}
           unit={unit}
           isSaved={isSaved}
-          onToggleSave={onToggleSave}
+          onToggleSave={stableToggleSave}
         />
       </div>
 
@@ -297,7 +307,7 @@ export function ForecastView({
             onSelectDate={setSelectedDate}
           />
         </div>
-        <DailyForecastList
+        <MemoDailyForecastList
           daily={activeBandForecast.daily}
           unit={unit}
           selectedDate={selectedDate}
@@ -327,8 +337,8 @@ export function ForecastView({
 
       {isResortForecast && (
         <>
-          <TrackRecordCard resortSlug={resort.slug} unit={unit} />
-          <TravelCorridorCard resortSlug={resort.slug} />
+          <MemoTrackRecordCard resortSlug={resort.slug} unit={unit} />
+          <MemoTravelCorridorCard resortSlug={resort.slug} />
         </>
       )}
     </div>
