@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { CompareResortItem } from "@cirque/contracts";
+import { RESORTS_CATALOG, type CompareResortItem } from "@cirque/contracts";
 import {
   MAX_HEAD_TO_HEAD_RESORTS,
   deriveHeadToHeadSummary,
   filterCompareItems,
+  filterUnavailableResorts,
   matchesCompareQuery,
   matchesWindHoldFilter,
   togglePinnedCompareSlug,
@@ -136,5 +137,51 @@ describe("compare-utils", () => {
     expect(chamMetrics.leads7d).toBe(true);
     expect(chamMetrics.snow7dPct).toBe(100);
     expect(chamMetrics.leads24h).toBe(false);
+  });
+
+  test("filterCompareItems returns the input array reference unchanged when all filters are inactive", () => {
+    const all = [alta, chamonix, niseko];
+    expect(filterCompareItems(all, "all", "all", new Set())).toBe(all);
+    expect(filterCompareItems(all, "all", "all", new Set(), { query: "   ", windFilter: "all" })).toBe(
+      all,
+    );
+  });
+
+  test("filterUnavailableResorts respects region, saved, query, and suppresses when forecast thresholds are active", () => {
+    const sampleResorts = RESORTS_CATALOG.filter((r) =>
+      ["alta", "chamonix", "niseko"].includes(r.slug),
+    );
+    expect(
+      filterUnavailableResorts(sampleResorts, "all", "all", "all", new Set(), "").map(
+        (r) => r.slug,
+      ),
+    ).toEqual(sampleResorts.map((r) => r.slug));
+
+    // Active snow or wind thresholds suppress unavailable resorts.
+    expect(
+      filterUnavailableResorts(sampleResorts, "all", "6in", "all", new Set(), ""),
+    ).toEqual([]);
+    expect(
+      filterUnavailableResorts(sampleResorts, "all", "all", "low", new Set(), ""),
+    ).toEqual([]);
+
+    // Saved & query filters narrow unavailable resorts cleanly.
+    expect(
+      filterUnavailableResorts(
+        sampleResorts,
+        "saved",
+        "all",
+        "all",
+        new Set(["alta", "niseko"]),
+        "niseko",
+      ).map((r) => r.slug),
+    ).toEqual(["niseko"]);
+
+    // Repeated calls hit cached continent + haystack lookups deterministically.
+    expect(
+      filterUnavailableResorts(sampleResorts, "europe", "all", "all", new Set(), "cham").map(
+        (r) => r.slug,
+      ),
+    ).toEqual(["chamonix"]);
   });
 });
