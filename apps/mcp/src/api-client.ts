@@ -5,11 +5,13 @@ export const MAX_API_BYTES = 512 * 1024;
 export const MAX_RESULT_BYTES = 32 * 1024;
 
 const MAX_MCP_ETAG_CACHE_ENTRIES = 64;
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const TEXT_ENCODER = new TextEncoder();
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 export function apiOrigin(value: string = DEFAULT_API): URL {
   const base = new URL(value);
-  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+  const isLoopback = LOOPBACK_HOSTNAMES.has(base.hostname);
   if (
     (base.protocol !== "https:" && !(base.protocol === "http:" && isLoopback)) ||
     base.username ||
@@ -119,15 +121,18 @@ type ReadApiBodyResult =
 
 async function readApiBody(body: ReadableStream<Uint8Array>): Promise<ReadApiBodyResult> {
   const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let streamingDecoder: TextDecoder | null = null;
   let bytes = 0;
   let text = "";
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) {
+        if (!streamingDecoder) {
+          return { ok: true, text };
+        }
         try {
-          return { ok: true, text: text + decoder.decode() };
+          return { ok: true, text: text + streamingDecoder.decode() };
         } catch (error) {
           if (error instanceof TypeError) return { ok: false, reason: "invalid_response" };
           throw error;
@@ -138,8 +143,18 @@ async function readApiBody(body: ReadableStream<Uint8Array>): Promise<ReadApiBod
         await reader.cancel().catch(() => {});
         return { ok: false, reason: "response_too_large" };
       }
+      if (value.byteLength === 0) continue;
       try {
-        text += decoder.decode(value, { stream: true });
+        // An ASCII trailing byte (< 0x80) cannot split a multi-byte UTF-8 sequence, so
+        // stateless decoding avoids allocating a per-request TextDecoder on standard JSON chunks.
+        if (!streamingDecoder && value[value.byteLength - 1]! < 0x80) {
+          text += UTF8_FATAL_DECODER.decode(value);
+        } else {
+          if (!streamingDecoder) {
+            streamingDecoder = new TextDecoder("utf-8", { fatal: true });
+          }
+          text += streamingDecoder.decode(value, { stream: true });
+        }
       } catch (error) {
         if (error instanceof TypeError) {
           await reader.cancel().catch(() => {});
@@ -199,12 +214,45 @@ function setBoundedMcpEtagEntry(
   cache.set(key, entry);
 }
 
+const NO_STORE_LOWER = "no-store";
+
 function hasNoStoreCacheControl(header: string | null): boolean {
   if (!header) return false;
-  return header
-    .toLowerCase()
-    .split(",")
-    .some((part) => part.trim() === "no-store");
+  const len = header.length;
+  let pos = 0;
+  while (pos < len) {
+    let comma = header.indexOf(",", pos);
+    if (comma === -1) comma = len;
+    let start = pos;
+    let end = comma;
+    while (start < end && header.charCodeAt(start) <= 32) start += 1;
+    while (end > start && header.charCodeAt(end - 1) <= 32) end -= 1;
+    if (end - start === 8) {
+      let matched = true;
+      for (let i = 0; i < 8; i += 1) {
+        let code = header.charCodeAt(start + i);
+        if (code >= 65 && code <= 90) code += 32;
+        if (code !== NO_STORE_LOWER.charCodeAt(i)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+    pos = comma + 1;
+  }
+  return false;
+}
+
+function parseNonEmptyCsvHeader(value: string | null): string[] | undefined {
+  if (!value) return undefined;
+  const parts = value.split(",");
+  const result: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.length > 0) result.push(part);
+  }
+  return result.length > 0 ? result : undefined;
 }
 
 export type McpApiGet = (
@@ -247,9 +295,9 @@ export function createMcpApiGet(base: URL, fetchFn: typeof fetch): McpApiGet {
         const headerUnavailable = res.headers.get("x-cirque-unavailable-slugs");
         let data = cached.data;
         if (headerUnavailable !== null) {
-          const unavailableSlugs = headerUnavailable.split(",").filter(Boolean);
+          const unavailableSlugs = parseNonEmptyCsvHeader(headerUnavailable);
           const { unavailableSlugs: _prev, ...rest } = cached.data;
-          data = unavailableSlugs.length ? { ...rest, unavailableSlugs } : rest;
+          data = unavailableSlugs ? { ...rest, unavailableSlugs } : rest;
         }
         if (hasNoStoreCacheControl(res.headers.get("cache-control"))) {
           etagCache.delete(cacheKey);
@@ -295,11 +343,10 @@ export function createMcpApiGet(base: URL, fetchFn: typeof fetch): McpApiGet {
       const normalized =
         collection && Array.isArray(payload) ? { results: payload } : collection ? null : payload;
       if (!isPlainObject(normalized)) return { reason: "invalid_response" };
-      const unavailableSlugs = res.headers
-        .get("x-cirque-unavailable-slugs")
-        ?.split(",")
-        .filter(Boolean);
-      const data: JsonObject = unavailableSlugs?.length
+      const unavailableSlugs = parseNonEmptyCsvHeader(
+        res.headers.get("x-cirque-unavailable-slugs"),
+      );
+      const data: JsonObject = unavailableSlugs
         ? { ...normalized, unavailableSlugs }
         : normalized;
       const etag = res.headers.get("etag")?.trim();
@@ -323,7 +370,11 @@ export function createMcpApiGet(base: URL, fetchFn: typeof fetch): McpApiGet {
   ): Promise<McpApiResult> {
     const url = new URL(path, base);
     if (query) {
-      for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+      for (const key in query) {
+        if (Object.hasOwn(query, key)) {
+          url.searchParams.set(key, query[key]!);
+        }
+      }
     }
     const source = { url: url.href, retrievedAt: new Date().toISOString() };
     if (signal?.aborted) {
