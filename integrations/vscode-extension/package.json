@@ -10,11 +10,38 @@
     "type": "git",
     "url": "https://github.com/andrew-bierman/cirque.git"
   },
-  "engines": {
-    "vscode": "^1.99.0"
+  "bugs": {
+    "url": "https://github.com/andrew-bierman/cirque/issues"
   },
-  "categories": ["Chat", "Other"],
-  "main": "./src/extension.ts",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0b1220",
+    "theme": "dark"
+  },
+  "keywords": [
+    "snow",
+    "ski",
+    "weather",
+    "forecast",
+    "snowfall",
+    "mountain",
+    "mcp",
+    "chat"
+  ],
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "categories": [
+    "Chat",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "scripts": {
+    "build": "bun build src/extension.ts --outfile dist/extension.js --target node --format cjs --external vscode",
+    "vscode:prepublish": "bun run build",
+    "package": "npx -y @vscode/vsce@4.1.1 package --no-dependencies --out cirque-weather.vsix"
+  },
   "contributes": {
     "chatParticipants": [
       {
@@ -24,10 +51,22 @@
         "description": "Ask for mountain snowfall forecasts, SNOTEL observations, and canyon travel corridors.",
         "isSticky": true,
         "commands": [
-          { "name": "forecast", "description": "Get Base/Mid/Summit snowfall forecast for a resort" },
-          { "name": "powder", "description": "Rank upcoming snowfall leaders across tracked resorts" },
-          { "name": "corridor", "description": "Check canyon road, traction, and closure status" },
-          { "name": "accuracy", "description": "Inspect live cirque-3.0-conus / cirque-3.0-global verification metrics" }
+          {
+            "name": "forecast",
+            "description": "Get Base/Mid/Summit snowfall forecast for a resort"
+          },
+          {
+            "name": "powder",
+            "description": "Rank upcoming snowfall leaders across tracked resorts"
+          },
+          {
+            "name": "corridor",
+            "description": "Check canyon road, traction, and closure status"
+          },
+          {
+            "name": "accuracy",
+            "description": "Inspect live cirque-3.0-conus / cirque-3.0-global verification metrics"
+          }
         ]
       }
     ],

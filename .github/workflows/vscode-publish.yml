@@ -1,0 +1,35 @@
+name: Publish VS Code extension
+
+# Manual only: this creates or updates a public Marketplace listing. Requires the
+# `bierman-collective` publisher with a Trusted Publishing policy for this file (no stored token).
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    name: Publish to Visual Studio Marketplace
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: integrations/vscode-extension
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Publish
+        run: npx -y @vscode/vsce@4.1.1 publish --oidc --no-dependencies

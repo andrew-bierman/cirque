@@ -57,6 +57,8 @@ Cirque exposes a read-only Model Context Protocol server (`@cirque/mcp` in `apps
 ## 5. VS Code & GitHub Copilot (Native Extension + MCP Gallery)
 
 - **Native Extension:** `integrations/vscode-extension/` (`package.json` + `src/extension.ts` wiring `mcpServerDefinitionProviders` -> `McpHttpServerDefinition("https://mcp.cirque.ski/mcp")` and `@cirque` `chatParticipants` with `/forecast`, `/powder`, `/corridor`, `/accuracy` and follow-up chips)
+- **Build and package:** `bun run package` in `integrations/vscode-extension/` produces `cirque-weather.vsix`. CI uploads it as the `cirque-weather-vsix` artifact and activates the extension in VS Code 1.101.0 and stable.
+- **Publish (manual):** upload the VSIX at `marketplace.visualstudio.com/manage`, or add a Trusted Publishing policy there for this repository and `vscode-publish.yml`, then run that workflow from `main`. No token is stored.
 - **Workspace Config:** `integrations/vscode/mcp.json` -> `.vscode/mcp.json`
 
 ## 6. Cursor, Windsurf, OpenCode & MCP Directories
