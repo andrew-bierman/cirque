@@ -37,6 +37,7 @@ private struct ResortMapPin: Identifiable, Sendable {
 
 private struct ResolvedMapPins {
     let pins: [ResortMapPin]
+    let topStormPins: [ResortMapPin]
     let isSnowDataUnavailable: Bool
 }
 
@@ -117,8 +118,13 @@ public struct ResortMapView: View {
             orderedPins.append(selectedPin)
         }
 
+        let topSlugs = MapPinSelection.topStormSlugs(candidates: candidates, limit: 3)
+        let pinBySlug = Dictionary(allPins.map { ($0.resort.slug, $0) }, uniquingKeysWith: { first, _ in first })
+        let topStormPins = topSlugs.compactMap { pinBySlug[$0] }
+
         return ResolvedMapPins(
             pins: orderedPins,
+            topStormPins: topStormPins,
             isSnowDataUnavailable: MapPinSelection.isSnowDataUnavailable(
                 candidates: candidates,
                 selectedSlug: selectedSlug
@@ -174,7 +180,7 @@ public struct ResortMapView: View {
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.indigo, in: Capsule())
+                            .cirqueGlassSurface(in: Capsule(), tint: .indigo)
                             .foregroundStyle(.white)
                     }
                 }
@@ -200,8 +206,45 @@ public struct ResortMapView: View {
         }
         // An inset (not an overlay) so MapKit lifts its legal label and controls clear of the legend.
         .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
-            mapLegend(isSnowDataUnavailable: resolved.isSnowDataUnavailable, now: now)
+            VStack(alignment: .leading, spacing: 6) {
+                if screenshotRegion == nil, !resolved.topStormPins.isEmpty {
+                    let chips = resolved.topStormPins.map { pin in
+                        MapStormLeaderChipData(
+                            id: pin.resort.slug,
+                            name: pin.resort.name,
+                            snowText: pinSnowText(pin, horizon: horizon),
+                            tint: powderScoreColor(pin.powderScore),
+                            isSelected: pin.resort.slug == selectedSlug
+                        )
+                    }
+                    MapStormLeadersStrip(items: chips) { slug in
+                        if let pin = resolved.topStormPins.first(where: { $0.resort.slug == slug }) {
+                            focusCamera(on: pin.resort)
+                        }
+                    }
+                    .equatable()
+                    .padding(.horizontal, 12)
+                }
+
+                let missingResorts = store.compareResortsWithoutForecast
+                MapLegendCard(
+                    horizonLabel: "\(horizon.rawValue) snowfall",
+                    statusLine: store.isCompareSample
+                        ? "Sample data, not a forecast"
+                        : RankingStatus.ageText(store.compareItems, now: now),
+                    missingResortsLine: missingResorts.isEmpty
+                        ? nil
+                        : "No current forecast: \(missingResorts.map(\.name).joined(separator: ", "))",
+                    isSnowDataUnavailable: resolved.isSnowDataUnavailable
+                )
+                .equatable()
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .allowsHitTesting(false)
+            }
+            .padding(.top, 4)
         }
+        .sensoryFeedback(.selection, trigger: screen.mapHorizon)
         .onAppear {
             if screenshotRegion == nil, screen.mapFocusID == focusID, let region = screen.mapRegion {
                 // Same selection as before: return to where the map was left.
@@ -245,51 +288,19 @@ public struct ResortMapView: View {
         )
     }
 
-    private func mapLegend(isSnowDataUnavailable: Bool, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
-            Text("\(screen.mapHorizon.rawValue) snowfall")
-            if store.isCompareSample {
-                Text("Sample data, not a forecast")
-            } else if let ageText = RankingStatus.ageText(store.compareItems, now: now) {
-                Text(ageText)
-            }
-            if !store.compareResortsWithoutForecast.isEmpty {
-                Text("No current forecast: \(store.compareResortsWithoutForecast.map(\.name).joined(separator: ", "))")
-                    .lineLimit(2)
-            }
-            if isSnowDataUnavailable {
-                Label("Snow totals unavailable", systemImage: "snowflake.slash")
-                    .accessibilityElement(children: .combine)
-            }
-            HStack(spacing: 8) {
-                Text("Powder")
-                legendDot(color: .cyan, label: "8.5+")
-                legendDot(color: .green, label: "7+")
-                legendDot(color: .orange, label: "5+")
-                legendDot(color: .gray, label: "<5")
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(
-                "Powder score colors: cyan 8.5 and above, green 7 and above, orange 5 and above, gray below 5 or no score"
-            )
-        }
-        .font(.caption2.weight(.semibold))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .allowsHitTesting(false)
-    }
-
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 3) {
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-            Text(label)
-                .foregroundStyle(.secondary)
+    private func focusCamera(on resort: Resort) {
+        let nextPreset = Self.matchingPreset(
+            country: resort.country,
+            latitude: resort.latitude,
+            longitude: resort.longitude
+        )
+        let targetPosition = Self.focusedCameraPosition(
+            latitude: resort.latitude,
+            longitude: resort.longitude
+        )
+        withAnimation(.easeInOut(duration: 0.45)) {
+            preset = nextPreset
+            cameraPosition = targetPosition
         }
     }
 
@@ -421,6 +432,108 @@ public struct ResortMapView: View {
                 )
             )
         )
+    }
+}
+
+private struct MapStormLeaderChipData: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let snowText: String
+    let tint: Color
+    let isSelected: Bool
+}
+
+private struct MapStormLeadersStrip: View, Equatable {
+    let items: [MapStormLeaderChipData]
+    let onSelectSlug: @MainActor (String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.items == rhs.items
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            CirqueGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(items) { item in
+                        Button {
+                            onSelectSlug(item.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "snowflake")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(item.tint)
+                                Text(item.name)
+                                    .font(.caption2.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(item.snowText)
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(item.tint)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .cirqueGlassSurface(
+                                in: Capsule(),
+                                tint: item.isSelected ? item.tint : nil,
+                                interactive: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Focus map on \(item.name), \(item.snowText)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MapLegendCard: View, Equatable {
+    let horizonLabel: String
+    let statusLine: String?
+    let missingResortsLine: String?
+    let isSnowDataUnavailable: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // iOS shows the toolbar menu as an icon only, so the period the pins cover is named here.
+            Text(horizonLabel)
+            if let statusLine {
+                Text(statusLine)
+            }
+            if let missingResortsLine {
+                Text(missingResortsLine)
+                    .lineLimit(2)
+            }
+            if isSnowDataUnavailable {
+                Label("Snow totals unavailable", systemImage: "snowflake.slash")
+                    .accessibilityElement(children: .combine)
+            }
+            HStack(spacing: 8) {
+                Text("Powder")
+                legendDot(color: .cyan, label: "8.5+")
+                legendDot(color: .green, label: "7+")
+                legendDot(color: .orange, label: "5+")
+                legendDot(color: .gray, label: "<5")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "Powder score colors: cyan 8.5 and above, green 7 and above, orange 5 and above, gray below 5 or no score"
+            )
+        }
+        .font(.caption2.weight(.semibold))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 3) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(label)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
