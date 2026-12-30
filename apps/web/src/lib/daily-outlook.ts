@@ -17,6 +17,8 @@ export interface DailyOutlookSummary {
   peakDayName: string | null;
   peakDaySnowCm: number;
   maxGustKph: number;
+  maxGustDayDate: string | null;
+  maxGustDayName: string | null;
   windyDayCount: number;
   minTempC: number;
   maxTempC: number;
@@ -47,6 +49,8 @@ export function summarizeDailyOutlook(days: readonly DailySummary[]): DailyOutlo
       peakDayName: null,
       peakDaySnowCm: 0,
       maxGustKph: 0,
+      maxGustDayDate: null,
+      maxGustDayName: null,
       windyDayCount: 0,
       minTempC: 0,
       maxTempC: 1,
@@ -61,6 +65,8 @@ export function summarizeDailyOutlook(days: readonly DailySummary[]): DailyOutlo
   let peakDayName: string | null = null;
   let peakDaySnowCm = 0;
   let maxGustKph = 0;
+  let maxGustDayDate: string | null = null;
+  let maxGustDayName: string | null = null;
   let windyDayCount = 0;
   let minTempC = Number.POSITIVE_INFINITY;
   let maxTempC = Number.NEGATIVE_INFINITY;
@@ -81,6 +87,8 @@ export function summarizeDailyOutlook(days: readonly DailySummary[]): DailyOutlo
     }
     if (day.gustMaxKph > maxGustKph) {
       maxGustKph = day.gustMaxKph;
+      maxGustDayDate = day.date;
+      maxGustDayName = day.dayName;
     }
     if (day.gustMaxKph >= HIGH_GUST_THRESHOLD_KPH) {
       windyDayCount += 1;
@@ -98,6 +106,8 @@ export function summarizeDailyOutlook(days: readonly DailySummary[]): DailyOutlo
     peakDayName,
     peakDaySnowCm: round1(peakDaySnowCm),
     maxGustKph: round1(maxGustKph),
+    maxGustDayDate,
+    maxGustDayName,
     windyDayCount,
     minTempC: Number.isFinite(minTempC) ? minTempC : 0,
     maxTempC: Number.isFinite(maxTempC) ? maxTempC : 1,

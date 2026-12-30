@@ -10,6 +10,8 @@ export interface ModelSpreadSummaryData {
   spreadCm: number;
   consensusCm: number;
   tightness: ConsensusTightness;
+  bullishModelId: string | null;
+  conservativeModelId: string | null;
   bullishModel: { displayName: string; shortName: string; valueCm: number; deltaCm: number } | null;
   conservativeModel: {
     displayName: string;
@@ -65,6 +67,8 @@ export function summarizeModelSpread(
       spreadCm: 0,
       consensusCm: 0,
       tightness: "tight",
+      bullishModelId: null,
+      conservativeModelId: null,
       bullishModel: null,
       conservativeModel: null,
     };
@@ -110,6 +114,8 @@ export function summarizeModelSpread(
     spreadCm: round1(spreadCm),
     consensusCm: round1(consensusCm),
     tightness: classifyConsensusTightness(spreadCm, maxCm),
+    bullishModelId: hasDistinctOutliers && bullish ? bullish.modelId : null,
+    conservativeModelId: hasDistinctOutliers && conservative ? conservative.modelId : null,
     bullishModel: hasDistinctOutliers && bullish
       ? {
           displayName: bullish.displayName,
