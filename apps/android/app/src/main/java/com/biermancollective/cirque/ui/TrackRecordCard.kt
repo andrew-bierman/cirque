@@ -110,10 +110,11 @@ private fun Note(text: String) {
 @Composable
 private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSystem) {
     val summary = remember(record.days) { TrackRecordStats.summarize(record.days) }
-    var selectedDate by rememberSaveable(record.resortSlug) { mutableStateOf<String?>(null) }
-    val inspected = remember(summary, selectedDate) {
-        if (selectedDate == null) null else summary?.days?.firstOrNull { it.day.date == selectedDate }
+    val analysisByDate = remember(summary) {
+        summary?.days?.associateBy { it.day.date }.orEmpty()
     }
+    var selectedDate by rememberSaveable(record.resortSlug) { mutableStateOf<String?>(null) }
+    val inspected = if (selectedDate == null) null else analysisByDate[selectedDate]
 
     Text(
         text = record.headline,
@@ -127,16 +128,23 @@ private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSyst
         val rangeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         val expectedColor = MaterialTheme.colorScheme.primary
         val observedColor = MaterialTheme.colorScheme.onSurface
-        val scaleCm = record.days.maxOf { maxOf(it.p90Cm, it.observedCm, MIN_SCALE_CM) }
+        val scaleCm = remember(record.days) {
+            record.days.maxOf { maxOf(it.p90Cm, it.observedCm, MIN_SCALE_CM) }
+        }
+        val daySummaries = remember(record.days, record.truth, unitSystem) {
+            record.days.map { trackRecordDaySummary(it, record.truth, unitSystem) }
+        }
+        val legendDiamondPath = remember { Path() }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LegendItem("Forecast range") { drawRange(rangeColor, 0f, size.width) }
             LegendItem("Expected") { drawCircle(expectedColor, 3.dp.toPx()) }
-            LegendItem(record.truth.observedLabel) { drawDiamond(observedColor, center.x) }
+            LegendItem(record.truth.observedLabel) { drawDiamond(observedColor, center.x, legendDiamondPath) }
         }
-        record.days.forEach { day ->
+        record.days.forEachIndexed { index, day ->
             val isSelected = day.date == inspected?.day?.date
-            val daySummary = trackRecordDaySummary(day, record.truth, unitSystem)
+            val daySummary = daySummaries[index]
+            val rowDiamondPath = remember(day.date) { Path() }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,7 +181,7 @@ private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSyst
                         fun x(cm: Double) = (cm / scaleCm).toFloat() * size.width
                         drawRange(rangeColor, x(day.p10Cm), x(day.p90Cm))
                         drawCircle(expectedColor, 3.dp.toPx(), Offset(x(day.p50Cm), center.y))
-                        drawDiamond(observedColor, x(day.observedCm))
+                        drawDiamond(observedColor, x(day.observedCm), rowDiamondPath)
                     }
                     Text(
                         text = CirqueUnits.formatSnow(day.observedCm, unitSystem),
@@ -327,16 +335,13 @@ private fun DrawScope.drawRange(color: Color, from: Float, to: Float) {
     )
 }
 
-private fun DrawScope.drawDiamond(color: Color, x: Float) {
+private fun DrawScope.drawDiamond(color: Color, x: Float, path: Path) {
     val radius = 5.dp.toPx()
-    drawPath(
-        path = Path().apply {
-            moveTo(x, center.y - radius)
-            lineTo(x + radius, center.y)
-            lineTo(x, center.y + radius)
-            lineTo(x - radius, center.y)
-            close()
-        },
-        color = color,
-    )
+    path.reset()
+    path.moveTo(x, center.y - radius)
+    path.lineTo(x + radius, center.y)
+    path.lineTo(x, center.y + radius)
+    path.lineTo(x - radius, center.y)
+    path.close()
+    drawPath(path = path, color = color)
 }

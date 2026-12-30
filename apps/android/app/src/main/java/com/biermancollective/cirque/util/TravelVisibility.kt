@@ -33,20 +33,29 @@ object TravelVisibility {
     /**
      * Returns only fresh verified traction checkpoints (e.g. Caltrans I-80 chain controls).
      */
-    fun verifiedCheckpoints(data: TravelCorridorResponse): List<TravelCheckpoint> =
-        data.traction.checkpoints.filter { it.fresh }
+    fun verifiedCheckpoints(data: TravelCorridorResponse): List<TravelCheckpoint> {
+        val checkpoints = data.traction.checkpoints
+        if (checkpoints.isEmpty()) return emptyList()
+        if (checkpoints.all { it.fresh }) return checkpoints
+        return checkpoints.filter { it.fresh }
+    }
+
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("http://", ignoreCase = true)
 
     /**
      * Picks the primary agency feed URL with an explicit http(s) scheme.
      */
-    fun agencyUrl(data: TravelCorridorResponse): String? =
-        listOf(
-            data.road.source.url,
-            data.closure.source.url,
-            data.alerts.source.url,
-            data.traction.source.url,
-        ).firstOrNull { url ->
-            url.startsWith("https://", ignoreCase = true) ||
-                url.startsWith("http://", ignoreCase = true)
-        }
+    fun agencyUrl(data: TravelCorridorResponse): String? {
+        val roadUrl = data.road.source.url
+        if (isHttpUrl(roadUrl)) return roadUrl
+        val closureUrl = data.closure.source.url
+        if (isHttpUrl(closureUrl)) return closureUrl
+        val alertsUrl = data.alerts.source.url
+        if (isHttpUrl(alertsUrl)) return alertsUrl
+        val tractionUrl = data.traction.source.url
+        if (isHttpUrl(tractionUrl)) return tractionUrl
+        return null
+    }
 }

@@ -100,7 +100,8 @@ internal fun ElevationBandBreakdownCard(
                 val snow24hText = CirqueUnits.formatSnow(row.snow24h.p50Cm, unitSystem)
                 val snow7dText = CirqueUnits.formatSnow(row.snow7d.p50Cm, unitSystem, decimals = 0)
                 val tempText = CirqueUnits.formatTemp(row.currentTempC, unitSystem)
-                val slrText = "${String.format(Locale.US, "%.0f", row.avgSlr24h)}:1 SLR"
+                val slrRounded = if (row.avgSlr24h.isFinite()) row.avgSlr24h.roundToInt() else 0
+                val slrText = "$slrRounded:1 SLR"
                 val phaseColor = when (row.phaseStatus) {
                     BandPhaseStatus.SNOW -> MaterialTheme.colorScheme.primary
                     BandPhaseStatus.SNOW_LINE -> MaterialTheme.colorScheme.tertiary
@@ -186,6 +187,8 @@ internal fun ElevationBandBreakdownCard(
 @Composable
 fun TravelCorridorCard(data: TravelCorridorResponse) {
     val context = LocalContext.current
+    val agencyUrl = remember(data) { TravelVisibility.agencyUrl(data) }
+    val verifiedCheckpoints = remember(data) { TravelVisibility.verifiedCheckpoints(data) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -212,7 +215,6 @@ fun TravelCorridorCard(data: TravelCorridorResponse) {
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                val agencyUrl = TravelVisibility.agencyUrl(data)
                 if (agencyUrl != null) {
                     IconButton(
                         onClick = {
@@ -238,7 +240,6 @@ fun TravelCorridorCard(data: TravelCorridorResponse) {
                 }
             }
 
-            val verifiedCheckpoints = TravelVisibility.verifiedCheckpoints(data)
             if (
                 data.traction.scope == "sampled_checkpoints_only" &&
                 (
@@ -368,6 +369,29 @@ internal fun ModelsAndPhysicsCard(
     val spreadSummary = remember(forecast.models) {
         ModelSpreadAndSnowpack.summarizeModelSpread(forecast.models)
     }
+    val headerSubtitle = remember(band.snow24h, band.avgSlr24h, forecast.briefing.modelAgreementPct) {
+        val uncertainty = SnowUncertaintySummary.from(band.snow24h, forecast.briefing.modelAgreementPct)
+        val slrRounded = if (band.avgSlr24h.isFinite()) band.avgSlr24h.roundToInt() else 0
+        buildString {
+            append(uncertainty.confidenceTier.label)
+            append(" • ")
+            append(forecast.briefing.modelAgreementPct.roundToInt())
+            append("% agree")
+            if (uncertainty.prob6InPct >= 10) {
+                append(" • 6\"+ ")
+                append(uncertainty.prob6InPct)
+                append('%')
+            }
+            if (uncertainty.prob12InPct >= 10) {
+                append(" • 12\"+ ")
+                append(uncertainty.prob12InPct)
+                append('%')
+            }
+            append(" • Avg SLR ")
+            append(slrRounded)
+            append(":1")
+        }
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -381,22 +405,13 @@ internal fun ModelsAndPhysicsCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val uncertainty = SnowUncertaintySummary.from(band.snow24h, forecast.briefing.modelAgreementPct)
-                    val probSuffix = buildList {
-                        if (uncertainty.prob6InPct >= 10) add("6\"+ ${uncertainty.prob6InPct}%")
-                        if (uncertainty.prob12InPct >= 10) add("12\"+ ${uncertainty.prob12InPct}%")
-                    }.joinToString(" • ")
                     Text(
                         text = "Models & Physics",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = buildString {
-                            append("${uncertainty.confidenceTier.label} • ${forecast.briefing.modelAgreementPct.roundToInt()}% agree")
-                            if (probSuffix.isNotEmpty()) append(" • $probSuffix")
-                            append(" • Avg SLR ${String.format(Locale.US, "%.0f:1", band.avgSlr24h)}")
-                        },
+                        text = headerSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

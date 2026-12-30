@@ -18,25 +18,31 @@ data class HorizonComparisonBar(
 )
 
 object AccuracyStats {
+    private val BY_MAE: Comparator<ModelMetric> =
+        compareBy<ModelMetric> { it.maeCm }
+            .thenByDescending { it.skillScoreVsRaw }
+            .thenBy { it.displayName }
+
+    private val BY_SKILL: Comparator<ModelMetric> =
+        compareByDescending<ModelMetric> { it.skillScoreVsRaw }
+            .thenBy { it.maeCm }
+            .thenBy { it.displayName }
+
+    private val BY_BIAS: Comparator<ModelMetric> =
+        compareBy<ModelMetric> { abs(it.biasCm) }
+            .thenBy { it.maeCm }
+            .thenBy { it.displayName }
+
     fun sortModels(
         models: List<ModelMetric>,
         sortBy: AccuracyModelSort,
-    ): List<ModelMetric> = when (sortBy) {
-        AccuracyModelSort.MAE -> models.sortedWith(
-            compareBy<ModelMetric> { it.maeCm }
-                .thenByDescending { it.skillScoreVsRaw }
-                .thenBy { it.displayName },
-        )
-        AccuracyModelSort.SKILL -> models.sortedWith(
-            compareByDescending<ModelMetric> { it.skillScoreVsRaw }
-                .thenBy { it.maeCm }
-                .thenBy { it.displayName },
-        )
-        AccuracyModelSort.BIAS -> models.sortedWith(
-            compareBy<ModelMetric> { abs(it.biasCm) }
-                .thenBy { it.maeCm }
-                .thenBy { it.displayName },
-        )
+    ): List<ModelMetric> {
+        if (models.size <= 1) return models.toList()
+        return when (sortBy) {
+            AccuracyModelSort.MAE -> models.sortedWith(BY_MAE)
+            AccuracyModelSort.SKILL -> models.sortedWith(BY_SKILL)
+            AccuracyModelSort.BIAS -> models.sortedWith(BY_BIAS)
+        }
     }
 
     fun buildHorizonBars(horizons: List<HorizonAccuracy>): List<HorizonComparisonBar> {
