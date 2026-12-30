@@ -2,7 +2,11 @@ import type { ForecastResponse, Resort } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
@@ -13,6 +17,11 @@ const MAX_POINT_NAME_LENGTH = 100;
 const MAX_TIMEZONE_LENGTH = 100;
 const MAX_VALID_TIMEZONE_CACHE = 128;
 const MAX_INVALID_TIMEZONE_CACHE = 64;
+const MAX_STAMPED_VARIANTS_PER_FORECAST = 16;
+
+// WeakMap keyed by the underlying cached ForecastResponse so custom-named point variants
+// reuse pre-serialized JSON & SHA-256 ETags while auto-expiring on every refresh/eviction.
+const stampedPointForecastCache = new WeakMap<ForecastResponse, Map<string, ForecastResponse>>();
 
 const validTimezoneCache = new Set<string>([
   "auto",
@@ -89,13 +98,21 @@ function applyRequestedPointMetadata(
   if (forecast.resortName === requestedName && forecast.region === requestedRegion) {
     return forecast;
   }
+
+  let variants = stampedPointForecastCache.get(forecast);
+  const variantKey = `${requestedName}\0${requestedRegion}`;
+  const cachedVariant = variants?.get(variantKey);
+  if (cachedVariant) {
+    return cachedVariant;
+  }
+
   const cachedMidLabel = `${forecast.resortName} Mid`;
   const requestedMidLabel = `${requestedName} Mid`;
   const headline =
     forecast.resortName !== requestedName && forecast.briefing.headline.includes(cachedMidLabel)
       ? forecast.briefing.headline.replaceAll(cachedMidLabel, () => requestedMidLabel)
       : forecast.briefing.headline;
-  return {
+  const stamped: ForecastResponse = {
     ...forecast,
     resortName: requestedName,
     region: requestedRegion,
@@ -104,6 +121,19 @@ function applyRequestedPointMetadata(
       headline,
     },
   };
+  markImmutableJsonPayload(stamped);
+
+  if (!variants) {
+    variants = new Map();
+    stampedPointForecastCache.set(forecast, variants);
+  } else if (variants.size >= MAX_STAMPED_VARIANTS_PER_FORECAST) {
+    const oldestKey = variants.keys().next().value;
+    if (oldestKey !== undefined) {
+      variants.delete(oldestKey);
+    }
+  }
+  variants.set(variantKey, stamped);
+  return stamped;
 }
 
 /**

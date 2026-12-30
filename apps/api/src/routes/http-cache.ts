@@ -3,11 +3,11 @@ import { status } from "elysia";
 export const EDGE_SW_CACHE_CONTROL =
   "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600";
 
-const WEAK_PREFIX_RE = /^[Ww]\//;
 const TEXT_ENCODER = new TextEncoder();
 const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
   i.toString(16).padStart(2, "0"),
 );
+const JSON_RESPONSE_HEADERS = { "content-type": "application/json; charset=utf-8" } as const;
 
 interface PrecomputedConditionalPayload {
   serialized?: string;
@@ -40,10 +40,21 @@ function bytesToHex(bytes: Uint8Array): string {
 }
 
 function normalizeEtagToken(tag: string): string {
-  return tag.trim().replace(WEAK_PREFIX_RE, "");
+  const trimmed = tag.trim();
+  if (
+    trimmed.length >= 2 &&
+    (trimmed.charCodeAt(0) === 87 || trimmed.charCodeAt(0) === 119) &&
+    trimmed.charCodeAt(1) === 47
+  ) {
+    return trimmed.slice(2);
+  }
+  return trimmed;
 }
 
 function mergeVaryHeader(existing: string | number | undefined, vary: string | string[]): string {
+  if (existing === undefined && typeof vary === "string" && !vary.includes(",")) {
+    return vary.trim();
+  }
   const incoming = Array.isArray(vary) ? vary : vary.split(",");
   const seen = new Set<string>();
   const merged: string[] = [];
@@ -91,11 +102,24 @@ export function matchesIfNoneMatch(
 
   const target = normalizeEtagToken(etag);
   if (!target) return false;
-  return trimmed
-    .split(",")
-    .map((part) => normalizeEtagToken(part))
-    .filter(Boolean)
-    .some((candidate) => candidate === "*" || candidate === target);
+
+  const firstComma = trimmed.indexOf(",");
+  if (firstComma === -1) {
+    return normalizeEtagToken(trimmed) === target;
+  }
+
+  let start = 0;
+  while (start <= trimmed.length) {
+    const comma = trimmed.indexOf(",", start);
+    const end = comma === -1 ? trimmed.length : comma;
+    const candidate = normalizeEtagToken(trimmed.slice(start, end));
+    if (candidate && (candidate === "*" || candidate === target)) {
+      return true;
+    }
+    if (comma === -1) break;
+    start = comma + 1;
+  }
+  return false;
 }
 
 export interface ConditionalJsonOptions<T> {
@@ -179,6 +203,6 @@ export async function respondWithConditionalJson<T>({
 
   return new Response(serialized, {
     status: 200,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: JSON_RESPONSE_HEADERS,
   });
 }

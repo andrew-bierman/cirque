@@ -21,8 +21,10 @@ const INDEXED_RESORTS: readonly IndexedResort[] = RESORTS_CATALOG.map((r) => {
 
 const VALIDATED_RESORTS: readonly Resort[] = INDEXED_RESORTS.map((item) => item.resort);
 const FEATURED_RESORTS: readonly Resort[] = VALIDATED_RESORTS.filter((resort) => resort.featured);
+const EMPTY_RESORTS: readonly Resort[] = [];
 markImmutableJsonPayload(VALIDATED_RESORTS);
 markImmutableJsonPayload(FEATURED_RESORTS);
+markImmutableJsonPayload(EMPTY_RESORTS, "[]");
 
 const CONTINENT_FILTERS: Record<string, (item: IndexedResort) => boolean> = {
   wasatch: ({ regionLower }) => regionLower.includes("wasatch"),
@@ -32,6 +34,23 @@ const CONTINENT_FILTERS: Record<string, (item: IndexedResort) => boolean> = {
   "southern-hemisphere": ({ resort }) =>
     resort.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(resort.country),
 };
+
+// Pre-build static continent & featured continent payloads once at isolate startup so
+// repeated `/v1/resorts?continent=...` calls reuse cached JSON and SHA-256 ETags in O(1).
+const INDEXED_BY_CONTINENT: Record<string, readonly IndexedResort[]> = Object.create(null);
+const CONTINENT_PAYLOADS: Record<string, readonly Resort[]> = Object.create(null);
+const FEATURED_CONTINENT_PAYLOADS: Record<string, readonly Resort[]> = Object.create(null);
+
+for (const [continent, predicate] of Object.entries(CONTINENT_FILTERS)) {
+  const indexed = INDEXED_RESORTS.filter(predicate);
+  const all = indexed.map((item) => item.resort);
+  const featured = all.filter((resort) => resort.featured);
+  markImmutableJsonPayload(all);
+  markImmutableJsonPayload(featured);
+  INDEXED_BY_CONTINENT[continent] = indexed;
+  CONTINENT_PAYLOADS[continent] = all;
+  FEATURED_CONTINENT_PAYLOADS[continent] = featured;
+}
 
 export function createResortsRouter() {
   return new Elysia({ prefix: "/v1/resorts", aot: false }).get(
@@ -49,26 +68,46 @@ export function createResortsRouter() {
         });
       }
 
-      let results = INDEXED_RESORTS;
-
-      if (regionFilter) {
-        results = results.filter((item) => item.regionLower.includes(regionFilter));
+      if (!regionFilter && continentFilter) {
+        const precomputed = Object.hasOwn(CONTINENT_PAYLOADS, continentFilter)
+          ? featuredOnly
+            ? FEATURED_CONTINENT_PAYLOADS[continentFilter]!
+            : CONTINENT_PAYLOADS[continentFilter]!
+          : EMPTY_RESORTS;
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: precomputed,
+        });
       }
 
-      if (continentFilter) {
-        // Own keys only: `constructor` and `__proto__` are not continents
-        const predicate = Object.hasOwn(CONTINENT_FILTERS, continentFilter)
-          ? CONTINENT_FILTERS[continentFilter]
-          : undefined;
-        results = predicate ? results.filter(predicate) : [];
+      const source = continentFilter
+        ? Object.hasOwn(INDEXED_BY_CONTINENT, continentFilter)
+          ? INDEXED_BY_CONTINENT[continentFilter]!
+          : undefined
+        : INDEXED_RESORTS;
+
+      if (!source) {
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: EMPTY_RESORTS,
+        });
       }
 
-      if (featuredOnly) {
-        results = results.filter((item) => item.resort.featured);
+      const payload: Resort[] = [];
+      for (let i = 0; i < source.length; i += 1) {
+        const item = source[i]!;
+        if (featuredOnly && !item.resort.featured) continue;
+        if (regionFilter && !item.regionLower.includes(regionFilter)) continue;
+        payload.push(item.resort);
       }
 
-      const payload = results.map((item) => item.resort);
-      return respondWithConditionalJson({ request, set, payload });
+      return respondWithConditionalJson({
+        request,
+        set,
+        payload: payload.length === 0 ? EMPTY_RESORTS : payload,
+      });
     },
     {
       query: t.Object({
