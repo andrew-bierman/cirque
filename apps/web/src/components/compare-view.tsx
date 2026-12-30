@@ -1,25 +1,27 @@
 import { buildCompareColumns } from "@/components/compare-columns";
+import { CompareControls, type QuickSortKey } from "@/components/compare-controls";
+import { CompareHeadToHead } from "@/components/compare-head-to-head";
 import { CompareDesktopTable, CompareMobileList } from "@/components/compare-table-views";
 import { UnavailableResorts } from "@/components/unavailable-resorts";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getCirqueCollections } from "@/lib/collections";
 import {
-  POWDER_THRESHOLD_OPTIONS,
+  MAX_HEAD_TO_HEAD_RESORTS,
   type PowderThreshold,
   type RegionFilter,
+  type WindHoldFilter,
   filterCompareItems,
-  getPowderThresholdLabel,
+  matchesCompareQuery,
   matchesRegionFilter,
+  togglePinnedCompareSlug,
 } from "@/lib/compare-utils";
 import { formatRankingAge } from "@/lib/data-source";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import type { SavedMountain } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
-import { cn } from "@/lib/utils";
 import type { CompareResortItem, Resort } from "@cirque/contracts";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useQueryClient } from "@tanstack/react-query";
@@ -29,8 +31,7 @@ import {
   getSortedRowModel,
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
-import { ArrowDownUp } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 export interface CompareViewProps {
   items: CompareResortItem[];
@@ -44,8 +45,6 @@ export interface CompareViewProps {
   savedMountains: SavedMountain[];
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 }
-
-type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
 
 const RIGHT_ALIGNED_COLUMNS = new Set([
   "snow24h",
@@ -86,6 +85,9 @@ export function CompareView({
   ]);
   const [regionFilter, setRegionFilter] = useState<RegionFilter>("all");
   const [powderThreshold, setPowderThreshold] = useState<PowderThreshold>("all");
+  const [windFilter, setWindFilter] = useState<WindHoldFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [pinnedSlugs, setPinnedSlugs] = useState<string[]>([]);
 
   const savedCuratedSlugs = useMemo(() => {
     const slugs = new Set<string>();
@@ -96,6 +98,16 @@ export function CompareView({
     }
     return slugs;
   }, [savedMountains]);
+
+  const pinnedSlugSet = useMemo(() => new Set(pinnedSlugs), [pinnedSlugs]);
+
+  const handleTogglePinCompare = useCallback((slug: string) => {
+    setPinnedSlugs((prev) => togglePinnedCompareSlug(prev, slug));
+  }, []);
+
+  const handleClearPinned = useCallback(() => {
+    setPinnedSlugs([]);
+  }, []);
 
   const isHydrated = useIsHydrated();
   const queryClient = useQueryClient();
@@ -109,15 +121,29 @@ export function CompareView({
       : items;
 
   const filteredItems = useMemo(
-    () => filterCompareItems(sourceItems, regionFilter, powderThreshold, savedCuratedSlugs),
-    [sourceItems, powderThreshold, regionFilter, savedCuratedSlugs],
+    () =>
+      filterCompareItems(sourceItems, regionFilter, powderThreshold, savedCuratedSlugs, {
+        query: searchQuery,
+        windFilter,
+      }),
+    [sourceItems, powderThreshold, regionFilter, savedCuratedSlugs, searchQuery, windFilter],
   );
 
-  // A snowfall threshold cannot be checked without a forecast, so these only show without one
+  const pinnedItems = useMemo(() => {
+    if (pinnedSlugs.length === 0) return [];
+    const bySlug = new Map(sourceItems.map((item) => [item.slug, item]));
+    return pinnedSlugs
+      .map((slug) => bySlug.get(slug))
+      .filter((item): item is CompareResortItem => item !== undefined);
+  }, [pinnedSlugs, sourceItems]);
+
+  // A snowfall or wind threshold cannot be checked without a forecast.
   const filteredUnavailable =
-    powderThreshold === "all"
-      ? unavailableResorts.filter((resort) =>
-          matchesRegionFilter(resort, regionFilter, savedCuratedSlugs),
+    powderThreshold === "all" && windFilter === "all"
+      ? unavailableResorts.filter(
+          (resort) =>
+            matchesRegionFilter(resort, regionFilter, savedCuratedSlugs) &&
+            matchesCompareQuery(resort, searchQuery),
         )
       : [];
   const forecastAge = formatRankingAge(filteredItems, now);
@@ -126,11 +152,13 @@ export function CompareView({
     () =>
       buildCompareColumns({
         savedCuratedSlugs,
+        pinnedSlugs: pinnedSlugSet,
         unit,
         onToggleSaveMountain,
+        onTogglePinCompare: handleTogglePinCompare,
         now,
       }),
-    [now, onToggleSaveMountain, savedCuratedSlugs, unit],
+    [now, onToggleSaveMountain, handleTogglePinCompare, pinnedSlugSet, savedCuratedSlugs, unit],
   );
 
   const table = useLegacyTable({
@@ -143,6 +171,18 @@ export function CompareView({
   });
 
   const activeQuickSort = sorting[0]?.id as QuickSortKey | undefined;
+  const hasActiveFilters =
+    regionFilter !== "all" ||
+    powderThreshold !== "all" ||
+    windFilter !== "all" ||
+    searchQuery.trim().length > 0;
+
+  const handleResetFilters = () => {
+    setRegionFilter("all");
+    setPowderThreshold("all");
+    setWindFilter("all");
+    setSearchQuery("");
+  };
 
   if (isLoading) {
     return (
@@ -161,6 +201,12 @@ export function CompareView({
   }
 
   const rows = table.getRowModel().rows;
+  const canCompareTop = rows.length >= 2 && pinnedItems.length < 2;
+  const handleCompareTop = () => {
+    setPinnedSlugs(
+      rows.slice(0, MAX_HEAD_TO_HEAD_RESORTS).map((row) => row.original.slug),
+    );
+  };
 
   return (
     <section className="space-y-6">
@@ -206,14 +252,21 @@ export function CompareView({
         </Tabs>
       </div>
 
+      <CompareHeadToHead
+        items={pinnedItems}
+        unit={unit}
+        onRemoveSlug={handleTogglePinCompare}
+        onClearAll={handleClearPinned}
+      />
+
       <Card>
-        <CardHeader className="flex flex-col gap-3 pb-3 lg:flex-row lg:items-start lg:justify-between">
+        <CardHeader className="pb-3">
           <div className="min-w-0 flex-1">
             <CardTitle>Ranked Resorts</CardTitle>
             <CardDescription>
               {regionFilter === "saved"
-                ? "Saved locally on this device. Select any mountain to open its forecast."
-                : "Click any column header to sort, or select a mountain to open its forecast"}
+                ? "Saved locally on this device. Select any mountain to open its forecast or pin up to 3 side-by-side."
+                : "Click any column header to sort, pin up to 3 resorts head-to-head, or open a forecast."}
             </CardDescription>
             {forecastAge && (
               <p data-testid="forecast-made" className="mt-1 text-xs text-ink-muted tabular-nums">
@@ -221,91 +274,59 @@ export function CompareView({
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:justify-end">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-ink-muted">48h Snow:</span>
-              <fieldset
-                aria-label="48h snow threshold"
-                className="cirque-glass-pill m-0 inline-flex items-center p-0.5"
-              >
-                {POWDER_THRESHOLD_OPTIONS.map((option) => {
-                  const active = powderThreshold === option.key;
-                  const label = getPowderThresholdLabel(option, unit);
-                  return (
-                    <button
-                      key={option.key}
-                      type="button"
-                      onClick={() => setPowderThreshold(option.key)}
-                      aria-pressed={active}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-xs font-medium transition-all cursor-pointer tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-                        active
-                          ? "bg-surface text-ink shadow-xs dark:bg-surface-elevated"
-                          : "text-ink-muted hover:text-ink",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </fieldset>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 inline-flex items-center gap-1 text-xs text-ink-muted">
-                <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
-                Sort:
-              </span>
-              {(
-                [
-                  ["powderScore", "Powder Score"],
-                  ["snow24h", "24h Snow"],
-                  ["snow48h", "48h Snow"],
-                  ["snow7d", "7d Snow"],
-                ] as const
-              ).map(([key, label]) => (
-                <Button
-                  key={key}
-                  size="sm"
-                  variant={activeQuickSort === key ? "primary" : "secondary"}
-                  aria-pressed={activeQuickSort === key}
-                  onClick={() => setSorting([{ id: key, desc: true }])}
-                  className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-          </div>
         </CardHeader>
+
+        <CompareControls
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          powderThreshold={powderThreshold}
+          onPowderThresholdChange={setPowderThreshold}
+          windFilter={windFilter}
+          onWindFilterChange={setWindFilter}
+          activeQuickSort={activeQuickSort}
+          onSelectQuickSort={(key) => setSorting([{ id: key, desc: true }])}
+          unit={unit}
+          visibleCount={rows.length}
+          totalCount={sourceItems.length}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={handleResetFilters}
+          canCompareTop={canCompareTop}
+          onCompareTop={handleCompareTop}
+        />
 
         <CardContent className="px-0 pb-2">
           {(rows.length > 0 || filteredUnavailable.length === 0) && (
             <>
-            {/* Mobile Compact Cards */}
-            <CompareMobileList
-              rows={rows}
-              regionFilter={regionFilter}
-              powderThreshold={powderThreshold}
-              savedCuratedSlugs={savedCuratedSlugs}
-              selectedSlug={selectedSlug}
-              unit={unit}
-              now={now}
-              onSelectResort={onSelectResort}
-              onToggleSaveMountain={onToggleSaveMountain}
-            />
+              <CompareMobileList
+                rows={rows}
+                regionFilter={regionFilter}
+                powderThreshold={powderThreshold}
+                windFilter={windFilter}
+                searchQuery={searchQuery}
+                savedCuratedSlugs={savedCuratedSlugs}
+                pinnedSlugs={pinnedSlugSet}
+                selectedSlug={selectedSlug}
+                unit={unit}
+                now={now}
+                onSelectResort={onSelectResort}
+                onToggleSaveMountain={onToggleSaveMountain}
+                onTogglePinCompare={handleTogglePinCompare}
+              />
 
-            <CompareDesktopTable
-              table={table}
-              rows={rows}
-              columnCount={columns.length}
-              rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
-              getColumnHeaderPadding={getColumnHeaderPadding}
-              getColumnCellPadding={getColumnCellPadding}
-              regionFilter={regionFilter}
-              powderThreshold={powderThreshold}
-              savedCount={savedCuratedSlugs.size}
-              selectedSlug={selectedSlug}
-            />
+              <CompareDesktopTable
+                table={table}
+                rows={rows}
+                columnCount={columns.length}
+                rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
+                getColumnHeaderPadding={getColumnHeaderPadding}
+                getColumnCellPadding={getColumnCellPadding}
+                regionFilter={regionFilter}
+                powderThreshold={powderThreshold}
+                windFilter={windFilter}
+                searchQuery={searchQuery}
+                savedCount={savedCuratedSlugs.size}
+                selectedSlug={selectedSlug}
+              />
             </>
           )}
           <UnavailableResorts resorts={filteredUnavailable} />

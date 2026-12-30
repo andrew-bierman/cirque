@@ -2,7 +2,7 @@ import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { SortableHeaderButton } from "@/components/ui/sortable-header";
 import { getOldRankingLabel } from "@/lib/data-source";
-import type { PowderThreshold, RegionFilter } from "@/lib/compare-utils";
+import type { PowderThreshold, RegionFilter, WindHoldFilter } from "@/lib/compare-utils";
 import type { SavedMountain } from "@/lib/store";
 import { getAriaSort } from "@/lib/table-sort";
 import {
@@ -16,15 +16,20 @@ import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { flexRender } from "@tanstack/react-table";
 import type { LegacyRow, LegacyTable } from "@tanstack/react-table/legacy";
-import { Bookmark } from "lucide-react";
+import { Bookmark, Check, Columns3 } from "lucide-react";
 
 function getEmptyMessage(
   regionFilter: RegionFilter,
   powderThreshold: PowderThreshold,
+  windFilter: WindHoldFilter,
+  searchQuery: string,
   savedCount: number,
 ): string {
   if (regionFilter === "saved" && savedCount === 0) {
     return "No mountains saved on this device yet. Use the bookmark button on any forecast or row to save it locally.";
+  }
+  if (searchQuery.trim().length > 0 || windFilter !== "all") {
+    return "No mountains match your current search and filter criteria.";
   }
   if (powderThreshold !== "all") {
     return "No mountains match the selected region and 48h snowfall threshold.";
@@ -36,28 +41,42 @@ export function CompareMobileList({
   rows,
   regionFilter,
   powderThreshold,
+  windFilter,
+  searchQuery,
   savedCuratedSlugs,
+  pinnedSlugs,
   selectedSlug,
   unit,
   now,
   onSelectResort,
   onToggleSaveMountain,
+  onTogglePinCompare,
 }: {
   rows: LegacyRow<CompareResortItem>[];
   regionFilter: RegionFilter;
   powderThreshold: PowderThreshold;
+  windFilter: WindHoldFilter;
+  searchQuery: string;
   savedCuratedSlugs: ReadonlySet<string>;
+  pinnedSlugs: ReadonlySet<string>;
   selectedSlug: string;
   unit: UnitSystem;
   now: number | null;
   onSelectResort: (slug: string) => void;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
+  onTogglePinCompare: (slug: string) => void;
 }) {
   if (rows.length === 0) {
     return (
       <div className="divide-y divide-border border-t border-border lg:hidden">
         <div className="px-6 py-10 text-center text-sm text-ink-muted">
-          {getEmptyMessage(regionFilter, powderThreshold, savedCuratedSlugs.size)}
+          {getEmptyMessage(
+            regionFilter,
+            powderThreshold,
+            windFilter,
+            searchQuery,
+            savedCuratedSlugs.size,
+          )}
         </div>
       </div>
     );
@@ -69,6 +88,7 @@ export function CompareMobileList({
         const item = row.original;
         const isSelected = item.slug === selectedSlug;
         const isSaved = savedCuratedSlugs.has(item.slug);
+        const isPinned = pinnedSlugs.has(item.slug);
         const oldLabel = getOldRankingLabel(item, now);
         return (
           <div
@@ -78,31 +98,51 @@ export function CompareMobileList({
               isSelected && "bg-glacier-soft/35",
             )}
           >
-            <button
-              type="button"
-              aria-label={`Save ${item.name} locally`}
-              aria-pressed={isSaved}
-              onClick={() =>
-                onToggleSaveMountain({
-                  kind: "curated",
-                  slug: item.slug,
-                  name: item.name,
-                  region: item.region,
-                  country: item.country,
-                })
-              }
-              className={cn(
-                "mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
-                isSaved
-                  ? "border-glacier/40 bg-glacier-soft text-glacier"
-                  : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
-              )}
-            >
-              <Bookmark
-                className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
-                aria-hidden="true"
-              />
-            </button>
+            <div className="mt-0.5 flex flex-col gap-1">
+              <button
+                type="button"
+                aria-label={`Save ${item.name} locally`}
+                aria-pressed={isSaved}
+                onClick={() =>
+                  onToggleSaveMountain({
+                    kind: "curated",
+                    slug: item.slug,
+                    name: item.name,
+                    region: item.region,
+                    country: item.country,
+                  })
+                }
+                className={cn(
+                  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
+                  isSaved
+                    ? "border-glacier/40 bg-glacier-soft text-glacier"
+                    : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+                )}
+              >
+                <Bookmark
+                  className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                aria-label={`Compare ${item.name} side-by-side`}
+                aria-pressed={isPinned}
+                onClick={() => onTogglePinCompare(item.slug)}
+                className={cn(
+                  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
+                  isPinned
+                    ? "border-glacier/45 bg-glacier-soft text-glacier"
+                    : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+                )}
+              >
+                {isPinned ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
 
             <button
               type="button"
@@ -162,6 +202,8 @@ export function CompareDesktopTable({
   getColumnCellPadding,
   regionFilter,
   powderThreshold,
+  windFilter,
+  searchQuery,
   savedCount,
   selectedSlug,
 }: {
@@ -173,6 +215,8 @@ export function CompareDesktopTable({
   getColumnCellPadding: (id: string) => string;
   regionFilter: RegionFilter;
   powderThreshold: PowderThreshold;
+  windFilter: WindHoldFilter;
+  searchQuery: string;
   savedCount: number;
   selectedSlug: string;
 }) {
@@ -207,7 +251,13 @@ export function CompareDesktopTable({
           {rows.length === 0 ? (
             <tr>
               <td colSpan={columnCount} className="px-6 py-10 text-center text-sm text-ink-muted">
-                {getEmptyMessage(regionFilter, powderThreshold, savedCount)}
+                {getEmptyMessage(
+                  regionFilter,
+                  powderThreshold,
+                  windFilter,
+                  searchQuery,
+                  savedCount,
+                )}
               </td>
             </tr>
           ) : (
