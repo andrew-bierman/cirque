@@ -15,6 +15,7 @@ import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -32,8 +33,10 @@ class ForecastDiskCache(
     constructor(context: Context) : this(File(context.cacheDir, "cirque_offline_cache"))
 
     companion object {
-        private val SANITIZE_KEY_REGEX = Regex("[^a-zA-Z0-9._-]")
         private const val MAX_MEMORY_ENTRIES = 64
+
+        private fun isSafeKeyChar(ch: Char): Boolean =
+            ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '.' || ch == '_' || ch == '-'
     }
 
     private data class MemoryEntry(
@@ -135,16 +138,11 @@ class ForecastDiskCache(
             decoded
         }
 
-    private fun fileSignature(targetFile: File): Pair<Long, Long>? {
-        if (!targetFile.isFile) {
-            return null
-        }
-        return runCatching {
-            val lastModifiedNanos = Files.getLastModifiedTime(targetFile.toPath())
-                .to(TimeUnit.NANOSECONDS)
-            targetFile.length() to lastModifiedNanos
-        }.getOrNull()
-    }
+    private fun fileSignature(targetFile: File): Pair<Long, Long>? = runCatching {
+        val attrs = Files.readAttributes(targetFile.toPath(), BasicFileAttributes::class.java)
+        if (!attrs.isRegularFile) return@runCatching null
+        attrs.size() to attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS)
+    }.getOrNull()
 
     private fun writeTextAtomically(targetFile: File, payload: String) {
         val parentDir = targetFile.parentFile ?: cacheDir
@@ -182,6 +180,22 @@ class ForecastDiskCache(
         return runCatching { targetFile.readText(Charsets.UTF_8) }.getOrNull()
     }
 
-    private fun sanitizeKey(raw: String): String =
-        raw.trim().replace(SANITIZE_KEY_REGEX, "_")
+    private fun sanitizeKey(raw: String): String {
+        val trimmed = raw.trim()
+        var firstUnsafe = -1
+        for (i in trimmed.indices) {
+            if (!isSafeKeyChar(trimmed[i])) {
+                firstUnsafe = i
+                break
+            }
+        }
+        if (firstUnsafe == -1) return trimmed
+        val out = StringBuilder(trimmed.length)
+        out.append(trimmed, 0, firstUnsafe)
+        for (i in firstUnsafe until trimmed.length) {
+            val ch = trimmed[i]
+            out.append(if (isSafeKeyChar(ch)) ch else '_')
+        }
+        return out.toString()
+    }
 }

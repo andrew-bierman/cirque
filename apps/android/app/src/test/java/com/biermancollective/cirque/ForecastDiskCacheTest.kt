@@ -287,6 +287,11 @@ class ForecastDiskCacheTest {
         val externalFile = File(tempDir, "forecast_alta.json")
         externalFile.writeText("{corrupted-external-write", Charsets.UTF_8)
         assertNull(cache.loadForecast("alta"))
+
+        // Directories masquerading as cache files must not match regular-file attributes.
+        val dirFile = File(tempDir, "forecast_dirslug.json")
+        assertTrue(dirFile.mkdirs())
+        assertNull(cache.loadForecast("dirslug"))
     }
 
     private fun sampleForecast(slug: String, snow24hMidP50: Double): ForecastResponse {
