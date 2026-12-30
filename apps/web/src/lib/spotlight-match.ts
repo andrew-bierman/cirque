@@ -1,8 +1,22 @@
 import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
 
+const COMBINING_MARKS_RE = /\p{M}+/gu;
+const WHITESPACE_RE = /\s+/;
+const MAX_LOCAL_SEARCH_CACHE_ENTRIES = 64;
+
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) > 127) return false;
+  }
+  return true;
+}
+
 /** Lowercase + strip diacritics so "Chamonix", "chamonix" and "Zürs"/"zurs" all line up. */
 export function foldSearchText(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+  if (isAscii(text)) {
+    return text.toLowerCase();
+  }
+  return text.normalize("NFD").replace(COMBINING_MARKS_RE, "").toLowerCase();
 }
 
 interface IndexedLocation {
@@ -13,6 +27,7 @@ interface IndexedLocation {
 }
 
 let curatedIndex: IndexedLocation[] | null = null;
+const localSearchCache = new Map<string, readonly SearchLocationResult[]>();
 
 function getCuratedIndex(): IndexedLocation[] {
   if (!curatedIndex) {
@@ -48,9 +63,14 @@ function scoreToken(entry: IndexedLocation, token: string): number {
 }
 
 /** Sum of per-token scores; -1 if any token fails to match. */
-function scoreMatch(entry: IndexedLocation, tokens: string[]): number {
-  const scores = tokens.map((token) => scoreToken(entry, token));
-  return scores.includes(-1) ? -1 : scores.reduce((a, b) => a + b, 0);
+function scoreMatch(entry: IndexedLocation, tokens: readonly string[]): number {
+  let total = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tokenScore = scoreToken(entry, tokens[i]!);
+    if (tokenScore === -1) return -1;
+    total += tokenScore;
+  }
+  return total;
 }
 
 /**
@@ -59,15 +79,33 @@ function scoreMatch(entry: IndexedLocation, tokens: string[]): number {
  * then alphabetically, so typing "alt" surfaces Alta before "Whistler (Altitude…)" style hits.
  */
 export function searchCuratedLocal(query: string, limit = 12): SearchLocationResult[] {
-  const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return [];
+  const folded = foldSearchText(query).trim();
+  if (!folded) return [];
+  const cacheKey = `${limit}:${folded}`;
+  const cached = localSearchCache.get(cacheKey);
+  if (cached) {
+    localSearchCache.delete(cacheKey);
+    localSearchCache.set(cacheKey, cached);
+    return cached.slice();
+  }
+
+  const tokens = folded.split(WHITESPACE_RE);
   const scored: Array<{ entry: IndexedLocation; score: number }> = [];
   for (const entry of getCuratedIndex()) {
     const score = scoreMatch(entry, tokens);
     if (score >= 0) scored.push({ entry, score });
   }
   scored.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
-  return scored.slice(0, limit).map((s) => s.entry.loc);
+  const results = scored.slice(0, limit).map((s) => s.entry.loc);
+
+  if (localSearchCache.size >= MAX_LOCAL_SEARCH_CACHE_ENTRIES) {
+    const oldestKey = localSearchCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      localSearchCache.delete(oldestKey);
+    }
+  }
+  localSearchCache.set(cacheKey, results);
+  return results.slice();
 }
 
 function locationKey(loc: SearchLocationResult): string {

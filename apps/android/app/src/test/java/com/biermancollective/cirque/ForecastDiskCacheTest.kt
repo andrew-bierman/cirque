@@ -272,6 +272,23 @@ class ForecastDiskCacheTest {
         assertEquals(listOf("forecast_alta.json"), cacheDir.listFiles().orEmpty().map { it.name })
     }
 
+    @Test
+    fun servesRepeatedLoadsFromMemoryCacheAndDetectsExternalFileChanges() = runTest {
+        val cache = ForecastDiskCache(cacheDir = tempDir, clock = { nowEpochMs })
+        val forecast = sampleForecast(slug = "alta", snow24hMidP50 = 24.0)
+        cache.saveForecast("alta", forecast)
+
+        val firstLoad = cache.loadForecast("alta")
+        val secondLoad = cache.loadForecast("alta")
+        assertNotNull(firstLoad)
+        assertTrue("Expected in-memory L1 cache reuse for unchanged disk file", firstLoad === secondLoad)
+
+        // External overwrite on disk must invalidate the in-memory L1 entry cleanly.
+        val externalFile = File(tempDir, "forecast_alta.json")
+        externalFile.writeText("{corrupted-external-write", Charsets.UTF_8)
+        assertNull(cache.loadForecast("alta"))
+    }
+
     private fun sampleForecast(slug: String, snow24hMidP50: Double): ForecastResponse {
         fun band(key: ElevationBandKey, elevM: Double, elevFt: Double, p50: Double) = BandForecast(
             band = key,
