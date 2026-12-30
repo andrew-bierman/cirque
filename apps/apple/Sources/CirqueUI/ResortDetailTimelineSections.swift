@@ -5,7 +5,7 @@ import SwiftUI
 extension ResortDetailView {
     func hourlyStripSection(band: BandForecast) -> some View {
         let hours = band.hourly.prefix(screen.hourlyHorizon.hourLimit)
-        let hourIds = Set(hours.map(\.id))
+        let hourIds: Set<String> = band.hourlyHighlights == nil ? [] : Set(hours.map(\.id))
         let dayBuckets = hourlyDayBuckets(for: hours, daily: band.daily)
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -32,7 +32,7 @@ extension ResortDetailView {
                         highlights,
                         availableHourIds: hourIds,
                         jumpToHour: { hourId in
-                            withAnimation(.snappy) {
+                            withAnimation(reduceMotion ? nil : .snappy) {
                                 proxy.scrollTo(hourId, anchor: .center)
                             }
                         }
@@ -44,7 +44,7 @@ extension ResortDetailView {
                     Menu {
                         ForEach(dayBuckets, id: \.dayKey) { bucket in
                             Button(bucket.label) {
-                                withAnimation {
+                                withAnimation(reduceMotion ? nil : .default) {
                                     proxy.scrollTo(bucket.firstHourId, anchor: .leading)
                                 }
                             }
@@ -183,13 +183,14 @@ extension ResortDetailView {
         expandWidth: Bool = false,
         action: (@MainActor () -> Void)? = nil
     ) -> some View {
+        let isInteractive = action != nil
         let card = VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(title.uppercased())
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if action != nil {
+                if isInteractive {
                     Spacer(minLength: 2)
                     Image(systemName: "arrow.forward.circle")
                         .font(.caption2)
@@ -210,7 +211,11 @@ extension ResortDetailView {
         .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cirqueGlassSurface(
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous),
+            tint: isInteractive ? .cyan : nil,
+            interactive: isInteractive
+        )
 
         if let action {
             Button(action: action) {
@@ -227,7 +232,9 @@ extension ResortDetailView {
         for hours: ArraySlice<HourlyPoint>,
         daily: [DailySummary]
     ) -> [(dayKey: String, label: String, firstHourId: String)] {
-        let dayNamesByDate = Dictionary(daily.map { ($0.date, $0.dayName) }, uniquingKeysWith: { first, _ in first })
+        let dayNamesByDate: [String: String] = daily.isEmpty
+            ? [:]
+            : Dictionary(daily.map { ($0.date, $0.dayName) }, uniquingKeysWith: { first, _ in first })
         var seen: Set<String> = []
         var buckets: [(dayKey: String, label: String, firstHourId: String)] = []
 
@@ -399,6 +406,9 @@ private struct DailyForecastSectionCard: View, Equatable {
                 Text("Total \(totalSnowText)")
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.cyan)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .cirqueGlassSurface(in: Capsule(), tint: .cyan)
             }
 
             ForEach(rows) { day in

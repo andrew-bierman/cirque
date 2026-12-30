@@ -41,21 +41,12 @@ struct WatchDashboardView: View {
                     Section("Powder Alerts") {
                         ForEach(alertMatches) { match in
                             NavigationLink(value: match.resortSlug) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Label(match.resortName, systemImage: "bell.badge.fill")
-                                            .font(.headline)
-                                            .lineLimit(1)
-                                        Text("\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(store.formatSnow(match.snow24hCm, decimals: 0))
-                                        .font(.headline)
-                                        .monospacedDigit()
-                                        .foregroundStyle(.cyan)
-                                }
+                                WatchAlertMatchRow(
+                                    resortName: match.resortName,
+                                    subtitle: "\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))",
+                                    snow24hText: store.formatSnow(match.snow24hCm, decimals: 0)
+                                )
+                                .equatable()
                             }
                         }
                     }
@@ -73,25 +64,13 @@ struct WatchDashboardView: View {
                     Section("Top Snow (7d)") {
                         ForEach(content.topSnow) { item in
                             NavigationLink(value: item.slug) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name)
-                                            .font(.headline)
-                                            .lineLimit(1)
-                                        Text(item.region)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                        if let oldText = RankingStatus.oldText(item, now: now) {
-                                            Label(oldText, systemImage: "clock.arrow.circlepath")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    Text(store.formatSnow(item.snow7d.p50Cm, decimals: 0))
-                                        .font(.headline)
-                                        .monospacedDigit()
-                                }
+                                WatchTopSnowRow(
+                                    name: item.name,
+                                    region: item.region,
+                                    oldText: RankingStatus.oldText(item, now: now),
+                                    snow7dText: store.formatSnow(item.snow7d.p50Cm, decimals: 0)
+                                )
+                                .equatable()
                             }
                         }
                     }
@@ -110,16 +89,13 @@ struct WatchDashboardView: View {
                     Section("Favorites") {
                         ForEach(content.favorites) { resort in
                             NavigationLink(value: resort.slug) {
-                                HStack {
-                                    Text(resort.name)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if let snow7d = content.snow7dCm(for: resort.slug) {
-                                        Text(store.formatSnow(snow7d, decimals: 0))
-                                            .font(.footnote.weight(.semibold).monospacedDigit())
-                                            .foregroundStyle(.cyan)
+                                WatchFavoriteRow(
+                                    name: resort.name,
+                                    snow7dText: content.snow7dCm(for: resort.slug).map {
+                                        store.formatSnow($0, decimals: 0)
                                     }
-                                }
+                                )
+                                .equatable()
                             }
                         }
                     }
@@ -129,13 +105,8 @@ struct WatchDashboardView: View {
                     Section("Resorts") {
                         ForEach(content.others) { resort in
                             NavigationLink(value: resort.slug) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(resort.name)
-                                        .lineLimit(1)
-                                    Text(resort.region)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
+                                WatchCatalogRow(name: resort.name, region: resort.region)
+                                    .equatable()
                             }
                         }
                     }
@@ -183,6 +154,92 @@ struct WatchDashboardView: View {
                     .disabled(store.isLoading)
                 }
             }
+        }
+    }
+}
+
+private struct WatchAlertMatchRow: View, Equatable {
+    let resortName: String
+    let subtitle: String
+    let snow24hText: String
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(resortName, systemImage: "bell.badge.fill")
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(snow24hText)
+                .font(.headline)
+                .monospacedDigit()
+                .foregroundStyle(.cyan)
+        }
+    }
+}
+
+private struct WatchTopSnowRow: View, Equatable {
+    let name: String
+    let region: String
+    let oldText: String?
+    let snow7dText: String
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(region)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if let oldText {
+                    Label(oldText, systemImage: "clock.arrow.circlepath")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(snow7dText)
+                .font(.headline)
+                .monospacedDigit()
+        }
+    }
+}
+
+private struct WatchFavoriteRow: View, Equatable {
+    let name: String
+    let snow7dText: String?
+
+    var body: some View {
+        HStack {
+            Text(name)
+                .lineLimit(1)
+            Spacer()
+            if let snow7dText {
+                Text(snow7dText)
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.cyan)
+            }
+        }
+    }
+}
+
+private struct WatchCatalogRow: View, Equatable {
+    let name: String
+    let region: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+                .lineLimit(1)
+            Text(region)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 }
