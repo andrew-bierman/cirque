@@ -1,6 +1,5 @@
 import {
   type ObservationsResponse,
-  ObservationsResponseSchema,
   type Resort,
   type SnotelObservation,
   type StationReadingField,
@@ -70,8 +69,56 @@ function awdbUtcOffset(stationId: string): string {
 
 const AWDB_ZONE_SUFFIX_RE = /[+-]\d{2}:?\d{2}$/;
 
+function parseAsciiInt(raw: string, start: number, len: number): number {
+  let out = 0;
+  for (let i = start; i < start + len; i++) {
+    const d = raw.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return -1;
+    out = out * 10 + d;
+  }
+  return out;
+}
+
 function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
   if (typeof rawDate !== "string" || !rawDate) return Number.NaN;
+  const len = rawDate.length;
+  // Fast path for standard AWDB hourly timestamps: "YYYY-MM-DD HH:MM" (16) or "YYYY-MM-DD HH:MM:SS" (19)
+  if ((len === 16 || len === 19) && (utcOffset === "-08:00" || utcOffset === "-09:00")) {
+    const sep = rawDate.charCodeAt(10);
+    if (
+      rawDate.charCodeAt(4) === 45 &&
+      rawDate.charCodeAt(7) === 45 &&
+      (sep === 32 || sep === 84) &&
+      rawDate.charCodeAt(13) === 58 &&
+      (len === 16 || rawDate.charCodeAt(16) === 58)
+    ) {
+      const year = parseAsciiInt(rawDate, 0, 4);
+      const month = parseAsciiInt(rawDate, 5, 2);
+      const day = parseAsciiInt(rawDate, 8, 2);
+      const hour = parseAsciiInt(rawDate, 11, 2);
+      const minute = parseAsciiInt(rawDate, 14, 2);
+      const second = len === 19 ? parseAsciiInt(rawDate, 17, 2) : 0;
+      if (
+        year >= 1900 &&
+        month >= 1 &&
+        month <= 12 &&
+        day >= 1 &&
+        day <= 31 &&
+        hour >= 0 &&
+        hour <= 23 &&
+        minute >= 0 &&
+        minute <= 59 &&
+        second >= 0 &&
+        second <= 59
+      ) {
+        const baseUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+        const check = new Date(baseUtc);
+        if (check.getUTCMonth() === month - 1 && check.getUTCDate() === day) {
+          return baseUtc + (utcOffset === "-09:00" ? 9 : 8) * 3600_000;
+        }
+      }
+    }
+  }
   let normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
   if (!normalized.includes("T")) normalized = `${normalized}T00:00`;
   const withZone =
@@ -81,26 +128,28 @@ function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
   return Date.parse(withZone);
 }
 
-function convertSnowDepthToCm(value: number, unitCode?: string): number {
+type UnitConverter = (value: number) => number;
+
+function resolveSnowDepthConverter(unitCode?: string): UnitConverter {
   const unit = (unitCode ?? "in").toLowerCase();
-  if (unit === "cm") return value;
-  if (unit === "m") return value * 100;
-  if (unit === "mm") return value / 10;
-  return value * 2.54;
+  if (unit === "cm") return (value) => value;
+  if (unit === "m") return (value) => value * 100;
+  if (unit === "mm") return (value) => value / 10;
+  return (value) => value * 2.54;
 }
 
-function convertSweToMm(value: number, unitCode?: string): number {
+function resolveSweConverter(unitCode?: string): UnitConverter {
   const unit = (unitCode ?? "in").toLowerCase();
-  if (unit === "mm") return value;
-  if (unit === "cm") return value * 10;
-  if (unit === "m") return value * 1000;
-  return value * 25.4;
+  if (unit === "mm") return (value) => value;
+  if (unit === "cm") return (value) => value * 10;
+  if (unit === "m") return (value) => value * 1000;
+  return (value) => value * 25.4;
 }
 
-function convertTempToC(value: number, unitCode?: string): number {
+function resolveTempConverter(unitCode?: string): UnitConverter {
   const unit = (unitCode ?? "degf").toLowerCase();
-  if (unit === "degc" || unit === "c" || unit === "celsius") return value;
-  return ((value - 32) * 5) / 9;
+  if (unit === "degc" || unit === "c" || unit === "celsius") return (value) => value;
+  return (value) => ((value - 32) * 5) / 9;
 }
 
 /**
@@ -113,12 +162,13 @@ const MAX_READING_MAGNITUDE = 1e6;
 
 function extractValidSeries(
   series: AwdbElementSeries | undefined,
-  converter: (val: number, unit?: string) => number,
+  resolveConverter: (unit?: string) => UnitConverter,
   minValidValue: number,
   utcOffset: string,
 ): SnotelTimestampedValue[] {
   if (!series?.values?.length) return [];
   const unit = series.stationElement?.storedUnitCode ?? series.stationElement?.originalUnitCode;
+  const convert = resolveConverter(unit);
   const out: SnotelTimestampedValue[] = [];
   let prevTimestampMs = Number.NEGATIVE_INFINITY;
   let isSorted = true;
@@ -126,7 +176,7 @@ function extractValidSeries(
     if (!pt || pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
     const timestampMs = parseAwdbTimestampMs(pt.date, utcOffset);
     if (!Number.isFinite(timestampMs)) continue;
-    const converted = converter(pt.value, unit);
+    const converted = convert(pt.value);
     if (!Number.isFinite(converted) || Math.abs(converted) > MAX_READING_MAGNITUDE) continue;
     if (converted < minValidValue) continue;
     if (timestampMs < prevTimestampMs) {
@@ -319,17 +369,32 @@ export function withRecentReadingsOnly(
   observations: ObservationsResponse,
   nowMs: number,
 ): ObservationsResponse {
-  const isRecent = (obs: SnotelObservation) =>
-    nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS;
-  const silent = observations.stations.filter((obs) => !isRecent(obs));
-  if (silent.length === 0) return observations;
+  const stations = observations.stations;
+  let hasSilent = false;
+  for (let i = 0; i < stations.length; i++) {
+    const obs = stations[i]!;
+    if (!(nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS)) {
+      hasSilent = true;
+      break;
+    }
+  }
+  if (!hasSilent) return observations;
+  const recent: SnotelObservation[] = [];
+  const unavailable: UnavailableStation[] = observations.unavailableStations
+    ? [...observations.unavailableStations]
+    : [];
+  for (let i = 0; i < stations.length; i++) {
+    const obs = stations[i]!;
+    if (nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS) {
+      recent.push(obs);
+    } else {
+      unavailable.push({ stationId: obs.stationId, stationName: obs.stationName });
+    }
+  }
   return {
     ...observations,
-    stations: observations.stations.filter(isRecent),
-    unavailableStations: [
-      ...(observations.unavailableStations ?? []),
-      ...silent.map(({ stationId, stationName }) => ({ stationId, stationName })),
-    ],
+    stations: recent,
+    unavailableStations: unavailable,
   };
 }
 
@@ -371,10 +436,10 @@ function parseStationPayload(
   const elements = indexStationElements(payload.data);
   const offset = awdbUtcOffset(station.stationId);
   const snwd = despikeSnowDepthSeries(
-    extractValidSeries(elements.get("SNWD"), convertSnowDepthToCm, 0, offset),
+    extractValidSeries(elements.get("SNWD"), resolveSnowDepthConverter, 0, offset),
   );
-  const wteq = extractValidSeries(elements.get("WTEQ"), convertSweToMm, 0, offset);
-  const tobs = extractValidSeries(elements.get("TOBS"), convertTempToC, -60, offset);
+  const wteq = extractValidSeries(elements.get("WTEQ"), resolveSweConverter, 0, offset);
+  const tobs = extractValidSeries(elements.get("TOBS"), resolveTempConverter, -60, offset);
 
   const latestDepth = snwd[snwd.length - 1];
   if (!latestDepth || nowMs - latestDepth.timestampMs > MAX_READING_AGE_MS) return null;
@@ -485,9 +550,9 @@ export async function fetchSnotelHourlySeries(
       const offset = awdbUtcOffset(station.stationId);
       out.push({
         station,
-        snwdCm: extractValidSeries(elements.get("SNWD"), convertSnowDepthToCm, 0, offset),
-        wteqMm: extractValidSeries(elements.get("WTEQ"), convertSweToMm, 0, offset),
-        tobsC: extractValidSeries(elements.get("TOBS"), convertTempToC, -60, offset),
+        snwdCm: extractValidSeries(elements.get("SNWD"), resolveSnowDepthConverter, 0, offset),
+        wteqMm: extractValidSeries(elements.get("WTEQ"), resolveSweConverter, 0, offset),
+        tobsC: extractValidSeries(elements.get("TOBS"), resolveTempConverter, -60, offset),
       });
     }
     return out;
@@ -532,14 +597,16 @@ export async function fetchResortObservations(
     }
   }
 
+  const observations: ObservationsResponse = {
+    resortSlug: resort.slug,
+    resortName: resort.name,
+    stations,
+    updatedAt: now.toISOString(),
+    ...(unavailableStations.length > 0 ? { unavailableStations } : {}),
+  };
+
   return {
-    observations: ObservationsResponseSchema.parse({
-      resortSlug: resort.slug,
-      resortName: resort.name,
-      stations,
-      updatedAt: now.toISOString(),
-      ...(unavailableStations.length > 0 ? { unavailableStations } : {}),
-    }),
+    observations,
     live: raw !== null,
   };
 }

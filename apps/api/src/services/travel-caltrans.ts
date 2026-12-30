@@ -39,15 +39,32 @@ type Row = Record<string, unknown>;
 const object = (v: unknown): Row | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? v as Row : undefined;
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^\d{2}:\d{2}:\d{2}$/;
+const COMMA_NBSP_RE = /[,\u00a0]/g;
+const MULTI_SPACE_RE = / +/g;
+const ACTIVE_R_CODE_RE = /^R-[123]$/;
+const PT_ZONES = ["-07:00", "-08:00"] as const;
+
 function timestamp(row: Row | undefined, dateName: string, timeName: string): number | null {
   const date = row?.[dateName], time = row?.[timeName];
   if (typeof date !== "string" || typeof time !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}:\d{2}$/.test(time)) return null;
-  const wallTime = date + " " + time;
-  const matches = ["-07:00", "-08:00"].map(zone => Date.parse(date + "T" + time + zone))
-    .filter(ms => Number.isFinite(ms) && pt.format(new Date(ms)).replace(/[,\u00a0]/g, " ").replace(/ +/g, " ") === wallTime);
+    !DATE_RE.test(date) || !TIME_RE.test(time)) return null;
+  const wallTime = `${date} ${time}`;
+  let matchedMs = Number.NaN;
+  let matchCount = 0;
+  for (let i = 0; i < PT_ZONES.length; i++) {
+    const ms = Date.parse(`${date}T${time}${PT_ZONES[i]}`);
+    if (
+      Number.isFinite(ms) &&
+      pt.format(new Date(ms)).replace(COMMA_NBSP_RE, " ").replace(MULTI_SPACE_RE, " ") === wallTime
+    ) {
+      matchedMs = ms;
+      matchCount += 1;
+    }
+  }
   // Fall-back duplicated times and impossible DST times stay unknown.
-  return matches.length === 1 ? matches[0]! : null;
+  return matchCount === 1 ? matchedMs : null;
 }
 
 export function parseCaltransCheckpoints(payload: unknown, now: number) {
@@ -58,26 +75,39 @@ export function parseCaltransCheckpoints(payload: unknown, now: number) {
     const row = object(object(wrapper)?.cc);
     const id = row?.index;
     if (!row || typeof id !== "string" || !CHECKPOINTS.has(id)) continue;
-    byId.set(id, [...(byId.get(id) ?? []), row]);
+    const list = byId.get(id);
+    if (list) list.push(row);
+    else byId.set(id, [row]);
   }
-  return [...CHECKPOINTS].flatMap(([id, point]) => {
+  const checkpoints: Array<{
+    id: string;
+    direction: string;
+    milepost: number;
+    name: string;
+    code: string;
+    updatedAt: string | null;
+    statusChangedAt: string | null;
+    fresh: boolean;
+  }> = [];
+  for (const [id, point] of CHECKPOINTS) {
     const matches = byId.get(id);
     const row = matches?.length === 1 ? matches[0] : undefined;
     const loc = object(row?.location);
     const statusData = object(row?.statusData);
-    if (loc?.district !== "3" && loc?.district !== 3 || loc?.route !== "I-80" ||
-        loc.direction !== point.direction || Number(loc.milepost) !== point.milepost || row?.inService !== "true") return [];
+    if ((loc?.district !== "3" && loc?.district !== 3) || loc?.route !== "I-80" ||
+        loc.direction !== point.direction || Number(loc.milepost) !== point.milepost || row?.inService !== "true") continue;
     const code = statusData?.status;
-    if (typeof code !== "string" || !code || code.length > 30 || code === "Not Reported") return [];
+    if (typeof code !== "string" || !code || code.length > 30 || code === "Not Reported") continue;
     const recorded = timestamp(object(row.recordTimestamp), "recordDate", "recordTime");
     const changed = timestamp(object(statusData?.statusTimestamp), "statusDate", "statusTime");
-    return [{
+    checkpoints.push({
       id, ...point, code,
       updatedAt: recorded === null ? null : iso(recorded),
       statusChangedAt: changed === null || recorded === null || changed > recorded ? null : iso(changed),
       fresh: recorded !== null && recorded <= now && now - recorded <= FRESH_MS,
-    }];
-  });
+    });
+  }
+  return checkpoints;
 }
 
 async function fetchQualifiedCaltransPayload(
@@ -135,6 +165,7 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
       const now = clock();
       let payload: unknown = null;
       let nwsPayload: unknown = null;
+      let cachedCheckpoints: ReturnType<typeof parseCaltransCheckpoints> = null;
       if (env.ENVIRONMENT === "development" && env.CALTRANS_CHAIN_CANARY === "true") {
         payload = await readCachedCanary(now, () =>
           fetchQualifiedCaltransPayload(fetcher).then((res) => res?.payload ?? null),
@@ -147,8 +178,8 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
         payload = chainSnap.payload;
         nwsPayload = nwsSnap.payload;
 
-        const initialCheckpoints = parseCaltransCheckpoints(payload, now) ?? [];
-        const hasFreshCheckpoint = initialCheckpoints.some((cp) => cp.fresh);
+        const initialCheckpoints = parseCaltransCheckpoints(payload, now);
+        const hasFreshCheckpoint = initialCheckpoints?.some((cp) => cp.fresh) ?? false;
         const nwsFresh = isNwsSnapshotFresh(nwsPayload, nwsSnap.uploadedMs, now);
         if (typeof env.FORECAST_BUCKET.put === "function") {
           const [refreshedPayload, refreshedNws] = await Promise.all([
@@ -159,24 +190,40 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
               ? readCachedNwsRefresh(now, () => refreshCaltransNwsSnapshot(env, fetcher))
               : Promise.resolve(null),
           ]);
-          if (refreshedPayload !== null) payload = refreshedPayload;
+          if (refreshedPayload !== null) {
+            payload = refreshedPayload;
+          } else {
+            cachedCheckpoints = initialCheckpoints;
+          }
           if (refreshedNws !== null) nwsPayload = refreshedNws;
+        } else {
+          // Warm read-only R2 hit: reuse initialCheckpoints instead of parsing the same payload twice.
+          cachedCheckpoints = initialCheckpoints;
         }
       }
-      const checkpoints = parseCaltransCheckpoints(payload, now) ?? [];
+      const checkpoints = cachedCheckpoints ?? parseCaltransCheckpoints(payload, now) ?? [];
       // Point controls can show a current requirement somewhere, never that the
       // entire segment or either direction is clear. RC/HT aren't R-levels.
-      const active = checkpoints.filter(cp => cp.fresh && /^R-[123]$/.test(cp.code));
-      const latestFresh = checkpoints.filter(cp => cp.fresh).map(cp => cp.updatedAt!).sort().at(-1) ?? null;
+      let hasActiveRequirement = false;
+      let latestFresh: string | null = null;
+      for (const cp of checkpoints) {
+        if (!cp.fresh) continue;
+        if (!hasActiveRequirement && ACTIVE_R_CODE_RE.test(cp.code)) {
+          hasActiveRequirement = true;
+        }
+        if (cp.updatedAt !== null && (latestFresh === null || cp.updatedAt > latestFresh)) {
+          latestFresh = cp.updatedAt;
+        }
+      }
       const source = { url: QUICKMAP, updatedAt: null };
       const unknown = "not_covered_by_chain_control_feed";
       const traction: TravelResult["traction"] = {
-        status: active.length > 0 ? "required" : "unknown",
+        status: hasActiveRequirement ? "required" : "unknown",
         scope: "sampled_checkpoints_only",
         checkpoints,
         publishedOrder: null,
         source: { url: CALTRANS_CHAIN_FEED, updatedAt: latestFresh },
-        ...(active.length ? {} : { reason: checkpoints.length === 0 ? "no_qualified_snapshot_or_match"
+        ...(hasActiveRequirement ? {} : { reason: checkpoints.length === 0 ? "no_qualified_snapshot_or_match"
           : latestFresh === null ? "stale_or_unverifiable_snapshot" : "checkpoint_data_cannot_establish_corridor_clearance" }),
       };
       const nws = parseNwsZoneAlerts(nwsPayload, now);
