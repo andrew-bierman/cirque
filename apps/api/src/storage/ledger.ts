@@ -77,6 +77,8 @@ export async function recordForecastRun(env: Env, forecast: ForecastResponse): P
 
 const SCORECARD_CACHE_TTL_MS = 5 * 60 * 1000;
 const LIVE_SUMMARY_CACHE_TTL_MS = 5 * 60 * 1000;
+const LEDGER_CACHE_TTL_MS = 60 * 1000;
+const MAX_LEDGER_CACHE_ENTRIES = 128;
 const PARSED_ACCURACY_FIXTURE: AccuracyScorecard = AccuracyScorecardSchema.parse(accuracyFixture);
 
 interface TtlEntry<T> {
@@ -84,15 +86,50 @@ interface TtlEntry<T> {
   expiresAt: number;
 }
 
+interface GenerationTtlEntry<T> extends TtlEntry<T> {
+  generation: number;
+}
+
 let ledgerCacheGenerations = new WeakMap<D1Database, number>();
 let scorecardCache = new WeakMap<D1Database, TtlEntry<AccuracyScorecard>>();
 let inFlightScorecards = new WeakMap<D1Database, Promise<AccuracyScorecard>>();
 let liveSummaryCache = new WeakMap<D1Database, TtlEntry<LiveVerificationSummary>>();
 let inFlightLiveSummaries = new WeakMap<D1Database, Promise<LiveVerificationSummary>>();
+let ledgerReadCache = new WeakMap<
+  D1Database,
+  Map<string, GenerationTtlEntry<VerificationLedgerResponse>>
+>();
 let inFlightLedgers = new WeakMap<D1Database, Map<string, Promise<VerificationLedgerResponse>>>();
 
-function getCacheGeneration(db: D1Database): number {
+/**
+ * Returns the monotonic write generation for a D1 binding so external read caches
+ * (e.g. track-record) stay coherent with `invalidateLedgerCaches`.
+ */
+export function getLedgerCacheGeneration(db: D1Database): number {
   return ledgerCacheGenerations.get(db) ?? 0;
+}
+
+function setBoundedLedgerCacheEntry(
+  cache: Map<string, GenerationTtlEntry<VerificationLedgerResponse>>,
+  key: string,
+  entry: GenerationTtlEntry<VerificationLedgerResponse>,
+  now: number,
+  currentGen: number,
+): void {
+  cache.delete(key);
+  if (cache.size >= MAX_LEDGER_CACHE_ENTRIES) {
+    for (const [existingKey, existing] of cache) {
+      if (existing.expiresAt <= now || existing.generation !== currentGen) {
+        cache.delete(existingKey);
+      }
+    }
+    while (cache.size >= MAX_LEDGER_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
 }
 
 /**
@@ -100,9 +137,10 @@ function getCacheGeneration(db: D1Database): number {
  */
 export function invalidateLedgerCaches(db?: D1Database): void {
   if (!db) return;
-  ledgerCacheGenerations.set(db, getCacheGeneration(db) + 1);
+  ledgerCacheGenerations.set(db, getLedgerCacheGeneration(db) + 1);
   scorecardCache.delete(db);
   liveSummaryCache.delete(db);
+  ledgerReadCache.delete(db);
 }
 
 export function clearLedgerMemoryCaches(): void {
@@ -111,6 +149,7 @@ export function clearLedgerMemoryCaches(): void {
   inFlightScorecards = new WeakMap();
   liveSummaryCache = new WeakMap();
   inFlightLiveSummaries = new WeakMap();
+  ledgerReadCache = new WeakMap();
   inFlightLedgers = new WeakMap();
 }
 
@@ -131,7 +170,7 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
     return existing;
   }
 
-  const startGen = getCacheGeneration(dbBinding);
+  const startGen = getLedgerCacheGeneration(dbBinding);
   const loadPromise = (async (): Promise<AccuracyScorecard> => {
     try {
       const db = createDb(dbBinding);
@@ -144,7 +183,7 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
       if (row?.scorecardJson) {
         const parsed = AccuracyScorecardSchema.safeParse(JSON.parse(row.scorecardJson));
         if (parsed.success) {
-          if (getCacheGeneration(dbBinding) === startGen) {
+          if (getLedgerCacheGeneration(dbBinding) === startGen) {
             scorecardCache.set(dbBinding, {
               value: parsed.data,
               expiresAt: Date.now() + SCORECARD_CACHE_TTL_MS,
@@ -375,17 +414,31 @@ export async function getVerificationLedger(
   }
 
   const dbBinding = env.DB;
+  const flightKey = `${resort ?? "*"}:${limit}`;
+  const currentGen = getLedgerCacheGeneration(dbBinding);
+  const now = Date.now();
+  let dbCache = ledgerReadCache.get(dbBinding);
+  const cached = dbCache?.get(flightKey);
+  if (cached) {
+    if (cached.expiresAt > now && cached.generation === currentGen) {
+      dbCache?.delete(flightKey);
+      dbCache?.set(flightKey, cached);
+      return cached.value;
+    }
+    dbCache?.delete(flightKey);
+  }
+
   let dbFlights = inFlightLedgers.get(dbBinding);
   if (!dbFlights) {
     dbFlights = new Map();
     inFlightLedgers.set(dbBinding, dbFlights);
   }
-  const flightKey = `${resort ?? "*"}:${limit}`;
   const existingFlight = dbFlights.get(flightKey);
   if (existingFlight) {
     return existingFlight;
   }
 
+  const startGen = currentGen;
   const loadPromise = (async (): Promise<VerificationLedgerResponse> => {
     try {
       const db = createDb(dbBinding);
@@ -462,12 +515,34 @@ export async function getVerificationLedger(
 
       const totalArchived = countedTotal ?? entries.length;
 
-      return VerificationLedgerResponseSchema.parse({
+      const response = VerificationLedgerResponseSchema.parse({
         entries,
         scores,
         totalArchived,
         source: "d1",
       });
+      if (
+        (entries.length > 0 || scores.length > 0) &&
+        getLedgerCacheGeneration(dbBinding) === startGen
+      ) {
+        if (!dbCache) {
+          dbCache = new Map();
+          ledgerReadCache.set(dbBinding, dbCache);
+        }
+        const completedAt = Date.now();
+        setBoundedLedgerCacheEntry(
+          dbCache,
+          flightKey,
+          {
+            value: response,
+            expiresAt: completedAt + LEDGER_CACHE_TTL_MS,
+            generation: startGen,
+          },
+          completedAt,
+          startGen,
+        );
+      }
+      return response;
     } catch (error) {
       warnStorageFailure("d1.get_verification_ledger", error, { resort });
       return {
@@ -613,7 +688,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
     return existing;
   }
 
-  const startGen = getCacheGeneration(dbBinding);
+  const startGen = getLedgerCacheGeneration(dbBinding);
   const loadPromise = (async (): Promise<LiveVerificationSummary> => {
     try {
       const db = createDb(dbBinding);
@@ -734,7 +809,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         edgeModels: finalizeBreakdowns(edgeModelAgg),
       });
 
-      if (getCacheGeneration(dbBinding) === startGen) {
+      if (getLedgerCacheGeneration(dbBinding) === startGen) {
         liveSummaryCache.set(dbBinding, {
           value: summary,
           expiresAt: Date.now() + LIVE_SUMMARY_CACHE_TTL_MS,
