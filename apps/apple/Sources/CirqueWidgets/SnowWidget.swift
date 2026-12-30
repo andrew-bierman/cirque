@@ -65,6 +65,7 @@ struct SnowWidgetProvider: AppIntentTimelineProvider {
 struct SnowWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let entry: SnowWidgetEntry
 
     private var model: SnowWidgetModel { entry.model }
@@ -130,7 +131,7 @@ struct SnowWidgetEntryView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
-                Image(systemName: "snowflake")
+                Image(systemName: statusSymbol)
                     .font(.caption)
                     .foregroundStyle(highlight)
                     .widgetAccentable()
@@ -339,10 +340,15 @@ struct SnowWidgetEntryView: View {
             .foregroundStyle(highlight)
             .widgetAccentable()
 
-        if #available(iOS 26.0, macOS 26.0, *), renderingMode == .fullColor {
-            label.glassEffect(.regular.tint(highlight.opacity(0.28)), in: Capsule())
+        if #available(iOS 26.0, macOS 26.0, *), renderingMode == .fullColor, !reduceTransparency {
+            label.glassEffect(.regular.tint(highlight.opacity(0.24)), in: Capsule())
         } else {
-            label.background(highlight.opacity(0.16), in: Capsule())
+            label
+                .background(highlight.opacity(reduceTransparency ? 0.22 : 0.16), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(highlight.opacity(reduceTransparency ? 0.45 : 0), lineWidth: 1)
+                )
         }
     }
 

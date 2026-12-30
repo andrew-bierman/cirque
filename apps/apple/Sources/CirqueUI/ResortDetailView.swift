@@ -33,7 +33,7 @@ public struct ResortDetailView: View {
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var isCompactWidth: Bool {
         #if os(macOS)

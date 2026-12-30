@@ -9,7 +9,7 @@ struct WatchResortDetailView: View {
     @State private var load = WatchDetailLoad()
 
     private var resort: Resort? {
-        store.resorts.first { $0.slug == slug }
+        store.resort(for: slug)
     }
 
     private var forecast: ForecastResponse? {

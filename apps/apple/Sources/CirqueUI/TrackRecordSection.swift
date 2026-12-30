@@ -64,7 +64,13 @@ struct TrackRecordSection: View {
             }
 
             if let day = selectedDay {
-                scrubInspector(day: day, truth: record.truth)
+                TrackRecordScrubInspector(
+                    dateLabel: day.shortDate(),
+                    expectedText: "Exp \(CirqueUnits.formatSnow(day.p50Cm, unit: unit))",
+                    observedText: "\(record.truth.observedLabel) \(CirqueUnits.formatSnow(day.observedCm, unit: unit))",
+                    isInRange: day.isInRange
+                )
+                .equatable()
             }
 
             chart(record, days: chronological)
@@ -72,46 +78,23 @@ struct TrackRecordSection: View {
             DisclosureGroup("Day by Day", isExpanded: $isListExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(record.days) { day in
-                        Divider()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(day.shortDate())
-                                .font(.caption.weight(.semibold))
-                            Text(day.summary(truth: record.truth, unit: unit))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
+                        TrackRecordDayRow(
+                            dateLabel: day.shortDate(),
+                            summaryText: day.summary(truth: record.truth, unit: unit)
+                        )
+                        .equatable()
                     }
                 }
                 .padding(.top, 4)
             }
             .font(.subheadline)
+            .sensoryFeedback(.selection, trigger: isListExpanded)
             .accessibilityIdentifier("track-record-days")
         }
 
         Text(record.truthNote)
             .font(.caption)
             .foregroundStyle(.secondary)
-    }
-
-    private func scrubInspector(day: TrackRecordDay, truth: TrackRecordTruth) -> some View {
-        HStack(spacing: 10) {
-            Text(day.shortDate())
-                .font(.caption.weight(.bold))
-            Text("Exp \(CirqueUnits.formatSnow(day.p50Cm, unit: unit))")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.blue)
-            Text("\(truth.observedLabel) \(CirqueUnits.formatSnow(day.observedCm, unit: unit))")
-                .font(.caption.weight(.semibold).monospacedDigit())
-            Spacer(minLength: 4)
-            Image(systemName: day.isInRange ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(day.isInRange ? .green : .orange)
-                .accessibilityLabel(day.isInRange ? "Within forecast range" : "Outside forecast range")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func chart(_ record: TrackRecordResponse, days: [TrackRecordDay]) -> some View {
@@ -163,5 +146,51 @@ struct TrackRecordSection: View {
         .chartYAxisLabel(unit == .imperial ? "inches" : "centimeters")
         .frame(height: 200)
         .sensoryFeedback(.selection, trigger: selectedDayLabel)
+    }
+}
+
+private struct TrackRecordScrubInspector: View, Equatable {
+    let dateLabel: String
+    let expectedText: String
+    let observedText: String
+    let isInRange: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(dateLabel)
+                .font(.caption.weight(.bold))
+            Text(expectedText)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.blue)
+            Text(observedText)
+                .font(.caption.weight(.semibold).monospacedDigit())
+            Spacer(minLength: 4)
+            Image(systemName: isInRange ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(isInRange ? .green : .orange)
+                .accessibilityLabel(isInRange ? "Within forecast range" : "Outside forecast range")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct TrackRecordDayRow: View, Equatable {
+    let dateLabel: String
+    let summaryText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dateLabel)
+                    .font(.caption.weight(.semibold))
+                Text(summaryText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
