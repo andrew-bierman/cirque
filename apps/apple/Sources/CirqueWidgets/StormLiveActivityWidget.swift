@@ -103,10 +103,12 @@ private struct StormLockScreenView: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text(presentation.bandTitle)
+                Text("\(presentation.bandTitle) • \(presentation.conditionsSummary)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .fixedSize()
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .accessibilityHidden(true)
 
@@ -238,6 +240,9 @@ private struct StormDetailRows: View {
             StormWindHoldLabel(warning: warning, symbol: presentation.windHoldSymbol)
         } else if let bestWindow = presentation.bestWindow {
             Text("Best window: \(bestWindow)")
+        } else {
+            Text(presentation.conditionsSummary)
+                .foregroundStyle(.secondary)
         }
     }
 }

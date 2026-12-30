@@ -2,8 +2,14 @@ import CirqueCore
 import Foundation
 import SwiftUI
 
-struct TravelCorridorCard: View {
+struct TravelCorridorCard: View, Equatable {
     let data: TravelCorridorResponse
+
+    @State private var showAllObservations = false
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.data == rhs.data
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -46,17 +52,19 @@ struct TravelCorridorCard: View {
         let traction = tractionBadge
         let closure = closureBadge
         if traction != nil || closure != nil {
-            HStack(spacing: 8) {
-                if let traction {
-                    statusPill(label: traction.label, tint: traction.tint)
-                }
-                if let closure {
-                    statusPill(label: closure.label, tint: closure.tint)
-                }
-                if data.traction.scope == .sampledCheckpointsOnly {
-                    Text("Sampled checkpoints only")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            CirqueGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if let traction {
+                        statusPill(label: traction.label, symbol: traction.symbol, tint: traction.tint)
+                    }
+                    if let closure {
+                        statusPill(label: closure.label, symbol: closure.symbol, tint: closure.tint)
+                    }
+                    if data.traction.scope == .sampledCheckpointsOnly {
+                        Text("Sampled checkpoints only")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -65,8 +73,10 @@ struct TravelCorridorCard: View {
     @ViewBuilder
     private var roadObservationsSection: some View {
         if data.road.status == .reported && !data.road.observations.isEmpty {
+            let total = data.road.observations.count
+            let visibleLimit = showAllObservations ? min(total, 12) : 4
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(data.road.observations.prefix(6))) { obs in
+                ForEach(Array(data.road.observations.prefix(visibleLimit))) { obs in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(obs.segment): ")
                             .font(.caption.weight(.semibold))
@@ -74,6 +84,18 @@ struct TravelCorridorCard: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+                if total > 4 {
+                    Button {
+                        withAnimation(.snappy) {
+                            showAllObservations.toggle()
+                        }
+                    } label: {
+                        Text(showAllObservations ? "Show fewer segments" : "Show all \(min(total, 12)) segments")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.cyan)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -84,7 +106,7 @@ struct TravelCorridorCard: View {
         if data.alerts.status == .reported && !data.alerts.items.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(data.alerts.items.prefix(2))) { alert in
-                    Text(alert.message)
+                    Label(alert.message, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -98,32 +120,32 @@ struct TravelCorridorCard: View {
             .foregroundStyle(.secondary)
     }
 
-    private func statusPill(label: String, tint: Color) -> some View {
-        Text(label)
+    private func statusPill(label: String, symbol: String, tint: Color) -> some View {
+        Label(label, systemImage: symbol)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
+            .cirqueGlassSurface(in: Capsule(), tint: tint)
             .foregroundStyle(tint)
     }
 
-    private var tractionBadge: (label: String, tint: Color)? {
+    private var tractionBadge: (label: String, symbol: String, tint: Color)? {
         switch data.traction.status {
         case .required:
-            ("Traction Law Required", .red)
+            ("Traction Law Required", "snowflake", .red)
         case .notRequired:
-            ("No Active Traction Order", .cyan)
+            ("No Active Traction Order", "checkmark.shield.fill", .cyan)
         case .unknown:
             nil
         }
     }
 
-    private var closureBadge: (label: String, tint: Color)? {
+    private var closureBadge: (label: String, symbol: String, tint: Color)? {
         switch data.closure.status {
         case .closed:
-            ("Road Closed", .red)
+            ("Road Closed", "exclamationmark.octagon.fill", .red)
         case .directional:
-            ("Directional Hold / Closure", .orange)
+            ("Directional Hold / Closure", "exclamationmark.triangle.fill", .orange)
         case .unknown:
             nil
         }

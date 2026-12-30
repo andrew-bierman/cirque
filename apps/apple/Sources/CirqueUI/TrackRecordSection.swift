@@ -9,6 +9,7 @@ struct TrackRecordSection: View {
     let retry: () -> Void
 
     @State private var isListExpanded = false
+    @State private var selectedDayLabel: String?
 
     private enum Series {
         static let range = "Forecast range"
@@ -30,6 +31,7 @@ struct TrackRecordSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button("Retry", action: retry)
+                    .cirqueGlassButtonStyle()
                     .accessibilityLabel("Retry loading past forecasts")
             case .loaded(let record):
                 recordContent(record)
@@ -46,8 +48,27 @@ struct TrackRecordSection: View {
             .font(.subheadline.weight(.semibold))
             .accessibilityIdentifier("track-record-headline")
 
+        if let metrics = TrackRecordMetrics(days: record.days) {
+            Label(metrics.summaryBadge(unit: unit), systemImage: "checkmark.seal.fill")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.cyan)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .cirqueGlassSurface(in: Capsule(), tint: .cyan)
+        }
+
         if !record.days.isEmpty {
-            chart(record)
+            let chronological = Array(record.days.reversed())
+            let selectedDay = selectedDayLabel.flatMap { label in
+                chronological.first { $0.shortDate() == label }
+            }
+
+            if let day = selectedDay {
+                scrubInspector(day: day, truth: record.truth)
+            }
+
+            chart(record, days: chronological)
+
             DisclosureGroup("Day by Day", isExpanded: $isListExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(record.days) { day in
@@ -73,11 +94,31 @@ struct TrackRecordSection: View {
             .foregroundStyle(.secondary)
     }
 
-    private func chart(_ record: TrackRecordResponse) -> some View {
+    private func scrubInspector(day: TrackRecordDay, truth: TrackRecordTruth) -> some View {
+        HStack(spacing: 10) {
+            Text(day.shortDate())
+                .font(.caption.weight(.bold))
+            Text("Exp \(CirqueUnits.formatSnow(day.p50Cm, unit: unit))")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.blue)
+            Text("\(truth.observedLabel) \(CirqueUnits.formatSnow(day.observedCm, unit: unit))")
+                .font(.caption.weight(.semibold).monospacedDigit())
+            Spacer(minLength: 4)
+            Image(systemName: day.isInRange ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(day.isInRange ? .green : .orange)
+                .accessibilityLabel(day.isInRange ? "Within forecast range" : "Outside forecast range")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func chart(_ record: TrackRecordResponse, days: [TrackRecordDay]) -> some View {
         let observed = record.truth.observedLabel
         let snow = { (cm: Double) in CirqueUnits.snowValue(cm, unit: unit) }
 
-        return Chart(Array(record.days.reversed())) { day in
+        return Chart(days) { day in
             let date = day.shortDate()
             BarMark(
                 x: .value("Day", date),
@@ -98,7 +139,14 @@ struct TrackRecordSection: View {
                 .foregroundStyle(by: .value("Series", observed))
                 .symbol(by: .value("Series", observed))
                 .accessibilityHidden(true)
+
+            if selectedDayLabel == date {
+                RuleMark(x: .value("Selected", date))
+                    .foregroundStyle(Color.cyan.opacity(0.55))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
         }
+        .chartXSelection(value: $selectedDayLabel)
         .chartForegroundStyleScale(
             domain: [Series.range, Series.expected, observed],
             range: [Color.cyan.opacity(0.35), Color.blue, Color.primary]
@@ -114,5 +162,6 @@ struct TrackRecordSection: View {
         }
         .chartYAxisLabel(unit == .imperial ? "inches" : "centimeters")
         .frame(height: 200)
+        .sensoryFeedback(.selection, trigger: selectedDayLabel)
     }
 }

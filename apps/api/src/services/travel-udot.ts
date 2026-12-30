@@ -2,15 +2,27 @@ import type { FetcherLike } from "../pipeline/fetch-types";
 import { createScopedTtlCache } from "../routes/runtime";
 import type { Env } from "../types";
 import {
-  TRAVEL_FUTURE_SKEW_MS,
-  TRAVEL_SNAPSHOT_FRESH_MS,
   fetchQualifiedFeaturesJson,
   isNwsSnapshotFresh,
-  parseNwsZoneAlerts,
   putTravelR2Text,
   readTravelR2Snapshot,
 } from "./travel-nws";
-import type { Corridor, TravelProvider, TravelResult } from "./travel-status";
+import type { TravelProvider, TravelResult } from "./travel-status";
+import {
+  type ParsedUdotTravelTimes,
+  getUdotBulletinOrder,
+  isEventsSnapshotFresh,
+  parseNwsUtz111Alerts,
+  parseUdotTrafficEvents,
+  parseUdotTravelTimes,
+} from "./travel-udot-parsers";
+
+export {
+  isEventsSnapshotFresh,
+  parseNwsUtz111Alerts,
+  parseUdotTrafficEvents,
+  parseUdotTravelTimes,
+} from "./travel-udot-parsers";
 
 const TRAFFIC = "https://www.udottraffic.utah.gov";
 export const UDOT_CANYON_NOTICES =
@@ -58,430 +70,7 @@ export const UDOT_EVENTS_SNAPSHOT = "travel/udot/traffic-events.json";
 export const UDOT_NWS_SNAPSHOT = "travel/udot/nws-utz111-alerts.json";
 
 const BULLETIN_CACHE_MS = 60_000;
-const RTR_FRESH_MS = TRAVEL_SNAPSHOT_FRESH_MS;
-const EVENT_MAX_AGE_MS = 24 * 60 * 60_000;
-const FUTURE_SKEW_MS = TRAVEL_FUTURE_SKEW_MS;
-
-const CANYON_BY_CORRIDOR: Record<string, string> = {
-  "little-cottonwood-canyon": "Little Cottonwood Canyon",
-  "big-cottonwood-canyon": "Big Cottonwood Canyon",
-};
-
-const CORRIDOR_MATCHERS: Record<string, RegExp> = {
-  "little-cottonwood-canyon": /\bSR[-\s]?210\b|\blittle\s+cottonwood\b/i,
-  "big-cottonwood-canyon": /\bSR[-\s]?190\b|\bbig\s+cottonwood\b/i,
-};
-
-type Row = Record<string, unknown>;
-type Observation = TravelResult["road"]["observations"][number];
-type ClosureEvent = TravelResult["closure"]["events"][number];
-type PublishedOrder = NonNullable<TravelResult["traction"]["publishedOrder"]>;
-type AlertItem = TravelResult["alerts"]["items"][number];
-
-const normalize = (s: string | undefined) => s?.trim().toLowerCase() ?? "";
 const iso = (ms: number) => new Date(ms).toISOString();
-const asObject = (v: unknown): Row | undefined =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : undefined;
-
-function parseCsvLine(line: string): string[] {
-  // The published bulletin includes quoted comma-separated county names.
-  return (line.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g) ?? []).map((part) =>
-    part.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"'),
-  );
-}
-
-function getOrder(csv: string, corridor: Corridor): PublishedOrder | null {
-  const rows = csv.split(/\r?\n/).map(parseCsvLine);
-  if (
-    !rows.some((row) =>
-      [1, 2, 5, 6, 7].every(
-        (col, i) =>
-          normalize(row[col]) ===
-          [
-            "location reference",
-            "roadway",
-            "direction",
-            "traction devices required",
-            "restriction type",
-          ][i],
-      ),
-    )
-  ) {
-    return null;
-  }
-  const matches = rows.filter(
-    (row) =>
-      normalize(row[1]) === normalize(corridor.name) &&
-      normalize(row[2]) === normalize(corridor.roadway),
-  );
-  const row = matches.length === 1 ? matches[0] : undefined;
-  const requires = normalize(row?.[6]);
-  const type = row?.[7]?.trim();
-  if (
-    !type ||
-    (requires !== "yes" && requires !== "no") ||
-    (requires === "yes") === (normalize(type) === "none")
-  ) {
-    return null;
-  }
-  return {
-    devicesRequired: requires === "yes",
-    type,
-    direction: row?.[5]?.trim() || null,
-  };
-}
-
-function parseArcGisUtcDateTime(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const match = value
-    .trim()
-    .match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})\s+(AM|PM)$/i);
-  if (!match) return null;
-  const month = Number(match[1]);
-  const day = Number(match[2]);
-  const year = Number(match[3]);
-  let hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const ampm = match[6]!.toUpperCase();
-  if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour < 1 ||
-    hour > 12 ||
-    minute > 59
-  )
-    return null;
-  if (ampm === "AM" && hour === 12) hour = 0;
-  if (ampm === "PM" && hour !== 12) hour += 12;
-  const ms = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const check = new Date(ms);
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== month - 1 ||
-    check.getUTCDate() !== day
-  ) {
-    return null;
-  }
-  return ms;
-}
-
-export function parseUdotTravelTimes(
-  payload: unknown,
-  corridor: Corridor,
-  now: number,
-): {
-  observations: Observation[];
-  latestUpdatedAt: string | null;
-  hasPayload: boolean;
-  hasFreshRows: boolean;
-} {
-  const canyon = CANYON_BY_CORRIDOR[corridor.id];
-  const features = asObject(payload)?.features;
-  if (!canyon || !Array.isArray(features)) {
-    return {
-      observations: [],
-      latestUpdatedAt: null,
-      hasPayload: false,
-      hasFreshRows: false,
-    };
-  }
-
-  const byId = new Map<number, Row[]>();
-  const matching: Row[] = [];
-  for (const feature of features) {
-    const attrs = asObject(asObject(feature)?.attributes);
-    if (!attrs || attrs.CANYON !== canyon) continue;
-    const id = attrs.OBJECTID_1;
-    if (typeof id !== "number" || !Number.isInteger(id)) continue;
-    byId.set(id, [...(byId.get(id) ?? []), attrs]);
-    matching.push(attrs);
-  }
-
-  // Fail closed if duplicate OBJECTID_1 records exist for this canyon.
-  if ([...byId.values()].some((group) => group.length !== 1)) {
-    return {
-      observations: [],
-      latestUpdatedAt: null,
-      hasPayload: true,
-      hasFreshRows: false,
-    };
-  }
-
-  const parsed: Array<{
-    orderKey: number;
-    directionRank: number;
-    obs: Observation;
-    recordedMs: number;
-  }> = [];
-  for (const attrs of matching) {
-    const id = attrs.OBJECTID_1 as number;
-    const routeName =
-      typeof attrs.Route_Name === "string" ? attrs.Route_Name.trim() : "";
-    const direction =
-      attrs.DIRECTION === "Up" || attrs.DIRECTION === "Down"
-        ? attrs.DIRECTION
-        : null;
-    const current = attrs.Current_Travel_Time__min_;
-    const freeFlow = attrs.Free_Flow_Travel_Time__min_;
-    const recorded = attrs.LATEST_LOCAL_DATETIME;
-
-    if (
-      !routeName ||
-      !direction ||
-      typeof current !== "number" ||
-      !Number.isFinite(current) ||
-      current <= 0 ||
-      typeof freeFlow !== "number" ||
-      !Number.isFinite(freeFlow) ||
-      freeFlow <= 0 ||
-      typeof recorded !== "number" ||
-      !Number.isFinite(recorded)
-    ) {
-      continue;
-    }
-
-    if (recorded > now + FUTURE_SKEW_MS || now - recorded > RTR_FRESH_MS) {
-      continue;
-    }
-
-    const delay = Math.round(current - freeFlow);
-    const condition =
-      delay > 0
-        ? `${Math.round(current)} min (+${delay} min delay, free-flow ${Math.round(freeFlow)} min)`
-        : `${Math.round(current)} min (free-flow ${Math.round(freeFlow)} min)`;
-
-    parsed.push({
-      orderKey: id,
-      directionRank: direction === "Up" ? 0 : 1,
-      recordedMs: recorded,
-      obs: {
-        segment: `${direction}: ${routeName}`,
-        condition,
-        weather: null,
-        restriction: null,
-        updatedAt: iso(recorded),
-      },
-    });
-  }
-
-  parsed.sort(
-    (a, b) => a.directionRank - b.directionRank || a.orderKey - b.orderKey,
-  );
-  const latestMs = parsed.reduce<number | null>(
-    (max, item) =>
-      max === null || item.recordedMs > max ? item.recordedMs : max,
-    null,
-  );
-
-  return {
-    observations: parsed.map((item) => item.obs),
-    latestUpdatedAt: latestMs === null ? null : iso(latestMs),
-    hasPayload: true,
-    hasFreshRows: parsed.length > 0,
-  };
-}
-
-function classifyClosureScope(
-  directionRaw: string | null,
-  isFullClosure: boolean,
-): ClosureEvent["scope"] {
-  if (!directionRaw) return isFullClosure ? "both_directions" : "unknown";
-  const d = directionRaw.trim().toLowerCase();
-  if (/^(both|all|both directions)$/.test(d)) return "both_directions";
-  if (
-    /^(eb|wb|nb|sb|up|down|uphill|downhill|east|west|north|south|eastbound|westbound|northbound|southbound)$/.test(
-      d,
-    )
-  ) {
-    return "directional";
-  }
-  return "unknown";
-}
-
-export function parseUdotTrafficEvents(
-  payload: unknown,
-  corridor: Corridor,
-  now: number,
-): {
-  closures: ClosureEvent[];
-  closureUpdatedAt: string | null;
-  tractionOrder: PublishedOrder | null;
-  tractionUpdatedAt: string | null;
-  alerts: AlertItem[];
-  alertsUpdatedAt: string | null;
-  hasPayload: boolean;
-} {
-  const matcher = CORRIDOR_MATCHERS[corridor.id];
-  const features = asObject(payload)?.features;
-  if (!matcher || !Array.isArray(features)) {
-    return {
-      closures: [],
-      closureUpdatedAt: null,
-      tractionOrder: null,
-      tractionUpdatedAt: null,
-      alerts: [],
-      alertsUpdatedAt: null,
-      hasPayload: false,
-    };
-  }
-
-  const byId = new Map<number, Row[]>();
-  const matching: Row[] = [];
-  for (const feature of features) {
-    const attrs = asObject(asObject(feature)?.attributes);
-    if (!attrs) continue;
-    const text = [attrs.RoadwayName, attrs.Location, attrs.Description]
-      .filter((v): v is string => typeof v === "string")
-      .join(" ");
-    if (!matcher.test(text)) continue;
-    const id = attrs.OBJECTID;
-    if (typeof id !== "number" || !Number.isInteger(id)) continue;
-    byId.set(id, [...(byId.get(id) ?? []), attrs]);
-    matching.push(attrs);
-  }
-
-  if ([...byId.values()].some((group) => group.length !== 1)) {
-    return {
-      closures: [],
-      closureUpdatedAt: null,
-      tractionOrder: null,
-      tractionUpdatedAt: null,
-      alerts: [],
-      alertsUpdatedAt: null,
-      hasPayload: true,
-    };
-  }
-
-  const closures: ClosureEvent[] = [];
-  const alerts: AlertItem[] = [];
-  let latestClosureMs: number | null = null;
-  let latestAlertMs: number | null = null;
-  let tractionOrder: PublishedOrder | null = null;
-  let tractionMs: number | null = null;
-
-  for (const attrs of matching) {
-    const id = attrs.OBJECTID as number;
-    const updatedMs = parseArcGisUtcDateTime(attrs.LastUpdated);
-    if (updatedMs === null || updatedMs > now + FUTURE_SKEW_MS) continue;
-
-    const endMs = parseArcGisUtcDateTime(attrs.EndTime);
-    if (endMs !== null && endMs < now) continue;
-    if (endMs === null && now - updatedMs > EVENT_MAX_AGE_MS) continue;
-
-    const direction =
-      typeof attrs.Direction === "string" && attrs.Direction.trim()
-        ? attrs.Direction.trim()
-        : null;
-    const isFullClosure =
-      attrs.IsFullClosure === 1 || attrs.IsFullClosure === true;
-    const category =
-      typeof attrs.EventCategory === "string" ? attrs.EventCategory.trim() : "";
-    const subType =
-      typeof attrs.EventSubType === "string" ? attrs.EventSubType.trim() : "";
-    const description =
-      typeof attrs.Description === "string" ? attrs.Description.trim() : "";
-    const location =
-      typeof attrs.Location === "string" ? attrs.Location.trim() : "";
-    const combined = `${category} ${subType} ${description}`;
-    const startMs = parseArcGisUtcDateTime(attrs.StartTime);
-    const hasStarted = startMs === null || startMs <= now;
-    // A closed shoulder, ramp or single lane does not close the road
-    const roadText = combined.replace(
-      /\b(shoulders?|ramps?|(left|right|center|single|one)[\s-]+lane|lane)\s+(is\s+)?(closed|closures?)\b/gi,
-      "",
-    );
-
-    const isClosure =
-      hasStarted &&
-      (isFullClosure ||
-        (/\b(closed|closure|avalanche\s+control)\b/i.test(roadText) &&
-          !/\breopen(ed)?\b/i.test(combined)));
-
-    if (isClosure) {
-      const scope = classifyClosureScope(direction, isFullClosure);
-      closures.push({ id, scope, direction, updatedAt: iso(updatedMs) });
-      if (latestClosureMs === null || updatedMs > latestClosureMs)
-        latestClosureMs = updatedMs;
-    }
-
-    if (
-      hasStarted &&
-      /\b(traction|chain|chains)\b/i.test(combined) &&
-      !/\b(none|lifted|cancelled|ended|no longer|not in effect)\b/i.test(
-        combined,
-      )
-    ) {
-      if (tractionMs === null || updatedMs > tractionMs) {
-        tractionOrder = {
-          devicesRequired: true,
-          type: subType || "Traction Law Active",
-          direction,
-        };
-        tractionMs = updatedMs;
-      }
-    }
-
-    const summary =
-      description ||
-      [subType || category, location].filter(Boolean).join(" — ");
-    if (summary) {
-      alerts.push({ id, message: summary, updatedAt: iso(updatedMs) });
-      if (latestAlertMs === null || updatedMs > latestAlertMs)
-        latestAlertMs = updatedMs;
-    }
-  }
-
-  return {
-    closures,
-    closureUpdatedAt: latestClosureMs === null ? null : iso(latestClosureMs),
-    tractionOrder,
-    tractionUpdatedAt: tractionMs === null ? null : iso(tractionMs),
-    alerts,
-    alertsUpdatedAt: latestAlertMs === null ? null : iso(latestAlertMs),
-    hasPayload: true,
-  };
-}
-
-export function parseNwsUtz111Alerts(
-  payload: unknown,
-  now: number,
-): { items: AlertItem[]; latestUpdatedAt: string | null } {
-  return parseNwsZoneAlerts(payload, now);
-}
-
-export function isEventsSnapshotFresh(
-  payload: unknown,
-  uploadedMs: number | null,
-  now: number,
-): boolean {
-  const features = asObject(payload)?.features;
-  if (!Array.isArray(features)) return false;
-  if (uploadedMs !== null) {
-    return (
-      uploadedMs <= now + FUTURE_SKEW_MS && now - uploadedMs <= RTR_FRESH_MS
-    );
-  }
-  let maxUpdatedMs: number | null = null;
-  for (const feature of features) {
-    const attrs = asObject(asObject(feature)?.attributes);
-    const updatedMs = parseArcGisUtcDateTime(attrs?.LastUpdated);
-    if (
-      updatedMs !== null &&
-      (maxUpdatedMs === null || updatedMs > maxUpdatedMs)
-    ) {
-      maxUpdatedMs = updatedMs;
-    }
-  }
-  if (maxUpdatedMs !== null) {
-    return (
-      maxUpdatedMs <= now + FUTURE_SKEW_MS && now - maxUpdatedMs <= RTR_FRESH_MS
-    );
-  }
-  // Nothing dates this snapshot, so its age cannot be verified: it is never treated as current.
-  return false;
-}
 
 export async function refreshUdotTravelSnapshots(
   env: Env,
@@ -547,11 +136,12 @@ export function createUdotProvider(
         env.ENVIRONMENT === "development" &&
         env.UDOT_BULLETIN_CANARY === "true";
       const csv = canary ? await readCachedBulletin(now, loadBulletin) : null;
-      const canaryOrder = csv === null ? null : getOrder(csv, corridor);
+      const canaryOrder = csv === null ? null : getUdotBulletinOrder(csv, corridor);
 
       let rtrPayload: unknown = null;
       let eventsPayload: unknown = null;
       let nwsPayload: unknown = null;
+      let cachedRtr: ParsedUdotTravelTimes | null = null;
 
       if (env.FORECAST_BUCKET) {
         const [rtrSnap, eventsSnap, nwsSnap] = await Promise.all([
@@ -581,13 +171,20 @@ export function createUdotProvider(
           const refreshed = await readCachedR2Refresh(now, () =>
             refreshUdotTravelSnapshots(env, fetcher),
           );
-          if (refreshed.rtr !== null) rtrPayload = refreshed.rtr;
+          if (refreshed.rtr !== null) {
+            rtrPayload = refreshed.rtr;
+          } else {
+            cachedRtr = initialRtr;
+          }
           if (refreshed.events !== null) eventsPayload = refreshed.events;
           if (refreshed.nws !== null) nwsPayload = refreshed.nws;
+        } else {
+          // Warm cache hit: reuse initialRtr directly instead of re-parsing the same payload twice.
+          cachedRtr = initialRtr;
         }
       }
 
-      const rtr = parseUdotTravelTimes(rtrPayload, corridor, now);
+      const rtr = cachedRtr ?? parseUdotTravelTimes(rtrPayload, corridor, now);
       const events = parseUdotTrafficEvents(eventsPayload, corridor, now);
       const nws = parseNwsUtz111Alerts(nwsPayload, now);
 

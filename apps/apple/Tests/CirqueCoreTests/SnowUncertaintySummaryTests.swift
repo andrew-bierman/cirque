@@ -25,4 +25,27 @@ struct SnowUncertaintySummaryTests {
         #expect(summary.spreadCm == 30)
         #expect(summary.prob12InPct >= 10)
     }
+
+    @Test("Exceedance badges adapt threshold labels between imperial and metric units")
+    func exceedanceBadgesUnitFormatting() {
+        let bigStorm = SnowUncertaintySummary(
+            range: SnowRange(p10Cm: 18, p50Cm: 28, p90Cm: 42),
+            modelAgreementPct: 80
+        )
+        let imperial = bigStorm.exceedanceBadges(unit: .imperial)
+        let metric = bigStorm.exceedanceBadges(unit: .metric)
+        #expect(imperial.count == 2)
+        #expect(metric.count == 2)
+        #expect(imperial[0].hasPrefix("6\"+ "))
+        #expect(imperial[1].hasPrefix("12\"+ "))
+        #expect(metric[0].hasPrefix("15 cm+ "))
+        #expect(metric[1].hasPrefix("30 cm+ "))
+
+        let dryDay = SnowUncertaintySummary(
+            range: SnowRange(p10Cm: 0, p50Cm: 1, p90Cm: 3),
+            modelAgreementPct: 90
+        )
+        #expect(dryDay.exceedanceBadges(unit: .imperial).isEmpty)
+        #expect(dryDay.exceedanceBadges(unit: .metric).isEmpty)
+    }
 }

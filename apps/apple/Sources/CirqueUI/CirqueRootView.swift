@@ -1,11 +1,12 @@
 import CirqueCore
 import Foundation
+import Observation
 import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
 
-public enum CirqueSection: String, CaseIterable, Identifiable, Hashable {
+public enum CirqueSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case dashboard
     case forecast
     case map
@@ -46,6 +47,9 @@ private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
     case southernHemisphere = "Southern Hemisphere"
     case backcountryPeaks = "Backcountry & Alpine Peaks"
 
+    private static let southernHemisphereCountries: Set<String> = ["CL", "AR", "NZ", "AU"]
+    private static let northAmericaCountries: Set<String> = ["US", "CA"]
+
     var id: String { rawValue }
 
     static func classify(_ resort: Resort) -> ResortMacroRegion {
@@ -56,13 +60,48 @@ private enum ResortMacroRegion: String, CaseIterable, Identifiable, Sendable {
         if country == "JP" {
             return .japan
         }
-        if resort.latitude < 0 || ["CL", "AR", "NZ", "AU"].contains(country) {
+        if resort.latitude < 0 || southernHemisphereCountries.contains(country) {
             return .southernHemisphere
         }
-        if ["US", "CA"].contains(country) {
+        if northAmericaCountries.contains(country) {
             return .northAmerica
         }
         return .europe
+    }
+
+    /// Groups resorts into ordered macro-regions in a single pass instead of scanning once per region.
+    static func grouped(_ resorts: [Resort]) -> [(region: ResortMacroRegion, resorts: [Resort])] {
+        var buckets: [ResortMacroRegion: [Resort]] = [:]
+        for resort in resorts {
+            buckets[classify(resort), default: []].append(resort)
+        }
+        return allCases.compactMap { region in
+            guard let list = buckets[region], !list.isEmpty else { return nil }
+            return (region: region, resorts: list)
+        }
+    }
+}
+
+/// Bridges macOS menu-bar keyboard shortcuts into `CirqueRootView`.
+@MainActor
+@Observable
+public final class CirqueCommandRouter {
+    public enum Command: Equatable, Sendable {
+        case selectSection(CirqueSection)
+        case openAlerts
+        case openAccuracy
+        case toggleUnits
+        case refresh
+    }
+
+    public private(set) var sequence = 0
+    public private(set) var lastCommand: Command?
+
+    public init() {}
+
+    public func send(_ command: Command) {
+        lastCommand = command
+        sequence += 1
     }
 }
 
@@ -129,6 +168,7 @@ private enum ScreenshotTourGate {
 
 public struct CirqueRootView: View {
     @State private var store: ResortStore
+    private let router: CirqueCommandRouter?
     /// Shared by the compact tabs and the regular sidebar, so resizing keeps the current screen.
     @State private var selectedSection: CirqueSection = .dashboard
     @State private var screen = CirqueScreenState()
@@ -147,8 +187,9 @@ public struct CirqueRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
-    public init(store: ResortStore = ResortStore()) {
+    public init(store: ResortStore = ResortStore(), router: CirqueCommandRouter? = nil) {
         _store = State(initialValue: store)
+        self.router = router
         if let target = CirqueScreenshotTarget.resolve() {
             switch target {
             case .section(let section, let focusCharts):
@@ -194,6 +235,10 @@ public struct CirqueRootView: View {
             guard case .resort(let slug)? = CirqueDeepLink(url: url) else { return }
             openResort(slug)
         }
+        .onChange(of: router?.sequence) { _, _ in
+            handleRouterCommand()
+        }
+        .sensoryFeedback(.selection, trigger: selectedSection)
         .task {
             await runScreenshotTour()
         }
@@ -295,6 +340,24 @@ public struct CirqueRootView: View {
         #else
         activeMoreSheet = .accuracy
         #endif
+    }
+
+    private func handleRouterCommand() {
+        guard let command = router?.lastCommand else { return }
+        switch command {
+        case .selectSection(let section):
+            activeMoreSheet = nil
+            showsAccuracyDetail = false
+            selectedSection = section
+        case .openAlerts:
+            activeMoreSheet = .alerts
+        case .openAccuracy:
+            openAccuracy()
+        case .toggleUnits:
+            store.unitSystem = store.unitSystem == .imperial ? .metric : .imperial
+        case .refresh:
+            Task { await store.loadInitialData() }
+        }
     }
 
     private func openResort(_ slug: String) {
@@ -473,15 +536,11 @@ public struct CirqueRootView: View {
                     }
                 }
 
-                ForEach(ResortMacroRegion.allCases) { macroRegion in
-                    let regionResorts = store.filteredResorts.filter {
-                        ResortMacroRegion.classify($0) == macroRegion
-                    }
-                    if !regionResorts.isEmpty {
-                        Section(macroRegion.rawValue) {
-                            ForEach(regionResorts) { resort in
-                                resortSidebarRow(resort)
-                            }
+                let groupedSidebarResorts = ResortMacroRegion.grouped(store.filteredResorts)
+                ForEach(groupedSidebarResorts, id: \.region.id) { group in
+                    Section(group.region.rawValue) {
+                        ForEach(group.resorts) { resort in
+                            resortSidebarRow(resort)
                         }
                     }
                 }
@@ -616,21 +675,9 @@ public struct CirqueRootView: View {
 
     @ViewBuilder
     private var sheetDoneButton: some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
-            Button("Done", systemImage: "xmark") {
-                activeMoreSheet = nil
-            }
-        } else {
-            Button("Done") {
-                activeMoreSheet = nil
-            }
-        }
-        #else
-        Button("Done") {
+        Button("Done", systemImage: "xmark") {
             activeMoreSheet = nil
         }
-        #endif
     }
 
     @ToolbarContentBuilder
@@ -684,15 +731,10 @@ public struct CirqueRootView: View {
             if !store.resorts.isEmpty {
                 Divider()
                 Menu("Switch Resort") {
-                    ForEach(ResortMacroRegion.allCases) { macroRegion in
-                        let regionResorts = store.resorts.filter {
-                            ResortMacroRegion.classify($0) == macroRegion
-                        }
-                        if !regionResorts.isEmpty {
-                            Menu(macroRegion.rawValue) {
-                                ForEach(regionResorts) { resort in
-                                    Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
-                                }
+                    ForEach(ResortMacroRegion.grouped(store.resorts), id: \.region.id) { group in
+                        Menu(group.region.rawValue) {
+                            ForEach(group.resorts) { resort in
+                                Toggle(resort.name, isOn: resortSelectionBinding(for: resort))
                             }
                         }
                     }

@@ -219,4 +219,31 @@ struct StormActivityPresentationTests {
             #expect(snow.headline.count <= 6, "\(cm) cm")
         }
     }
+
+    @Test("Conditions summary formats temperature and snow quality in both unit systems")
+    func conditionsSummaryFormatting() {
+        let imperial = present(unit: .imperial)
+        #expect(imperial.conditionsSummary == "18°F • Blower Powder")
+
+        let metric = present(unit: .metric)
+        #expect(metric.conditionsSummary == "-8°C • Blower Powder")
+
+        let nonFiniteTemp = StormActivityPresentation(
+            state: StormActivityState(
+                band: .mid,
+                snow24h: Self.storm24h,
+                snow48h: Self.storm24h,
+                powderScore: 8.5,
+                snowQuality: .dryPowder,
+                windHoldRisk: .low,
+                currentTempC: .nan,
+                bestWindow: "",
+                unitSystem: .imperial,
+                updatedAt: Date(timeIntervalSince1970: 1_765_351_200)
+            ),
+            resortName: "Alta Ski Area",
+            isStale: false
+        )
+        #expect(nonFiniteTemp.conditionsSummary == "Dry Powder")
+    }
 }

@@ -73,25 +73,31 @@ export function assembleForecastResponse(params: {
     calibration,
   } = params;
   const weightsByBucket = buildHorizonWeightMaps(models, calibration);
-  const modelAgreementPct = computeModelAgreementPct(
-    models,
-    weightsByBucket,
-    resort.bands.mid,
-    gridElevM,
-    48,
+  const canReuseMidTotals = models.every(
+    (m) => Math.min(48, m.tempC.length) <= times.length,
   );
+  const precomputedAgreementPct = canReuseMidTotals
+    ? undefined
+    : computeModelAgreementPct(
+        models,
+        weightsByBucket,
+        resort.bands.mid,
+        gridElevM,
+        48,
+      );
 
-  // Mid first: the other bands take its snow line
+  // Mid first: the other bands take its snow line and 48h model agreement without re-running mid physics
   const mid = buildBandForecast({
     band: resort.bands.mid,
     times,
     models,
     weightsByBucket,
     gridElevM,
-    modelAgreementPct,
+    modelAgreementPct: precomputedAgreementPct,
     edgeModels,
     calibration,
   });
+  const modelAgreementPct = mid.modelAgreementPct;
   const base = buildBandForecast({
     band: resort.bands.base,
     times,
@@ -270,7 +276,9 @@ export async function generateResortForecast(
         "temperature_2m",
         spec.openMeteoId,
         stringTimes.length,
-      ).slice(anchorIdx, anchorIdx + 360);
+        anchorIdx,
+        360,
+      );
       if (!hasAnyFiniteValue(tempC)) continue;
 
       parsedModels.push({
@@ -281,67 +289,89 @@ export async function generateResortForecast(
           "relative_humidity_2m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         precipMm: getNumericSeries(
           hourly,
           "precipitation",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         precipProbPct: getNumericSeries(
           hourly,
           "precipitation_probability",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         cloudCoverPct: getNumericSeries(
           hourly,
           "cloud_cover",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         visibilityM: getNumericSeries(
           hourly,
           "visibility",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         windKph: getNumericSeries(
           hourly,
           "wind_speed_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         windGustKph: getNumericSeries(
           hourly,
           "wind_gusts_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         windDirDeg: getNumericSeries(
           hourly,
           "wind_direction_10m",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         freezingLevelM: getNumericSeries(
           hourly,
           "freezing_level_height",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         temp850mbC: getNumericSeries(
           hourly,
           "temperature_850hPa",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
         temp700mbC: getNumericSeries(
           hourly,
           "temperature_700hPa",
           spec.openMeteoId,
           stringTimes.length,
-        ).slice(anchorIdx, anchorIdx + 360),
+          anchorIdx,
+          360,
+        ),
       });
     }
 

@@ -33,6 +33,51 @@ jobs:
           python3 -B -m unittest discover -s apps/apple/scripts -p 'test_validate_release_config.py' -v
           python3 -B apps/apple/scripts/validate-release-config.py
 
+  vscode-extension:
+    name: VS Code Extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: integrations/vscode-extension
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "canary"
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Test and typecheck
+        run: |
+          bun test tests
+          npx -y -p typescript@5.8.2 tsc --noEmit --strict --target es2022 --module preserve --lib es2022,dom src/extension.ts
+
+      - name: Package VSIX
+        run: bun run package
+
+      - name: Activate in VS Code (minimum supported and stable)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/smoke" --no-save @vscode/test-electron@3.0.0
+          for version in 1.101.0 stable; do
+            NODE_PATH="$RUNNER_TEMP/smoke/node_modules" VSCODE_VERSION="$version" xvfb-run -a node tests/smoke/run.cjs
+          done
+
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: cirque-weather-vsix
+          path: integrations/vscode-extension/cirque-weather.vsix
+          if-no-files-found: error
+
   python-engine:
     name: Python ML Engine
     runs-on: ubuntu-latest

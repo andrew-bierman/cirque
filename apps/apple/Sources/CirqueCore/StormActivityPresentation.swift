@@ -29,6 +29,8 @@ public struct StormActivityPresentation: Sendable, Equatable {
     /// 0...1, or nil when the score is not a number.
     public let scoreFraction: Double?
     public let bestWindow: String?
+    /// Temperature and snow quality summary (e.g. "18°F • Blower Powder").
+    public let conditionsSummary: String
     /// Nil when the risk is low.
     public let windHoldWarning: String?
     /// Nil while the forecast is current.
@@ -66,6 +68,12 @@ public struct StormActivityPresentation: Sendable, Equatable {
         self.scoreText = score.map { String(format: "%.1f", $0) } ?? Self.unavailableText
         self.scoreFraction = score.map { $0 / Self.maximumScore }
         self.bestWindow = window.isEmpty ? nil : window
+        if state.currentTempC.isFinite {
+            let temp = CirqueUnits.formatTemp(state.currentTempC, unit: state.unitSystem)
+            self.conditionsSummary = "\(temp) • \(state.snowQuality.displayName)"
+        } else {
+            self.conditionsSummary = state.snowQuality.displayName
+        }
         self.windHoldWarning = windHoldWarning
         self.staleNotice = staleNotice
         self.updatedAt = state.updatedAt

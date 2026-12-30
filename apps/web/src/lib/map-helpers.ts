@@ -37,6 +37,21 @@ export interface ResortPinDatum {
   longitude: number;
 }
 
+export interface MapStormLeader {
+  slug: string;
+  name: string;
+  snowCm: number;
+  powderScore: number;
+  latitude: number;
+  longitude: number;
+}
+
+export interface RadarFrameSummary {
+  positionLabel: string;
+  phaseLabel: "Observed" | "Nowcast";
+  percent: number;
+}
+
 export interface ClickedPointState {
   lat: number;
   lng: number;
@@ -112,6 +127,89 @@ export function getSnowCmForWindow(
   if (snowWindow === "24h") return source.snow24h.p50Cm;
   if (snowWindow === "48h") return source.snow48h.p50Cm;
   return source.snow7d.p50Cm;
+}
+
+function comparePinsByStorm(
+  a: ResortPinDatum,
+  b: ResortPinDatum,
+  snowWindow: SnowWindow,
+): number {
+  const rawSnowA = getSnowCmForWindow(a.item, snowWindow);
+  const rawSnowB = getSnowCmForWindow(b.item, snowWindow);
+  const snowA = Number.isFinite(rawSnowA) ? rawSnowA : Number.NEGATIVE_INFINITY;
+  const snowB = Number.isFinite(rawSnowB) ? rawSnowB : Number.NEGATIVE_INFINITY;
+  if (snowB !== snowA) return snowB - snowA;
+
+  const scoreA = Number.isFinite(a.item.powderScore)
+    ? a.item.powderScore
+    : Number.NEGATIVE_INFINITY;
+  const scoreB = Number.isFinite(b.item.powderScore)
+    ? b.item.powderScore
+    : Number.NEGATIVE_INFINITY;
+  if (scoreB !== scoreA) return scoreB - scoreA;
+
+  return a.item.name.localeCompare(b.item.name);
+}
+
+/** Filters map pins by region preset and sorts them by forecast snow for the active window. */
+export function sortFallbackPinsByStorm(
+  pins: readonly ResortPinDatum[],
+  preset: RegionPreset,
+  snowWindow: SnowWindow,
+): ResortPinDatum[] {
+  return pins
+    .filter((pin) => matchesPreset(pin, preset))
+    .sort((a, b) => comparePinsByStorm(a, b, snowWindow));
+}
+
+/** Returns the top storm-chasing resorts in the active region and snow window. */
+export function rankMapStormLeaders(
+  pins: readonly ResortPinDatum[],
+  preset: RegionPreset,
+  snowWindow: SnowWindow,
+  limit = 5,
+): MapStormLeader[] {
+  const maxItems = Math.max(0, Math.trunc(limit));
+  if (maxItems === 0) return [];
+  return sortFallbackPinsByStorm(pins, preset, snowWindow)
+    .slice(0, maxItems)
+    .map((pin) => ({
+      slug: pin.item.slug,
+      name: pin.item.name,
+      snowCm: getSnowCmForWindow(pin.item, snowWindow),
+      powderScore: pin.item.powderScore,
+      latitude: pin.latitude,
+      longitude: pin.longitude,
+    }));
+}
+
+/** Steps a radar timeline frame index forward or backward with clean wrap-around. */
+export function stepRadarFrameIndex(
+  currentIdx: number,
+  delta: number,
+  totalFrames: number,
+): number {
+  const count = Math.trunc(totalFrames);
+  if (count <= 0) return 0;
+  const base = Number.isFinite(currentIdx) ? Math.trunc(currentIdx) : 0;
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  return (((base + step) % count) + count) % count;
+}
+
+/** Summarizes the active radar frame position and observed/nowcast phase. */
+export function summarizeRadarFrame(
+  frames: readonly RadarTimelineFrame[],
+  activeIdx: number,
+): RadarFrameSummary | null {
+  if (frames.length === 0) return null;
+  const clampedIdx = Math.max(0, Math.min(frames.length - 1, Math.trunc(activeIdx)));
+  const frame = frames[clampedIdx];
+  if (!frame) return null;
+  return {
+    positionLabel: `${clampedIdx + 1}/${frames.length}`,
+    phaseLabel: frame.isNowcast ? "Nowcast" : "Observed",
+    percent: frames.length > 1 ? Math.round((clampedIdx / (frames.length - 1)) * 100) : 100,
+  };
 }
 
 function getSkySpecification(theme: ThemeMode, is3d: boolean): SkySpecification {

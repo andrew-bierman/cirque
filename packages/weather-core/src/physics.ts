@@ -116,17 +116,25 @@ export function computeEffectiveLapseRateCPerKm(params: {
   // are warmer than the surface in a standard atmosphere and must not trigger false inversions.
   const hasGridElev = typeof params.gridElevM === "number" && Number.isFinite(params.gridElevM);
   const gridElevM = hasGridElev ? (params.gridElevM as number) : null;
-  const upperCandidates = [
-    gridElevM === null || PRESSURE_850MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M
-      ? params.temp850mbC
-      : null,
-    gridElevM === null || PRESSURE_700MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M
-      ? params.temp700mbC
-      : null,
-  ].filter((t): t is number => typeof t === "number" && Number.isFinite(t));
-  const warmestUpperC = upperCandidates.length > 0 ? Math.max(...upperCandidates) : null;
+  let warmestUpperC = Number.NEGATIVE_INFINITY;
+  if (
+    (gridElevM === null || PRESSURE_850MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M) &&
+    typeof params.temp850mbC === "number" &&
+    Number.isFinite(params.temp850mbC) &&
+    params.temp850mbC > warmestUpperC
+  ) {
+    warmestUpperC = params.temp850mbC;
+  }
+  if (
+    (gridElevM === null || PRESSURE_700MB_STANDARD_M > gridElevM + UPPER_AIR_CLEARANCE_M) &&
+    typeof params.temp700mbC === "number" &&
+    Number.isFinite(params.temp700mbC) &&
+    params.temp700mbC > warmestUpperC
+  ) {
+    warmestUpperC = params.temp700mbC;
+  }
   const inversionStrengthC =
-    warmestUpperC !== null ? Math.max(0, warmestUpperC - params.gridTempC) : 0;
+    warmestUpperC !== Number.NEGATIVE_INFINITY ? Math.max(0, warmestUpperC - params.gridTempC) : 0;
 
   if (inversionStrengthC > 0 && params.precipMm <= 0.2) {
     const invertedLapse = clamp(baseLapse + inversionStrengthC * 1.8, baseLapse, 3.5);
@@ -304,6 +312,8 @@ export interface SnowLineOptions {
   precipMm?: number;
   /** Effective atmospheric lapse rate (C/km, negative for cooling with height). */
   lapseRateCPerKm?: number;
+  /** Precomputed wet-bulb temperature (°C) for `(bandTempC, clamp(rhPct, 10, 100))`. */
+  wetBulbC?: number;
 }
 
 const BASE_MELTING_LAYER_M = 120;
@@ -319,8 +329,10 @@ export function computeSnowLineM(
   bandElevM: number,
   options?: SnowLineOptions,
 ): number {
-  const rh = clamp(finiteOr(rhPct, 70), 10, 100);
-  const wetBulbC = computeWetBulbTempC(bandTempC, rh);
+  const wetBulbC =
+    options?.wetBulbC !== undefined
+      ? options.wetBulbC
+      : computeWetBulbTempC(bandTempC, clamp(finiteOr(rhPct, 70), 10, 100));
   if (!Number.isFinite(wetBulbC) || !Number.isFinite(bandElevM)) {
     // No usable local temperature: fall back to the freezing level itself (0 if unknown)
     return Math.round(Math.max(0, finiteOr(freezingLevelM, 0)));
@@ -373,6 +385,8 @@ export function computeLearnedSlr(params: {
   precipMm: number;
   snowFraction: number;
   temp700mbC?: number | null;
+  /** Precomputed wet-bulb temperature (°C) for `(tempC, rhPct)`. */
+  wetBulbC?: number;
 }): number {
   if (!Number.isFinite(params.snowFraction) || params.snowFraction <= 0.05) return 0;
   if (!Number.isFinite(params.tempC)) return 0;
@@ -391,7 +405,8 @@ export function computeLearnedSlr(params: {
       ? params.temp700mbC
       : null;
 
-  const wetBulbC = computeWetBulbTempC(tempC, rhPct);
+  const wetBulbC =
+    params.wetBulbC !== undefined ? params.wetBulbC : computeWetBulbTempC(tempC, rhPct);
   const surfaceDgz = Math.exp(-(((tempC + 14.0) / w.dendriticSigmaC) ** 2));
 
   let effectiveDgz = surfaceDgz;
@@ -486,17 +501,13 @@ export function computePowderScore(params: {
   if (snow24hCm < 1.0) {
     return roundTo(clamp(snow24hCm * 1.5, 0, 2.0), 1);
   }
-  params = {
-    ...params,
-    snow24hCm,
-    snowOvernightCm: Math.max(0, finiteOr(params.snowOvernightCm, 0)),
-    slr: finiteOr(params.slr, 7.0),
-    windKph: Math.max(0, finiteOr(params.windKph, 0)),
-  };
-  const depthComponent = clamp((params.snow24hCm / 25) * 6.0, 0, 6.2);
-  const overnightBonus = clamp((params.snowOvernightCm / 15) * 1.4, 0, 1.5);
-  const slrComponent = clamp(((params.slr - 7.0) / 8.5) * 2.2, 0, 2.3);
-  const windPenalty = params.windKph > 40 ? clamp((params.windKph - 40) * 0.06, 0, 2.2) : 0;
+  const snowOvernightCm = Math.max(0, finiteOr(params.snowOvernightCm, 0));
+  const slr = finiteOr(params.slr, 7.0);
+  const windKph = Math.max(0, finiteOr(params.windKph, 0));
+  const depthComponent = clamp((snow24hCm / 25) * 6.0, 0, 6.2);
+  const overnightBonus = clamp((snowOvernightCm / 15) * 1.4, 0, 1.5);
+  const slrComponent = clamp(((slr - 7.0) / 8.5) * 2.2, 0, 2.3);
+  const windPenalty = windKph > 40 ? clamp((windKph - 40) * 0.06, 0, 2.2) : 0;
   const qualityBonus =
     params.snowQuality === "blower"
       ? 0.6
@@ -545,8 +556,18 @@ export function calibrateSnowRange(
   };
 }
 
+const ISO_HOUR_RE = /T(\d{1,2}):/;
+
 function parseHourFromIso(time: string): number {
-  const match = /T(\d{1,2}):/.exec(time);
+  if (time.length >= 14 && time.charCodeAt(10) === 84 && time.charCodeAt(13) === 58) {
+    const d1 = time.charCodeAt(11) - 48;
+    const d2 = time.charCodeAt(12) - 48;
+    if (d1 >= 0 && d1 <= 9 && d2 >= 0 && d2 <= 9) {
+      const hour = d1 * 10 + d2;
+      return hour >= 0 && hour <= 23 ? hour : 12;
+    }
+  }
+  const match = ISO_HOUR_RE.exec(time);
   if (!match) return 12;
   const hour = Number(match[1]);
   return hour >= 0 && hour <= 23 ? hour : 12;
@@ -558,43 +579,49 @@ function formatHourRange(startHour: number, endHour: number): string {
 }
 
 export function computeSummerMetrics(rawHourly24: HourlyPoint[]): SummerMetrics {
-  // Non-finite samples must not poison sums/maxima (NaN would leak into trailScore).
-  const hourly24 = rawHourly24.map((pt) => ({
-    ...pt,
-    precipMm: Math.max(0, finiteOr(pt.precipMm, 0)),
-    windGustKph: Math.max(0, finiteOr(pt.windGustKph, 0)),
-    tempC: finiteOr(pt.tempC, 10),
-    snowfallCm: Math.max(0, finiteOr(pt.snowfallCm, 0)),
-    precipProbPct: clamp(finiteOr(pt.precipProbPct, 0), 0, 100),
-    cloudCoverPct: clamp(finiteOr(pt.cloudCoverPct, 0), 0, 100),
-  }));
-  const precip24hMm = roundTo(
-    hourly24.reduce((sum, pt) => sum + pt.precipMm, 0),
-    1,
-  );
-  const peakGust24hKph = roundTo(
-    hourly24.length > 0 ? Math.max(...hourly24.map((pt) => pt.windGustKph)) : 0,
-    1,
-  );
-  const avgTemp24h =
-    hourly24.length > 0
-      ? hourly24.reduce((sum, pt) => sum + pt.tempC, 0) / hourly24.length
-      : 10;
-  const maxPrecipHourMm =
-    hourly24.length > 0 ? Math.max(...hourly24.map((pt) => pt.precipMm)) : 0;
-  const totalSnow24hCm = hourly24.reduce((sum, pt) => sum + pt.snowfallCm, 0);
+  // Single-pass scan sanitizing non-finite samples without cloning HourlyPoint objects.
+  const len = rawHourly24.length;
+  let precipSum = 0;
+  let maxGust = 0;
+  let tempSum = 0;
+  let maxPrecipHourMm = 0;
+  let totalSnow24hCm = 0;
+  let maxAfternoonPrecipMm = 0;
+  let maxAfternoonProbPct = 0;
+  let maxAfternoonCloudPct = 0;
+  let minConvectiveHour = 24;
+  let maxConvectiveHour = -1;
 
-  const afternoonHours = hourly24.filter((pt) => {
+  for (let i = 0; i < len; i++) {
+    const pt = rawHourly24[i]!;
+    const precipMm = Math.max(0, finiteOr(pt.precipMm, 0));
+    const windGustKph = Math.max(0, finiteOr(pt.windGustKph, 0));
+    const tempC = finiteOr(pt.tempC, 10);
+    const snowfallCm = Math.max(0, finiteOr(pt.snowfallCm, 0));
+    const precipProbPct = clamp(finiteOr(pt.precipProbPct, 0), 0, 100);
+    const cloudCoverPct = clamp(finiteOr(pt.cloudCoverPct, 0), 0, 100);
+
+    precipSum += precipMm;
+    if (windGustKph > maxGust) maxGust = windGustKph;
+    tempSum += tempC;
+    if (precipMm > maxPrecipHourMm) maxPrecipHourMm = precipMm;
+    totalSnow24hCm += snowfallCm;
+
     const h = parseHourFromIso(pt.time);
-    return h >= 11 && h <= 18;
-  });
+    if (h >= 11 && h <= 18) {
+      if (precipMm > maxAfternoonPrecipMm) maxAfternoonPrecipMm = precipMm;
+      if (precipProbPct > maxAfternoonProbPct) maxAfternoonProbPct = precipProbPct;
+      if (cloudCoverPct > maxAfternoonCloudPct) maxAfternoonCloudPct = cloudCoverPct;
+      if (precipMm >= 0.3 || precipProbPct >= 45) {
+        if (h < minConvectiveHour) minConvectiveHour = h;
+        if (h > maxConvectiveHour) maxConvectiveHour = h;
+      }
+    }
+  }
 
-  const maxAfternoonPrecipMm =
-    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.precipMm)) : 0;
-  const maxAfternoonProbPct =
-    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.precipProbPct)) : 0;
-  const maxAfternoonCloudPct =
-    afternoonHours.length > 0 ? Math.max(...afternoonHours.map((pt) => pt.cloudCoverPct)) : 0;
+  const precip24hMm = roundTo(precipSum, 1);
+  const peakGust24hKph = roundTo(maxGust, 1);
+  const avgTemp24h = len > 0 ? tempSum / len : 10;
 
   let lightningRisk: LightningRisk = "low";
   if (
@@ -613,13 +640,8 @@ export function computeSummerMetrics(rawHourly24: HourlyPoint[]): SummerMetrics 
 
   let convectiveWindow = "Clear / Low afternoon risk";
   if (lightningRisk !== "low") {
-    const convectiveHours = afternoonHours
-      .filter((pt) => pt.precipMm >= 0.3 || pt.precipProbPct >= 45)
-      .map((pt) => parseHourFromIso(pt.time));
-    if (convectiveHours.length > 0) {
-      const startHour = Math.min(...convectiveHours);
-      const endHour = Math.min(23, Math.max(...convectiveHours) + 1);
-      convectiveWindow = formatHourRange(startHour, endHour);
+    if (maxConvectiveHour >= 0) {
+      convectiveWindow = formatHourRange(minConvectiveHour, Math.min(23, maxConvectiveHour + 1));
     } else {
       convectiveWindow = "13:00–17:00";
     }

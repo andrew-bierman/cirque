@@ -54,13 +54,14 @@ struct StormRankingFilterTests {
     func diacriticInsensitiveQuery() {
         let items = [
             makeItem(slug: "are-sweden", name: "Åre", region: "Jämtland", country: "SE"),
-            makeItem(slug: "alta", name: "Alta Ski Area", region: "Utah Wasatch", country: "US"),
+            makeItem(slug: "snowbird", name: "Snowbird", region: "Utah Wasatch", country: "US"),
             makeItem(slug: "niseko", name: "Niseko United", region: "Hokkaido", country: "JP")
         ]
 
         #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "are", favorites: []).map(\.slug) == ["are-sweden"])
+        #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "jamtland", favorites: []).map(\.slug) == ["are-sweden"])
         #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "  HOKKAIDO ", favorites: []).map(\.slug) == ["niseko"])
-        #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "utah", favorites: []).map(\.slug) == ["alta"])
+        #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "utah", favorites: []).map(\.slug) == ["snowbird"])
         #expect(StormRankingFilter.filterAndSort(items: items, region: .all, sort: .snow7d, query: "missing", favorites: []).isEmpty)
     }
 

@@ -14,19 +14,23 @@ import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { type LegacyColumnDef, legacyCreateColumnHelper } from "@tanstack/react-table/legacy";
 import { Link } from "@tanstack/react-router";
-import { Bookmark } from "lucide-react";
+import { Bookmark, Check, Columns3 } from "lucide-react";
 
 const columnHelper = legacyCreateColumnHelper<CompareResortItem>();
 
 export function buildCompareColumns({
   savedCuratedSlugs,
+  pinnedSlugs,
   unit,
   onToggleSaveMountain,
+  onTogglePinCompare,
   now,
 }: {
   savedCuratedSlugs: ReadonlySet<string>;
+  pinnedSlugs: ReadonlySet<string>;
   unit: UnitSystem;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
+  onTogglePinCompare: (slug: string) => void;
   now: number | null;
 }): LegacyColumnDef<CompareResortItem>[] {
   return [
@@ -36,9 +40,10 @@ export function buildCompareColumns({
       cell: ({ row }) => {
         const item = row.original;
         const isSaved = savedCuratedSlugs.has(item.slug);
+        const isPinned = pinnedSlugs.has(item.slug);
         const oldLabel = getOldRankingLabel(item, now);
         return (
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label={`Save ${item.name} locally`}
@@ -64,6 +69,29 @@ export function buildCompareColumns({
                 className={cn("h-3.5 w-3.5", isSaved && "fill-current")}
                 aria-hidden="true"
               />
+            </button>
+            <button
+              type="button"
+              aria-label={`Compare ${item.name} side-by-side`}
+              aria-pressed={isPinned}
+              title={
+                isPinned
+                  ? "Pinned in head-to-head comparison"
+                  : "Pin to head-to-head comparison"
+              }
+              onClick={() => onTogglePinCompare(item.slug)}
+              className={cn(
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier",
+                isPinned
+                  ? "border-glacier/45 bg-glacier-soft text-glacier"
+                  : "border-transparent text-ink-muted hover:border-border-strong hover:bg-surface-subtle hover:text-ink",
+              )}
+            >
+              {isPinned ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </button>
             <Link
               to="/forecast/$slug"

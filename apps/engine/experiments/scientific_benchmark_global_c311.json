@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-30T02:46:37.032510+00:00",
+  "baseline_g310": {
+    "v4": {
+      "n": 11886,
+      "crps_cm": 3.2678,
+      "mae_cm": 4.9142,
+      "rmse_cm": 8.4602,
+      "bias_cm": -1.7056,
+      "brier_6in": 0.1224,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8077
+    },
+    "v5": {
+      "n": 15074,
+      "crps_cm": 3.0982,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8101
+    },
+    "v6": {
+      "n": 15074,
+      "crps_cm": 3.0982,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.8101
+    },
+    "v7": {
+      "n": 15160,
+      "crps_cm": 3.1346,
+      "mae_cm": 4.738,
+      "rmse_cm": 8.0574,
+      "bias_cm": -1.6242,
+      "brier_6in": 0.1169,
+      "brier_12in": 0.035,
+      "coverage_80pct": 0.8086
+    }
+  },
+  "promote_vs_g310": true,
+  "best_tag": "g310_ha0.21",
+  "candidate_g311": {
+    "v4": {
+      "n": 11886,
+      "crps_cm": 3.2677,
+      "mae_cm": 4.9142,
+      "rmse_cm": 8.4602,
+      "bias_cm": -1.7056,
+      "brier_6in": 0.1224,
+      "brier_12in": 0.039,
+      "coverage_80pct": 0.8075
+    },
+    "v5": {
+      "n": 15074,
+      "crps_cm": 3.0981,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.81
+    },
+    "v6": {
+      "n": 15074,
+      "crps_cm": 3.0981,
+      "mae_cm": 4.6968,
+      "rmse_cm": 7.9272,
+      "bias_cm": -1.5719,
+      "brier_6in": 0.1158,
+      "brier_12in": 0.0342,
+      "coverage_80pct": 0.81
+    },
+    "v7": {
+      "n": 15160,
+      "crps_cm": 3.1345,
+      "mae_cm": 4.738,
+      "rmse_cm": 8.0574,
+      "bias_cm": -1.6242,
+      "brier_6in": 0.1169,
+      "brier_12in": 0.035,
+      "coverage_80pct": 0.8084
+    }
+  },
+  "dm_v7_vs_g310": {
+    "dm_stat": -1.544,
+    "p_value": 0.12431425196563871,
+    "mean_diff": -9e-05,
+    "n_days": 184
+  },
+  "artifact_kb": 256.97
+}

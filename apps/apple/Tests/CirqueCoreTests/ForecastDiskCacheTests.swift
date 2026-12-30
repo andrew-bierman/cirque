@@ -207,4 +207,52 @@ struct ForecastDiskCacheTests {
 
         #expect(await box.cache.loadForecast(for: "alta")?.cachedAt == cachedAt)
     }
+
+    @Test("Evicts oldest forecast entries past maxForecastEntries without touching dashboards")
+    func evictsOldestForecastEntriesPastCapacity() async throws {
+        let box = Sandbox()
+        defer { box.remove() }
+        let bounded = ForecastDiskCache(directoryURL: box.directory, maxForecastEntries: 2)
+
+        let alta = try forecast(slug: "alta", name: "Alta")
+        let snowbird = try forecast(slug: "snowbird", name: "Snowbird")
+        let brighton = try forecast(slug: "brighton", name: "Brighton")
+        let board = try dashboard(from: alta, resortCount: 3)
+
+        try await bounded.saveDashboard(board, cachedAt: cachedAt)
+        try await bounded.saveForecast(alta, for: "alta", cachedAt: cachedAt)
+        // Pin an older modification date on Alta so eviction order is deterministic.
+        try FileManager.default.setAttributes(
+            [.modificationDate: cachedAt.addingTimeInterval(-3600)],
+            ofItemAtPath: box.file("forecast-alta.json").path
+        )
+        try await bounded.saveForecast(snowbird, for: "snowbird", cachedAt: cachedAt.addingTimeInterval(60))
+        try await bounded.saveForecast(brighton, for: "brighton", cachedAt: cachedAt.addingTimeInterval(120))
+
+        #expect(await bounded.loadForecast(for: "alta") == nil)
+        #expect(await bounded.loadForecast(for: "snowbird")?.forecast == snowbird)
+        #expect(await bounded.loadForecast(for: "brighton")?.forecast == brighton)
+        #expect(await bounded.loadDashboard()?.dashboard == board)
+    }
+
+    @Test("pruneExpiredForecasts removes stale and corrupt forecast files while keeping fresh ones and dashboards")
+    func prunesExpiredAndCorruptForecasts() async throws {
+        let box = Sandbox()
+        defer { box.remove() }
+        let alta = try forecast(slug: "alta", name: "Alta")
+        let snowbird = try forecast(slug: "snowbird", name: "Snowbird")
+        let board = try dashboard(from: alta, resortCount: 3)
+
+        let now = cachedAt.addingTimeInterval(7200)
+        try await box.cache.saveDashboard(board, cachedAt: cachedAt)
+        try await box.cache.saveForecast(alta, for: "alta", cachedAt: cachedAt) // 2h old -> expired under 1h TTL
+        try await box.cache.saveForecast(snowbird, for: "snowbird", cachedAt: now.addingTimeInterval(-600)) // 10m old -> fresh
+        try Data([0xDE, 0xAD]).write(to: box.file("forecast-corrupt.json"))
+
+        let removed = await box.cache.pruneExpiredForecasts(maxAge: 3600, now: now)
+        #expect(removed == 2)
+        #expect(await box.cache.loadForecast(for: "alta") == nil)
+        #expect(await box.cache.loadForecast(for: "snowbird")?.forecast == snowbird)
+        #expect(await box.cache.loadDashboard()?.dashboard == board)
+    }
 }

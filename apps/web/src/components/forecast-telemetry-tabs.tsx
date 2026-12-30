@@ -9,7 +9,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AlertsSource } from "@/lib/data-source";
 import type { ForecastHorizon } from "@/lib/hourly";
+import {
+  type TelemetryGlanceItem,
+  type TelemetryGlanceTone,
+  type TelemetryTabKey,
+  buildTelemetryGlance,
+} from "@/lib/telemetry-summary";
 import type { UnitSystem } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import type {
   BandForecast,
   ElevationBandKey,
@@ -34,7 +41,62 @@ export interface ForecastTelemetryTabsProps {
   onHorizonChange: (horizon: ForecastHorizon) => void;
 }
 
-type TelemetryTabKey = "models" | "snowpack" | "wind" | "physics";
+const GLANCE_DOT_TONE: Record<TelemetryGlanceTone, string> = {
+  default: "bg-ink-muted",
+  glacier: "bg-glacier",
+  alpine: "bg-alpine",
+  amber: "bg-amber",
+  rose: "bg-rose",
+};
+
+function TelemetryGlanceStrip({
+  items,
+  activeTab,
+  onSelectTab,
+}: {
+  items: readonly TelemetryGlanceItem[];
+  activeTab: TelemetryTabKey;
+  onSelectTab: (tab: TelemetryTabKey) => void;
+}) {
+  return (
+    <div
+      data-testid="telemetry-glance-strip"
+      className="grid grid-cols-2 gap-2 border-b border-border/70 bg-surface-subtle/30 px-5 py-3 sm:px-6 lg:grid-cols-4"
+    >
+      {items.map((item) => {
+        const isActive = item.tab === activeTab;
+        return (
+          <button
+            key={item.tab}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => onSelectTab(item.tab)}
+            className={cn(
+              "flex min-w-0 cursor-pointer flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+              isActive
+                ? "border-glacier/50 bg-glacier-soft/60"
+                : "border-border/70 bg-surface hover:border-border-strong hover:bg-surface-subtle/60",
+            )}
+          >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+              <span
+                aria-hidden="true"
+                className={cn("h-1.5 w-1.5 shrink-0 rounded-full", GLANCE_DOT_TONE[item.tone])}
+              />
+              <span>{item.label}</span>
+            </span>
+            <span className="mt-0.5 w-full truncate text-xs font-semibold text-ink tabular-nums">
+              {item.primary}
+            </span>
+            <span className="w-full truncate text-[11px] text-ink-secondary tabular-nums">
+              {item.secondary}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const TELEMETRY_TABS: ReadonlyArray<{
   value: TelemetryTabKey;
@@ -109,6 +171,32 @@ export function ForecastTelemetryTabs({
     };
   }, [band.currentWindKph, band.elevationM, band.hourly]);
 
+  const glanceItems = useMemo(
+    () =>
+      buildTelemetryGlance({
+        forecast,
+        band,
+        unit,
+        observations,
+        observationsLoading,
+        observationsError,
+        alerts,
+        totalSwe48hMm,
+        peakGust48hKph,
+      }),
+    [
+      alerts,
+      band,
+      forecast,
+      observations,
+      observationsError,
+      observationsLoading,
+      peakGust48hKph,
+      totalSwe48hMm,
+      unit,
+    ],
+  );
+
   return (
     <Card className="rounded-3xl">
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TelemetryTabKey)}>
@@ -130,6 +218,12 @@ export function ForecastTelemetryTabs({
             ))}
           </TabsList>
         </CardHeader>
+
+        <TelemetryGlanceStrip
+          items={glanceItems}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+        />
 
         <CardContent className="pt-6">
           <TabsContent value="models" className="space-y-8">

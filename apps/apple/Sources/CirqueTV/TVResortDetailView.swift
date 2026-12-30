@@ -106,10 +106,45 @@ struct TVResortDetailView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            if !forecast.briefing.bestWindow.isEmpty {
+                Label("Best window: \(CirqueUnits.formatText(forecast.briefing.bestWindow, unit: unit))", systemImage: "clock")
+                    .font(.callout)
+                    .foregroundStyle(.cyan)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tvFocusablePanel()
+        .tvFocusablePanel(tint: forecast.briefing.powderDayAlert ? .cyan : nil)
         .accessibilityElement(children: .combine)
+
+        let activeAlerts = store.selectedResortSlug == slug ? store.activeAlerts() : []
+        if !activeAlerts.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Active Weather Alerts", systemImage: "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(tvAlertColor(activeAlerts[0].severity))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(activeAlerts) { alert in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(alert.event)
+                                .font(.headline)
+                                .foregroundStyle(tvAlertColor(alert.severity))
+                            Spacer()
+                            Text(alert.severity.displayName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(tvAlertColor(alert.severity))
+                        }
+                        Text(alert.headline)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .tvFocusablePanel(tint: tvAlertColor(alert.severity))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .focusSection()
+        }
 
         TVMetricGrid {
             TVMetricBlock(
@@ -127,6 +162,13 @@ struct TVResortDetailView: View {
                 spokenTitle: "Snow in the next 7 days",
                 spokenValue: TVDashboardModel.spokenSnowRange(band.snow7d, unit: unit)
             )
+            TVMetricBlock(
+                title: "Powder Score",
+                value: String(format: "%.1f / 10", band.powderScore),
+                spokenValue: String(format: "%.1f out of 10, %@", band.powderScore, band.snowQuality.displayName)
+            )
+            TVMetricBlock(title: "Snow Quality", value: band.snowQuality.displayName)
+            TVMetricBlock(title: "Wind Hold", value: forecast.briefing.windHoldRisk.displayName)
             TVMetricBlock(title: "Temp", value: store.formatTemp(band.currentTempC), spokenTitle: "Temperature")
             TVMetricBlock(title: "Wind", value: store.formatWind(band.currentWindKph))
             TVMetricBlock(title: "Elevation", value: store.formatElevation(band.elevationM))
@@ -206,6 +248,14 @@ struct TVResortDetailView: View {
         guard !store.isLoading else { return }
         Task { await store.selectResort(slug) }
     }
+
+    private func tvAlertColor(_ severity: AlertSeverity) -> Color {
+        switch severity {
+        case .extreme, .severe: .red
+        case .moderate: .orange
+        case .minor, .unknown: .yellow
+        }
+    }
 }
 
 private struct TVMetricGrid<Content: View>: View {
@@ -251,12 +301,13 @@ private struct TVMetricBlock: View {
 
 private extension View {
     /// tvOS scrolls only by moving focus, so read-only content has to be focusable to be reachable.
-    func tvFocusablePanel() -> some View {
-        modifier(TVFocusablePanel())
+    func tvFocusablePanel(tint: Color? = nil) -> some View {
+        modifier(TVFocusablePanel(tint: tint))
     }
 }
 
 private struct TVFocusablePanel: ViewModifier {
+    let tint: Color?
     @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
@@ -265,7 +316,14 @@ private struct TVFocusablePanel: ViewModifier {
 
         Group {
             if #available(tvOS 26.0, *) {
-                padded.glassEffect(isFocused ? .regular.interactive() : .regular, in: shape)
+                padded.glassEffect(resolvedGlass, in: shape)
+            } else if let tint {
+                padded
+                    .background(tint.opacity(isFocused ? 0.24 : 0.14), in: shape)
+                    .background(
+                        isFocused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.ultraThinMaterial),
+                        in: shape
+                    )
             } else {
                 padded.background(
                     isFocused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.ultraThinMaterial),
@@ -275,5 +333,17 @@ private struct TVFocusablePanel: ViewModifier {
         }
         .focusable()
         .focused($isFocused)
+    }
+
+    @available(tvOS 26.0, *)
+    private var resolvedGlass: Glass {
+        var glass: Glass = .regular
+        if let tint {
+            glass = glass.tint(tint.opacity(0.32))
+        }
+        if isFocused {
+            glass = glass.interactive()
+        }
+        return glass
     }
 }
