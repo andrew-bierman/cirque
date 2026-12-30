@@ -70,7 +70,73 @@ public enum PowderAlertEngine: Sendable {
         forecasts: [ForecastResponse],
         rules: [PowderAlertRule]
     ) -> [PowderAlertMatch] {
-        forecasts.flatMap { evaluate(forecast: $0, rules: rules) }
+        guard !forecasts.isEmpty, !rules.isEmpty else { return [] }
+        let indexedEnabled: [(index: Int, rule: PowderAlertRule)] = rules.enumerated().compactMap { index, rule in
+            rule.isEnabled ? (index, rule) : nil
+        }
+        guard !indexedEnabled.isEmpty else { return [] }
+
+        if forecasts.count == 1 {
+            let forecast = forecasts[0]
+            return indexedEnabled.compactMap { matches(forecast: forecast, rule: $0.rule) }
+        }
+
+        var globalRules: [(index: Int, rule: PowderAlertRule)] = []
+        var bySlug: [String: [(index: Int, rule: PowderAlertRule)]] = [:]
+        for item in indexedEnabled {
+            if let slug = item.rule.resortSlug, !slug.isEmpty {
+                bySlug[slug, default: []].append(item)
+            } else {
+                globalRules.append(item)
+            }
+        }
+
+        var allMatches: [PowderAlertMatch] = []
+        for forecast in forecasts {
+            let specific = bySlug[forecast.resortSlug]
+            if let specific, !globalRules.isEmpty {
+                var globalIndex = 0
+                var specificIndex = 0
+                while globalIndex < globalRules.count && specificIndex < specific.count {
+                    if globalRules[globalIndex].index < specific[specificIndex].index {
+                        if let match = matches(forecast: forecast, rule: globalRules[globalIndex].rule) {
+                            allMatches.append(match)
+                        }
+                        globalIndex += 1
+                    } else {
+                        if let match = matches(forecast: forecast, rule: specific[specificIndex].rule) {
+                            allMatches.append(match)
+                        }
+                        specificIndex += 1
+                    }
+                }
+                while globalIndex < globalRules.count {
+                    if let match = matches(forecast: forecast, rule: globalRules[globalIndex].rule) {
+                        allMatches.append(match)
+                    }
+                    globalIndex += 1
+                }
+                while specificIndex < specific.count {
+                    if let match = matches(forecast: forecast, rule: specific[specificIndex].rule) {
+                        allMatches.append(match)
+                    }
+                    specificIndex += 1
+                }
+            } else if let specific {
+                for item in specific {
+                    if let match = matches(forecast: forecast, rule: item.rule) {
+                        allMatches.append(match)
+                    }
+                }
+            } else if !globalRules.isEmpty {
+                for item in globalRules {
+                    if let match = matches(forecast: forecast, rule: item.rule) {
+                        allMatches.append(match)
+                    }
+                }
+            }
+        }
+        return allMatches
     }
 
     public static func matches(

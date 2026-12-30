@@ -100,6 +100,11 @@ struct LocalCacheTests {
 
         let stagingReader = SharingLocalCache(directory: stagingDir)
         #expect(stagingReader.load(ForecastResponse.self, for: .forecast(slug: "alta")) == nil)
+
+        // Hex digest produces exact 64-char lowercase SHA-256 hex matching CryptoKit
+        let expectedAltaHex = "478cc1059b7388321171a98818ed72a30efbaffce88babc25ad2853df4c7de11"
+        #expect(CacheHexDigest.sha256Hex("alta") == expectedAltaHex)
+        #expect(CacheKey.forecast(slug: "alta").fileName == "forecast-\(expectedAltaHex).json")
     }
 
     @Test("Corrupt JSON, stale schema envelopes, and fallback forecasts are ignored and evicted")

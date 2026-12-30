@@ -130,4 +130,29 @@ struct PowderAlertEngineTests {
         let decoded = try JSONDecoder().decode([PowderAlertRule].self, from: JSONEncoder().encode(rules))
         #expect(decoded == rules)
     }
+
+    @Test("Multi-forecast indexed evaluation preserves exact rule ordering across global and targeted rules")
+    func multiForecastPreservesExactRuleOrder() throws {
+        let alta = try forecast(slug: "alta", name: "Alta Ski Area")
+        let snowbird = try forecast(slug: "snowbird", name: "Snowbird")
+        let brighton = try forecast(slug: "brighton", name: "Brighton")
+
+        let r0 = PowderAlertRule(resortSlug: "alta", preferredBand: .base, minSnow24hCm: 10, minPowderScore: 7)
+        let r1 = PowderAlertRule(resortSlug: nil, preferredBand: .mid, minSnow24hCm: 15, minPowderScore: 8)
+        let r2 = PowderAlertRule(resortSlug: "snowbird", preferredBand: .summit, minSnow24hCm: 20, minPowderScore: 8.5)
+        let r3 = PowderAlertRule(resortSlug: "alta", preferredBand: .summit, minSnow24hCm: 20, minPowderScore: 8.5)
+        let r4Disabled = PowderAlertRule(resortSlug: nil, preferredBand: .base, minSnow24hCm: 0, minPowderScore: 0, isEnabled: false)
+        let r5 = PowderAlertRule(resortSlug: "", preferredBand: .summit, minSnow24hCm: 20, minPowderScore: 8.5)
+
+        let rules = [r0, r1, r2, r3, r4Disabled, r5]
+        let forecasts = [alta, snowbird, brighton]
+
+        let batched = PowderAlertEngine.evaluate(forecasts: forecasts, rules: rules)
+        let reference = forecasts.flatMap { PowderAlertEngine.evaluate(forecast: $0, rules: rules) }
+
+        #expect(batched == reference)
+        #expect(batched.filter { $0.resortSlug == "alta" }.map(\.rule.id) == [r0.id, r1.id, r3.id, r5.id])
+        #expect(batched.filter { $0.resortSlug == "snowbird" }.map(\.rule.id) == [r1.id, r2.id, r5.id])
+        #expect(batched.filter { $0.resortSlug == "brighton" }.map(\.rule.id) == [r1.id, r5.id])
+    }
 }

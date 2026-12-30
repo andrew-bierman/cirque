@@ -32,8 +32,24 @@ public enum CacheKey: Hashable, Sendable {
     }
 
     private static func digest(_ input: String) -> String {
-        let hash = SHA256.hash(data: Data(input.utf8))
-        return hash.map { String(format: "%02x", $0) }.joined()
+        CacheHexDigest.sha256Hex(input)
+    }
+}
+
+enum CacheHexDigest {
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    static func sha256Hex(_ input: String) -> String {
+        let digest = SHA256.hash(data: Data(input.utf8))
+        return String(unsafeUninitializedCapacity: 64) { buffer in
+            var index = 0
+            for byte in digest {
+                buffer[index] = hexDigits[Int(byte >> 4)]
+                buffer[index + 1] = hexDigits[Int(byte & 0x0F)]
+                index += 2
+            }
+            return 64
+        }
     }
 }
 
@@ -133,9 +149,7 @@ public final class SharingLocalCache: LocalCache, Sendable {
     }
 
     static func defaultDirectory(root: URL, baseURL: URL) -> URL {
-        let originHash = SHA256.hash(data: Data(baseURL.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        let originHash = CacheHexDigest.sha256Hex(baseURL.absoluteString)
         return root
             .appending(path: originHash, directoryHint: .isDirectory)
             .appending(path: "v\(schemaVersion)", directoryHint: .isDirectory)
