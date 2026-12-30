@@ -152,26 +152,61 @@ struct TVResortDetailView: View {
                 spokenTitle: "Snow in the next 24 hours",
                 spokenValue: TVDashboardModel.spokenSnowRange(band.snow24h, unit: unit)
             )
+            .equatable()
             TVMetricBlock(
                 title: "48h Snow", value: store.formatSnowRange(band.snow48h),
                 spokenTitle: "Snow in the next 48 hours",
                 spokenValue: TVDashboardModel.spokenSnowRange(band.snow48h, unit: unit)
             )
+            .equatable()
             TVMetricBlock(
                 title: "7d Snow", value: store.formatSnowRange(band.snow7d),
                 spokenTitle: "Snow in the next 7 days",
                 spokenValue: TVDashboardModel.spokenSnowRange(band.snow7d, unit: unit)
             )
+            .equatable()
             TVMetricBlock(
                 title: "Powder Score",
                 value: String(format: "%.1f / 10", band.powderScore),
                 spokenValue: String(format: "%.1f out of 10, %@", band.powderScore, band.snowQuality.displayName)
             )
+            .equatable()
             TVMetricBlock(title: "Snow Quality", value: band.snowQuality.displayName)
+                .equatable()
             TVMetricBlock(title: "Wind Hold", value: forecast.briefing.windHoldRisk.displayName)
+                .equatable()
             TVMetricBlock(title: "Temp", value: store.formatTemp(band.currentTempC), spokenTitle: "Temperature")
+                .equatable()
             TVMetricBlock(title: "Wind", value: store.formatWind(band.currentWindKph))
+                .equatable()
             TVMetricBlock(title: "Elevation", value: store.formatElevation(band.elevationM))
+                .equatable()
+        }
+
+        let stormWaves = StormWaveAnalyzer.detectWaves(in: band.hourly)
+        if !stormWaves.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Storm Waves", systemImage: "cloud.snow.fill")
+                    .font(.title2)
+                    .foregroundStyle(.cyan)
+                    .accessibilityAddTraits(.isHeader)
+                TVMetricGrid {
+                    ForEach(stormWaves.prefix(3)) { wave in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(store.formatSnow(wave.totalSnowCm, decimals: 1))
+                                .font(.title3.bold().monospacedDigit())
+                                .foregroundStyle(.cyan)
+                            Text("\(wave.durationHours)h pulse • peak \(store.formatSnow(wave.peakRateCmPerHour, decimals: 1))/h")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .tvFocusablePanel(tint: wave.isMajor ? .cyan : nil)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .focusSection()
         }
 
         if !band.daily.isEmpty {
@@ -273,11 +308,23 @@ private struct TVMetricGrid<Content: View>: View {
     }
 }
 
-private struct TVMetricBlock: View {
+private struct TVMetricBlock: View, Equatable {
     let title: String
     let value: String
-    var spokenTitle: String?
-    var spokenValue: String?
+    let spokenTitle: String?
+    let spokenValue: String?
+
+    init(
+        title: String,
+        value: String,
+        spokenTitle: String? = nil,
+        spokenValue: String? = nil
+    ) {
+        self.title = title
+        self.value = value
+        self.spokenTitle = spokenTitle
+        self.spokenValue = spokenValue
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -307,6 +354,7 @@ private extension View {
 }
 
 private struct TVFocusablePanel: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let tint: Color?
     @FocusState private var isFocused: Bool
 
@@ -315,7 +363,9 @@ private struct TVFocusablePanel: ViewModifier {
         let padded = content.padding(20)
 
         Group {
-            if #available(tvOS 26.0, *) {
+            if reduceTransparency {
+                opaquePanel(padded, in: shape)
+            } else if #available(tvOS 26.0, *) {
                 padded.glassEffect(resolvedGlass, in: shape)
             } else if let tint {
                 padded
@@ -333,6 +383,21 @@ private struct TVFocusablePanel: ViewModifier {
         }
         .focusable()
         .focused($isFocused)
+    }
+
+    @ViewBuilder
+    private func opaquePanel(_ content: some View, in shape: RoundedRectangle) -> some View {
+        let fill = isFocused ? Color(uiColor: .gray) : Color(uiColor: .darkGray)
+        if let tint {
+            content
+                .background(tint.opacity(isFocused ? 0.34 : 0.22), in: shape)
+                .background(fill, in: shape)
+                .overlay(shape.strokeBorder(tint.opacity(isFocused ? 0.85 : 0.45), lineWidth: isFocused ? 2 : 1))
+        } else {
+            content
+                .background(fill, in: shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(isFocused ? 0.55 : 0.20), lineWidth: isFocused ? 2 : 1))
+        }
     }
 
     @available(tvOS 26.0, *)

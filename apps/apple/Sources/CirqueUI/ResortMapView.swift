@@ -178,9 +178,11 @@ public struct ResortMapView: View {
                     VStack(spacing: 3) {
                         Label(point.name, systemImage: "mappin.circle.fill")
                             .font(.caption2.weight(.bold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .cirqueGlassSurface(in: Capsule(), tint: .indigo)
+                            .cirqueGlassSurface(in: Capsule(), tint: .indigo, tintOpacity: 0.85)
                             .foregroundStyle(.white)
                     }
                 }
@@ -554,6 +556,8 @@ private struct ResortMapPinBadge: View, Equatable {
                 if isSelected {
                     Text(resortName)
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -575,14 +579,19 @@ private struct ResortMapPinBadge: View, Equatable {
             Text(snowText)
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
             if !isCompact, let scoreText {
                 Text(scoreText)
                     .font(.caption2.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(.black.opacity(0.22), in: Capsule())
             }
         }
+        .fixedSize()
         .foregroundStyle(.white)
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -591,7 +600,8 @@ private struct ResortMapPinBadge: View, Equatable {
         if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
             content.cirqueGlassSurface(
                 in: Capsule(),
-                tint: scoreColor.opacity(isSelected ? 0.92 : 0.82),
+                tint: scoreColor,
+                tintOpacity: isSelected ? 0.92 : 0.82,
                 interactive: true
             )
         } else {
