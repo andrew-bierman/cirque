@@ -303,12 +303,14 @@ function AtmosphericChartLegend({
   tempUnit,
   windUnit,
   stats,
+  hourCount,
 }: {
   mode: AtmosphericMode;
   unit: UnitSystem;
   tempUnit: string;
   windUnit: string;
   stats: AtmosphericStats;
+  hourCount: number;
 }) {
   if (mode === "temp") {
     return (
@@ -329,6 +331,9 @@ function AtmosphericChartLegend({
         </div>
         <span className="font-medium text-ink-secondary tabular-nums">
           48h range: {formatTemp(stats.minTempC, unit)} to {formatTemp(stats.maxTempC, unit)}
+          {stats.coldestLabel &&
+            ` • Coldest chill: ${formatTemp(stats.minApparentTempC, unit)} (${stats.coldestLabel})`}
+          {hourCount > 0 && ` • ${stats.freezingHours}/${hourCount}h ≤ ${unit === "imperial" ? "32°F" : "0°C"}`}
           {stats.snowLineCrossesBand && " • Snow line crosses elevation"}
         </span>
       </div>
@@ -353,7 +358,12 @@ function AtmosphericChartLegend({
       </div>
       <span className="font-medium text-ink-secondary tabular-nums">
         Peak 48h gust: {formatWind(stats.peakGustKph, unit)}
-        {stats.windHoldHours > 0 && ` • ${stats.windHoldHours}h above hold`}
+        {stats.peakGustLabel && ` (${stats.peakGustLabel})`}
+        {stats.windHoldHours > 0
+          ? ` • ${stats.windHoldHours}h above hold`
+          : hourCount > 0
+            ? " • Below hold all 48h"
+            : ""}
       </span>
     </div>
   );
@@ -441,6 +451,7 @@ export function AtmosphericChart({
         tempUnit={tempUnit}
         windUnit={windUnit}
         stats={stats}
+        hourCount={data.length}
       />
 
       <ChartDataTable

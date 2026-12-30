@@ -1,11 +1,13 @@
 import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { ChartDataTable } from "@/components/chart-data-table";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   BAND_LABELS,
   type BandBarDatum,
   type DensityDatum,
+  type DensityQualityTier,
   buildDensitySeries,
   buildElevationBandSeries,
 } from "@/lib/chart-metrics";
@@ -364,6 +366,55 @@ const DensitySlrChartCanvas = memo(function DensitySlrChartCanvas({
   );
 });
 
+const DENSITY_TIER_VARIANT: Record<DensityQualityTier, BadgeVariant> = {
+  Blower: "glacier",
+  "Dry Powder": "alpine",
+  Balanced: "glacier",
+  Dense: "amber",
+};
+
+function DensityHighlights({
+  densityTier,
+  peakSlr,
+  peakSlrLabel,
+  wettestHourMm,
+  wettestHourLabel,
+  unit,
+}: {
+  densityTier: DensityQualityTier | null;
+  peakSlr: number | null;
+  peakSlrLabel: string | null;
+  wettestHourMm: number;
+  wettestHourLabel: string | null;
+  unit: UnitSystem;
+}) {
+  if (!densityTier && peakSlr === null && wettestHourMm <= 0) {
+    return null;
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-secondary tabular-nums">
+      {densityTier && (
+        <Badge variant={DENSITY_TIER_VARIANT[densityTier]} className="text-[11px]">
+          {densityTier} crystals
+        </Badge>
+      )}
+      {peakSlr !== null && peakSlrLabel && (
+        <span>
+          Peak ratio: <strong className="font-medium text-ink">{formatSlr(peakSlr)}</strong> (
+          {peakSlrLabel})
+        </span>
+      )}
+      {wettestHourMm > 0 && wettestHourLabel && (
+        <span>
+          Peak SWE:{" "}
+          <strong className="font-medium text-ink">{formatSwe(wettestHourMm, unit)}</strong> (
+          {wettestHourLabel})
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ElevationProfileChart({
   forecast,
   selectedBand,
@@ -378,12 +429,21 @@ export function ElevationProfileChart({
   const snowLabel = snowUnitLabel(unit);
   const sweUnit = unit === "imperial" ? "in" : "mm";
 
-  const { bandData, summit7dBonusCm } = useMemo(
+  const { bandData, summit24hBonusCm, summit7dBonusCm, orographicRatio7d } = useMemo(
     () => buildElevationBandSeries(forecast.bands, unit),
     [forecast.bands, unit],
   );
 
-  const { densityData, totalSweMm, slrDomainMax } = useMemo(
+  const {
+    densityData,
+    totalSweMm,
+    slrDomainMax,
+    peakSlr,
+    peakSlrLabel,
+    wettestHourMm,
+    wettestHourLabel,
+    densityTier,
+  } = useMemo(
     () => buildDensitySeries(activeBand.hourly, forecast.timezone, unit),
     [activeBand.hourly, forecast.timezone, unit],
   );
@@ -432,9 +492,12 @@ export function ElevationProfileChart({
               7d p50
             </span>
           </div>
-          {summit7dBonusCm >= 1 && (
+          {(summit7dBonusCm >= 1 || summit24hBonusCm >= 1) && (
             <span className="font-medium text-ink-secondary tabular-nums">
-              +{formatSnow(summit7dBonusCm, unit)} summit vs base (7d)
+              {summit24hBonusCm >= 1 && `+${formatSnow(summit24hBonusCm, unit)} 24h`}
+              {summit24hBonusCm >= 1 && summit7dBonusCm >= 1 && " • "}
+              {summit7dBonusCm >= 1 && `+${formatSnow(summit7dBonusCm, unit)} summit vs base (7d)`}
+              {orographicRatio7d !== null && ` (${orographicRatio7d}×)`}
             </span>
           )}
         </div>
@@ -475,6 +538,15 @@ export function ElevationProfileChart({
             Crystal ratio (SLR)
           </span>
         </div>
+
+        <DensityHighlights
+          densityTier={densityTier}
+          peakSlr={peakSlr}
+          peakSlrLabel={peakSlrLabel}
+          wettestHourMm={wettestHourMm}
+          wettestHourLabel={wettestHourLabel}
+          unit={unit}
+        />
 
         <ChartDataTable title="Snow-to-liquid ratio and water" text={densityText} />
       </div>
