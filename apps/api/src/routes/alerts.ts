@@ -9,7 +9,11 @@ import { Elysia, t } from "elysia";
 import { coalesceInFlight } from "../pipeline/service";
 import { getCachedAlerts, getSavedAlerts, putCachedAlerts } from "../storage/cache";
 import type { RuntimeDeps } from "../types";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active";
@@ -59,6 +63,7 @@ function normalizeSeverity(raw: unknown): AlertSeverity {
 
 /** An unreadable timestamp would otherwise produce an alert that can never expire. */
 function parseableTimestamp(value: string, fallback: string): string {
+  if (value === fallback) return fallback;
   return Number.isFinite(Date.parse(value)) ? value : fallback;
 }
 
@@ -114,12 +119,41 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
   return alerts;
 }
 
+interface AlertExpiryIndex {
+  expiresMs: number[];
+  earliestExpiryMs: number;
+}
+
+const alertExpiryIndex = new WeakMap<WeatherAlert[], AlertExpiryIndex>();
+
+function getAlertExpiryIndex(alerts: WeatherAlert[]): AlertExpiryIndex {
+  let indexed = alertExpiryIndex.get(alerts);
+  if (indexed) return indexed;
+
+  const expiresMs = new Array<number>(alerts.length);
+  let earliestExpiryMs = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < alerts.length; i += 1) {
+    const parsed = Date.parse(alerts[i]!.expiresAt);
+    expiresMs[i] = parsed;
+    if (!Number.isFinite(parsed)) {
+      earliestExpiryMs = Number.NEGATIVE_INFINITY;
+    } else if (parsed < earliestExpiryMs) {
+      earliestExpiryMs = parsed;
+    }
+  }
+  indexed = { expiresMs, earliestExpiryMs };
+  alertExpiryIndex.set(alerts, indexed);
+  return indexed;
+}
+
 function withoutExpired(alerts: WeatherAlert[], nowMs: number): WeatherAlert[] {
   if (alerts.length === 0) return alerts;
+  const { expiresMs, earliestExpiryMs } = getAlertExpiryIndex(alerts);
+  if (earliestExpiryMs > nowMs) return alerts;
+
   let filtered: WeatherAlert[] | null = null;
   for (let i = 0; i < alerts.length; i += 1) {
-    const alert = alerts[i]!;
-    const expiresAt = Date.parse(alert.expiresAt);
+    const expiresAt = expiresMs[i]!;
     // An expiry that cannot be read is treated as past: it must never be listed as active forever.
     const isActive = Number.isFinite(expiresAt) && expiresAt > nowMs;
     if (!isActive) {
@@ -127,7 +161,7 @@ function withoutExpired(alerts: WeatherAlert[], nowMs: number): WeatherAlert[] {
         filtered = alerts.slice(0, i);
       }
     } else if (filtered !== null) {
-      filtered.push(alert);
+      filtered.push(alerts[i]!);
     }
   }
   return filtered ?? alerts;
@@ -191,10 +225,14 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       if (!refresh) {
         const cached = await getCachedAlerts(env, resort.slug, { waitUntil });
         if (cached) {
+          const payload = answer("current", cached);
+          if (payload === cached) {
+            markImmutableJsonPayload(payload);
+          }
           return respondWithConditionalJson({
             request,
             set,
-            payload: answer("current", cached),
+            payload,
             cacheControl: ALERTS_CACHE_CONTROL,
           });
         }
@@ -245,6 +283,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
             alerts: mapNwsFeatures(payload.features, nowIso),
             updatedAt: nowIso,
           });
+          markImmutableJsonPayload(alertsResponse);
 
           const persistTask = putCachedAlerts(env, resort.slug, alertsResponse);
           if (waitUntil) {
