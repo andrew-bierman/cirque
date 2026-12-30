@@ -1,5 +1,35 @@
 import Foundation
 
+/// Single-pass accuracy metrics summarized from a resort's recent track record days.
+public struct TrackRecordMetrics: Sendable, Equatable {
+    public let totalDays: Int
+    public let inRangeDays: Int
+    public let snowDays: Int
+    public let hitRatePct: Int
+    public let meanAbsErrorCm: Double
+
+    public init?(days: [TrackRecordDay]) {
+        guard !days.isEmpty else { return nil }
+        var inRange = 0
+        var snow = 0
+        var absErrorSum = 0.0
+        for day in days {
+            if day.isInRange { inRange += 1 }
+            if day.isSnowDay { snow += 1 }
+            absErrorSum += abs(day.observedCm - day.p50Cm)
+        }
+        self.totalDays = days.count
+        self.inRangeDays = inRange
+        self.snowDays = snow
+        self.hitRatePct = Int((Double(inRange) / Double(days.count) * 100.0).rounded())
+        self.meanAbsErrorCm = absErrorSum / Double(days.count)
+    }
+
+    public func summaryBadge(unit: UnitSystem) -> String {
+        "\(inRangeDays)/\(totalDays) in range (\(hitRatePct)%) • MAE \(CirqueUnits.formatSnow(meanAbsErrorCm, unit: unit))"
+    }
+}
+
 extension TrackRecordTruth {
     /// Only a station's reading may be called measured.
     public var observedLabel: String {
