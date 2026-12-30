@@ -98,6 +98,8 @@ describe("unit conversions", () => {
     expect(formatWind(32.1869, "metric")).toBe("32 kph");
     expect(formatElevation(2945, "imperial", 9662)).toBe("9,662 ft");
     expect(formatElevation(2945, "metric", 9662)).toBe("2,945 m");
+    expect(formatElevation(-0.1, "metric")).toBe("0 m");
+    expect(formatElevation(-0.1, "imperial")).toBe("0 ft");
   });
 
   test("loadUnitSystem and saveUnitSystem persist in Storage", () => {

@@ -153,6 +153,16 @@ class CirqueViewModel internal constructor(
     private val _compareState = MutableStateFlow(CompareUiState())
     val compareState: StateFlow<CompareUiState> = _compareState.asStateFlow()
 
+    private data class IndexedResortSearch(
+        val nameLower: String,
+        val regionLower: String,
+        val slugLower: String,
+        val result: SearchLocationResult,
+    )
+
+    private var indexedResortsRef: List<Resort>? = null
+    private var indexedResorts: List<IndexedResortSearch> = emptyList()
+
     private var trackRecordJob: Job? = null
     private var mountainsJob: Job? = null
     private var searchJob: Job? = null
@@ -229,11 +239,18 @@ class CirqueViewModel internal constructor(
                     throw resortsError ?: dashboardError ?: IllegalStateException("Unable to load mountains")
                 }
 
-                if (resorts != null) {
-                    diskCache.saveResorts(resorts)
-                }
-                if (dashboard != null) {
-                    diskCache.saveDashboard(dashboard)
+                if (resorts != null && dashboard != null) {
+                    coroutineScope {
+                        launch { diskCache.saveResorts(resorts) }
+                        launch { diskCache.saveDashboard(dashboard) }
+                    }
+                } else {
+                    if (resorts != null) {
+                        diskCache.saveResorts(resorts)
+                    }
+                    if (dashboard != null) {
+                        diskCache.saveDashboard(dashboard)
+                    }
                 }
 
                 val cachedResorts = if (resorts == null) diskCache.loadResorts() else null
@@ -273,8 +290,11 @@ class CirqueViewModel internal constructor(
                 throw e
             } catch (t: Throwable) {
                 if (generation != mountainsGeneration) return@launch
-                val cachedResorts = diskCache.loadResorts()
-                val cachedDashboard = diskCache.loadDashboard()
+                val (cachedResorts, cachedDashboard) = coroutineScope {
+                    val resortsDeferred = async { diskCache.loadResorts() }
+                    val dashboardDeferred = async { diskCache.loadDashboard() }
+                    resortsDeferred.await() to dashboardDeferred.await()
+                }
                 if (generation != mountainsGeneration) return@launch
                 _mountainsState.update { current ->
                     val fallbackResorts = cachedResorts?.data ?: current.resorts
@@ -304,9 +324,12 @@ class CirqueViewModel internal constructor(
     private suspend fun showSavedMountains(generation: Long) {
         val shown = _mountainsState.value
         if (shown.resorts.isNotEmpty() || shown.dashboard != null) return
-        val savedResorts = diskCache.loadResorts() ?: return
-        val savedDashboard = diskCache.loadDashboard()
-        if (generation != mountainsGeneration) return
+        val (savedResorts, savedDashboard) = coroutineScope {
+            val resortsDeferred = async { diskCache.loadResorts() }
+            val dashboardDeferred = async { diskCache.loadDashboard() }
+            resortsDeferred.await() to dashboardDeferred.await()
+        }
+        if (savedResorts == null || generation != mountainsGeneration) return
         _mountainsState.update {
             it.copy(
                 resorts = savedResorts.data,
@@ -382,26 +405,44 @@ class CirqueViewModel internal constructor(
         t is IOException && t !is CirqueApiException
 
     private fun localResortMatches(query: String): List<SearchLocationResult> {
-        val needle = query.lowercase(Locale.US)
-        return _mountainsState.value.resorts
-            .filter { resort ->
-                resort.name.lowercase(Locale.US).contains(needle) ||
-                    resort.region.lowercase(Locale.US).contains(needle) ||
-                    resort.slug.lowercase(Locale.US).contains(needle)
-            }
-            .map { resort ->
-                SearchLocationResult(
-                    slug = resort.slug,
-                    name = resort.name,
-                    region = resort.region,
-                    country = resort.country,
-                    latitude = resort.latitude,
-                    longitude = resort.longitude,
-                    elevationM = resort.bands.summit.elevationM,
-                    timezone = resort.timezone,
-                    isCurated = true,
+        val resorts = _mountainsState.value.resorts
+        val index = if (indexedResortsRef === resorts) {
+            indexedResorts
+        } else {
+            resorts.map { resort ->
+                IndexedResortSearch(
+                    nameLower = resort.name.lowercase(Locale.US),
+                    regionLower = resort.region.lowercase(Locale.US),
+                    slugLower = resort.slug.lowercase(Locale.US),
+                    result = SearchLocationResult(
+                        slug = resort.slug,
+                        name = resort.name,
+                        region = resort.region,
+                        country = resort.country,
+                        latitude = resort.latitude,
+                        longitude = resort.longitude,
+                        elevationM = resort.bands.summit.elevationM,
+                        timezone = resort.timezone,
+                        isCurated = true,
+                    ),
                 )
+            }.also { built ->
+                indexedResortsRef = resorts
+                indexedResorts = built
             }
+        }
+        val needle = query.lowercase(Locale.US)
+        val matches = ArrayList<SearchLocationResult>()
+        for (entry in index) {
+            if (
+                entry.nameLower.contains(needle) ||
+                entry.regionLower.contains(needle) ||
+                entry.slugLower.contains(needle)
+            ) {
+                matches.add(entry.result)
+            }
+        }
+        return matches
     }
 
     fun clearSearch() {
