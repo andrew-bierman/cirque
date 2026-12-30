@@ -11,6 +11,7 @@ public enum CirqueTime {
     private static let isoFractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let isoDateCache = ParsedDateCache(countLimit: 1024)
     private static let hourlyDateCache = ParsedDateCache(countLimit: 2048)
+    private static let timeZoneCache = TimeZoneCache(countLimit: 128)
 
     public static func date(from text: String) -> Date? {
         if let cached = isoDateCache.value(forKey: text) {
@@ -164,6 +165,31 @@ public enum CirqueTime {
         }
     }
 
+    private final class CachedTimeZoneBox: NSObject {
+        let timeZone: TimeZone
+        init(_ timeZone: TimeZone) {
+            self.timeZone = timeZone
+        }
+    }
+
+    private final class TimeZoneCache: @unchecked Sendable {
+        private let cache = NSCache<NSString, CachedTimeZoneBox>()
+
+        init(countLimit: Int) {
+            cache.countLimit = countLimit
+        }
+
+        func resolve(_ identifier: String) -> TimeZone {
+            let key = identifier as NSString
+            if let box = cache.object(forKey: key) {
+                return box.timeZone
+            }
+            let resolved = TimeZone(identifier: identifier) ?? .gmt
+            cache.setObject(CachedTimeZoneBox(resolved), forKey: key)
+            return resolved
+        }
+    }
+
     /// "12 min", "5 h" or "3 days". A date in the future comes from a clock change and counts as now.
     public static func duration(since date: Date, now: Date) -> String {
         let elapsed = max(0, now.timeIntervalSince(date))
@@ -179,7 +205,7 @@ public enum CirqueTime {
         now: Date,
         locale: Locale = .current
     ) -> String {
-        var style = Date.FormatStyle(locale: locale, timeZone: TimeZone(identifier: timezone) ?? .gmt)
+        var style = Date.FormatStyle(locale: locale, timeZone: timeZoneCache.resolve(timezone))
             .hour()
             .minute()
             .timeZone(.specificName(.short))
@@ -300,8 +326,22 @@ public enum TrackRecordState: Sendable, Equatable {
 public enum RankingStatus {
     /// "Forecasts made 12 min to 2 h ago". Nil when no row says when it was made.
     public static func ageText(_ items: [CompareResortItem], now: Date) -> String? {
-        let dates = items.compactMap { $0.generatedAt.flatMap(CirqueTime.date(from:)) }
-        guard let newest = dates.max(), let oldest = dates.min() else { return nil }
+        var newest: Date?
+        var oldest: Date?
+        for item in items {
+            guard let raw = item.generatedAt, let date = CirqueTime.date(from: raw) else { continue }
+            if let currentNewest = newest {
+                if date > currentNewest { newest = date }
+            } else {
+                newest = date
+            }
+            if let currentOldest = oldest {
+                if date < currentOldest { oldest = date }
+            } else {
+                oldest = date
+            }
+        }
+        guard let newest, let oldest else { return nil }
         let from = CirqueTime.duration(since: newest, now: now)
         let to = CirqueTime.duration(since: oldest, now: now)
         return from == to ? "Forecasts made \(from) ago" : "Forecasts made \(from) to \(to) ago"
@@ -386,20 +426,36 @@ extension SnotelObservation {
 extension ObservationsResponse {
     /// Moves stations whose last reading is over a day old to `unavailableStations`.
     public func keepingRecentReadings(now: Date) -> ObservationsResponse {
-        let isRecent = { (station: SnotelObservation) -> Bool in
-            guard let observedAt = CirqueTime.date(from: station.observedAt) else { return false }
-            return now.timeIntervalSince(observedAt) <= SnotelObservation.maxReadingAge
+        var recent: [SnotelObservation]?
+        var newlySilent: [UnavailableStation] = []
+
+        for (index, station) in stations.enumerated() {
+            let isRecent: Bool
+            if let observedAt = CirqueTime.date(from: station.observedAt) {
+                isRecent = now.timeIntervalSince(observedAt) <= SnotelObservation.maxReadingAge
+            } else {
+                isRecent = false
+            }
+            if isRecent {
+                recent?.append(station)
+            } else {
+                if recent == nil {
+                    var prefix: [SnotelObservation] = []
+                    prefix.reserveCapacity(stations.count - 1)
+                    prefix.append(contentsOf: stations[..<index])
+                    recent = prefix
+                }
+                newlySilent.append(UnavailableStation(stationId: station.stationId, stationName: station.stationName))
+            }
         }
-        let silent = stations.filter { !isRecent($0) }
-        guard !silent.isEmpty else { return self }
+
+        guard !newlySilent.isEmpty else { return self }
         return ObservationsResponse(
             resortSlug: resortSlug,
             resortName: resortName,
-            stations: stations.filter(isRecent),
+            stations: recent ?? [],
             updatedAt: updatedAt,
-            unavailableStations: (unavailableStations ?? []) + silent.map {
-                UnavailableStation(stationId: $0.stationId, stationName: $0.stationName)
-            }
+            unavailableStations: (unavailableStations ?? []) + newlySilent
         )
     }
 

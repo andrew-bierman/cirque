@@ -118,7 +118,7 @@ public struct TVDashboardModel: Sendable {
             .compactMap { entry($0.slug) }
         favorites = favoriteSlugs.compactMap(entry).sorted(by: Self.byName)
         catalog = resortsBySlug.keys.compactMap(entry).sorted(by: Self.byName)
-        regions = Dictionary(grouping: catalog) { [$0.region, $0.country] }
+        regions = Dictionary(grouping: catalog) { RegionKey(region: $0.region, country: $0.country) }
             .values
             .map { RegionSection(region: $0[0].region, country: $0[0].country, entries: $0) }
             .sorted {
@@ -144,13 +144,27 @@ public struct TVDashboardModel: Sendable {
     public func search(_ query: String, locale: Locale = .current) -> [Entry] {
         let words = Self.folded(query, locale: locale).split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return catalog }
+        var foldedCountryByCode: [String: (name: String, code: String)] = [:]
         return catalog.filter { entry in
-            let text = Self.folded(
-                [entry.name, entry.region, Self.countryName(entry.country, locale: locale)].joined(separator: "\n"),
-                locale: locale
-            )
-            let code = Self.folded(entry.country, locale: locale)
-            return words.allSatisfy { text.contains($0) || $0 == code }
+            let countryInfo: (name: String, code: String)
+            if let cached = foldedCountryByCode[entry.country] {
+                countryInfo = cached
+            } else {
+                let resolved = (
+                    name: Self.folded(Self.countryName(entry.country, locale: locale), locale: locale),
+                    code: Self.folded(entry.country, locale: locale)
+                )
+                foldedCountryByCode[entry.country] = resolved
+                countryInfo = resolved
+            }
+            let foldedName = Self.folded(entry.name, locale: locale)
+            let foldedRegion = Self.folded(entry.region, locale: locale)
+            return words.allSatisfy { word in
+                foldedName.contains(word)
+                    || foldedRegion.contains(word)
+                    || countryInfo.name.contains(word)
+                    || word == countryInfo.code
+            }
         }
     }
 
@@ -228,18 +242,9 @@ public struct TVDashboardModel: Sendable {
     /// "Thursday, Dec 10" for "2026-12-10". Forecast days are calendar dates at the resort, so they are
     /// parsed and printed in one fixed zone. Text that is not a date is returned unchanged.
     public static func dayLabel(_ isoDate: String, locale: Locale = .current) -> String {
-        let parts = isoDate.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
-            return isoDate
-        }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        let components = DateComponents(year: year, month: month, day: day)
-        guard components.isValidDate(in: calendar), let date = calendar.date(from: components) else {
-            return isoDate
-        }
+        guard let date = CalendarDay.date(from: isoDate) else { return isoDate }
         return date.formatted(
-            Date.FormatStyle(locale: locale, calendar: calendar, timeZone: .gmt)
+            Date.FormatStyle(locale: locale, calendar: CalendarDay.calendar, timeZone: .gmt)
                 .weekday(.wide).month(.abbreviated).day()
         )
     }
@@ -271,6 +276,11 @@ public struct TVDashboardModel: Sendable {
     }
 
     // MARK: - Private
+
+    private struct RegionKey: Hashable {
+        let region: String
+        let country: String
+    }
 
     /// The rows `ResortStore` seeds before anything is fetched.
     public static let bundledCompareItems: Set<CompareResortItem> = {

@@ -187,6 +187,38 @@ struct DataStatusTests {
         #expect(old.silentStationsText == "No recent reading from Snowbird.")
     }
 
+    @Test("Mixed recent and silent stations partition cleanly in a single pass")
+    func mixedRecentAndSilentStations() throws {
+        let freshAt = Self.now.addingTimeInterval(-3600).formatted(.iso8601)
+        let staleAt = Self.now.addingTimeInterval(-30 * 3600).formatted(.iso8601)
+        let response = ObservationsResponse(
+            resortSlug: "alta",
+            resortName: "Alta",
+            stations: [
+                SnotelObservation(
+                    stationId: "s1", stationName: "Atwater", network: "UDOT", elevationM: 2667,
+                    observedAt: freshAt, snowDepthCm: 140, sweMm: 220, snow24hCm: 12, snow72hCm: 28, tempC: -6
+                ),
+                SnotelObservation(
+                    stationId: "s2", stationName: "Collins", network: "MESOWEST", elevationM: 2945,
+                    observedAt: staleAt, snowDepthCm: 160, sweMm: 250, snow24hCm: 0, snow72hCm: 5, tempC: -8
+                ),
+                SnotelObservation(
+                    stationId: "s3", stationName: "Brighton", network: "SNOTEL", elevationM: 2669,
+                    observedAt: freshAt, snowDepthCm: 130, sweMm: 200, snow24hCm: 10, snow72hCm: 22, tempC: -5
+                )
+            ],
+            updatedAt: freshAt,
+            unavailableStations: [UnavailableStation(stationId: "s0", stationName: "ExistingSilent")]
+        )
+
+        let filtered = response.keepingRecentReadings(now: Self.now)
+        #expect(filtered.stations.map(\.stationId) == ["s1", "s3"])
+        let unavailable = try #require(filtered.unavailableStations)
+        #expect(unavailable.map(\.stationId) == ["s0", "s2"])
+        #expect(filtered.silentStationsText == "No recent reading from ExistingSilent, Collins.")
+    }
+
     // MARK: - Rankings
 
     private static func item(madeHoursAgo: Double?, stale: Bool?) throws -> CompareResortItem {
