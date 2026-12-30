@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- iCloud preference sync works on iPhone and iPad: the TestFlight archive now signs the key-value store entitlement, which earlier iOS builds were missing (#825).
 - The API never invents weather. When the models cannot be reached it serves the last real forecast for up to 12 hours, marked `stale`, then answers 503 `forecast_unavailable`. A failed refresh no longer overwrites the last real forecast.
 - Station observations hold only what a station reported in the last 24 hours. Unreported fields are named in `missing` and silent stations in `unavailableStations`.
 - Alerts carry a `status`: `current`, `unavailable` (the National Weather Service could not be checked) or `not_covered`. Known unexpired alerts stay visible during an outage; expired ones are never shown.
