@@ -1,6 +1,7 @@
 import { getFocusableElements, trapTabKey } from "@/lib/a11y";
 import { Button } from "@/components/ui/button";
 import { BASEMAP_OPTIONS, type BasemapMode } from "@/lib/map-helpers";
+import { MAP_LAYER_PRESETS, type MapLayerPresetId } from "@/lib/map-presets";
 import { cn } from "@/lib/utils";
 import {
   Box,
@@ -38,6 +39,9 @@ export interface MapFloatingControlsProps {
   onToggleLayersOpen: () => void;
   onCloseLayers: () => void;
   activeOverlayCount: number;
+  activeLayerPreset: MapLayerPresetId | null;
+  onApplyLayerPreset: (preset: MapLayerPresetId) => void;
+  onClearAllOverlays: () => void;
   formattedSnowLine: string | null;
   observationsCount: number;
   stationsUnavailable: boolean;
@@ -184,20 +188,69 @@ function buildMapLayerSections({
   ];
 }
 
+function MapLayerPresetsStrip({
+  activeLayerPreset,
+  onApplyLayerPreset,
+}: {
+  activeLayerPreset: MapLayerPresetId | null;
+  onApplyLayerPreset: (preset: MapLayerPresetId) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-ink-muted">Quick Presets</p>
+      <div
+        role="group"
+        aria-label="Layer presets"
+        className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle/60 p-1"
+      >
+        {MAP_LAYER_PRESETS.map((preset) => {
+          const isActive = activeLayerPreset === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              data-testid={`map-preset-${preset.id}`}
+              aria-pressed={isActive}
+              title={preset.description}
+              onClick={() => onApplyLayerPreset(preset.id)}
+              className={cn(
+                "cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                isActive
+                  ? "bg-glacier-soft text-ink shadow-xs ring-1 ring-inset ring-glacier/35"
+                  : "text-ink-muted hover:text-ink",
+              )}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function MapLayersDrawer({
   drawerRef,
   closeButtonRef,
   basemap,
+  activeOverlayCount,
+  activeLayerPreset,
   layerSections,
   onCloseLayers,
   onSelectBasemap,
+  onApplyLayerPreset,
+  onClearAllOverlays,
 }: {
   drawerRef: RefObject<HTMLDialogElement | null>;
   closeButtonRef: RefObject<HTMLButtonElement | null>;
   basemap: BasemapMode;
+  activeOverlayCount: number;
+  activeLayerPreset: MapLayerPresetId | null;
   layerSections: Array<{ title: string; items: LayerToggleItem[] }>;
   onCloseLayers: () => void;
   onSelectBasemap: (mode: BasemapMode) => void;
+  onApplyLayerPreset: (preset: MapLayerPresetId) => void;
+  onClearAllOverlays: () => void;
 }) {
   return (
     <dialog
@@ -211,19 +264,32 @@ function MapLayersDrawer({
       }}
       className="pointer-events-auto static m-0 text-ink max-h-[380px] w-[300px] max-w-[calc(100vw-2.5rem)] space-y-3.5 overflow-y-auto rounded-2xl border border-border-strong bg-surface/95 p-3.5 shadow-xl backdrop-blur-xl sm:max-h-[470px] sm:w-[320px]"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span id="map-layers-title" className="text-xs font-semibold tracking-wide text-ink uppercase">
           Map Layers
         </span>
-        <button
-          ref={closeButtonRef}
-          type="button"
-          onClick={onCloseLayers}
-          aria-label="Close layers drawer"
-          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-        >
-          <X className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {activeOverlayCount > 0 && (
+            <button
+              type="button"
+              data-testid="map-layers-clear"
+              onClick={onClearAllOverlays}
+              aria-label="Clear active overlays"
+              className="cursor-pointer rounded-full border border-border bg-surface-subtle/70 px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            ref={closeButtonRef}
+            type="button"
+            onClick={onCloseLayers}
+            aria-label="Close layers drawer"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="space-y-1.5">
@@ -245,6 +311,11 @@ function MapLayersDrawer({
           ))}
         </div>
       </div>
+
+      <MapLayerPresetsStrip
+        activeLayerPreset={activeLayerPreset}
+        onApplyLayerPreset={onApplyLayerPreset}
+      />
 
       {layerSections.map((section) => (
         <div key={section.title} className="space-y-1.5">
@@ -304,6 +375,9 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
     onToggleLayersOpen,
     onCloseLayers,
     activeOverlayCount,
+    activeLayerPreset,
+    onApplyLayerPreset,
+    onClearAllOverlays,
   } = props;
   const layerSections = buildMapLayerSections(props);
   const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -414,9 +488,13 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
           drawerRef={drawerRef}
           closeButtonRef={closeButtonRef}
           basemap={basemap}
+          activeOverlayCount={activeOverlayCount}
+          activeLayerPreset={activeLayerPreset}
           layerSections={layerSections}
           onCloseLayers={onCloseLayers}
           onSelectBasemap={onSelectBasemap}
+          onApplyLayerPreset={onApplyLayerPreset}
+          onClearAllOverlays={onClearAllOverlays}
         />
       )}
     </div>

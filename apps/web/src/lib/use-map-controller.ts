@@ -29,6 +29,13 @@ import {
 } from "@/lib/map-helpers";
 import { type PinState, diffPinStates, pinFingerprint } from "@/lib/map-pin-state";
 import {
+  CLEAR_ALL_OVERLAYS,
+  type MapLayerPresetId,
+  type MapOverlayVisibility,
+  getActiveMapPreset,
+  resolveMapPresetState,
+} from "@/lib/map-presets";
+import {
   createGeoCircleRing,
   registerAspectProtocol,
   registerSlopeProtocol,
@@ -786,6 +793,67 @@ export function useMapController({
   }, []);
 
   const radarAvailable = radarFrames.length > 0;
+  const applyOverlayVisibility = useCallback((next: MapOverlayVisibility) => {
+    setShowSnowLine(next.showSnowLine);
+    setShowSlopeAngle(next.showSlopeAngle);
+    setShowAspect(next.showAspect);
+    setShowSkiRuns(next.showSkiRuns);
+    setShowSnotel(next.showSnotel);
+    setShowRadar(next.showRadar);
+    setShowSnowHalos(next.showSnowHalos);
+    if (!next.showRadar) {
+      setIsPlayingRadar(false);
+    }
+  }, []);
+
+  const hasSnowLine = forecastSnowLineM !== null;
+  const hasSnotel = observations.length > 0;
+
+  const handleApplyLayerPreset = useCallback(
+    (presetId: MapLayerPresetId) => {
+      applyOverlayVisibility(
+        resolveMapPresetState(presetId, {
+          hasSnowLine,
+          hasSnotel,
+          radarAvailable,
+        }),
+      );
+    },
+    [applyOverlayVisibility, hasSnowLine, hasSnotel, radarAvailable],
+  );
+
+  const handleClearAllOverlays = useCallback(() => {
+    applyOverlayVisibility(CLEAR_ALL_OVERLAYS);
+  }, [applyOverlayVisibility]);
+
+  const activeLayerPreset = useMemo(
+    () =>
+      getActiveMapPreset(
+        {
+          showSnowLine,
+          showSlopeAngle,
+          showAspect,
+          showSkiRuns,
+          showSnotel,
+          showRadar,
+          showSnowHalos,
+        },
+        { hasSnowLine, hasSnotel, radarAvailable },
+      ),
+    [
+      hasSnowLine,
+      hasSnotel,
+      radarAvailable,
+      showAspect,
+      showRadar,
+      showSkiRuns,
+      showSlopeAngle,
+      showSnowHalos,
+      showSnowLine,
+      showSnotel,
+    ],
+  );
+
   const radarTimeLabel = useMemo(() => formatRadarTimeLabel(activeRadarFrame), [activeRadarFrame]);
   const radarFrameSummary = useMemo(
     () => summarizeRadarFrame(radarFrames, activeRadarIdx),
@@ -854,11 +922,14 @@ export function useMapController({
     activeRadarIdx,
     radarFrameSummary,
     activeOverlayCount,
+    activeLayerPreset,
     formattedSnowLine,
     handleSelectPreset,
     handleJumpToLeader,
     handleSelectRadarFrame,
     handleStepRadarFrame,
     handleResetNorth3d,
+    handleApplyLayerPreset,
+    handleClearAllOverlays,
   };
 }

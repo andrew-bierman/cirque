@@ -4,6 +4,11 @@ import type { RadarFrameSummary, RegionPreset } from "@/lib/map-helpers";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import { ChevronLeft, ChevronRight, LocateFixed, Pause, Play, Radio } from "lucide-react";
 
+const REGION_PRESET_ENTRIES: ReadonlyArray<readonly [RegionPreset, string]> = [
+  ["all", "All"],
+  ...CONTINENT_OPTIONS.map((option) => [option.key, option.label] as const),
+];
+
 interface RadarScrubberProps {
   radarFrameCount: number;
   activeRadarIdx: number;
@@ -26,7 +31,7 @@ function RadarTimelineScrubber({
     : undefined;
 
   return (
-    <div data-testid="map-radar-scrubber" className="flex items-center gap-1.5">
+    <div data-testid="map-radar-scrubber" title={valueText} className="flex items-center gap-1.5">
       <Button
         variant="outline"
         size="sm"
@@ -56,8 +61,15 @@ function RadarTimelineScrubber({
         <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
       </Button>
       {radarFrameSummary && (
-        <span className="hidden text-xs text-ink-muted tabular-nums md:inline">
-          {radarFrameSummary.positionLabel}
+        <span className="hidden items-center gap-1.5 text-xs text-ink-muted tabular-nums md:inline-flex">
+          <Badge
+            data-testid="map-radar-phase"
+            variant={radarFrameSummary.phaseLabel === "Nowcast" ? "glacier" : "outline"}
+            className="px-1.5 py-0 text-[11px]"
+          >
+            {radarFrameSummary.phaseLabel}
+          </Badge>
+          <span>{radarFrameSummary.positionLabel}</span>
         </span>
       )}
     </div>
@@ -177,11 +189,6 @@ export function MapRegionAndRadarBar({
   onSelectRadarFrame: (index: number) => void;
   onStepRadarFrame: (delta: number) => void;
 }) {
-  const presetEntries = [
-    ["all", "All"],
-    ...CONTINENT_OPTIONS.map((option) => [option.key, option.label] as const),
-  ] as const;
-
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle/40 px-4 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -189,7 +196,7 @@ export function MapRegionAndRadarBar({
           <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
           Region:
         </span>
-        {presetEntries.map(([key, label]) => (
+        {REGION_PRESET_ENTRIES.map(([key, label]) => (
           <Button
             key={key}
             size="sm"
