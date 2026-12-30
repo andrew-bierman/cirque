@@ -2,6 +2,7 @@ import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { RESORTS_CATALOG } from "@cirque/contracts";
 import { readFileSync } from "node:fs";
+import { createApp } from "../src/app";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import {
   FORECAST_REFRESH_CRON,
@@ -287,5 +288,87 @@ describe("the three-hourly forecast run", () => {
     expect(match).not.toBeNull();
     const cronIntervalMs = Number(match![1]) * HOUR_MS;
     expect(FORECAST_TTL_MS).toBeGreaterThan(cronIntervalMs);
+  });
+
+  test("overlaps forecast and SNOTEL fetches per resort and skips unused regional model loads", async () => {
+    const { env } = createEnv();
+    const readKeys: string[] = [];
+    let openMeteoResolved = false;
+    let snotelStartedWhileOpenMeteoPending = false;
+    let releaseOpenMeteo!: () => void;
+    const openMeteoGate = new Promise<void>((resolve) => {
+      releaseOpenMeteo = resolve;
+    });
+
+    const trackedEnv = {
+      ...env,
+      FORECAST_BUCKET: {
+        ...env.FORECAST_BUCKET!,
+        get: async (key: string) => {
+          readKeys.push(key);
+          return env.FORECAST_BUCKET!.get(key);
+        },
+      },
+    } as unknown as Env;
+
+    const baseFeeds = createFeeds();
+    const overlappedFetch: FetcherLike = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.open-meteo.com") {
+        await openMeteoGate;
+        openMeteoResolved = true;
+      } else if (url.hostname === "wcc.sc.egov.usda.gov") {
+        if (!openMeteoResolved) {
+          snotelStartedWhileOpenMeteoPending = true;
+        }
+        releaseOpenMeteo();
+      }
+      return baseFeeds.fetchFn(input, init);
+    };
+
+    // Exclude all SNOTEL resorts except Alta so we test a single US SNOTEL resort deterministically.
+    const excludeSlugs = new Set(
+      RESORTS_CATALOG.filter((r) => r.slug !== "alta").map((r) => r.slug),
+    );
+    const result = await refreshSnotelResorts(trackedEnv, {
+      fetchFn: overlappedFetch,
+      batchSize: 1,
+      excludeSlugs,
+    });
+    expect(result).toEqual({ refreshed: ["alta"], failed: [] });
+    expect(snotelStartedWhileOpenMeteoPending).toBe(true);
+    // US-only SNOTEL batch must not read global ("CH") edge model weights from R2.
+    expect(readKeys.some((key) => key.includes("global"))).toBe(false);
+
+    // Empty batch short-circuits with zero R2 reads.
+    const readsBeforeEmpty = readKeys.length;
+    const emptyResult = await refreshSnotelResorts(trackedEnv, {
+      fetchFn: baseFeeds.fetchFn,
+      excludeSlugs: new Set(RESORTS_CATALOG.map((r) => r.slug)),
+    });
+    expect(emptyResult).toEqual({ refreshed: [], failed: [] });
+    expect(readKeys.length).toBe(readsBeforeEmpty);
+  });
+
+  test("coalesces concurrent /v1/travel/corridors/:id reads on the same R2 bucket", async () => {
+    let bucketGets = 0;
+    const bucket = {
+      get: async () => {
+        bucketGets += 1;
+        await Bun.sleep(20);
+        return null;
+      },
+    } as unknown as R2Bucket;
+
+    const app = createApp({ fetchFn: async () => new Response("{}", { status: 200 }) });
+    const req = () => new Request("http://localhost/v1/travel/corridors/i-70-vail-pass");
+    const [r1, r2, r3] = await Promise.all([
+      app.fetch(req(), { FORECAST_BUCKET: bucket }),
+      app.fetch(req(), { FORECAST_BUCKET: bucket }),
+      app.fetch(req(), { FORECAST_BUCKET: bucket }),
+    ]);
+
+    expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 200]);
+    expect(bucketGets).toBe(1);
   });
 });
