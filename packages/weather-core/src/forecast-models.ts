@@ -326,30 +326,50 @@ export function getNumericSeries(
   field: string,
   openMeteoId: string,
   length: number,
+  startIndex = 0,
+  maxLength?: number,
 ): Array<number | null> {
+  const start = Math.max(0, startIndex);
   const suffixed = hourly[`${field}_${openMeteoId}`];
   const series: unknown[] | undefined = Array.isArray(suffixed)
     ? suffixed
     : hourly[field];
   if (Array.isArray(series)) {
+    const end =
+      maxLength !== undefined
+        ? Math.min(series.length, start + maxLength)
+        : series.length;
+    const outLen = Math.max(0, end - start);
+    const out = new Array<number | null>(outLen);
     const maxMagnitude = MAX_SERIES_MAGNITUDE[field];
     // Anything but a finite number in range (strings, 1e999 -> Infinity, 1e308) is a missing sample
-    return series.map((v) =>
-      typeof v === "number" &&
-      Number.isFinite(v) &&
-      (maxMagnitude === undefined || Math.abs(v) <= maxMagnitude)
-        ? v
-        : null,
-    );
+    for (let i = 0; i < outLen; i++) {
+      const v = series[start + i];
+      out[i] =
+        typeof v === "number" &&
+        Number.isFinite(v) &&
+        (maxMagnitude === undefined || Math.abs(v) <= maxMagnitude)
+          ? v
+          : null;
+    }
+    return out;
   }
-  return new Array<number | null>(length).fill(null);
+  const missingLen =
+    maxLength !== undefined
+      ? Math.max(0, Math.min(length - start, maxLength))
+      : Math.max(0, length - start);
+  return new Array<number | null>(missingLen).fill(null);
 }
 
 /** Hours of the first 24 that need a temperature and precipitation from at least one model. */
 export const MIN_FIRST_DAY_HOURS_WITH_DATA = 18;
 
 export function hasAnyFiniteValue(arr: Array<number | null>): boolean {
-  return arr.some((v) => typeof v === "number" && Number.isFinite(v));
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (typeof v === "number" && Number.isFinite(v)) return true;
+  }
+  return false;
 }
 
 export function weightedMeanAndStd(
@@ -358,17 +378,24 @@ export function weightedMeanAndStd(
   mean: number;
   std: number;
 } {
-  if (items.length === 0) return { mean: 0, std: 0 };
-  const weightSum = items.reduce((sum, item) => sum + item.weight, 0);
+  const len = items.length;
+  if (len === 0) return { mean: 0, std: 0 };
+  let weightSum = 0;
+  let weightedSum = 0;
+  for (let i = 0; i < len; i++) {
+    const item = items[i]!;
+    weightSum += item.weight;
+    weightedSum += item.value * item.weight;
+  }
   if (weightSum <= 0) return { mean: 0, std: 0 };
-  const mean =
-    items.reduce((sum, item) => sum + item.value * item.weight, 0) / weightSum;
-  const variance =
-    items.reduce(
-      (sum, item) => sum + item.weight * (item.value - mean) ** 2,
-      0,
-    ) / weightSum;
-  return { mean, std: Math.sqrt(Math.max(0, variance)) };
+  const mean = weightedSum / weightSum;
+  let varSum = 0;
+  for (let i = 0; i < len; i++) {
+    const item = items[i]!;
+    const diff = item.value - mean;
+    varSum += item.weight * diff * diff;
+  }
+  return { mean, std: Math.sqrt(Math.max(0, varSum / weightSum)) };
 }
 
 export function weightedCircularMeanDeg(
@@ -399,8 +426,19 @@ export function weightedCircularMeanDeg(
   return ((deg % 360) + 360) % 360;
 }
 
+const ISO_TWO_DIGIT_HOUR_RE = /T(\d{2}):/;
+const UTC_WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const EXPLICIT_ZONE_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 export function parseIsoHour(timeStr: string): number {
-  const match = /T(\d{2}):/.exec(timeStr);
+  if (timeStr.length >= 14 && timeStr.charCodeAt(10) === 84 && timeStr.charCodeAt(13) === 58) {
+    const d1 = timeStr.charCodeAt(11) - 48;
+    const d2 = timeStr.charCodeAt(12) - 48;
+    if (d1 >= 0 && d1 <= 9 && d2 >= 0 && d2 <= 9) {
+      return d1 * 10 + d2;
+    }
+  }
+  const match = ISO_TWO_DIGIT_HOUR_RE.exec(timeStr);
   return match ? Number(match[1]) : 12;
 }
 
@@ -411,15 +449,14 @@ export function isOvernightHour(hour: number): boolean {
 export function formatDayName(dateStr: string): string {
   const dt = new Date(`${dateStr}T12:00:00Z`);
   if (Number.isNaN(dt.getTime())) return "Day";
-  return dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+  return UTC_WEEKDAY_SHORT[dt.getUTCDay()] ?? "Day";
 }
 
 function parseOpenMeteoTimestampMs(
   timeStr: string,
   utcOffsetSeconds: number,
 ): number {
-  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timeStr);
-  if (hasExplicitZone) {
+  if (EXPLICIT_ZONE_RE.test(timeStr)) {
     return Date.parse(timeStr);
   }
   const wallClockUtcMs = Date.parse(`${timeStr}Z`);
