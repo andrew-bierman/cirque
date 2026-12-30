@@ -22,6 +22,34 @@ export const MAX_CONCURRENT_RESORT_FETCHES = 3;
 // Cache lookups (L1 memory / L2 Cache API / L3 R2) do not hit Open-Meteo and can fan out widely.
 export const MAX_CONCURRENT_CACHE_READS = 16;
 
+const DEFAULT_FEATURED_RESORTS: Resort[] = RESORTS_CATALOG.filter((r) => r.featured).slice(
+  0,
+  MAX_COMPARE_SLUGS,
+);
+
+const DEFAULT_COMPARE_ENV_SCOPE = {};
+const inFlightCompareRequests = new WeakMap<
+  object,
+  WeakMap<object, Map<string, Promise<CompareForecasts>>>
+>();
+
+function getCompareFlightMap(
+  fetchScope: object,
+  envScope: object,
+): Map<string, Promise<CompareForecasts>> {
+  let byEnv = inFlightCompareRequests.get(fetchScope);
+  if (!byEnv) {
+    byEnv = new WeakMap();
+    inFlightCompareRequests.set(fetchScope, byEnv);
+  }
+  let byKey = byEnv.get(envScope);
+  if (!byKey) {
+    byKey = new Map();
+    byEnv.set(envScope, byKey);
+  }
+  return byKey;
+}
+
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
@@ -183,19 +211,34 @@ export function createCompareRouter(deps?: RuntimeDeps) {
         }
         resorts = resolved.matched.slice(0, MAX_COMPARE_SLUGS);
       } else {
-        resorts = RESORTS_CATALOG.filter((r) => r.featured).slice(0, MAX_COMPARE_SLUGS);
+        resorts = DEFAULT_FEATURED_RESORTS;
       }
 
-      // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
+      const canonicalSlugsKey = resolved ? resorts.map((r) => r.slug).join(",") : "*";
+      const fetchScope = deps?.fetchFn ?? fetch;
+      const envScope = env.FORECAST_BUCKET ?? env.DB ?? DEFAULT_COMPARE_ENV_SCOPE;
+      const flightMap = getCompareFlightMap(fetchScope, envScope);
+      let flight = flightMap.get(canonicalSlugsKey);
+      if (!flight) {
+        // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
+        const computePromise = fetchCompareForecasts(resorts, env, {
+          refresh: false,
+          fetchFn: deps?.fetchFn,
+          waitUntil: getWaitUntil(),
+        }).finally(() => {
+          if (flightMap.get(canonicalSlugsKey) === computePromise) {
+            flightMap.delete(canonicalSlugsKey);
+          }
+        });
+        flightMap.set(canonicalSlugsKey, computePromise);
+        flight = computePromise;
+      }
+
       const {
         items,
         unavailableSlugs: failedSlugs,
         complete: forecastsComplete,
-      } = await fetchCompareForecasts(resorts, env, {
-        refresh: false,
-        fetchFn: deps?.fetchFn,
-        waitUntil: getWaitUntil(),
-      });
+      } = await flight;
       const unknownSlugs = resolved?.unknown ?? [];
       const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
       // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.

@@ -775,9 +775,15 @@ export interface R2ArchiveIndexResponse {
   truncated: boolean;
 }
 
+const inFlightR2ArchiveListings = new WeakMap<
+  object,
+  Map<string, Promise<R2ArchiveIndexResponse>>
+>();
+
 /**
  * Lists archived NWP forecast runs or scored verification batches in R2 under
  * `archive/{forecasts|verification}/[YYYY-MM-DD/[resort/]]`.
+ * Coalesces concurrent identical listings per R2 bucket to avoid duplicate Class A `list()` calls.
  */
 export async function listR2HistoricalArchive(
   env: Env,
@@ -815,22 +821,42 @@ export async function listR2HistoricalArchive(
     return { kind, prefix, entries: [], truncated: false };
   }
 
-  try {
-    const listed = await bucket.list({ prefix, limit });
-    const entries: R2ArchiveEntry[] = (listed.objects ?? []).map((obj) => ({
-      key: obj.key,
-      size: obj.size ?? 0,
-      uploadedAt:
-        obj.uploaded instanceof Date ? obj.uploaded.toISOString() : null,
-    }));
-    return {
-      kind,
-      prefix,
-      entries,
-      truncated: Boolean(listed.truncated),
-    };
-  } catch (error) {
-    warnStorageFailure("r2.list_archive", error, { prefix });
-    return { kind, prefix, entries: [], truncated: false };
+  let bucketFlights = inFlightR2ArchiveListings.get(bucket);
+  if (!bucketFlights) {
+    bucketFlights = new Map();
+    inFlightR2ArchiveListings.set(bucket, bucketFlights);
   }
+  const flightKey = `${prefix}:${limit}`;
+  const existingFlight = bucketFlights.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const listPromise = (async (): Promise<R2ArchiveIndexResponse> => {
+    try {
+      const listed = await bucket.list!({ prefix, limit });
+      const entries: R2ArchiveEntry[] = (listed.objects ?? []).map((obj) => ({
+        key: obj.key,
+        size: obj.size ?? 0,
+        uploadedAt:
+          obj.uploaded instanceof Date ? obj.uploaded.toISOString() : null,
+      }));
+      return {
+        kind,
+        prefix,
+        entries,
+        truncated: Boolean(listed.truncated),
+      };
+    } catch (error) {
+      warnStorageFailure("r2.list_archive", error, { prefix });
+      return { kind, prefix, entries: [], truncated: false };
+    }
+  })().finally(() => {
+    if (bucketFlights?.get(flightKey) === listPromise) {
+      bucketFlights.delete(flightKey);
+    }
+  });
+
+  bucketFlights.set(flightKey, listPromise);
+  return listPromise;
 }
