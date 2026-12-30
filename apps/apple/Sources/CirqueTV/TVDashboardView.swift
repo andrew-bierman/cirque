@@ -24,6 +24,16 @@ struct TVDashboardView: View {
                     if model.isEmpty {
                         emptyState
                     } else {
+                        let alertMatches = store.alertMatches
+                        if !alertMatches.isEmpty {
+                            TVCardSection(title: "Powder Alerts") {
+                                ForEach(alertMatches) { match in
+                                    TVAlertMatchCard(match: match, store: store)
+                                        .accessibilityIdentifier("tv-alert-\(match.resortSlug)")
+                                }
+                            }
+                        }
+
                         if !model.favorites.isEmpty {
                             TVCardSection(title: "Favorites") {
                                 ForEach(model.favorites) { entry in
@@ -301,12 +311,12 @@ private struct TVForecastCard: View {
                     if let forecast = entry.forecast {
                         Text("24h: \(store.formatSnowRange(forecast.snow24h))")
                         Spacer()
-                        Text("Temp: \(store.formatTemp(forecast.currentTempC))")
+                        Text("Score \(String(format: "%.1f", forecast.powderScore)) • \(store.formatTemp(forecast.currentTempC))")
                     } else {
                         Text("No forecast loaded")
                     }
                 }
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 if let oldText = entry.forecast.flatMap({ RankingStatus.oldText($0, now: Date()) }) {
                     Label(oldText, systemImage: "clock.arrow.circlepath")
@@ -346,5 +356,40 @@ private struct TVResortCard: View {
     private var detail: String {
         guard let elevation = entry.summitElevationM else { return entry.region }
         return "\(entry.region) • Summit \(store.formatElevation(elevation))"
+    }
+}
+
+private struct TVAlertMatchCard: View {
+    let match: PowderAlertMatch
+    let store: ResortStore
+
+    var body: some View {
+        NavigationLink(value: TVRoute.resort(slug: match.resortSlug)) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Label(match.resortName, systemImage: "bell.badge.fill")
+                        .font(.headline)
+                        .foregroundStyle(.cyan)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
+                    Text(store.formatSnow(match.snow24hCm))
+                        .font(.title3.bold().monospacedDigit())
+                    Text("24h")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(CirqueUnits.formatText(match.headline, unit: store.unitSystem))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Text("\(match.band.title) • Powder Score \(String(format: "%.1f", match.powderScore))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
     }
 }
