@@ -8,6 +8,7 @@ type Env = {
 
 const MAX_BODY_BYTES = 16 * 1024;
 const ALLOWED_HOSTNAMES = ["mcp.cirque.ski", "localhost", "127.0.0.1", "[::1]"];
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 function error(status: number, message: string, headers?: HeadersInit): Response {
   const merged = new Headers(headers);
@@ -26,9 +27,30 @@ async function readBody(request: Request): Promise<unknown | Response> {
   const reader = request.body?.getReader();
   if (!reader) return error(400, "Missing JSON-RPC body");
 
-  const bytes = new Uint8Array(MAX_BODY_BYTES);
-  let total = 0;
   try {
+    const first = await reader.read();
+    if (first.done) {
+      return error(400, "Invalid JSON-RPC body");
+    }
+    if (first.value.byteLength > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return error(413, "MCP request is too large");
+    }
+
+    const second = await reader.read();
+    if (second.done) {
+      // Single-chunk fast path skips the 16 KiB buffer allocation for typical JSON-RPC POSTs.
+      return JSON.parse(UTF8_FATAL_DECODER.decode(first.value));
+    }
+
+    let total = first.value.byteLength + second.value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return error(413, "MCP request is too large");
+    }
+    const bytes = new Uint8Array(MAX_BODY_BYTES);
+    bytes.set(first.value, 0);
+    bytes.set(second.value, first.value.byteLength);
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -39,7 +61,7 @@ async function readBody(request: Request): Promise<unknown | Response> {
       bytes.set(value, total);
       total += value.length;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, total)));
+    return JSON.parse(UTF8_FATAL_DECODER.decode(bytes.subarray(0, total)));
   } catch {
     return error(400, "Invalid JSON-RPC body");
   } finally {

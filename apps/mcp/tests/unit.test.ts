@@ -145,7 +145,7 @@ test("manifests and docs describe the live models, not retired Cirque-1 ones", (
   const files = [
     "apps/mcp/server.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".grok-plugin/plugin.json",
     "integrations/openai/openapi-gpt-action.json", "integrations/gemini-cli/GEMINI.md", "integrations/vscode-extension/package.json",
-    "docs/integrations/ai-platforms-and-stores.md", "apps/mcp/src/server.ts",
+    "docs/integrations/ai-platforms-and-stores.md", "apps/mcp/src/server.ts", "apps/mcp/src/sanitizers.ts", "apps/mcp/src/resources.ts", "apps/mcp/src/widgets.ts",
   ];
   for (const file of files) expect(readFileSync(root(file), "utf8")).not.toMatch(/Cirque-1(?!\d)(?!-edge)/);
   expect(readFileSync(root("docs/integrations/ai-platforms-and-stores.md"), "utf8")).toContain("cirque-3.0-conus / cirque-3.0-global");
