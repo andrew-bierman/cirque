@@ -26,7 +26,7 @@ import {
   TableProperties,
 } from "lucide-react";
 
-export function DashboardHeaderBar({
+export const DashboardHeaderBar = memo(function DashboardHeaderBar({
   dashboard,
   featuredCount,
   resortsCount,
@@ -94,9 +94,9 @@ export function DashboardHeaderBar({
       </div>
     </div>
   );
-}
+});
 
-export function DashboardQuickJumpStrip({
+export const DashboardQuickJumpStrip = memo(function DashboardQuickJumpStrip({
   quickJumpResorts,
   compareBySlug,
   selectedSlug,
@@ -140,9 +140,9 @@ export function DashboardQuickJumpStrip({
       })}
     </nav>
   );
-}
+});
 
-export function DashboardTelemetrySidebar({
+export const DashboardTelemetrySidebar = memo(function DashboardTelemetrySidebar({
   resorts,
   items,
   unavailableResorts,
@@ -208,7 +208,7 @@ export function DashboardTelemetrySidebar({
       </div>
     </div>
   );
-}
+});
 
 interface RankingRowProps {
   item: CompareResortItem;
@@ -403,7 +403,7 @@ const DesktopRankingRow = memo(function DesktopRankingRow({
   );
 });
 
-export function DashboardRankingsList({
+export const DashboardRankingsList = memo(function DashboardRankingsList({
   rankedItems,
   now,
   savedCuratedSlugs,
@@ -536,4 +536,4 @@ export function DashboardRankingsList({
       </div>
     </div>
   );
-}
+});

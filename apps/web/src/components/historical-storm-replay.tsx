@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { buildHistoricalStormBarsMap } from "@/lib/accuracy-chart-metrics";
 import {
   type StormReplayBarEntry,
   buildStormComparisonBars,
@@ -10,7 +11,7 @@ import {
 import { type UnitSystem, convertSnowNumber, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 export interface HistoricalStormBenchmark {
   id: string;
@@ -105,14 +106,17 @@ const BAR_FILL_TONE: Record<StormReplayBarEntry["tone"], string> = {
   muted: "bg-ink-muted/45",
 };
 
-function StormComparisonBars({
+const STORM_TYPES = extractStormTypes(HISTORICAL_STORMS);
+const STORM_BARS_BY_ID = buildHistoricalStormBarsMap(HISTORICAL_STORMS);
+
+const StormComparisonBars = memo(function StormComparisonBars({
   storm,
   unit,
 }: {
   storm: HistoricalStormBenchmark;
   unit: UnitSystem;
 }) {
-  const bars = buildStormComparisonBars(storm);
+  const bars = STORM_BARS_BY_ID.get(storm.id) ?? buildStormComparisonBars(storm);
   return (
     <div className="mb-3 space-y-1.5" aria-label={`Snowfall comparison bars for ${storm.name}`} role="group">
       {bars.map((entry) => (
@@ -147,22 +151,170 @@ function StormComparisonBars({
       ))}
     </div>
   );
-}
+});
 
-const STORM_TYPES = extractStormTypes(HISTORICAL_STORMS);
-
-export function HistoricalStormReplayCard({
+const HistoricalStormRow = memo(function HistoricalStormRow({
+  storm,
+  isExpanded,
   unit,
-  expandedStormIds,
   onToggleStorm,
-  onSetExpandedStormIds,
+}: {
+  storm: HistoricalStormBenchmark;
+  isExpanded: boolean;
+  unit: UnitSystem;
+  onToggleStorm: (id: string) => void;
+}) {
+  const detailId = `storm-replay-${storm.id}`;
+  const cirqueErrCm = Math.abs(storm.cirqueMlCm - storm.actualSnotelCm);
+  const comparisons = [
+    {
+      label: "Raw GFS",
+      forecastCm: storm.rawGfsCm,
+      beatCm: Math.abs(storm.rawGfsCm - storm.actualSnotelCm) - cirqueErrCm,
+    },
+    {
+      label: "Raw ECMWF",
+      forecastCm: storm.rawEcmwfCm,
+      beatCm: Math.abs(storm.rawEcmwfCm - storm.actualSnotelCm) - cirqueErrCm,
+    },
+    {
+      label: "Raw HRRR",
+      forecastCm: storm.rawHrrrCm,
+      beatCm: Math.abs(storm.rawHrrrCm - storm.actualSnotelCm) - cirqueErrCm,
+    },
+  ];
+
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={isExpanded}
+        aria-controls={detailId}
+        onClick={() => onToggleStorm(storm.id)}
+        className="flex w-full cursor-pointer flex-col gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-subtle/40 focus-visible:bg-surface-subtle/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier/50 focus-visible:ring-inset sm:px-6"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+            <span className="text-sm font-semibold text-ink">{storm.name}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-ink-muted tabular-nums">{storm.dateRange}</span>
+              <Badge variant="outline">{storm.stormType}</Badge>
+            </div>
+          </div>
+          <ChevronDown
+            className={cn(
+              "mt-0.5 h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150",
+              isExpanded && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs tabular-nums sm:grid-cols-5">
+          <div>
+            <span className="block text-[11px] text-ink-muted">Raw GFS</span>
+            <span className="font-medium text-ink">
+              {formatSnow(storm.rawGfsCm, unit)}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[11px] text-ink-muted">Raw ECMWF</span>
+            <span className="font-medium text-ink">
+              {formatSnow(storm.rawEcmwfCm, unit)}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[11px] text-ink-muted">Raw HRRR</span>
+            <span className="font-medium text-ink">
+              {formatSnow(storm.rawHrrrCm, unit)}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[11px] text-ink-muted">Cirque ML</span>
+            <span className="font-semibold text-glacier">
+              {formatSnow(storm.cirqueMlCm, unit)}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[11px] text-ink-muted">Actual SNOTEL</span>
+            <span className="font-semibold text-alpine">
+              {formatSnow(storm.actualSnotelCm, unit)}
+            </span>
+          </div>
+        </div>
+      </button>
+
+      {isExpanded && (
+        <div
+          id={detailId}
+          className="border-t border-border/50 bg-surface-subtle/30 px-5 py-3.5 text-xs sm:px-6"
+        >
+          <StormComparisonBars storm={storm} unit={unit} />
+          <div className="grid gap-3 border-t border-border/40 pt-3 sm:grid-cols-3">
+            {comparisons.map((cmp) => (
+              <div key={cmp.label} className="space-y-0.5 tabular-nums">
+                <p className="font-semibold text-ink">
+                  Cirque beat {cmp.label} by{" "}
+                  {formatSnow(Math.max(0, cmp.beatCm), unit)}
+                </p>
+                <p className="text-ink-muted">
+                  {cmp.label}:{" "}
+                  {formatSignedSnowDelta(cmp.forecastCm - storm.actualSnotelCm, unit)} vs
+                  Cirque:{" "}
+                  {formatSignedSnowDelta(storm.cirqueMlCm - storm.actualSnotelCm, unit)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-3 border-t border-border/40 pt-2.5">
+            <p className="font-medium text-ink-secondary tabular-nums">
+              {storm.station} • SLR {storm.slrSummary}
+            </p>
+            <p className="mt-1 leading-relaxed text-ink-secondary">
+              {storm.synopticNotes}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const HistoricalStormReplayCard = memo(function HistoricalStormReplayCard({
+  unit,
+  expandedStormIds: controlledExpandedIds,
+  onToggleStorm: controlledToggleStorm,
+  onSetExpandedStormIds: controlledSetExpandedIds,
 }: {
   unit: UnitSystem;
-  expandedStormIds: ReadonlySet<string>;
-  onToggleStorm: (id: string) => void;
+  expandedStormIds?: ReadonlySet<string>;
+  onToggleStorm?: (id: string) => void;
   onSetExpandedStormIds?: (next: Set<string>) => void;
 }) {
+  const [internalExpandedIds, setInternalExpandedIds] = useState<Set<string>>(() => new Set());
   const [selectedType, setSelectedType] = useState<string | null>(null);
+  const expandedStormIds = controlledExpandedIds ?? internalExpandedIds;
+
+  const handleToggleStorm = useCallback(
+    (stormId: string) => {
+      if (controlledToggleStorm) {
+        controlledToggleStorm(stormId);
+        return;
+      }
+      setInternalExpandedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(stormId)) {
+          next.delete(stormId);
+        } else {
+          next.add(stormId);
+        }
+        return next;
+      });
+    },
+    [controlledToggleStorm],
+  );
+
   const visibleStorms = useMemo(
     () => filterHistoricalStorms(HISTORICAL_STORMS, selectedType),
     [selectedType],
@@ -170,17 +322,17 @@ export function HistoricalStormReplayCard({
   const allVisibleExpanded =
     visibleStorms.length > 0 && visibleStorms.every((storm) => expandedStormIds.has(storm.id));
 
+  const setExpandedIds = controlledSetExpandedIds ?? (controlledExpandedIds ? undefined : setInternalExpandedIds);
+
   const handleToggleAllVisible = () => {
-    if (!onSetExpandedStormIds) return;
+    if (!setExpandedIds) return;
+    const next = new Set(expandedStormIds);
     if (allVisibleExpanded) {
-      const next = new Set(expandedStormIds);
       for (const storm of visibleStorms) next.delete(storm.id);
-      onSetExpandedStormIds(next);
     } else {
-      const next = new Set(expandedStormIds);
       for (const storm of visibleStorms) next.add(storm.id);
-      onSetExpandedStormIds(next);
     }
+    setExpandedIds(next);
   };
 
   return (
@@ -194,7 +346,7 @@ export function HistoricalStormReplayCard({
               and weather notes.
             </CardDescription>
           </div>
-          {onSetExpandedStormIds && visibleStorms.length > 0 && (
+          {setExpandedIds && visibleStorms.length > 0 && (
             <Button variant="outline" size="sm" onClick={handleToggleAllVisible}>
               {allVisibleExpanded ? "Collapse all" : "Expand all"}
             </Button>
@@ -242,126 +394,17 @@ export function HistoricalStormReplayCard({
       </CardHeader>
       <CardContent className="px-0 pb-2">
         <div className="divide-y divide-border/60">
-          {visibleStorms.map((storm) => {
-            const isExpanded = expandedStormIds.has(storm.id);
-            const detailId = `storm-replay-${storm.id}`;
-            const cirqueErrCm = Math.abs(storm.cirqueMlCm - storm.actualSnotelCm);
-            const comparisons = [
-              {
-                label: "Raw GFS",
-                forecastCm: storm.rawGfsCm,
-                beatCm: Math.abs(storm.rawGfsCm - storm.actualSnotelCm) - cirqueErrCm,
-              },
-              {
-                label: "Raw ECMWF",
-                forecastCm: storm.rawEcmwfCm,
-                beatCm: Math.abs(storm.rawEcmwfCm - storm.actualSnotelCm) - cirqueErrCm,
-              },
-              {
-                label: "Raw HRRR",
-                forecastCm: storm.rawHrrrCm,
-                beatCm: Math.abs(storm.rawHrrrCm - storm.actualSnotelCm) - cirqueErrCm,
-              },
-            ];
-
-            return (
-              <div key={storm.id}>
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  aria-controls={detailId}
-                  onClick={() => onToggleStorm(storm.id)}
-                  className="flex w-full cursor-pointer flex-col gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-subtle/40 focus-visible:bg-surface-subtle/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier/50 focus-visible:ring-inset sm:px-6"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
-                      <span className="text-sm font-semibold text-ink">{storm.name}</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-ink-muted tabular-nums">{storm.dateRange}</span>
-                        <Badge variant="outline">{storm.stormType}</Badge>
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={cn(
-                        "mt-0.5 h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150",
-                        isExpanded && "rotate-180",
-                      )}
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs tabular-nums sm:grid-cols-5">
-                    <div>
-                      <span className="block text-[11px] text-ink-muted">Raw GFS</span>
-                      <span className="font-medium text-ink">
-                        {formatSnow(storm.rawGfsCm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11px] text-ink-muted">Raw ECMWF</span>
-                      <span className="font-medium text-ink">
-                        {formatSnow(storm.rawEcmwfCm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11px] text-ink-muted">Raw HRRR</span>
-                      <span className="font-medium text-ink">
-                        {formatSnow(storm.rawHrrrCm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11px] text-ink-muted">Cirque ML</span>
-                      <span className="font-semibold text-glacier">
-                        {formatSnow(storm.cirqueMlCm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11px] text-ink-muted">Actual SNOTEL</span>
-                      <span className="font-semibold text-alpine">
-                        {formatSnow(storm.actualSnotelCm, unit)}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-
-                {isExpanded && (
-                  <div
-                    id={detailId}
-                    className="border-t border-border/50 bg-surface-subtle/30 px-5 py-3.5 text-xs sm:px-6"
-                  >
-                    <StormComparisonBars storm={storm} unit={unit} />
-                    <div className="grid gap-3 border-t border-border/40 pt-3 sm:grid-cols-3">
-                      {comparisons.map((cmp) => (
-                        <div key={cmp.label} className="space-y-0.5 tabular-nums">
-                          <p className="font-semibold text-ink">
-                            Cirque beat {cmp.label} by{" "}
-                            {formatSnow(Math.max(0, cmp.beatCm), unit)}
-                          </p>
-                          <p className="text-ink-muted">
-                            {cmp.label}:{" "}
-                            {formatSignedSnowDelta(cmp.forecastCm - storm.actualSnotelCm, unit)} vs
-                            Cirque:{" "}
-                            {formatSignedSnowDelta(storm.cirqueMlCm - storm.actualSnotelCm, unit)}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="mt-3 border-t border-border/40 pt-2.5">
-                      <p className="font-medium text-ink-secondary tabular-nums">
-                        {storm.station} • SLR {storm.slrSummary}
-                      </p>
-                      <p className="mt-1 leading-relaxed text-ink-secondary">
-                        {storm.synopticNotes}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {visibleStorms.map((storm) => (
+            <HistoricalStormRow
+              key={storm.id}
+              storm={storm}
+              isExpanded={expandedStormIds.has(storm.id)}
+              unit={unit}
+              onToggleStorm={handleToggleStorm}
+            />
+          ))}
         </div>
       </CardContent>
     </Card>
   );
-}
+});
