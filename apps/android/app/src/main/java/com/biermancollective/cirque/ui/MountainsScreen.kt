@@ -1,6 +1,7 @@
 package com.biermancollective.cirque.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -51,7 +58,11 @@ import com.biermancollective.cirque.model.DashboardResponse
 import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.MountainsFilter
 import com.biermancollective.cirque.util.UnitSystem
+import com.biermancollective.cirque.util.countActiveStorms
+import com.biermancollective.cirque.util.filterAndPartitionResorts
+import com.biermancollective.cirque.util.filterChipLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,10 +78,21 @@ fun MountainsScreen(
     onSelectSearchResult: (SearchLocationResult) -> Unit,
     now: Long = rememberNow(),
 ) {
-    val unavailableSlugs = state.dashboard?.unavailableSlugs.orEmpty().toSet()
-    val leadersBySlug = state.dashboard?.leaders?.associateBy { it.slug }.orEmpty()
-    val savedResorts = state.resorts.filter { it.slug in savedSlugs }
-    val otherResorts = state.resorts.filter { it.slug !in savedSlugs }
+    var selectedFilter by rememberSaveable { mutableStateOf(MountainsFilter.ALL) }
+    val unavailableSlugs = remember(state.dashboard?.unavailableSlugs) {
+        state.dashboard?.unavailableSlugs.orEmpty().toSet()
+    }
+    val leadersBySlug = remember(state.dashboard?.leaders) {
+        state.dashboard?.leaders?.associateBy { it.slug }.orEmpty()
+    }
+    val activeStormCount = remember(state.resorts, leadersBySlug) {
+        countActiveStorms(state.resorts, leadersBySlug)
+    }
+    val partitioned = remember(state.resorts, savedSlugs, selectedFilter, leadersBySlug) {
+        filterAndPartitionResorts(state.resorts, savedSlugs, selectedFilter, leadersBySlug)
+    }
+    val savedResorts = partitioned.saved
+    val otherResorts = partitioned.other
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
@@ -228,6 +250,52 @@ fun MountainsScreen(
                         }
                     }
 
+                    if (state.resorts.size > 1) {
+                        item(key = "mountains-filters") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MountainsFilter.entries.forEach { filter ->
+                                    if (filter == MountainsFilter.STORMS && state.dashboard == null) {
+                                        return@forEach
+                                    }
+                                    FilterChip(
+                                        selected = selectedFilter == filter,
+                                        onClick = { selectedFilter = filter },
+                                        label = { Text(filterChipLabel(filter, activeStormCount)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (
+                        selectedFilter != MountainsFilter.ALL &&
+                        savedResorts.isEmpty() &&
+                        otherResorts.isEmpty()
+                    ) {
+                        item(key = "mountains-filter-empty") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "No resorts match ${selectedFilter.label}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    TextButton(onClick = { selectedFilter = MountainsFilter.ALL }) {
+                                        Text("Show All Resorts")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (savedResorts.isNotEmpty()) {
                         item {
                             Text(
@@ -254,7 +322,11 @@ fun MountainsScreen(
                     if (otherResorts.isNotEmpty()) {
                         item {
                             Text(
-                                text = "All Tracked Resorts",
+                                text = if (selectedFilter == MountainsFilter.ALL) {
+                                    "All Tracked Resorts"
+                                } else {
+                                    "${selectedFilter.label} Resorts"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
