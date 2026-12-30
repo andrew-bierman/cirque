@@ -369,7 +369,7 @@ function AtmosphericChartLegend({
   );
 }
 
-export function AtmosphericChart({
+export const AtmosphericChart = memo(function AtmosphericChart({
   band,
   timezone,
   unit,
@@ -483,4 +483,4 @@ export function AtmosphericChart({
       <CardContent>{chartBody}</CardContent>
     </Card>
   );
-}
+});

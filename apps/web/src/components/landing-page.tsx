@@ -5,25 +5,30 @@ import {
 } from "@/components/alpine-parallax-scene";
 import { EditorialChrome } from "@/components/editorial-chrome";
 import {
-  LandingAscentStage,
+  LandingAscentController,
   LandingHeroSection,
   LandingOpenSourceCtaSection,
   LandingStormLeadersSection,
 } from "@/components/landing-sections";
 import { fetchCompare, fetchLiveVerificationSummary } from "@/lib/api";
+import { selectTopStormLeaders } from "@/lib/landing-utils";
 import { HOLDOUT_METRICS } from "@/lib/site-content";
 import { unitAtom } from "@/lib/store";
-import { useElevationAscent } from "@/lib/use-elevation-ascent";
 import { useIsHydrated } from "@/lib/use-hydrated";
-import { useNow } from "@/lib/use-now";
-import { formatRankingAge } from "@/lib/data-source";
+import type { CompareResortItem } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ArrowRight } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { memo, useMemo, useRef } from "react";
 
-function LandingVerificationSection({ isHydrated }: { isHydrated: boolean }) {
+const EMPTY_STORM_LEADERS: CompareResortItem[] = [];
+
+const LandingVerificationSection = memo(function LandingVerificationSection({
+  isHydrated,
+}: {
+  isHydrated: boolean;
+}) {
   const liveSummaryQuery = useQuery({
     queryKey: ["live-verification-summary"],
     queryFn: ({ signal }) => fetchLiveVerificationSummary({ signal }),
@@ -128,7 +133,7 @@ function LandingVerificationSection({ isHydrated }: { isHydrated: boolean }) {
       </div>
     </section>
   );
-}
+});
 
 /** Apple-style sticky scroll-driven Elevation Ascent landing page. */
 export function LandingPage() {
@@ -138,21 +143,17 @@ export function LandingPage() {
   const parallaxRootRef = useRef<HTMLDivElement | null>(null);
 
   useAlpineParallax(parallaxRootRef);
-  const ascent = useElevationAscent(effectiveUnit);
 
-  const now = useNow();
   const compareQuery = useQuery({
     queryKey: ["compare"],
     queryFn: ({ signal }) => fetchCompare({ signal }),
     staleTime: 1000 * 60 * 10,
   });
 
-  const stormLeaders = useMemo(() => {
-    const items = compareQuery.data?.data ?? [];
-    return [...items]
-      .sort((a, b) => b.snow48h.p50Cm - a.snow48h.p50Cm || b.powderScore - a.powderScore)
-      .slice(0, 3);
-  }, [compareQuery.data]);
+  const stormLeaders = useMemo(
+    () => selectTopStormLeaders(compareQuery.data?.data ?? EMPTY_STORM_LEADERS, 3),
+    [compareQuery.data],
+  );
 
   return (
     <EditorialChrome>
@@ -162,28 +163,13 @@ export function LandingPage() {
         <main id="main-content" tabIndex={-1} className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
           <LandingHeroSection />
 
-          <LandingAscentStage
-            stageSectionRef={ascent.stageSectionRef}
-            chapters={ascent.chapters}
-            activeStageKey={ascent.activeStageKey}
-            currentElevationLabel={ascent.currentElevationLabel}
-            elevationRangeLabel={ascent.elevationRangeLabel}
-            unit={effectiveUnit}
-            onSelectStage={ascent.handleSelectStage}
-            summitParallaxY={ascent.summitParallaxY}
-            midParallaxY={ascent.midParallaxY}
-            baseParallaxY={ascent.baseParallaxY}
-            contourDashOffset={ascent.contourDashOffset}
-            beaconY={ascent.beaconY}
-            railScale={ascent.railScale}
-          />
+          <LandingAscentController unit={effectiveUnit} />
 
           <TopographicSectionDivider variant="ridge" />
 
           <LandingStormLeadersSection
             isPending={!isHydrated || compareQuery.isPending}
-            stormLeaders={isHydrated ? stormLeaders : []}
-            forecastAge={formatRankingAge(stormLeaders, now)}
+            stormLeaders={isHydrated ? stormLeaders : EMPTY_STORM_LEADERS}
             unit={effectiveUnit}
           />
 

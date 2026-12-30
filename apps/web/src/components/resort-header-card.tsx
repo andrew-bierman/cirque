@@ -8,6 +8,7 @@ import {
   formatBriefingHeadline,
 } from "@/lib/resort-header-utils";
 import { isReadingMissing } from "@/lib/data-source";
+import { pickPrimaryObservation } from "@/lib/observation-utils";
 import { resolveEffectiveSeason, useDualSeasonEnabled } from "@/lib/season-mode";
 import { seasonAtom } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -30,13 +31,13 @@ import type {
   ObservationsResponse,
   Resort,
   SeasonMode,
-  SnotelObservation,
   SummerMetrics,
   TrailCondition,
 } from "@cirque/contracts";
 import { summarizeSnowUncertainty } from "@/lib/uncertainty";
 import { useAtomValue } from "jotai";
 import { CloudLightning, Mountain, Radio, Snowflake, Wind } from "lucide-react";
+import { memo, useMemo } from "react";
 
 const BAND_ORDER: ElevationBandKey[] = ["base", "mid", "summit"];
 
@@ -65,20 +66,6 @@ function getTrailScoreTier(score: number): string {
   if (score >= 7.0) return "Good";
   if (score >= 5.0) return "Fair";
   return "Caution";
-}
-
-function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObservation | null {
-  const stations = observations?.stations ?? [];
-  if (stations.length === 0) return null;
-  const withRecent = stations.filter((s) => s.snow24hCm > 0);
-  if (withRecent.length > 0) {
-    return [...withRecent].sort((a, b) => b.snow24hCm - a.snow24hCm || b.snowDepthCm - a.snowDepthCm)[0] ?? null;
-  }
-  const withDepth = stations.filter((s) => s.snowDepthCm > 0);
-  if (withDepth.length > 0) {
-    return [...withDepth].sort((a, b) => b.snowDepthCm - a.snowDepthCm)[0] ?? null;
-  }
-  return null;
 }
 
 function SummerHeroColumns({
@@ -153,7 +140,7 @@ function SummerHeroColumns({
   );
 }
 
-export function ResortHeroCard({
+export const ResortHeroCard = memo(function ResortHeroCard({
   resort,
   selectedBand,
   onSelectBand,
@@ -187,12 +174,16 @@ export function ResortHeroCard({
   );
   const summer = activeSeason === "summer" ? bandForecast.summerMetrics : undefined;
   const today = bandForecast.daily[0];
-  const primaryObs = pickPrimaryObservation(observations);
-  const uncertainty24h = summarizeSnowUncertainty(
-    bandForecast.snow24h,
-    forecast.briefing.modelAgreementPct,
-    forecast.models,
-    unit,
+  const primaryObs = useMemo(() => pickPrimaryObservation(observations), [observations]);
+  const uncertainty24h = useMemo(
+    () =>
+      summarizeSnowUncertainty(
+        bandForecast.snow24h,
+        forecast.briefing.modelAgreementPct,
+        forecast.models,
+        unit,
+      ),
+    [bandForecast.snow24h, forecast.briefing.modelAgreementPct, forecast.models, unit],
   );
 
   return (
@@ -396,4 +387,4 @@ export function ResortHeroCard({
       </div>
     </Card>
   );
-}
+});

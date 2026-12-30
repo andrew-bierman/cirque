@@ -1,6 +1,8 @@
 import { CIRQUE_GITHUB_URL } from "@/components/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { formatRankingAge } from "@/lib/data-source";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   BASE_ELEVATION_FT,
@@ -9,15 +11,19 @@ import {
   MID_ELEVATION_M,
   SUMMIT_ELEVATION_FT,
   SUMMIT_ELEVATION_M,
+  type ElevationAscentDomRefs,
   type ElevationStageChapter,
   type ElevationStageKey,
+  getNextAscentStageIndex,
+  useElevationAscent,
 } from "@/lib/use-elevation-ascent";
+import { useNow } from "@/lib/use-now";
 import { formatElevation, formatSnow, type UnitSystem } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { CompareResortItem } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Compass, Mountain } from "lucide-react";
-import type { RefObject } from "react";
+import { type KeyboardEvent, type RefObject, memo, useCallback, useRef } from "react";
 
 const QUICK_JUMP_RESORTS: ReadonlyArray<{ label: string; slug: string }> = [
   { label: "Alta", slug: "alta" },
@@ -27,7 +33,14 @@ const QUICK_JUMP_RESORTS: ReadonlyArray<{ label: string; slug: string }> = [
   { label: "Niseko", slug: "niseko" },
 ];
 
-export function LandingHeroSection() {
+// Stable initial inline style references so React never clobbers rAF-driven DOM transforms on stage transitions.
+const INITIAL_LAYER_STYLE = { transform: "translate3d(0, 0.00px, 0)" } as const;
+const INITIAL_BEACON_STYLE = { transform: "translate3d(0, 304.0px, 0)" } as const;
+const INITIAL_RAIL_STYLE = { transform: "scaleX(0.0500)" } as const;
+
+export const LandingHeroSection = memo(function LandingHeroSection() {
+  const prefetchResort = usePrefetchResort();
+
   return (
     <section aria-labelledby="landing-hero-title" className="space-y-6 pb-10 sm:pb-14">
       <h1
@@ -46,6 +59,8 @@ export function LandingHeroSection() {
         <Link
           to="/forecast/$slug"
           params={{ slug: "alta" }}
+          onMouseEnter={() => prefetchResort("alta")}
+          onFocus={() => prefetchResort("alta")}
           className="inline-flex h-11 items-center gap-2 rounded-full bg-ink px-6 text-sm font-medium text-surface shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
         >
           Open Forecast
@@ -72,6 +87,8 @@ export function LandingHeroSection() {
             key={resort.slug}
             to="/forecast/$slug"
             params={{ slug: resort.slug }}
+            onMouseEnter={() => prefetchResort(resort.slug)}
+            onFocus={() => prefetchResort(resort.slug)}
             className="cirque-glass-pill inline-flex h-8 items-center px-3.5 text-xs font-medium text-ink transition-colors hover:border-glacier/50 hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
           >
             {resort.label}
@@ -80,7 +97,7 @@ export function LandingHeroSection() {
       </nav>
     </section>
   );
-}
+});
 
 function TelemetryChapterContent({
   chapter,
@@ -139,6 +156,7 @@ function TelemetryChapterContent({
 function AscentMountainSvg({
   activeStageKey,
   unit,
+  domRefs,
   summitParallaxY,
   midParallaxY,
   baseParallaxY,
@@ -148,6 +166,7 @@ function AscentMountainSvg({
 }: {
   activeStageKey: ElevationStageKey;
   unit: UnitSystem;
+  domRefs?: ElevationAscentDomRefs;
   summitParallaxY: number;
   midParallaxY: number;
   baseParallaxY: number;
@@ -196,7 +215,10 @@ function AscentMountainSvg({
           <text x="24" y="296" fill="currentColor">Base {baseLabel}</text>
         </g>
 
-        <g style={{ transform: `translate3d(0, ${summitParallaxY.toFixed(2)}px, 0)` }}>
+        <g
+          ref={domRefs?.summitLayerRef}
+          style={domRefs ? INITIAL_LAYER_STYLE : { transform: `translate3d(0, ${summitParallaxY.toFixed(2)}px, 0)` }}
+        >
           <path
             d="M 0 360 L 115 248 L 220 198 L 325 124 L 408 82 L 492 146 L 598 112 L 720 220 L 720 420 L 0 420 Z"
             fill="url(#cirque-summit-grad)"
@@ -212,22 +234,27 @@ function AscentMountainSvg({
 
         <g fill="none" stroke="var(--cirque-glacier)">
           <path
+            ref={domRefs?.contourPrimaryRef}
             d="M 48 278 Q 210 218 372 178 T 690 210"
             strokeWidth="1.5"
             strokeOpacity="0.55"
             strokeDasharray="680"
-            strokeDashoffset={contourDashOffset}
+            strokeDashoffset={domRefs ? 260 : contourDashOffset}
           />
           <path
+            ref={domRefs?.contourSecondaryRef}
             d="M 78 318 Q 260 258 430 226 T 684 252"
             strokeWidth="1.25"
             strokeOpacity="0.42"
             strokeDasharray="660"
-            strokeDashoffset={Math.round(contourDashOffset * 0.75)}
+            strokeDashoffset={domRefs ? 195 : Math.round(contourDashOffset * 0.75)}
           />
         </g>
 
-        <g style={{ transform: `translate3d(0, ${midParallaxY.toFixed(2)}px, 0)` }}>
+        <g
+          ref={domRefs?.midLayerRef}
+          style={domRefs ? INITIAL_LAYER_STYLE : { transform: `translate3d(0, ${midParallaxY.toFixed(2)}px, 0)` }}
+        >
           <path
             d="M 0 375 L 92 276 L 198 228 L 310 250 L 420 184 L 542 224 L 642 192 L 720 264 L 720 420 L 0 420 Z"
             fill="url(#cirque-mid-grad)"
@@ -241,7 +268,10 @@ function AscentMountainSvg({
           />
         </g>
 
-        <g style={{ transform: `translate3d(0, ${baseParallaxY.toFixed(2)}px, 0)` }}>
+        <g
+          ref={domRefs?.baseLayerRef}
+          style={domRefs ? INITIAL_LAYER_STYLE : { transform: `translate3d(0, ${baseParallaxY.toFixed(2)}px, 0)` }}
+        >
           <path
             d="M 0 342 L 136 306 L 268 326 L 392 288 L 520 314 L 638 294 L 720 328 L 720 420 L 0 420 Z"
             fill="url(#cirque-base-grad)"
@@ -255,7 +285,10 @@ function AscentMountainSvg({
           />
         </g>
 
-        <g style={{ transform: `translate3d(0, ${beaconY.toFixed(1)}px, 0)` }}>
+        <g
+          ref={domRefs?.beaconLayerRef}
+          style={domRefs ? INITIAL_BEACON_STYLE : { transform: `translate3d(0, ${beaconY.toFixed(1)}px, 0)` }}
+        >
           <line x1="20" y1="0" x2="700" y2="0" stroke="var(--cirque-glacier)" strokeWidth="1.5" strokeOpacity="0.7" />
           <circle cx="408" cy="0" r="5.5" fill="var(--cirque-surface)" stroke="var(--cirque-glacier)" strokeWidth="2.5" />
         </g>
@@ -264,8 +297,9 @@ function AscentMountainSvg({
       <div className="border-t border-border/60 px-4 py-2.5">
         <div className="h-1 w-full overflow-hidden rounded-full bg-border-strong/50" aria-hidden="true">
           <div
+            ref={domRefs?.railBarRef}
             className="h-full w-full origin-left rounded-full bg-glacier"
-            style={{ transform: `scaleX(${railScale.toFixed(4)})` }}
+            style={domRefs ? INITIAL_RAIL_STYLE : { transform: `scaleX(${railScale.toFixed(4)})` }}
           />
         </div>
       </div>
@@ -275,6 +309,7 @@ function AscentMountainSvg({
 
 export interface LandingAscentStageProps {
   stageSectionRef: RefObject<HTMLElement | null>;
+  domRefs?: ElevationAscentDomRefs;
   chapters: ReadonlyArray<ElevationStageChapter>;
   activeStageKey: ElevationStageKey;
   currentElevationLabel: string;
@@ -289,8 +324,9 @@ export interface LandingAscentStageProps {
   railScale: number;
 }
 
-export function LandingAscentStage({
+export const LandingAscentStage = memo(function LandingAscentStage({
   stageSectionRef,
+  domRefs,
   chapters,
   activeStageKey,
   currentElevationLabel,
@@ -304,6 +340,26 @@ export function LandingAscentStage({
   beaconY,
   railScale,
 }: LandingAscentStageProps) {
+  const stageButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleStageKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      const currentIdx = chapters.findIndex((c) => c.key === activeStageKey);
+      const nextIdx = getNextAscentStageIndex(
+        currentIdx === -1 ? 0 : currentIdx,
+        event.key,
+        chapters.length,
+      );
+      if (nextIdx === null) return;
+      const nextStage = chapters[nextIdx];
+      if (!nextStage) return;
+      event.preventDefault();
+      onSelectStage(nextStage);
+      stageButtonRefs.current[nextIdx]?.focus();
+    },
+    [activeStageKey, chapters, onSelectStage],
+  );
+
   return (
     <section
       ref={stageSectionRef}
@@ -320,7 +376,11 @@ export function LandingAscentStage({
               <Mountain className="h-4 w-4 text-glacier" aria-hidden="true" />
               <span>Elevation Ascent</span>
             </h2>
-            <span data-testid="ascent-altitude-readout" className="text-sm font-semibold text-glacier tabular-nums">
+            <span
+              ref={domRefs?.altitudeReadoutRef}
+              data-testid="ascent-altitude-readout"
+              className="text-sm font-semibold text-glacier tabular-nums"
+            >
               {currentElevationLabel}
             </span>
             <span className="text-xs text-ink-muted tabular-nums">{elevationRangeLabel}</span>
@@ -329,13 +389,17 @@ export function LandingAscentStage({
           <div
             role="group"
             aria-label="Elevation ascent stages"
+            onKeyDown={handleStageKeyDown}
             className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-border-strong/80 bg-surface-subtle/80 p-1"
           >
-            {chapters.map((stage) => {
+            {chapters.map((stage, idx) => {
               const isActive = stage.key === activeStageKey;
               return (
                 <button
                   key={stage.key}
+                  ref={(node) => {
+                    stageButtonRefs.current[idx] = node;
+                  }}
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => onSelectStage(stage)}
@@ -357,6 +421,7 @@ export function LandingAscentStage({
             <AscentMountainSvg
               activeStageKey={activeStageKey}
               unit={unit}
+              domRefs={domRefs}
               summitParallaxY={summitParallaxY}
               midParallaxY={midParallaxY}
               baseParallaxY={baseParallaxY}
@@ -395,9 +460,54 @@ export function LandingAscentStage({
       </div>
     </section>
   );
-}
+});
 
-export function LandingStormLeadersSection({
+/** Self-contained ascent stage isolating scroll-driven stage transitions from `LandingPage`. */
+export const LandingAscentController = memo(function LandingAscentController({
+  unit,
+}: {
+  unit: UnitSystem;
+}) {
+  const ascent = useElevationAscent(unit);
+
+  return (
+    <LandingAscentStage
+      stageSectionRef={ascent.stageSectionRef}
+      domRefs={ascent.domRefs}
+      chapters={ascent.chapters}
+      activeStageKey={ascent.activeStageKey}
+      currentElevationLabel={ascent.currentElevationLabel}
+      elevationRangeLabel={ascent.elevationRangeLabel}
+      unit={unit}
+      onSelectStage={ascent.handleSelectStage}
+      summitParallaxY={ascent.summitParallaxY}
+      midParallaxY={ascent.midParallaxY}
+      baseParallaxY={ascent.baseParallaxY}
+      contourDashOffset={ascent.contourDashOffset}
+      beaconY={ascent.beaconY}
+      railScale={ascent.railScale}
+    />
+  );
+});
+
+const LandingForecastAge = memo(function LandingForecastAge({
+  stormLeaders,
+  explicitAge,
+}: {
+  stormLeaders: CompareResortItem[];
+  explicitAge?: string | null;
+}) {
+  const now = useNow();
+  const age = explicitAge !== undefined ? explicitAge : formatRankingAge(stormLeaders, now);
+  if (!age) return null;
+  return (
+    <p data-testid="forecast-made" className="mr-auto text-xs text-ink-muted tabular-nums">
+      {age}
+    </p>
+  );
+});
+
+export const LandingStormLeadersSection = memo(function LandingStormLeadersSection({
   isPending,
   stormLeaders,
   forecastAge,
@@ -405,20 +515,18 @@ export function LandingStormLeadersSection({
 }: {
   isPending: boolean;
   stormLeaders: CompareResortItem[];
-  forecastAge: string | null;
+  forecastAge?: string | null;
   unit: UnitSystem;
 }) {
+  const prefetchResort = usePrefetchResort();
+
   return (
     <section aria-labelledby="storm-leaders-heading" className="pt-4 pb-10 sm:pt-6 sm:pb-12">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="storm-leaders-heading" className="text-lg font-semibold tracking-tight text-ink sm:text-xl">
           Live 48-hour storm leaders
         </h2>
-        {forecastAge && (
-          <p data-testid="forecast-made" className="mr-auto text-xs text-ink-muted tabular-nums">
-            {forecastAge}
-          </p>
-        )}
+        <LandingForecastAge stormLeaders={stormLeaders} explicitAge={forecastAge} />
         <Link
           to="/compare"
           className="inline-flex items-center gap-1 text-xs font-medium text-glacier underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
@@ -448,6 +556,8 @@ export function LandingStormLeadersSection({
                 key={item.slug}
                 to="/forecast/$slug"
                 params={{ slug: item.slug }}
+                onMouseEnter={() => prefetchResort(item.slug)}
+                onFocus={() => prefetchResort(item.slug)}
                 className="group flex flex-col justify-between gap-5 p-5 transition-colors hover:bg-surface-subtle/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier sm:p-6"
               >
                 <div className="flex items-start justify-between gap-3">
@@ -486,9 +596,9 @@ export function LandingStormLeadersSection({
       </Card>
     </section>
   );
-}
+});
 
-export function LandingOpenSourceCtaSection() {
+export const LandingOpenSourceCtaSection = memo(function LandingOpenSourceCtaSection() {
   return (
     <section aria-labelledby="opensource-telemetry-heading" className="py-6 sm:py-10">
       <div className="cirque-liquid-card grid gap-6 p-6 sm:p-8 md:grid-cols-12 md:items-center md:gap-8">
@@ -540,4 +650,4 @@ export function LandingOpenSourceCtaSection() {
       </div>
     </section>
   );
-}
+});

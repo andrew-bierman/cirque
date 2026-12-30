@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from "react";
+import { type RefObject, memo, useEffect } from "react";
 
 interface SnowCrystalSpec {
   id: string;
@@ -30,10 +30,23 @@ const SNOW_CRYSTALS: ReadonlyArray<SnowCrystalSpec> = [
   { id: "c16", leftPct: 77, topPct: 66, sizePx: 6, durationSec: 16, delaySec: -6, opacity: 0.5, plane: "near" },
 ];
 
+function setCssVarIfChanged(
+  root: HTMLElement,
+  name: string,
+  value: string,
+  lastValues: Record<string, string>,
+): void {
+  if (lastValues[name] !== value) {
+    lastValues[name] = value;
+    root.style.setProperty(name, value);
+  }
+}
+
 /**
  * Drives `--p-scroll`, `--p-mx`, and `--p-my` on `rootRef` via a single
  * `requestAnimationFrame`-throttled scroll + pointer listener with zero React
- * re-renders. Honors `prefers-reduced-motion: reduce`.
+ * re-renders. Caches viewport & scroll bounds to avoid forced synchronous layout
+ * reads on `pointermove`, and honors `prefers-reduced-motion: reduce`.
  */
 export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -46,11 +59,26 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
     let rafId: number | null = null;
     let pointerX = 0;
     let pointerY = 0;
+    let viewportW = Math.max(1, window.innerWidth);
+    let viewportH = Math.max(1, window.innerHeight);
+    let maxScroll = Math.max(1, document.documentElement.scrollHeight - viewportH);
+    let scrollDirty = true;
+    let pointerDirty = true;
+    const lastValues: Record<string, string> = {};
+
+    const measureLayout = () => {
+      viewportW = Math.max(1, window.innerWidth);
+      viewportH = Math.max(1, window.innerHeight);
+      maxScroll = Math.max(1, document.documentElement.scrollHeight - viewportH);
+      scrollDirty = true;
+    };
 
     const resetVars = () => {
-      root.style.setProperty("--p-scroll", "0");
-      root.style.setProperty("--p-mx", "0");
-      root.style.setProperty("--p-my", "0");
+      setCssVarIfChanged(root, "--p-scroll", "0", lastValues);
+      setCssVarIfChanged(root, "--p-mx", "0", lastValues);
+      setCssVarIfChanged(root, "--p-my", "0", lastValues);
+      scrollDirty = false;
+      pointerDirty = false;
     };
 
     const flush = () => {
@@ -60,22 +88,21 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
         return;
       }
 
-      const maxScroll = Math.max(
-        1,
-        document.documentElement.scrollHeight - window.innerHeight,
-      );
-      const scrollProgress = Math.min(
-        1,
-        Math.max(0, window.scrollY / maxScroll),
-      );
+      if (scrollDirty) {
+        scrollDirty = false;
+        const scrollProgress = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+        setCssVarIfChanged(root, "--p-scroll", scrollProgress.toFixed(4), lastValues);
+      }
 
-      root.style.setProperty("--p-scroll", scrollProgress.toFixed(4));
-      if (coarsePointerQuery.matches) {
-        root.style.setProperty("--p-mx", "0");
-        root.style.setProperty("--p-my", "0");
-      } else {
-        root.style.setProperty("--p-mx", pointerX.toFixed(4));
-        root.style.setProperty("--p-my", pointerY.toFixed(4));
+      if (pointerDirty) {
+        pointerDirty = false;
+        if (coarsePointerQuery.matches) {
+          setCssVarIfChanged(root, "--p-mx", "0", lastValues);
+          setCssVarIfChanged(root, "--p-my", "0", lastValues);
+        } else {
+          setCssVarIfChanged(root, "--p-mx", pointerX.toFixed(4), lastValues);
+          setCssVarIfChanged(root, "--p-my", pointerY.toFixed(4), lastValues);
+        }
       }
     };
 
@@ -84,18 +111,29 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
       rafId = window.requestAnimationFrame(flush);
     };
 
+    const handleScroll = () => {
+      scrollDirty = true;
+      schedule();
+    };
+
+    const handleResize = () => {
+      measureLayout();
+      pointerDirty = true;
+      schedule();
+    };
+
     const handlePointerMove = (event: PointerEvent) => {
       if (motionQuery.matches || coarsePointerQuery.matches) return;
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      pointerX = (event.clientX / vw) * 2 - 1;
-      pointerY = (event.clientY / vh) * 2 - 1;
+      pointerX = (event.clientX / viewportW) * 2 - 1;
+      pointerY = (event.clientY / viewportH) * 2 - 1;
+      pointerDirty = true;
       schedule();
     };
 
     const handlePointerLeave = () => {
       pointerX = 0;
       pointerY = 0;
+      pointerDirty = true;
       schedule();
     };
 
@@ -107,8 +145,15 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
         }
         resetVars();
       } else {
+        measureLayout();
+        pointerDirty = true;
         schedule();
       }
+    };
+
+    const handleCoarseChange = () => {
+      pointerDirty = true;
+      schedule();
     };
 
     if (motionQuery.matches) {
@@ -117,8 +162,17 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
       flush();
     }
 
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule, { passive: true });
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            measureLayout();
+            schedule();
+          })
+        : null;
+    resizeObserver?.observe(document.documentElement);
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", handleResize, { passive: true });
     window.addEventListener("pointermove", handlePointerMove, {
       passive: true,
     });
@@ -128,18 +182,19 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
       { passive: true },
     );
     motionQuery.addEventListener("change", handleMotionChange);
-    coarsePointerQuery.addEventListener("change", schedule);
+    coarsePointerQuery.addEventListener("change", handleCoarseChange);
 
     return () => {
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      resizeObserver?.disconnect();
+      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleResize);
       window.removeEventListener("pointermove", handlePointerMove);
       document.documentElement.removeEventListener(
         "mouseleave",
         handlePointerLeave,
       );
       motionQuery.removeEventListener("change", handleMotionChange);
-      coarsePointerQuery.removeEventListener("change", schedule);
+      coarsePointerQuery.removeEventListener("change", handleCoarseChange);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
@@ -151,7 +206,7 @@ export function useAlpineParallax(rootRef: RefObject<HTMLElement | null>) {
  * Multi-layer GPU-composited alpine topographic parallax backdrop.
  * Consumes `--p-scroll`, `--p-mx`, and `--p-my` set on an ancestor container.
  */
-export function AlpineParallaxScene() {
+export const AlpineParallaxScene = memo(function AlpineParallaxScene() {
   return (
     <div
       aria-hidden="true"
@@ -416,7 +471,7 @@ export function AlpineParallaxScene() {
       <div className="alpine-scene-bottom-fade absolute inset-x-0 bottom-0 h-56" />
     </div>
   );
-}
+});
 
 interface TopographicSectionDividerProps {
   variant?: "ridge" | "contour";
@@ -426,7 +481,7 @@ interface TopographicSectionDividerProps {
 /**
  * Sculptural topographic/diagonal divider between landing page bands.
  */
-export function TopographicSectionDivider({
+export const TopographicSectionDivider = memo(function TopographicSectionDivider({
   variant = "ridge",
   className = "",
 }: TopographicSectionDividerProps) {
@@ -478,4 +533,4 @@ export function TopographicSectionDivider({
       </svg>
     </div>
   );
-}
+});
