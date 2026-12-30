@@ -24,15 +24,36 @@ public struct DashboardView: View {
     }
 
     public var body: some View {
+        let now = Date()
+        let alertMatches = store.alertMatches
+        let dashboard = store.dashboard
+        let savedItems = dashboard.map {
+            StormRankingFilter.savedCompareItems(
+                dashboardLeaders: $0.leaders,
+                compareItems: store.compareItems,
+                favoriteSlugs: store.favoriteSlugs
+            )
+        } ?? []
+
         Group {
             if useCardLayout {
-                dashboardCardStack
+                dashboardCardStack(
+                    dashboard: dashboard,
+                    savedItems: savedItems,
+                    alertMatches: alertMatches,
+                    now: now
+                )
             } else {
-                dashboardList
+                dashboardList(
+                    dashboard: dashboard,
+                    savedItems: savedItems,
+                    alertMatches: alertMatches,
+                    now: now
+                )
             }
         }
         .overlay {
-            if store.dashboard == nil {
+            if dashboard == nil {
                 ContentUnavailableView(
                     "Dashboard Unavailable",
                     systemImage: "mountain.2",
@@ -49,6 +70,7 @@ public struct DashboardView: View {
         .refreshable {
             await store.refreshDashboard()
         }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: store.favoriteSlugs)
         #if os(macOS)
         .toolbar {
             ToolbarItem(placement: .automatic) {
@@ -68,18 +90,27 @@ public struct DashboardView: View {
         #endif
     }
 
-    private var dashboardList: some View {
+    private func dashboardList(
+        dashboard: DashboardResponse?,
+        savedItems: [CompareResortItem],
+        alertMatches: [PowderAlertMatch],
+        now: Date
+    ) -> some View {
         List {
             if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
                 Section {
-                    offlineStatusRow
+                    offlineStatusRow(now: now)
                 }
             }
 
-            if let dashboard = store.dashboard {
+            if !alertMatches.isEmpty {
+                activeAlertsSection(alertMatches)
+            }
+
+            if let dashboard {
                 stormSummarySection(dashboard)
-                savedMountainsSection(dashboard)
-                stormLeadersSection(dashboard)
+                savedMountainsSection(savedItems, now: now)
+                stormLeadersSection(dashboard, now: now)
                 ResortsWithoutForecastSection(resorts: store.dashboardResortsWithoutForecast)
             }
         }
@@ -90,11 +121,16 @@ public struct DashboardView: View {
         #endif
     }
 
-    private var dashboardCardStack: some View {
+    private func dashboardCardStack(
+        dashboard: DashboardResponse?,
+        savedItems: [CompareResortItem],
+        alertMatches: [PowderAlertMatch],
+        now: Date
+    ) -> some View {
         ScrollView {
             AdaptiveCardStack(spacing: 16) {
                 if store.isDashboardSample || store.usingOfflineFallback || store.dashboardCachedAt != nil {
-                    offlineStatusRow
+                    offlineStatusRow(now: now)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,12 +138,17 @@ public struct DashboardView: View {
                         .column(.leading)
                 }
 
-                if let dashboard = store.dashboard {
+                if !alertMatches.isEmpty {
+                    activeAlertsCard(alertMatches)
+                        .column(.leading)
+                }
+
+                if let dashboard {
                     stormSummaryCard(dashboard)
                         .column(.leading)
-                    savedMountainsCard(dashboard)
+                    savedMountainsCard(savedItems, now: now)
                         .column(.leading)
-                    stormLeadersCard(dashboard)
+                    stormLeadersCard(dashboard, now: now)
                         .column(.trailing)
                     if !store.dashboardResortsWithoutForecast.isEmpty {
                         unavailableResortsCard(store.dashboardResortsWithoutForecast)
@@ -128,32 +169,97 @@ public struct DashboardView: View {
         #endif
     }
 
-    private func dashboardAgeText(_ dashboard: DashboardResponse) -> String? {
+    private func dashboardAgeText(_ dashboard: DashboardResponse, now: Date) -> String? {
         guard !store.isDashboardSample else { return nil }
-        return RankingStatus.ageText(dashboard.leaders, now: Date())
+        return RankingStatus.ageText(dashboard.leaders, now: now)
     }
 
     /// Offline wording when nothing is reachable; otherwise only the dashboard failed to refresh.
-    private var staleStatusLabel: String {
+    private func staleStatusLabel(now: Date) -> String {
         if store.isDashboardSample, !store.usingOfflineFallback {
             return "Sample data, not a forecast"
         }
         if !store.usingOfflineFallback, let cachedAt = store.dashboardCachedAt {
-            if store.isLoading { return "Updating · Cached \(ResortStore.formatCachedAge(since: cachedAt))" }
-            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt))"
+            if store.isLoading { return "Updating · Cached \(ResortStore.formatCachedAge(since: cachedAt, now: now))" }
+            return "Couldn't refresh · Cached \(ResortStore.formatCachedAge(since: cachedAt, now: now))"
         }
-        return store.offlineStatusLabel(for: store.dashboardCachedAt)
+        return store.offlineStatusLabel(for: store.dashboardCachedAt, now: now)
     }
 
-    private var offlineStatusRow: some View {
+    private func offlineStatusRow(now: Date) -> some View {
         Label {
-            Text(staleStatusLabel)
+            Text(staleStatusLabel(now: now))
                 .foregroundStyle(.secondary)
         } icon: {
             Image(systemName: store.usingOfflineFallback ? "icloud.slash" : "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
         }
         .font(.subheadline)
+    }
+
+    private func activeAlertsSection(_ matches: [PowderAlertMatch]) -> some View {
+        Section {
+            ForEach(matches.prefix(3)) { match in
+                activeAlertRow(match)
+            }
+        } header: {
+            sectionHeader("Active Powder Alerts", trailing: "\(matches.count) firing")
+        }
+    }
+
+    private func activeAlertsCard(_ matches: [PowderAlertMatch]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Active Powder Alerts", systemImage: "bell.badge.fill")
+                    .font(.headline)
+                    .foregroundStyle(.cyan)
+                Spacer()
+                Text("\(matches.count) firing")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.cyan)
+            }
+            ForEach(Array(matches.prefix(3).enumerated()), id: \.element.id) { index, match in
+                if index > 0 {
+                    Divider()
+                }
+                activeAlertRow(match)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
+
+    private func activeAlertRow(_ match: PowderAlertMatch) -> some View {
+        Button {
+            onSelectResort?(match.resortSlug)
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(match.resortName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(match.band.title) • Score \(String(format: "%.1f", match.powderScore))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(store.formatSnow(match.snow24hCm))
+                    .font(.subheadline.weight(.bold).monospacedDigit())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .foregroundStyle(.cyan)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("dashboard-alert-\(match.resortSlug)")
     }
 
     private func stormSummarySection(_ dashboard: DashboardResponse) -> some View {
@@ -183,7 +289,7 @@ public struct DashboardView: View {
             Text("ACTIVE STORM TRACKER")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text(dashboard.summaryHeadline)
+            Text(CirqueUnits.formatText(dashboard.summaryHeadline, unit: store.unitSystem))
                 .font(.headline)
         }
 
@@ -191,7 +297,7 @@ public struct DashboardView: View {
             summaryStat(
                 title: "Active Storms",
                 value: "\(dashboard.activeStormCount)",
-                subtitle: "≥ 15 cm 7d"
+                subtitle: "≥ \(store.formatSnow(15, decimals: 0)) 7d"
             )
             summaryStat(
                 title: "Peak 7d Snow",
@@ -229,23 +335,19 @@ public struct DashboardView: View {
             ?? slug
     }
 
-    private func savedMountainsSection(_ dashboard: DashboardResponse) -> some View {
-        let savedItems = savedCompareItems(dashboard: dashboard)
-
-        return Section {
-            savedMountainsRows(savedItems)
+    private func savedMountainsSection(_ savedItems: [CompareResortItem], now: Date) -> some View {
+        Section {
+            savedMountainsRows(savedItems, now: now)
         } header: {
             sectionHeader("Saved Mountains", trailing: "\(savedItems.count) pinned")
         }
     }
 
-    private func savedMountainsCard(_ dashboard: DashboardResponse) -> some View {
-        let savedItems = savedCompareItems(dashboard: dashboard)
-
-        return VStack(alignment: .leading, spacing: 12) {
+    private func savedMountainsCard(_ savedItems: [CompareResortItem], now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             sectionHeader("Saved Mountains", trailing: "\(savedItems.count) pinned")
                 .font(.headline)
-            savedMountainsRows(savedItems, showDividers: true)
+            savedMountainsRows(savedItems, now: now, showDividers: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,7 +355,11 @@ public struct DashboardView: View {
     }
 
     @ViewBuilder
-    private func savedMountainsRows(_ savedItems: [CompareResortItem], showDividers: Bool = false) -> some View {
+    private func savedMountainsRows(
+        _ savedItems: [CompareResortItem],
+        now: Date,
+        showDividers: Bool = false
+    ) -> some View {
         if savedItems.isEmpty {
             Text("Tap the star on any mountain below to pin it for quick mountain-service checks.")
                 .font(.subheadline)
@@ -267,46 +373,34 @@ public struct DashboardView: View {
                     item,
                     rank: nil,
                     detail: "\(item.region) • Powder \(String(format: "%.1f", item.powderScore))",
-                    identifier: "dashboard-saved-\(item.slug)"
+                    identifier: "dashboard-saved-\(item.slug)",
+                    now: now
                 )
             }
         }
     }
 
-    private func savedCompareItems(dashboard: DashboardResponse) -> [CompareResortItem] {
-        var bySlug: [String: CompareResortItem] = [:]
-        for item in store.compareItems {
-            bySlug[item.slug] = item
-        }
-        for leader in dashboard.leaders {
-            bySlug[leader.slug] = leader
-        }
-        return store.favoriteSlugs
-            .sorted()
-            .compactMap { bySlug[$0] }
-            .sorted { $0.snow7d.p50Cm > $1.snow7d.p50Cm }
-    }
-
-    private func stormLeadersSection(_ dashboard: DashboardResponse) -> some View {
+    private func stormLeadersSection(_ dashboard: DashboardResponse, now: Date) -> some View {
         Section {
             ForEach(Array(dashboard.leaders.enumerated()), id: \.element.id) { index, item in
                 mountainRow(
                     item,
                     rank: index + 1,
                     detail: "\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))",
-                    identifier: "dashboard-leader-\(item.slug)"
+                    identifier: "dashboard-leader-\(item.slug)",
+                    now: now
                 )
             }
         } header: {
             sectionHeader("Storm Leaders (7-Day)", trailing: "Top \(dashboard.leaders.count)")
         } footer: {
-            if let ageText = dashboardAgeText(dashboard) {
+            if let ageText = dashboardAgeText(dashboard, now: now) {
                 Text(ageText)
             }
         }
     }
 
-    private func stormLeadersCard(_ dashboard: DashboardResponse) -> some View {
+    private func stormLeadersCard(_ dashboard: DashboardResponse, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader("Storm Leaders (7-Day)", trailing: "Top \(dashboard.leaders.count)")
                 .font(.headline)
@@ -318,10 +412,11 @@ public struct DashboardView: View {
                     item,
                     rank: index + 1,
                     detail: "\(item.region) • \(item.snowQuality.displayName) • \(store.formatTemp(item.currentTempC))",
-                    identifier: "dashboard-leader-\(item.slug)"
+                    identifier: "dashboard-leader-\(item.slug)",
+                    now: now
                 )
             }
-            if let ageText = dashboardAgeText(dashboard) {
+            if let ageText = dashboardAgeText(dashboard, now: now) {
                 Text(ageText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -361,15 +456,25 @@ public struct DashboardView: View {
         _ item: CompareResortItem,
         rank: Int?,
         detail: String,
-        identifier: String
+        identifier: String,
+        now: Date
     ) -> some View {
         let isFavorite = store.isFavorite(item.slug)
+        let rowContent = DashboardMountainRowLabel(
+            name: item.name,
+            rank: rank,
+            detail: detail,
+            windHoldRisk: item.windHoldRisk,
+            oldText: RankingStatus.oldText(item, now: now),
+            snow7dText: store.formatSnow(item.snow7d.p50Cm),
+            snow24hText: store.formatSnow(item.snow24h.p50Cm)
+        )
 
         return HStack(spacing: 12) {
             Button {
                 onSelectResort?(item.slug)
             } label: {
-                mountainRowLabel(item, rank: rank, detail: detail)
+                rowContent.equatable()
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(identifier)
@@ -395,7 +500,23 @@ public struct DashboardView: View {
         }
     }
 
-    private func mountainRowLabel(_ item: CompareResortItem, rank: Int?, detail: String) -> some View {
+    private func toggleFavorite(_ item: CompareResortItem) {
+        withAnimation {
+            store.toggleFavorite(item.slug)
+        }
+    }
+}
+
+private struct DashboardMountainRowLabel: View, Equatable {
+    let name: String
+    let rank: Int?
+    let detail: String
+    let windHoldRisk: WindHoldRisk
+    let oldText: String?
+    let snow7dText: String
+    let snow24hText: String
+
+    var body: some View {
         HStack(spacing: 12) {
             if let rank {
                 Text("#\(rank)")
@@ -408,11 +529,11 @@ public struct DashboardView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(item.name)
+                    Text(name)
                         .font(.body)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                    windLabel(item.windHoldRisk)
+                    windLabel(windHoldRisk)
                         .fixedSize()
                 }
                 Text(detail)
@@ -420,7 +541,7 @@ public struct DashboardView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                if let oldText = RankingStatus.oldText(item, now: Date()) {
+                if let oldText {
                     Text(oldText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -430,21 +551,15 @@ public struct DashboardView: View {
             Spacer(minLength: 8)
 
             VStack(alignment: .trailing, spacing: 3) {
-                Text(store.formatSnow(item.snow7d.p50Cm))
+                Text(snow7dText)
                     .font(.body.weight(.semibold).monospacedDigit())
-                Text("24h \(store.formatSnow(item.snow24h.p50Cm))")
+                Text("24h \(snow24hText)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .fixedSize()
         }
         .contentShape(Rectangle())
-    }
-
-    private func toggleFavorite(_ item: CompareResortItem) {
-        withAnimation {
-            store.toggleFavorite(item.slug)
-        }
     }
 
     private func windLabel(_ risk: WindHoldRisk) -> some View {
