@@ -44,9 +44,10 @@ struct StormLiveActivityWidget: Widget {
                     .accessibilityLabel(presentation.compactAccessibilityLabel)
             } minimal: {
                 StormMinimalView(presentation: presentation)
+                    .equatable()
             }
             .widgetURL(context.resortURL)
-            .keylineTint(.cyan)
+            .keylineTint(presentation.statusColor)
         }
         .supplementalActivityFamilies([.small])
     }
@@ -85,15 +86,18 @@ private struct StormActivityContentView: View {
         switch activityFamily {
         case .small:
             StormSmallView(presentation: presentation)
+                .equatable()
         case .medium:
             StormLockScreenView(presentation: presentation)
+                .equatable()
         @unknown default:
             StormLockScreenView(presentation: presentation)
+                .equatable()
         }
     }
 }
 
-private struct StormLockScreenView: View {
+private struct StormLockScreenView: View, Equatable {
     let presentation: StormActivityPresentation
 
     var body: some View {
@@ -120,7 +124,7 @@ private struct StormLockScreenView: View {
     }
 }
 
-private struct StormSmallView: View {
+private struct StormSmallView: View, Equatable {
     let presentation: StormActivityPresentation
 
     var body: some View {
@@ -163,7 +167,7 @@ private struct StormSmallView: View {
 // MARK: - Shared rows
 
 /// Here and below only symbols are coloured: cyan or orange text is hard to read on a light Lock Screen.
-private struct StormTitleLabel: View {
+private struct StormTitleLabel: View, Equatable {
     let name: String
     let presentation: StormActivityPresentation
 
@@ -247,7 +251,7 @@ private struct StormDetailRows: View {
     }
 }
 
-private struct StormMetric: View {
+private struct StormMetric: View, Equatable {
     let title: String
     let value: String
     let detail: String?
@@ -271,7 +275,7 @@ private struct StormMetric: View {
     }
 }
 
-private struct StormScoreMetric: View {
+private struct StormScoreMetric: View, Equatable {
     let presentation: StormActivityPresentation
 
     var body: some View {
@@ -294,7 +298,7 @@ private struct StormScoreMetric: View {
     }
 }
 
-private struct StormWindHoldLabel: View {
+private struct StormWindHoldLabel: View, Equatable {
     let warning: String
     let symbol: String
 
@@ -308,7 +312,7 @@ private struct StormWindHoldLabel: View {
     }
 }
 
-private struct StormMinimalView: View {
+private struct StormMinimalView: View, Equatable {
     let presentation: StormActivityPresentation
 
     var body: some View {

@@ -15,6 +15,7 @@ struct TVDashboardView: View {
 
     var body: some View {
         let model = TVDashboardModel(store: store)
+        let now = Date()
 
         NavigationStack {
             ScrollView {
@@ -37,7 +38,7 @@ struct TVDashboardView: View {
                         if !model.favorites.isEmpty {
                             TVCardSection(title: "Favorites") {
                                 ForEach(model.favorites) { entry in
-                                    TVForecastCard(entry: entry, store: store)
+                                    TVForecastCard(entry: entry, store: store, now: now)
                                         .accessibilityIdentifier("tv-favorite-\(entry.slug)")
                                 }
                             }
@@ -46,7 +47,7 @@ struct TVDashboardView: View {
                         if !model.leaders.isEmpty {
                             TVCardSection(title: "Powder Leaders") {
                                 ForEach(model.leaders) { entry in
-                                    TVForecastCard(entry: entry, store: store)
+                                    TVForecastCard(entry: entry, store: store, now: now)
                                         .accessibilityIdentifier("tv-leader-\(entry.slug)")
                                 }
                             }
@@ -144,6 +145,7 @@ struct TVDashboardView: View {
                     now: context.date
                 )
                 TVStatusLabel(status: status)
+                    .equatable()
             }
 
             if let error = store.lastError, !isRefreshing {
@@ -225,7 +227,7 @@ struct TVSearchView: View {
     }
 }
 
-struct TVStatusLabel: View {
+struct TVStatusLabel: View, Equatable {
     let status: TVDashboardModel.Status
 
     var body: some View {
@@ -283,52 +285,77 @@ private struct TVCardSection<Content: View>: View {
 private struct TVForecastCard: View {
     let entry: TVDashboardModel.Entry
     let store: ResortStore
+    let now: Date
 
     var body: some View {
+        let forecast = entry.forecast
         NavigationLink(value: TVRoute.resort(slug: entry.slug)) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 8)
-                    if let forecast = entry.forecast {
-                        Text(store.formatSnow(forecast.snow7d.p50Cm, decimals: 0))
-                            .font(.title3)
-                            .bold()
-                            .monospacedDigit()
-                        Text("7d")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text("\(entry.region) • \(entry.country)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            TVForecastCardContent(
+                name: entry.name,
+                locationLine: "\(entry.region) • \(entry.country)",
+                snow7dText: forecast.map { store.formatSnow($0.snow7d.p50Cm, decimals: 0) },
+                snow24hText: forecast.map { "24h: \(store.formatSnowRange($0.snow24h))" },
+                scoreAndTempText: forecast.map {
+                    "Score \(String(format: "%.1f", $0.powderScore)) • \(store.formatTemp($0.currentTempC))"
+                },
+                oldText: forecast.flatMap { RankingStatus.oldText($0, now: now) }
+            )
+            .equatable()
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(TVDashboardModel.spokenLabel(for: entry, unit: store.unitSystem))
+    }
+}
+
+private struct TVForecastCardContent: View, Equatable {
+    let name: String
+    let locationLine: String
+    let snow7dText: String?
+    let snow24hText: String?
+    let scoreAndTempText: String?
+    let oldText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(name)
+                    .font(.headline)
                     .lineLimit(1)
-                HStack {
-                    if let forecast = entry.forecast {
-                        Text("24h: \(store.formatSnowRange(forecast.snow24h))")
-                        Spacer()
-                        Text("Score \(String(format: "%.1f", forecast.powderScore)) • \(store.formatTemp(forecast.currentTempC))")
-                    } else {
-                        Text("No forecast loaded")
-                    }
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                if let oldText = entry.forecast.flatMap({ RankingStatus.oldText($0, now: Date()) }) {
-                    Label(oldText, systemImage: "clock.arrow.circlepath")
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                if let snow7dText {
+                    Text(snow7dText)
+                        .font(.title3)
+                        .bold()
+                        .monospacedDigit()
+                    Text("7d")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(locationLine)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            HStack {
+                if let snow24hText, let scoreAndTempText {
+                    Text(snow24hText)
+                    Spacer()
+                    Text(scoreAndTempText)
+                } else {
+                    Text("No forecast loaded")
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            if let oldText {
+                Label(oldText, systemImage: "clock.arrow.circlepath")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .buttonStyle(.card)
-        .accessibilityLabel(TVDashboardModel.spokenLabel(for: entry, unit: store.unitSystem))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -338,17 +365,8 @@ private struct TVResortCard: View {
 
     var body: some View {
         NavigationLink(value: TVRoute.resort(slug: entry.slug)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(entry.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            TVResortCardContent(name: entry.name, detail: detail)
+                .equatable()
         }
         .buttonStyle(.card)
     }
@@ -359,37 +377,73 @@ private struct TVResortCard: View {
     }
 }
 
+private struct TVResortCardContent: View, Equatable {
+    let name: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name)
+                .font(.headline)
+                .lineLimit(1)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct TVAlertMatchCard: View {
     let match: PowderAlertMatch
     let store: ResortStore
 
     var body: some View {
         NavigationLink(value: TVRoute.resort(slug: match.resortSlug)) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label(match.resortName, systemImage: "bell.badge.fill")
-                        .font(.headline)
-                        .foregroundStyle(.cyan)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 8)
-                    Text(store.formatSnow(match.snow24hCm))
-                        .font(.title3.bold().monospacedDigit())
-                    Text("24h")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text(CirqueUnits.formatText(match.headline, unit: store.unitSystem))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Text("\(match.band.title) • Powder Score \(String(format: "%.1f", match.powderScore))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            TVAlertMatchCardContent(
+                resortName: match.resortName,
+                snow24hText: store.formatSnow(match.snow24hCm),
+                headlineText: CirqueUnits.formatText(match.headline, unit: store.unitSystem),
+                footerText: "\(match.band.title) • Powder Score \(String(format: "%.1f", match.powderScore))"
+            )
+            .equatable()
         }
         .buttonStyle(.card)
+    }
+}
+
+private struct TVAlertMatchCardContent: View, Equatable {
+    let resortName: String
+    let snow24hText: String
+    let headlineText: String
+    let footerText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(resortName, systemImage: "bell.badge.fill")
+                    .font(.headline)
+                    .foregroundStyle(.cyan)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Text(snow24hText)
+                    .font(.title3.bold().monospacedDigit())
+                Text("24h")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(headlineText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Text(footerText)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -125,6 +125,8 @@ public struct CompareView: View {
             await store.loadInitialData()
         }
         .sensoryFeedback(.selection, trigger: store.favoriteSlugs)
+        .sensoryFeedback(.selection, trigger: screen.compareRegion)
+        .sensoryFeedback(.selection, trigger: screen.compareSort)
         .toolbar {
             ToolbarItem(placement: .cirquePinnedTrailing) {
                 filterMenu
@@ -353,7 +355,7 @@ private struct CompareResortRow: View, Equatable {
                     .font(.system(.title3, design: .rounded, weight: .bold).monospacedDigit())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .cirqueGlassSurface(in: Capsule(), tint: .cyan)
                     .foregroundStyle(.cyan)
             }
 
@@ -376,8 +378,10 @@ private struct CompareResortRow: View, Equatable {
                 Text(confidenceText)
                     .foregroundStyle(.secondary)
             }
-            .font(.caption)
+            .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
     }
 
