@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { describeModels } from "@/lib/chart-text";
+import { formatModelSpreadBriefing } from "@/lib/model-comparison-export";
 import {
   type ConsensusTightness,
   type ModelHorizonKey,
@@ -25,7 +26,8 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelBreakdown } from "@cirque/contracts";
-import { Suspense, memo, use, useCallback, useMemo, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { Suspense, memo, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface ModelComparisonProps {
   models: ModelBreakdown[];
@@ -56,6 +58,67 @@ const TIGHTNESS_META: Record<ConsensusTightness, { label: string; variant: Badge
   moderate: { label: "Moderate spread", variant: "amber" },
   wide: { label: "Wide spread", variant: "rose" },
 };
+
+const SORT_ORDER_OPTIONS: ReadonlyArray<readonly [ModelSortOrder, string]> = [
+  ["default", "Default"],
+  ["snow-desc", "Highest snow"],
+  ["weight-desc", "Weight"],
+];
+
+function ModelSpreadCopyButton({
+  models,
+  horizon,
+  unit,
+}: {
+  models: readonly ModelBreakdown[];
+  horizon: ModelHorizonKey;
+  unit: UnitSystem;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    const text = formatModelSpreadBriefing(models, horizon, unit);
+    if (!text || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors in restricted contexts.
+    }
+  }, [horizon, models, unit]);
+
+  return (
+    <button
+      type="button"
+      data-testid="model-spread-copy"
+      onClick={handleCopy}
+      aria-label={copied ? "Model spread copied" : `Copy ${horizon} model spread`}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border/70 bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier"
+    >
+      {copied ? (
+        <Check className="h-3 w-3 text-glacier" aria-hidden="true" />
+      ) : (
+        <Copy className="h-3 w-3" aria-hidden="true" />
+      )}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
 
 function roundMetric(n: number, decimals = 1): number {
   const factor = 10 ** decimals;
@@ -188,6 +251,8 @@ const ModelSpreadChartCanvas = memo(function ModelSpreadChartCanvas({
 });
 
 const ModelSpreadSummaryBar = memo(function ModelSpreadSummaryBar({
+  models,
+  horizon,
   spread,
   sortOrder,
   focusedModelId,
@@ -195,6 +260,8 @@ const ModelSpreadSummaryBar = memo(function ModelSpreadSummaryBar({
   onToggleFocusModel,
   unit,
 }: {
+  models: readonly ModelBreakdown[];
+  horizon: ModelHorizonKey;
   spread: ModelSpreadSummaryData;
   sortOrder: ModelSortOrder;
   focusedModelId: string | null;
@@ -269,36 +336,33 @@ const ModelSpreadSummaryBar = memo(function ModelSpreadSummaryBar({
         )}
       </div>
 
-      <div
-        role="group"
-        aria-label="Sort models"
-        className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-surface p-0.5"
-      >
-        {(
-          [
-            ["default", "Default"],
-            ["snow-desc", "Highest snow"],
-            ["weight-desc", "Weight"],
-          ] as const
-        ).map(([key, label]) => {
-          const active = sortOrder === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onSelectSortOrder(key)}
-              className={cn(
-                "cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
-                active
-                  ? "bg-surface-elevated text-ink shadow-2xs"
-                  : "text-ink-muted hover:text-ink",
-              )}
-            >
-              {label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          role="group"
+          aria-label="Sort models"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-surface p-0.5"
+        >
+          {SORT_ORDER_OPTIONS.map(([key, label]) => {
+            const active = sortOrder === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectSortOrder(key)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  active
+                    ? "bg-surface-elevated text-ink shadow-2xs"
+                    : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <ModelSpreadCopyButton models={models} horizon={horizon} unit={unit} />
       </div>
     </div>
   );
@@ -398,7 +462,11 @@ const ModelBreakdownRow = memo(function ModelBreakdownRow({
   );
 });
 
-export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
+export const ModelComparison = memo(function ModelComparison({
+  models,
+  unit,
+  embedded = false,
+}: ModelComparisonProps) {
   const [horizon, setHorizon] = useState<ModelHorizonKey>("24h");
   const [sortOrder, setSortOrder] = useState<ModelSortOrder>("default");
   const [focusedModelId, setFocusedModelId] = useState<string | null>(null);
@@ -466,6 +534,8 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
 
       {models.length >= 2 && (
         <ModelSpreadSummaryBar
+          models={models}
+          horizon={horizon}
           spread={spread}
           sortOrder={sortOrder}
           focusedModelId={focusedModelId}
@@ -562,4 +632,4 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
       <CardContent className="flex-1">{body}</CardContent>
     </Card>
   );
-}
+});
