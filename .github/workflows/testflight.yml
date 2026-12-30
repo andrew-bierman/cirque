@@ -323,6 +323,16 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
+          # The iOS archive is unsigned, so sign the iCloud key-value store entitlement in; export keeps only
+          # what it finds. Sources/CirqueApp/Cirque.entitlements also holds macOS-only keys, so it is not used here.
+          APP="$RUNNER_TEMP/Cirque-iOS.xcarchive/Products/Applications/Cirque.app"
+          ENTITLEMENTS="$RUNNER_TEMP/Cirque-iOS.entitlements"
+          plutil -create xml1 "$ENTITLEMENTS"
+          /usr/libexec/PlistBuddy -c "Add :com.apple.developer.ubiquity-kvstore-identifier string $APPLE_TEAM_ID.com.biermancollective.cirque.app" "$ENTITLEMENTS"
+          codesign --force --sign - "$APP/PlugIns/CirqueWidgets.appex"
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
+          codesign -d --entitlements - --xml "$APP" | grep -q ubiquity-kvstore-identifier
+
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Cirque-iOS.xcarchive" \
             -exportOptionsPlist apps/apple/ExportOptions-AppStore.plist \
