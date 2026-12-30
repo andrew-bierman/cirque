@@ -26,10 +26,13 @@ import { AlertCircle, ArrowLeft, MapPin, RefreshCw } from "lucide-react";
 import { useStableCallback } from "@/lib/use-stable-callback";
 import { memo, useMemo, useRef, useState } from "react";
 
-// Horizon/day selection lives in ForecastView, so every change re-renders it. These sections do
-// not depend on that state; memoizing keeps their (chart/query-heavy) subtrees out of the update.
+// Horizon/day selection lives in ForecastView, so every change re-renders it. Memoizing these
+// sections keeps heavy subtrees (charts, banners, hourly strip, queries) out of unrelated updates.
+const MemoAlertsBanner = memo(AlertsBanner);
 const MemoResortHeader = memo(ResortHeader);
+const MemoHourlyStrip = memo(HourlyStrip);
 const MemoDailyForecastList = memo(DailyForecastList);
+const MemoForecastTelemetryTabs = memo(ForecastTelemetryTabs);
 const MemoTrackRecordCard = memo(TrackRecordCard);
 const MemoTravelCorridorCard = memo(TravelCorridorCard);
 
@@ -238,6 +241,18 @@ export function ForecastView({
   });
   const stableSelectBand = useStableCallback(onSelectBand);
   const stableToggleSave = useStableCallback(onToggleSave);
+  const stableRetry = useStableCallback(onRetry);
+  const stableReturnToResort = useStableCallback(onReturnToResort);
+  const stableRetryAlerts = useStableCallback(() => {
+    onRetryAlerts?.();
+  });
+  const stableRetryObservations = useStableCallback(() => {
+    onRetryObservations?.();
+  });
+  const source = useMemo(
+    () => (forecast ? describeForecast(forecast, now) : null),
+    [forecast, now],
+  );
   if (isError && (!forecast || !activeBandForecast)) {
     return (
       <ForecastErrorCard
@@ -246,17 +261,16 @@ export function ForecastView({
         pointLocation={pointLocation}
         activeResortSlug={activeResortSlug}
         activeResortName={activeResortName}
-        onReturnToResort={onReturnToResort}
-        onRetry={onRetry}
+        onReturnToResort={stableReturnToResort}
+        onRetry={stableRetry}
       />
     );
   }
 
-  if (!forecast || !activeBandForecast) {
+  if (!forecast || !activeBandForecast || !source) {
     return <ForecastSkeleton />;
   }
 
-  const source = describeForecast(forecast, now);
   const isResortForecast = !pointLocation;
 
   return (
@@ -264,7 +278,7 @@ export function ForecastView({
       <ForecastStaleBanner
         errorMessage={errorMessage}
         isError={isError}
-        onRetry={onRetry}
+        onRetry={stableRetry}
         warning={source.warning}
       />
       {/* 1. Top Hero: Resort, Current Conditions, 48h Snow, Powder Score, Elevation Switcher */}
@@ -273,11 +287,11 @@ export function ForecastView({
           <PointForecastBanner
             activeResortName={activeResortName}
             activeResortSlug={activeResortSlug}
-            onReturnToResort={onReturnToResort}
+            onReturnToResort={stableReturnToResort}
             pointLocation={pointLocation}
           />
         ) : (
-          <AlertsBanner source={alerts} timezone={forecast.timezone} now={now} />
+          <MemoAlertsBanner source={alerts} timezone={forecast.timezone} now={now} />
         )}
 
         <MemoResortHeader
@@ -296,7 +310,7 @@ export function ForecastView({
       {/* 2. Middle At-a-Glance: Hourly Strip + 7-Day Snowfall Range Bars */}
       <section aria-label="At-a-glance forecast" className="space-y-5">
         <div ref={hourlySectionRef}>
-          <HourlyStrip
+          <MemoHourlyStrip
             hourly={activeBandForecast.hourly}
             hourlyHighlights={activeBandForecast.hourlyHighlights}
             timezone={forecast.timezone}
@@ -318,7 +332,7 @@ export function ForecastView({
 
       {/* 3. Deep-Dive Telemetry: Crisp Segmented Tabs */}
       <section aria-label="Meteorological telemetry">
-        <ForecastTelemetryTabs
+        <MemoForecastTelemetryTabs
           forecast={forecast}
           band={activeBandForecast}
           selectedBand={selectedBand}
@@ -326,10 +340,10 @@ export function ForecastView({
           observations={isResortForecast ? observations : undefined}
           observationsLoading={isResortForecast && observationsLoading}
           observationsError={isResortForecast && observationsError}
-          onRetryObservations={onRetryObservations}
+          onRetryObservations={onRetryObservations ? stableRetryObservations : undefined}
           alerts={alerts}
           now={now}
-          onRetryAlerts={onRetryAlerts}
+          onRetryAlerts={onRetryAlerts ? stableRetryAlerts : undefined}
           horizon={horizon}
           onHorizonChange={handleHorizonChange}
         />

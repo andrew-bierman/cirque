@@ -8,6 +8,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AlertsSource } from "@/lib/data-source";
+import { computeTelemetryWindowStats } from "@/lib/forecast-shell-utils";
 import type { ForecastHorizon } from "@/lib/hourly";
 import {
   type TelemetryGlanceItem,
@@ -23,7 +24,10 @@ import type {
   ForecastResponse,
   ObservationsResponse,
 } from "@cirque/contracts";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
+
+const MemoModelComparison = memo(ModelComparison);
+const MemoSnowfallChart = memo(SnowfallChart);
 
 export interface ForecastTelemetryTabsProps {
   forecast: ForecastResponse;
@@ -49,7 +53,7 @@ const GLANCE_DOT_TONE: Record<TelemetryGlanceTone, string> = {
   rose: "bg-rose",
 };
 
-function TelemetryGlanceStrip({
+const TelemetryGlanceStrip = memo(function TelemetryGlanceStrip({
   items,
   activeTab,
   onSelectTab,
@@ -96,7 +100,7 @@ function TelemetryGlanceStrip({
       })}
     </div>
   );
-}
+});
 
 const TELEMETRY_TABS: ReadonlyArray<{
   value: TelemetryTabKey;
@@ -125,7 +129,7 @@ const TELEMETRY_TABS: ReadonlyArray<{
   },
 ];
 
-export function ForecastTelemetryTabs({
+export const ForecastTelemetryTabs = memo(function ForecastTelemetryTabs({
   forecast,
   band,
   selectedBand,
@@ -143,33 +147,10 @@ export function ForecastTelemetryTabs({
   const [activeTab, setActiveTab] = useState<TelemetryTabKey>("models");
   const activeTabMeta = TELEMETRY_TABS.find((t) => t.value === activeTab) ?? TELEMETRY_TABS[0];
 
-  const { totalSwe48hMm, peakGust48hKph, minFreezeM, maxFreezeM } = useMemo(() => {
-    const hourly48h = band.hourly.slice(0, 48);
-    if (hourly48h.length === 0) {
-      return {
-        totalSwe48hMm: 0,
-        peakGust48hKph: band.currentWindKph,
-        minFreezeM: band.elevationM,
-        maxFreezeM: band.elevationM,
-      };
-    }
-    let sweSum = 0;
-    let maxGust = band.currentWindKph;
-    let minFreeze = hourly48h[0].freezingLevelM;
-    let maxFreeze = hourly48h[0].freezingLevelM;
-    for (const h of hourly48h) {
-      sweSum += h.precipMm;
-      if (h.windGustKph > maxGust) maxGust = h.windGustKph;
-      if (h.freezingLevelM < minFreeze) minFreeze = h.freezingLevelM;
-      if (h.freezingLevelM > maxFreeze) maxFreeze = h.freezingLevelM;
-    }
-    return {
-      totalSwe48hMm: sweSum,
-      peakGust48hKph: maxGust,
-      minFreezeM: minFreeze,
-      maxFreezeM: maxFreeze,
-    };
-  }, [band.currentWindKph, band.elevationM, band.hourly]);
+  const { totalSwe48hMm, peakGust48hKph, minFreezeM, maxFreezeM } = useMemo(
+    () => computeTelemetryWindowStats(band),
+    [band],
+  );
 
   const glanceItems = useMemo(
     () =>
@@ -227,9 +208,9 @@ export function ForecastTelemetryTabs({
 
         <CardContent className="pt-6">
           <TabsContent value="models" className="space-y-8">
-            <ModelComparison models={forecast.models} unit={unit} embedded />
+            <MemoModelComparison models={forecast.models} unit={unit} embedded />
             <div className="border-t border-border/70 pt-6">
-              <SnowfallChart
+              <MemoSnowfallChart
                 band={band}
                 timezone={forecast.timezone}
                 unit={unit}
@@ -280,4 +261,4 @@ export function ForecastTelemetryTabs({
       </Tabs>
     </Card>
   );
-}
+});

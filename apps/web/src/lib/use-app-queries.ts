@@ -9,10 +9,11 @@ import {
   fetchResorts,
 } from "@/lib/api";
 import { describeForecast, isTooOldToShow } from "@/lib/data-source";
+import { resolveActiveResort } from "@/lib/forecast-shell-utils";
 import { formatCachedAgeLabel, useOnlineStatus } from "@/lib/query-persistence";
 import type { AppTab } from "@/lib/search-params";
 import { useNow } from "@/lib/use-now";
-import { RESORTS_CATALOG, type SearchLocationResult, getResortBySlug } from "@cirque/contracts";
+import { RESORTS_CATALOG, type SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
@@ -20,8 +21,25 @@ function isForecastConsumerTab(activeTab: AppTab): boolean {
   return activeTab === "forecast" || activeTab === "map";
 }
 
-function hasOfflineFallback(flags: ReadonlyArray<boolean | undefined>): boolean {
-  return flags.some(Boolean);
+function isOfflinePreviewState(params: {
+  isOnline: boolean;
+  curatedFromFallback?: boolean;
+  compareFromFallback?: boolean;
+  dashboardFromFallback?: boolean;
+  accuracyFromFallback?: boolean;
+  resortsFromFallback?: boolean;
+  rawForecast?: Parameters<typeof describeForecast>[0];
+  now: number | null;
+}): boolean {
+  return (
+    !params.isOnline ||
+    Boolean(params.curatedFromFallback) ||
+    Boolean(params.compareFromFallback) ||
+    Boolean(params.dashboardFromFallback) ||
+    Boolean(params.accuracyFromFallback) ||
+    Boolean(params.resortsFromFallback) ||
+    Boolean(params.rawForecast && describeForecast(params.rawForecast, params.now).state === "sample")
+  );
 }
 
 export function useAppQueries({
@@ -41,14 +59,10 @@ export function useAppQueries({
 
   const resorts = resortsQuery.data?.data ?? RESORTS_CATALOG;
 
-  const activeResort = useMemo(() => {
-    return (
-      resorts.find((r) => r.slug === selectedSlug) ??
-      getResortBySlug(selectedSlug) ??
-      resorts[0] ??
-      RESORTS_CATALOG[0]
-    );
-  }, [resorts, selectedSlug]);
+  const activeResort = useMemo(
+    () => resolveActiveResort(resorts, selectedSlug),
+    [resorts, selectedSlug],
+  );
 
   const needsForecast = isForecastConsumerTab(activeTab);
 
@@ -126,15 +140,16 @@ export function useAppQueries({
   const isForecastUnavailable =
     forecastQuery.isError || (isForecastTooOld && !forecastQuery.isFetching);
 
-  const isOfflinePreview = hasOfflineFallback([
-    !isOnline,
-    curatedForecastQuery.data?.fromFallback,
-    compareQuery.data?.fromFallback,
-    dashboardQuery.data?.fromFallback,
-    accuracyQuery.data?.fromFallback,
-    resortsQuery.data?.fromFallback,
-    rawForecast && describeForecast(rawForecast, now).state === "sample",
-  ]);
+  const isOfflinePreview = isOfflinePreviewState({
+    isOnline,
+    curatedFromFallback: curatedForecastQuery.data?.fromFallback,
+    compareFromFallback: compareQuery.data?.fromFallback,
+    dashboardFromFallback: dashboardQuery.data?.fromFallback,
+    accuracyFromFallback: accuracyQuery.data?.fromFallback,
+    resortsFromFallback: resortsQuery.data?.fromFallback,
+    rawForecast,
+    now,
+  });
 
   const latestDataUpdatedAt = Math.max(
     curatedForecastQuery.dataUpdatedAt,
