@@ -1,8 +1,16 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  type StormReplayBarEntry,
+  buildStormComparisonBars,
+  extractStormTypes,
+  filterHistoricalStorms,
+} from "@/lib/storm-replay-utils";
 import { type UnitSystem, convertSnowNumber, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
+import { useMemo, useState } from "react";
 
 export interface HistoricalStormBenchmark {
   id: string;
@@ -91,27 +99,150 @@ function formatSignedSnowDelta(deltaCm: number, unit: UnitSystem): string {
   return `${sign}${formatSnow(Math.abs(deltaCm), unit)}`;
 }
 
+const BAR_FILL_TONE: Record<StormReplayBarEntry["tone"], string> = {
+  alpine: "bg-alpine",
+  glacier: "bg-glacier",
+  muted: "bg-ink-muted/45",
+};
+
+function StormComparisonBars({
+  storm,
+  unit,
+}: {
+  storm: HistoricalStormBenchmark;
+  unit: UnitSystem;
+}) {
+  const bars = buildStormComparisonBars(storm);
+  return (
+    <div className="mb-3 space-y-1.5" aria-label={`Snowfall comparison bars for ${storm.name}`} role="group">
+      {bars.map((entry) => (
+        <div key={entry.key} className="grid grid-cols-[100px_1fr_92px] items-center gap-2 text-[11px] tabular-nums">
+          <span
+            className={cn(
+              "truncate",
+              entry.key === "cirque"
+                ? "font-semibold text-glacier"
+                : entry.key === "actual"
+                  ? "font-semibold text-alpine"
+                  : "text-ink-muted",
+            )}
+          >
+            {entry.label}
+          </span>
+          <div className="h-2 overflow-hidden rounded-full bg-surface-subtle">
+            <div
+              className={cn("h-full rounded-full", BAR_FILL_TONE[entry.tone])}
+              style={{ width: `${entry.pct}%` }}
+            />
+          </div>
+          <span className="text-right text-ink-secondary">
+            <strong className="font-semibold text-ink">{formatSnow(entry.cm, unit)}</strong>
+            {entry.key !== "actual" && (
+              <span className="ml-1 text-ink-muted">
+                ({formatSignedSnowDelta(entry.deltaCm, unit)})
+              </span>
+            )}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const STORM_TYPES = extractStormTypes(HISTORICAL_STORMS);
+
 export function HistoricalStormReplayCard({
   unit,
   expandedStormIds,
   onToggleStorm,
+  onSetExpandedStormIds,
 }: {
   unit: UnitSystem;
   expandedStormIds: ReadonlySet<string>;
   onToggleStorm: (id: string) => void;
+  onSetExpandedStormIds?: (next: Set<string>) => void;
 }) {
+  const [selectedType, setSelectedType] = useState<string | null>(null);
+  const visibleStorms = useMemo(
+    () => filterHistoricalStorms(HISTORICAL_STORMS, selectedType),
+    [selectedType],
+  );
+  const allVisibleExpanded =
+    visibleStorms.length > 0 && visibleStorms.every((storm) => expandedStormIds.has(storm.id));
+
+  const handleToggleAllVisible = () => {
+    if (!onSetExpandedStormIds) return;
+    if (allVisibleExpanded) {
+      const next = new Set(expandedStormIds);
+      for (const storm of visibleStorms) next.delete(storm.id);
+      onSetExpandedStormIds(next);
+    } else {
+      const next = new Set(expandedStormIds);
+      for (const storm of visibleStorms) next.add(storm.id);
+      onSetExpandedStormIds(next);
+    }
+  };
+
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Historical Storm Replay</CardTitle>
-        <CardDescription>
-          Alta–Collins and Wasatch SNOTEL storm benchmarks. Select a storm to view model errors
-          and weather notes.
-        </CardDescription>
+      <CardHeader className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
+            <CardTitle>Historical Storm Replay</CardTitle>
+            <CardDescription>
+              Alta–Collins and Wasatch SNOTEL storm benchmarks. Select a storm to view model errors
+              and weather notes.
+            </CardDescription>
+          </div>
+          {onSetExpandedStormIds && visibleStorms.length > 0 && (
+            <Button variant="outline" size="sm" onClick={handleToggleAllVisible}>
+              {allVisibleExpanded ? "Collapse all" : "Expand all"}
+            </Button>
+          )}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filter historical storms by type"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={selectedType === null}
+            onClick={() => setSelectedType(null)}
+            className={cn(
+              "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+              selectedType === null
+                ? "border-glacier/50 bg-glacier-soft text-ink"
+                : "border-border bg-surface text-ink-muted hover:border-border-strong hover:text-ink",
+            )}
+          >
+            All storms ({HISTORICAL_STORMS.length})
+          </button>
+          {STORM_TYPES.map((type) => {
+            const active = selectedType === type;
+            return (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedType(active ? null : type)}
+                className={cn(
+                  "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                  active
+                    ? "border-glacier/50 bg-glacier-soft text-ink"
+                    : "border-border bg-surface text-ink-muted hover:border-border-strong hover:text-ink",
+                )}
+              >
+                {type}
+              </button>
+            );
+          })}
+        </div>
       </CardHeader>
       <CardContent className="px-0 pb-2">
         <div className="divide-y divide-border/60">
-          {HISTORICAL_STORMS.map((storm) => {
+          {visibleStorms.map((storm) => {
             const isExpanded = expandedStormIds.has(storm.id);
             const detailId = `storm-replay-${storm.id}`;
             const cirqueErrCm = Math.abs(storm.cirqueMlCm - storm.actualSnotelCm);
@@ -198,7 +329,8 @@ export function HistoricalStormReplayCard({
                     id={detailId}
                     className="border-t border-border/50 bg-surface-subtle/30 px-5 py-3.5 text-xs sm:px-6"
                   >
-                    <div className="grid gap-3 sm:grid-cols-3">
+                    <StormComparisonBars storm={storm} unit={unit} />
+                    <div className="grid gap-3 border-t border-border/40 pt-3 sm:grid-cols-3">
                       {comparisons.map((cmp) => (
                         <div key={cmp.label} className="space-y-0.5 tabular-nums">
                           <p className="font-semibold text-ink">
