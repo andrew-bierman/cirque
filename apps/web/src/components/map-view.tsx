@@ -4,6 +4,7 @@ import {
   MapRegionAndRadarBar,
   MapWebglFallback,
 } from "@/components/map-overlays";
+import { MapStormLeadersBar } from "@/components/map-storm-leaders-bar";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { SnowWindow } from "@/lib/map-helpers";
@@ -108,8 +109,22 @@ export function MapView({
           radarAvailable={ctrl.radarAvailable}
           showRadar={ctrl.showRadar}
           radarTimeLabel={ctrl.radarTimeLabel}
+          radarFrameCount={ctrl.radarFrameCount}
+          activeRadarIdx={ctrl.activeRadarIdx}
+          radarFrameSummary={ctrl.radarFrameSummary}
           isPlayingRadar={ctrl.isPlayingRadar}
           onTogglePlayRadar={() => ctrl.setIsPlayingRadar((prev) => !prev)}
+          onSelectRadarFrame={ctrl.handleSelectRadarFrame}
+          onStepRadarFrame={ctrl.handleStepRadarFrame}
+        />
+
+        <MapStormLeadersBar
+          leaders={ctrl.stormLeaders}
+          snowWindow={ctrl.snowWindow}
+          unit={unit}
+          selectedSlug={selectedSlug}
+          hasActivePointLocation={Boolean(activePointLocation)}
+          onJumpToLeader={ctrl.handleJumpToLeader}
         />
 
         <div className="relative h-[460px] w-full sm:h-[560px]">

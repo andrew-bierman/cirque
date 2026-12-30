@@ -9,6 +9,10 @@ import {
   getPowderScoreColors,
   getSnowCmForWindow,
   matchesPreset,
+  rankMapStormLeaders,
+  sortFallbackPinsByStorm,
+  stepRadarFrameIndex,
+  summarizeRadarFrame,
 } from "../src/lib/map-helpers";
 
 const RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json";
@@ -231,6 +235,100 @@ describe("fetchRainViewerRadar", () => {
           isNowcast: false,
         },
       ],
+    });
+  });
+});
+
+describe("rankMapStormLeaders and sortFallbackPinsByStorm", () => {
+  const base = getFixtureCompare()[0] as CompareResortItem;
+
+  const makePin = (
+    slug: string,
+    name: string,
+    country: string,
+    latitude: number,
+    snow: { h24: number; h48: number; d7: number },
+    powderScore: number,
+  ) => ({
+    item: {
+      ...base,
+      slug,
+      name,
+      country,
+      powderScore,
+      snow24h: { ...base.snow24h, p50Cm: snow.h24 },
+      snow48h: { ...base.snow48h, p50Cm: snow.h48 },
+      snow7d: { ...base.snow7d, p50Cm: snow.d7 },
+    },
+    latitude,
+    longitude: -111,
+  });
+
+  const samplePins = [
+    makePin("alta", "Alta Ski Area", "US", 40.58, { h24: 18, h48: 42, d7: 70 }, 9.1),
+    makePin("chamonix", "Chamonix-Mont-Blanc", "FR", 45.92, { h24: 32, h48: 35, d7: 85 }, 8.9),
+    makePin("snowbird", "Snowbird", "US", 40.58, { h24: 18, h48: 42, d7: 65 }, 9.4),
+    makePin("niseko", "Niseko United", "JP", 42.86, { h24: 26, h48: 54, d7: 95 }, 9.2),
+  ];
+
+  test("ranks top resorts by the active snow window with powder score tie-break", () => {
+    const leaders48h = rankMapStormLeaders(samplePins, "all", "48h", 3);
+    expect(leaders48h.map((leader) => leader.slug)).toEqual(["niseko", "snowbird", "alta"]);
+    expect(leaders48h[0]?.snowCm).toBe(54);
+
+    const leaders24h = rankMapStormLeaders(samplePins, "all", "24h", 2);
+    expect(leaders24h.map((leader) => leader.slug)).toEqual(["chamonix", "niseko"]);
+  });
+
+  test("filters by continent preset and honors limit=0 cleanly", () => {
+    const naLeaders = rankMapStormLeaders(samplePins, "north-america", "7d", 5);
+    expect(naLeaders.map((leader) => leader.slug)).toEqual(["alta", "snowbird"]);
+    expect(rankMapStormLeaders(samplePins, "all", "48h", 0)).toEqual([]);
+  });
+
+  test("sortFallbackPinsByStorm returns a new sorted array without mutating input", () => {
+    const originalOrder = samplePins.map((p) => p.item.slug);
+    const sorted = sortFallbackPinsByStorm(samplePins, "all", "7d");
+    expect(sorted.map((p) => p.item.slug)).toEqual(["niseko", "chamonix", "alta", "snowbird"]);
+    expect(samplePins.map((p) => p.item.slug)).toEqual(originalOrder);
+  });
+});
+
+describe("radar frame stepping and summary helpers", () => {
+  const frames: RadarTimelineFrame[] = [
+    { tileUrl: "https://tiles.example/0.png", frameTime: 1000, isNowcast: false },
+    { tileUrl: "https://tiles.example/1.png", frameTime: 1600, isNowcast: false },
+    { tileUrl: "https://tiles.example/2.png", frameTime: 2200, isNowcast: true },
+  ];
+
+  test("stepRadarFrameIndex wraps cleanly in both directions and handles empty timelines", () => {
+    expect(stepRadarFrameIndex(0, -1, 3)).toBe(2);
+    expect(stepRadarFrameIndex(2, 1, 3)).toBe(0);
+    expect(stepRadarFrameIndex(1, 1, 3)).toBe(2);
+    expect(stepRadarFrameIndex(0, 1, 0)).toBe(0);
+  });
+
+  test("summarizeRadarFrame reports position, phase, and clamped progress", () => {
+    expect(summarizeRadarFrame([], 0)).toBeNull();
+    expect(summarizeRadarFrame(frames, 0)).toEqual({
+      positionLabel: "1/3",
+      phaseLabel: "Observed",
+      percent: 0,
+    });
+    expect(summarizeRadarFrame(frames, 2)).toEqual({
+      positionLabel: "3/3",
+      phaseLabel: "Nowcast",
+      percent: 100,
+    });
+    expect(summarizeRadarFrame(frames, 99)).toEqual({
+      positionLabel: "3/3",
+      phaseLabel: "Nowcast",
+      percent: 100,
+    });
+    expect(summarizeRadarFrame([frames[0]!], 0)).toEqual({
+      positionLabel: "1/1",
+      phaseLabel: "Observed",
+      percent: 100,
     });
   });
 });

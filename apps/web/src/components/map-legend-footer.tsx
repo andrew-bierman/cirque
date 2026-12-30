@@ -52,7 +52,8 @@ export function MapWebglFallback({
           </div>
         </div>
         <Badge variant="outline" className="tabular-nums">
-          {activeBasemapLabel} • {is3d ? "3D" : "2D"}
+          {filteredFallbackPins.length} peaks • {snowWindow} leaders • {activeBasemapLabel} •{" "}
+          {is3d ? "3D" : "2D"}
         </Badge>
       </div>
 

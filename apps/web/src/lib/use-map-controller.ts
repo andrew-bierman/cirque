@@ -5,6 +5,8 @@ import {
   DEFAULT_3D_BEARING,
   DEFAULT_3D_PITCH,
   DEFAULT_SNOWLINE_M,
+  type MapStormLeader,
+  type RadarTimelineFrame,
   type RegionPreset,
   type ResortPinDatum,
   type SnowWindow,
@@ -18,6 +20,10 @@ import {
   getPowderScoreColors,
   getSnowCmForWindow,
   matchesPreset,
+  rankMapStormLeaders,
+  sortFallbackPinsByStorm,
+  stepRadarFrameIndex,
+  summarizeRadarFrame,
   terrainElevationM,
 } from "@/lib/map-helpers";
 import {
@@ -66,6 +72,8 @@ export interface UseMapControllerOptions {
   onSelectResort: (slug: string) => void;
   onSelectLocation: (loc: SearchLocationResult) => void;
 }
+
+const EMPTY_RADAR_FRAMES: RadarTimelineFrame[] = [];
 
 /** Manages MapLibre GL 3D terrain state, overlays, radar loop, SNOTEL pins, and point inspection. */
 export function useMapController({
@@ -430,7 +438,7 @@ export function useMapController({
     );
   }, [liveSnowLineM, mapReady]);
 
-  const radarFrames = radarQuery.data?.frames ?? [];
+  const radarFrames = radarQuery.data?.frames ?? EMPTY_RADAR_FRAMES;
   const activeRadarIdx =
     radarFrames.length > 0
       ? Math.min(radarFrameIdx ?? Math.max(0, radarFrames.findIndex((f) => f.isNowcast) - 1), radarFrames.length - 1)
@@ -645,6 +653,45 @@ export function useMapController({
     fitToPreset(preset);
   };
 
+  const handleJumpToLeader = useCallback(
+    (leader: MapStormLeader) => {
+      const map = mapRef.current;
+      if (map) {
+        map.flyTo({
+          center: [leader.longitude, leader.latitude],
+          zoom: 10.5,
+          pitch: is3dRef.current ? DEFAULT_3D_PITCH : 0,
+          bearing: is3dRef.current ? DEFAULT_3D_BEARING : 0,
+          duration: 750,
+        });
+      }
+      if (activePointLocation !== null || leader.slug !== selectedSlug) {
+        onSelectResortRef.current(leader.slug);
+      }
+    },
+    [activePointLocation, selectedSlug],
+  );
+
+  const handleSelectRadarFrame = useCallback(
+    (nextIdx: number) => {
+      if (radarFrames.length === 0) return;
+      setIsPlayingRadar(false);
+      setRadarFrameIdx(Math.max(0, Math.min(radarFrames.length - 1, Math.trunc(nextIdx))));
+    },
+    [radarFrames.length],
+  );
+
+  const handleStepRadarFrame = useCallback(
+    (delta: number) => {
+      if (radarFrames.length <= 1) return;
+      setIsPlayingRadar(false);
+      setRadarFrameIdx((prev) =>
+        stepRadarFrameIndex(prev ?? activeRadarIdx, delta, radarFrames.length),
+      );
+    },
+    [activeRadarIdx, radarFrames.length],
+  );
+
   const handleResetNorth3d = useCallback(() => {
     const map = mapRef.current;
     if (!is3dRef.current) {
@@ -659,7 +706,18 @@ export function useMapController({
 
   const radarAvailable = radarFrames.length > 0;
   const radarTimeLabel = useMemo(() => formatRadarTimeLabel(activeRadarFrame), [activeRadarFrame]);
-  const filteredFallbackPins = useMemo(() => pins.filter((p) => matchesPreset(p, regionPreset)), [pins, regionPreset]);
+  const radarFrameSummary = useMemo(
+    () => summarizeRadarFrame(radarFrames, activeRadarIdx),
+    [activeRadarIdx, radarFrames],
+  );
+  const filteredFallbackPins = useMemo(
+    () => sortFallbackPinsByStorm(pins, regionPreset, snowWindow),
+    [pins, regionPreset, snowWindow],
+  );
+  const stormLeaders = useMemo(
+    () => rankMapStormLeaders(pins, regionPreset, snowWindow, 5),
+    [pins, regionPreset, snowWindow],
+  );
   const activeOverlayCount =
     Number(showSnowLine) +
     Number(showSlopeAngle) +
@@ -680,6 +738,7 @@ export function useMapController({
     pins,
     filteredFallbackPins,
     filteredUnavailableResorts,
+    stormLeaders,
     snowWindow,
     setSnowWindow,
     is3d,
@@ -710,9 +769,15 @@ export function useMapController({
     radarQueryPending: radarQuery.isPending,
     radarAvailable,
     radarTimeLabel,
+    radarFrameCount: radarFrames.length,
+    activeRadarIdx,
+    radarFrameSummary,
     activeOverlayCount,
     formattedSnowLine,
     handleSelectPreset,
+    handleJumpToLeader,
+    handleSelectRadarFrame,
+    handleStepRadarFrame,
     handleResetNorth3d,
   };
 }

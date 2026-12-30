@@ -1,23 +1,93 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { RegionPreset } from "@/lib/map-helpers";
+import type { RadarFrameSummary, RegionPreset } from "@/lib/map-helpers";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
-import { LocateFixed, Pause, Play, Radio } from "lucide-react";
+import { ChevronLeft, ChevronRight, LocateFixed, Pause, Play, Radio } from "lucide-react";
+
+interface RadarScrubberProps {
+  radarFrameCount: number;
+  activeRadarIdx: number;
+  radarFrameSummary: RadarFrameSummary | null;
+  radarTimeLabel: string | null;
+  onSelectRadarFrame: (index: number) => void;
+  onStepRadarFrame: (delta: number) => void;
+}
+
+function RadarTimelineScrubber({
+  radarFrameCount,
+  activeRadarIdx,
+  radarFrameSummary,
+  radarTimeLabel,
+  onSelectRadarFrame,
+  onStepRadarFrame,
+}: RadarScrubberProps) {
+  const valueText = radarFrameSummary
+    ? `${radarFrameSummary.phaseLabel} frame ${radarFrameSummary.positionLabel}${radarTimeLabel ? ` (${radarTimeLabel})` : ""}`
+    : undefined;
+
+  return (
+    <div data-testid="map-radar-scrubber" className="flex items-center gap-1.5">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 w-8 px-0"
+        onClick={() => onStepRadarFrame(-1)}
+        aria-label="Previous radar frame"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+      </Button>
+      <input
+        type="range"
+        min={0}
+        max={radarFrameCount - 1}
+        value={activeRadarIdx}
+        onChange={(event) => onSelectRadarFrame(Number(event.target.value))}
+        aria-label="Scrub radar timeline"
+        aria-valuetext={valueText}
+        className="h-1.5 w-20 cursor-pointer accent-glacier sm:w-24"
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 w-8 px-0"
+        onClick={() => onStepRadarFrame(1)}
+        aria-label="Next radar frame"
+      >
+        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+      </Button>
+      {radarFrameSummary && (
+        <span className="hidden text-xs text-ink-muted tabular-nums md:inline">
+          {radarFrameSummary.positionLabel}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function RadarStatusControls({
   radarQueryPending,
   radarAvailable,
   showRadar,
   radarTimeLabel,
+  radarFrameCount,
+  activeRadarIdx,
+  radarFrameSummary,
   isPlayingRadar,
   onTogglePlayRadar,
+  onSelectRadarFrame,
+  onStepRadarFrame,
 }: {
   radarQueryPending: boolean;
   radarAvailable: boolean;
   showRadar: boolean;
   radarTimeLabel: string | null;
+  radarFrameCount: number;
+  activeRadarIdx: number;
+  radarFrameSummary: RadarFrameSummary | null;
   isPlayingRadar: boolean;
   onTogglePlayRadar: () => void;
+  onSelectRadarFrame: (index: number) => void;
+  onStepRadarFrame: (delta: number) => void;
 }) {
   if (radarQueryPending) {
     return (
@@ -48,6 +118,17 @@ function RadarStatusControls({
         {label}
       </Badge>
 
+      {showRadar && radarFrameCount > 1 && (
+        <RadarTimelineScrubber
+          radarFrameCount={radarFrameCount}
+          activeRadarIdx={activeRadarIdx}
+          radarFrameSummary={radarFrameSummary}
+          radarTimeLabel={radarTimeLabel}
+          onSelectRadarFrame={onSelectRadarFrame}
+          onStepRadarFrame={onStepRadarFrame}
+        />
+      )}
+
       {showRadar && (
         <Button
           variant="outline"
@@ -74,8 +155,13 @@ export function MapRegionAndRadarBar({
   radarAvailable,
   showRadar,
   radarTimeLabel,
+  radarFrameCount,
+  activeRadarIdx,
+  radarFrameSummary,
   isPlayingRadar,
   onTogglePlayRadar,
+  onSelectRadarFrame,
+  onStepRadarFrame,
 }: {
   regionPreset: RegionPreset;
   onSelectPreset: (preset: RegionPreset) => void;
@@ -83,8 +169,13 @@ export function MapRegionAndRadarBar({
   radarAvailable: boolean;
   showRadar: boolean;
   radarTimeLabel: string | null;
+  radarFrameCount: number;
+  activeRadarIdx: number;
+  radarFrameSummary: RadarFrameSummary | null;
   isPlayingRadar: boolean;
   onTogglePlayRadar: () => void;
+  onSelectRadarFrame: (index: number) => void;
+  onStepRadarFrame: (delta: number) => void;
 }) {
   const presetEntries = [
     ["all", "All"],
@@ -116,8 +207,13 @@ export function MapRegionAndRadarBar({
         radarAvailable={radarAvailable}
         showRadar={showRadar}
         radarTimeLabel={radarTimeLabel}
+        radarFrameCount={radarFrameCount}
+        activeRadarIdx={activeRadarIdx}
+        radarFrameSummary={radarFrameSummary}
         isPlayingRadar={isPlayingRadar}
         onTogglePlayRadar={onTogglePlayRadar}
+        onSelectRadarFrame={onSelectRadarFrame}
+        onStepRadarFrame={onStepRadarFrame}
       />
     </div>
   );
