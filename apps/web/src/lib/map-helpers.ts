@@ -401,6 +401,16 @@ export function createInitialMapStyle(theme: ThemeMode, initialSnowLineM: number
   };
 }
 
+export interface MapVisualState {
+  is3d: boolean;
+  basemap: BasemapMode;
+  showSnowLine: boolean;
+  showAspect: boolean;
+  showSlopeAngle: boolean;
+  showSkiRuns: boolean;
+  theme: ThemeMode;
+}
+
 function setLayerVisibility(map: MapLibreMap, layerId: string, visible: boolean): void {
   if (map.getLayer(layerId)) {
     map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
@@ -409,26 +419,36 @@ function setLayerVisibility(map: MapLibreMap, layerId: string, visible: boolean)
 
 export function applyMapVisualState(
   map: MapLibreMap,
-  state: {
-    is3d: boolean;
-    basemap: BasemapMode;
-    showSnowLine: boolean;
-    showAspect: boolean;
-    showSlopeAngle: boolean;
-    showSkiRuns: boolean;
-    theme: ThemeMode;
-  },
+  state: MapVisualState,
+  previous?: MapVisualState | null,
 ): void {
-  setLayerVisibility(map, "basemap-winter-layer", state.basemap === "winter");
-  setLayerVisibility(map, "basemap-satellite-layer", state.basemap === "satellite");
-  setLayerVisibility(map, "basemap-topo-layer", state.basemap === "topo");
-  setLayerVisibility(map, "snow-line-layer", state.showSnowLine);
-  setLayerVisibility(map, "aspect-shading-layer", state.showAspect);
-  setLayerVisibility(map, "slope-angle-layer", state.showSlopeAngle);
-  setLayerVisibility(map, "ski-runs-layer", state.showSkiRuns);
+  if (!previous || previous.basemap !== state.basemap) {
+    setLayerVisibility(map, "basemap-winter-layer", state.basemap === "winter");
+    setLayerVisibility(map, "basemap-satellite-layer", state.basemap === "satellite");
+    setLayerVisibility(map, "basemap-topo-layer", state.basemap === "topo");
+  }
+  if (!previous || previous.showSnowLine !== state.showSnowLine) {
+    setLayerVisibility(map, "snow-line-layer", state.showSnowLine);
+  }
+  if (!previous || previous.showAspect !== state.showAspect) {
+    setLayerVisibility(map, "aspect-shading-layer", state.showAspect);
+  }
+  if (!previous || previous.showSlopeAngle !== state.showSlopeAngle) {
+    setLayerVisibility(map, "slope-angle-layer", state.showSlopeAngle);
+  }
+  if (!previous || previous.showSkiRuns !== state.showSkiRuns) {
+    setLayerVisibility(map, "ski-runs-layer", state.showSkiRuns);
+  }
 
   const isWinter = state.basemap === "winter";
-  if (map.getLayer("terrain-hillshade")) {
+  const wasWinter = previous ? previous.basemap === "winter" : null;
+  const hillshadeDirty =
+    !previous ||
+    wasWinter !== isWinter ||
+    previous.theme !== state.theme ||
+    previous.is3d !== state.is3d;
+
+  if (hillshadeDirty && map.getLayer("terrain-hillshade")) {
     map.setPaintProperty("terrain-hillshade", "hillshade-illumination-direction", isWinter ? 315 : 335);
     map.setPaintProperty(
       "terrain-hillshade",
@@ -444,15 +464,99 @@ export function applyMapVisualState(
     );
   }
 
-  if (state.is3d) {
-    map.setTerrain({
-      source: "terrain-dem",
-      exaggeration: isWinter ? WINTER_TERRAIN_EXAGGERATION : TERRAIN_EXAGGERATION,
-    });
-  } else {
-    map.setTerrain(null);
+  if (!previous || previous.is3d !== state.is3d || (state.is3d && wasWinter !== isWinter)) {
+    if (state.is3d) {
+      map.setTerrain({
+        source: "terrain-dem",
+        exaggeration: isWinter ? WINTER_TERRAIN_EXAGGERATION : TERRAIN_EXAGGERATION,
+      });
+    } else {
+      map.setTerrain(null);
+    }
   }
-  map.setSky(getSkySpecification(state.theme, state.is3d));
+
+  if (!previous || previous.theme !== state.theme || previous.is3d !== state.is3d) {
+    map.setSky(getSkySpecification(state.theme, state.is3d));
+  }
+}
+
+/**
+ * Updates the RainViewer radar layer in-place using `source.setTiles` and layer visibility
+ * toggles to avoid blank-frame flicker and WebGL tile buffer teardown during 850ms playback.
+ * Returns the tile URL currently loaded in `radar-source` (or `null` if no source exists).
+ */
+export function syncMapRadarLayer(
+  map: MapLibreMap,
+  options: {
+    showRadar: boolean;
+    tileUrl: string | null;
+    loadedTileUrl: string | null;
+  },
+): string | null {
+  const { showRadar, tileUrl, loadedTileUrl } = options;
+  const hasLayer = Boolean(map.getLayer("radar-layer"));
+  const existingSource = map.getSource("radar-source") as
+    | { setTiles?: (tiles: string[]) => void }
+    | undefined;
+
+  if (!showRadar || !tileUrl) {
+    if (hasLayer) {
+      map.setLayoutProperty("radar-layer", "visibility", "none");
+    }
+    return existingSource ? loadedTileUrl : null;
+  }
+
+  if (existingSource && hasLayer) {
+    if (loadedTileUrl !== tileUrl) {
+      if (typeof existingSource.setTiles === "function") {
+        existingSource.setTiles([tileUrl]);
+      } else {
+        map.removeLayer("radar-layer");
+        map.removeSource("radar-source");
+        map.addSource("radar-source", {
+          type: "raster",
+          tiles: [tileUrl],
+          tileSize: 256,
+          maxzoom: 7,
+          attribution: "&copy; RainViewer",
+        });
+        map.addLayer(
+          {
+            id: "radar-layer",
+            type: "raster",
+            source: "radar-source",
+            layout: { visibility: "visible" },
+            paint: { "raster-opacity": 0.56, "raster-fade-duration": 180 },
+          },
+          map.getLayer("snow-halos-fill") ? "snow-halos-fill" : undefined,
+        );
+        return tileUrl;
+      }
+    }
+    map.setLayoutProperty("radar-layer", "visibility", "visible");
+    return tileUrl;
+  }
+
+  if (hasLayer) map.removeLayer("radar-layer");
+  if (existingSource) map.removeSource("radar-source");
+  map.addSource("radar-source", {
+    type: "raster",
+    tiles: [tileUrl],
+    tileSize: 256,
+    maxzoom: 7,
+    attribution: "&copy; RainViewer",
+  });
+  map.addLayer(
+    {
+      id: "radar-layer",
+      type: "raster",
+      source: "radar-source",
+      layout: { visibility: "visible" },
+      paint: { "raster-opacity": 0.56, "raster-fade-duration": 180 },
+    },
+    map.getLayer("snow-halos-fill") ? "snow-halos-fill" : undefined,
+  );
+  return tileUrl;
 }
 
 export interface PinMarkerConfig {

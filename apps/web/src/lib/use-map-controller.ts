@@ -1,4 +1,3 @@
-import { formatReading, formatTimeWithAge } from "@/lib/data-source";
 import {
   type BasemapMode,
   type ClickedPointState,
@@ -6,28 +5,34 @@ import {
   DEFAULT_3D_PITCH,
   DEFAULT_SNOWLINE_M,
   type MapStormLeader,
+  type MapVisualState,
   type RadarTimelineFrame,
   type RegionPreset,
   type ResortPinDatum,
   type SnowWindow,
-  type SnowPinMarker,
   applyMapVisualState,
   attachClickedPointOverlay,
   createInitialMapStyle,
-  createSnowPinMarker,
-  escapeHtml,
   fetchRainViewerRadar,
   formatRadarTimeLabel,
-  getPowderScoreColors,
-  getSnowCmForWindow,
   matchesPreset,
   rankMapStormLeaders,
   sortFallbackPinsByStorm,
   stepRadarFrameIndex,
   summarizeRadarFrame,
+  syncMapRadarLayer,
   terrainElevationM,
 } from "@/lib/map-helpers";
-import { type PinState, diffPinStates, pinFingerprint } from "@/lib/map-pin-state";
+import {
+  type ResortPinEntry,
+  buildResortPins,
+  buildStationCoordsById,
+  countActiveMapOverlays,
+  createSnotelMapMarkers,
+  extractForecastSnowLineM,
+  reconcileResortPinsAndHalos,
+  resolveSelectedMapTarget,
+} from "@/lib/map-markers";
 import {
   CLEAR_ALL_OVERLAYS,
   type MapLayerPresetId,
@@ -36,7 +41,6 @@ import {
   resolveMapPresetState,
 } from "@/lib/map-presets";
 import {
-  createGeoCircleRing,
   registerAspectProtocol,
   registerSlopeProtocol,
   registerSnowlineProtocol,
@@ -44,25 +48,22 @@ import {
 } from "@/lib/map-terrain";
 import { getContinentForResort } from "@/lib/regions";
 import type { ThemeMode } from "@/lib/theme";
-import { type UnitSystem, formatElevation, formatSnow, formatSwe, mToFt } from "@/lib/units";
-import {
-  type CompareResortItem,
-  type ForecastResponse,
-  RESORTS_CATALOG,
-  type Resort,
-  type SearchLocationResult,
-  type SnotelObservation,
+import { type UnitSystem, formatElevation } from "@/lib/units";
+import type {
+  CompareResortItem,
+  ForecastResponse,
+  Resort,
+  SearchLocationResult,
+  SnotelObservation,
 } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
-  type GeoJSONSource,
   LngLatBounds,
   Map as MapLibreMap,
   type MapEventType,
   type MapMouseEvent,
-  Marker,
+  type Marker,
   NavigationControl,
-  Popup,
   setWorkerUrl,
 } from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -83,13 +84,15 @@ export interface UseMapControllerOptions {
 }
 
 const EMPTY_RADAR_FRAMES: RadarTimelineFrame[] = [];
+const EMPTY_FALLBACK_PINS: ResortPinDatum[] = [];
 
-/** A resort pin that is currently on the map, together with the content it was rendered with. */
-interface ResortPinEntry {
-  marker: Marker;
-  update: SnowPinMarker["update"];
-  /** The fingerprint of the content the marker was last rendered with. */
-  fingerprint: string;
+function resolveActiveRadarIndex(
+  radarFrames: readonly RadarTimelineFrame[],
+  radarFrameIdx: number | null,
+): number {
+  if (radarFrames.length === 0) return 0;
+  const fallbackIdx = Math.max(0, radarFrames.findIndex((f) => f.isNowcast) - 1);
+  return Math.min(radarFrameIdx ?? fallbackIdx, radarFrames.length - 1);
 }
 
 /** Manages MapLibre GL 3D terrain state, overlays, radar loop, SNOTEL pins, and point inspection. */
@@ -106,39 +109,15 @@ export function useMapController({
   onSelectResort,
   onSelectLocation,
 }: UseMapControllerOptions) {
-  const selectedTarget = useMemo(() => {
-    if (activePointLocation) {
-      return {
-        name: activePointLocation.name,
-        latitude: activePointLocation.latitude,
-        longitude: activePointLocation.longitude,
-        preset: "all" as RegionPreset,
-        isCustomPoint: true,
-      };
-    }
-    const resort =
-      resorts.find((r) => r.slug === selectedSlug) ??
-      RESORTS_CATALOG.find((r) => r.slug === selectedSlug);
-    if (!resort) return null;
-    return {
-      name: resort.name,
-      latitude: resort.latitude,
-      longitude: resort.longitude,
-      preset: getContinentForResort(resort),
-      isCustomPoint: false,
-    };
-  }, [activePointLocation, resorts, selectedSlug]);
+  const selectedTarget = useMemo(
+    () => resolveSelectedMapTarget(activePointLocation, resorts, selectedSlug),
+    [activePointLocation, resorts, selectedSlug],
+  );
 
-  const forecastSnowLineM = useMemo(() => {
-    const mid = activeForecast?.bands.mid;
-    const candidate =
-      mid?.hourly[0]?.snowLineM ??
-      mid?.hourly[0]?.freezingLevelM ??
-      mid?.daily[0]?.snowLineMinM;
-    return typeof candidate === "number" && Number.isFinite(candidate)
-      ? Math.round(candidate)
-      : null;
-  }, [activeForecast]);
+  const forecastSnowLineM = useMemo(
+    () => extractForecastSnowLineM(activeForecast),
+    [activeForecast],
+  );
 
   // The map style needs a height even while the layer is off for want of a forecast
   const liveSnowLineM = forecastSnowLineM ?? DEFAULT_SNOWLINE_M;
@@ -171,26 +150,20 @@ export function useMapController({
   const layersOverlayRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const snotelMarkersRef = useRef<Marker[]>([]);
-  /**
-   * Resort pins that are currently on the map, keyed by a stable pin key.
-   *
-   * Pins are reused across renders: a unit switch, a snow-window toggle or a new
-   * selection only re-renders the pins whose visible content changed instead of
-   * tearing down every marker, its DOM nodes, its listeners and its popup.
-   */
   const resortPinRegistryRef = useRef<Map<string, ResortPinEntry>>(new Map());
-  /** The map instance the registry belongs to, so pins are rebuilt when the map is replaced. */
   const resortPinMapRef = useRef<MapLibreMap | null>(null);
+  const hadHalosRef = useRef(false);
 
   const onSelectLocationRef = useRef(onSelectLocation);
   const onSelectResortRef = useRef(onSelectResort);
-  // The map is built once, so the target it opens on is read through a ref: a later selection
-  // must never re-create the map, and the reposition effect below handles it instead.
   const selectedTargetRef = useRef(selectedTarget);
   const hasFittedInitialRef = useRef(false);
   const hasPositionedTargetRef = useRef(false);
   const prevIs3dRef = useRef(is3d);
   const prevSnowLineMRef = useRef(liveSnowLineM);
+  const prevVisualStateRef = useRef<MapVisualState | null>(null);
+  const loadedRadarTileUrlRef = useRef<string | null>(null);
+  const regionPresetRef = useRef(regionPreset);
 
   const is3dRef = useRef(is3d);
   const basemapRef = useRef(basemap);
@@ -202,18 +175,35 @@ export function useMapController({
   const themeRef = useRef(theme);
   const unitRef = useRef(unit);
 
-  useEffect(() => { onSelectLocationRef.current = onSelectLocation; }, [onSelectLocation]);
-  useEffect(() => { onSelectResortRef.current = onSelectResort; }, [onSelectResort]);
-  useEffect(() => { selectedTargetRef.current = selectedTarget; }, [selectedTarget]);
-  useEffect(() => { is3dRef.current = is3d; }, [is3d]);
-  useEffect(() => { basemapRef.current = basemap; }, [basemap]);
-  useEffect(() => { showSnowLineRef.current = showSnowLine; }, [showSnowLine]);
-  useEffect(() => { showAspectRef.current = showAspect; }, [showAspect]);
-  useEffect(() => { showSlopeAngleRef.current = showSlopeAngle; }, [showSlopeAngle]);
-  useEffect(() => { showSkiRunsRef.current = showSkiRuns; }, [showSkiRuns]);
-  useEffect(() => { liveSnowLineMRef.current = liveSnowLineM; }, [liveSnowLineM]);
-  useEffect(() => { themeRef.current = theme; }, [theme]);
-  useEffect(() => { unitRef.current = unit; }, [unit]);
+  useEffect(() => {
+    onSelectLocationRef.current = onSelectLocation;
+    onSelectResortRef.current = onSelectResort;
+    selectedTargetRef.current = selectedTarget;
+    regionPresetRef.current = regionPreset;
+    is3dRef.current = is3d;
+    basemapRef.current = basemap;
+    showSnowLineRef.current = showSnowLine;
+    showAspectRef.current = showAspect;
+    showSlopeAngleRef.current = showSlopeAngle;
+    showSkiRunsRef.current = showSkiRuns;
+    liveSnowLineMRef.current = liveSnowLineM;
+    themeRef.current = theme;
+    unitRef.current = unit;
+  }, [
+    basemap,
+    is3d,
+    liveSnowLineM,
+    onSelectLocation,
+    onSelectResort,
+    regionPreset,
+    selectedTarget,
+    showAspect,
+    showSkiRuns,
+    showSlopeAngle,
+    showSnowLine,
+    theme,
+    unit,
+  ]);
 
   useEffect(() => {
     if (!layersOpen) return;
@@ -241,31 +231,15 @@ export function useMapController({
     retry: 0,
   });
 
-  const pins: ResortPinDatum[] = useMemo(() => {
-    const coordsBySlug = new Map<string, { latitude: number; longitude: number }>();
-    for (const r of RESORTS_CATALOG) coordsBySlug.set(r.slug, { latitude: r.latitude, longitude: r.longitude });
-    for (const r of resorts) coordsBySlug.set(r.slug, { latitude: r.latitude, longitude: r.longitude });
-    return compareItems
-      .map((item) => {
-        const coords = coordsBySlug.get(item.slug);
-        return coords ? { item, latitude: coords.latitude, longitude: coords.longitude } : null;
-      })
-      .filter((pin): pin is ResortPinDatum => pin !== null);
-  }, [compareItems, resorts]);
+  const pins = useMemo(() => buildResortPins(compareItems, resorts), [compareItems, resorts]);
 
   // Stations always belong to the selected resort
-  const stationTimezone =
-    resorts.find(({ slug }) => slug === selectedSlug)?.timezone ?? "UTC";
+  const stationTimezone = useMemo(
+    () => resorts.find(({ slug }) => slug === selectedSlug)?.timezone ?? "UTC",
+    [resorts, selectedSlug],
+  );
 
-  const stationCoordsById = useMemo(() => {
-    const coords = new Map<string, { latitude: number; longitude: number }>();
-    for (const r of [...RESORTS_CATALOG, ...resorts]) {
-      for (const st of r.stations) {
-        coords.set(st.stationId.toUpperCase(), { latitude: st.latitude, longitude: st.longitude });
-      }
-    }
-    return coords;
-  }, [resorts]);
+  const stationCoordsById = useMemo(() => buildStationCoordsById(resorts), [resorts]);
 
   const fitToPreset = useCallback(
     (preset: RegionPreset) => {
@@ -278,7 +252,7 @@ export function useMapController({
 
       if (subset.length === 1) {
         map.flyTo({
-          center: [subset[0].longitude, subset[0].latitude],
+          center: [subset[0]!.longitude, subset[0]!.latitude],
           zoom: 10.5,
           pitch: targetPitch,
           bearing: targetBearing,
@@ -288,7 +262,10 @@ export function useMapController({
       }
 
       const bounds = new LngLatBounds();
-      for (const p of subset) bounds.extend([p.longitude, p.latitude]);
+      for (let i = 0; i < subset.length; i++) {
+        const p = subset[i]!;
+        bounds.extend([p.longitude, p.latitude]);
+      }
       map.fitBounds(bounds, {
         padding: 56,
         maxZoom: preset === "all" ? 5.5 : 8,
@@ -309,8 +286,6 @@ export function useMapController({
       return;
     }
 
-    // The registry map object is stable for the lifetime of the hook, so the
-    // cleanup below can close over it instead of reading the ref.
     const pinRegistry = resortPinRegistryRef.current;
 
     registerSlopeProtocol();
@@ -339,6 +314,9 @@ export function useMapController({
     }
 
     mapRef.current = map;
+    prevVisualStateRef.current = null;
+    loadedRadarTileUrlRef.current = null;
+    hadHalosRef.current = false;
     map.addControl(new NavigationControl({ visualizePitch: true }), "bottom-right");
 
     const canvas = map.getCanvas();
@@ -351,7 +329,7 @@ export function useMapController({
     const handleLoad = () => {
       setMapReady(true);
       setHasCustomBearing(Math.abs(map.getBearing()) > 0.25);
-      applyMapVisualState(map, {
+      const initialVisualState: MapVisualState = {
         is3d: is3dRef.current,
         basemap: basemapRef.current,
         showSnowLine: showSnowLineRef.current,
@@ -359,7 +337,9 @@ export function useMapController({
         showSlopeAngle: showSlopeAngleRef.current,
         showSkiRuns: showSkiRunsRef.current,
         theme: themeRef.current,
-      });
+      };
+      applyMapVisualState(map, initialVisualState, null);
+      prevVisualStateRef.current = initialVisualState;
     };
     map.on("load", handleLoad);
 
@@ -408,6 +388,9 @@ export function useMapController({
       snotelMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
+      prevVisualStateRef.current = null;
+      loadedRadarTileUrlRef.current = null;
+      hadHalosRef.current = false;
       setMapReady(false);
       hasFittedInitialRef.current = false;
       hasPositionedTargetRef.current = false;
@@ -437,7 +420,17 @@ export function useMapController({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    applyMapVisualState(map, { is3d, basemap, showSnowLine, showAspect, showSlopeAngle, showSkiRuns, theme });
+    const nextState: MapVisualState = {
+      is3d,
+      basemap,
+      showSnowLine,
+      showAspect,
+      showSlopeAngle,
+      showSkiRuns,
+      theme,
+    };
+    applyMapVisualState(map, nextState, prevVisualStateRef.current);
+    prevVisualStateRef.current = nextState;
     if (prevIs3dRef.current !== is3d) {
       prevIs3dRef.current = is3d;
       map.easeTo({ pitch: is3d ? DEFAULT_3D_PITCH : 0, bearing: is3d ? DEFAULT_3D_BEARING : 0, duration: 550 });
@@ -470,10 +463,7 @@ export function useMapController({
   }, [liveSnowLineM, mapReady]);
 
   const radarFrames = radarQuery.data?.frames ?? EMPTY_RADAR_FRAMES;
-  const activeRadarIdx =
-    radarFrames.length > 0
-      ? Math.min(radarFrameIdx ?? Math.max(0, radarFrames.findIndex((f) => f.isNowcast) - 1), radarFrames.length - 1)
-      : 0;
+  const activeRadarIdx = resolveActiveRadarIndex(radarFrames, radarFrameIdx);
   const activeRadarFrame = radarFrames[activeRadarIdx] ?? null;
 
   useEffect(() => {
@@ -487,14 +477,11 @@ export function useMapController({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    if (map.getLayer("radar-layer")) map.removeLayer("radar-layer");
-    if (map.getSource("radar-source")) map.removeSource("radar-source");
-    if (!showRadar || !activeRadarFrame?.tileUrl) return;
-    map.addSource("radar-source", { type: "raster", tiles: [activeRadarFrame.tileUrl], tileSize: 256, maxzoom: 7, attribution: "&copy; RainViewer" });
-    map.addLayer(
-      { id: "radar-layer", type: "raster", source: "radar-source", paint: { "raster-opacity": 0.56, "raster-fade-duration": 180 } },
-      map.getLayer("snow-halos-fill") ? "snow-halos-fill" : undefined,
-    );
+    loadedRadarTileUrlRef.current = syncMapRadarLayer(map, {
+      showRadar,
+      tileUrl: activeRadarFrame?.tileUrl ?? null,
+      loadedTileUrl: loadedRadarTileUrlRef.current,
+    });
   }, [activeRadarFrame?.tileUrl, mapReady, showRadar]);
 
   useEffect(() => {
@@ -516,63 +503,17 @@ export function useMapController({
     snotelMarkersRef.current = [];
     if (!showSnotel || observations.length === 0) return;
 
-    const created: Marker[] = [];
-    const pinCleanups: Array<() => void> = [];
-    for (const obs of observations) {
-      const coords = stationCoordsById.get(obs.stationId.toUpperCase());
-      if (!coords) continue;
-      const elevationFt = Math.round(mToFt(obs.elevationM));
-      const elevationM = Math.round(obs.elevationM);
-      const snowDepth = formatSnow(obs.snowDepthCm, unit);
-      const sweDisplay = formatReading(
-        obs,
-        "sweMm",
-        (sweMm) => `${formatSwe(sweMm, unit)}${unit === "imperial" ? ` (${Math.round(sweMm)} mm)` : ""}`,
-      );
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "cirque-snotel-pin-wrapper";
-      btn.setAttribute("aria-label", `${obs.stationName} SNOTEL — ${snowDepth}`);
-      btn.title = `${obs.stationName} (${snowDepth})`;
-      const dot = document.createElement("span");
-      dot.className = "cirque-snotel-pin";
-      btn.append(dot);
-
-      const popup = new Popup({ closeButton: true, closeOnClick: true, offset: 12, maxWidth: "240px" });
-      const describeStation = () =>
-        `<div class="cirque-map-popup">
-          <p class="cirque-map-popup-title">${escapeHtml(obs.stationName)}</p>
-          <p class="cirque-map-popup-meta tabular-nums">${elevationFt.toLocaleString("en-US")} ft / ${elevationM.toLocaleString("en-US")} m</p>
-          <div class="cirque-map-popup-stats tabular-nums">
-            <span>Snow Depth: <strong>${escapeHtml(snowDepth)}</strong></span>
-            <span>SWE: <strong>${escapeHtml(sweDisplay)}</strong></span>
-          </div>
-          <p class="cirque-map-popup-meta tabular-nums">Read ${escapeHtml(formatTimeWithAge(obs.observedAt, stationTimezone, Date.now()))}</p>
-        </div>`;
-      const handlePinClick = (event: MouseEvent) => {
-        event.stopPropagation();
-        // Written when opened, so the reading's age is right
-        popup.setLngLat([coords.longitude, coords.latitude]).setHTML(describeStation()).addTo(map);
-      };
-      btn.addEventListener("click", handlePinClick);
-      pinCleanups.push(() => btn.removeEventListener("click", handlePinClick));
-
-      const marker = new Marker({ element: btn, anchor: "center" }).setLngLat([coords.longitude, coords.latitude]).addTo(map);
-      const originalRemove = marker.remove.bind(marker);
-      marker.remove = () => {
-        btn.removeEventListener("click", handlePinClick);
-        popup.remove();
-        return originalRemove();
-      };
-      created.push(marker);
-    }
-
-    snotelMarkersRef.current = created;
+    const { markers, cleanup } = createSnotelMapMarkers({
+      map,
+      observations,
+      stationCoordsById,
+      stationTimezone,
+      unit,
+    });
+    snotelMarkersRef.current = markers;
     return () => {
-      for (const cleanup of pinCleanups) cleanup();
-      for (const m of created) m.remove();
-      if (snotelMarkersRef.current === created) snotelMarkersRef.current = [];
+      cleanup();
+      if (snotelMarkersRef.current === markers) snotelMarkersRef.current = [];
     };
   }, [observations, showSnotel, stationCoordsById, stationTimezone, unit]);
 
@@ -580,166 +521,70 @@ export function useMapController({
     const map = mapRef.current;
     if (!map) return;
 
-    // The map was replaced, so the old markers belong to a map that no longer exists.
     if (resortPinMapRef.current !== map) {
       for (const entry of resortPinRegistryRef.current.values()) entry.marker.remove();
       resortPinRegistryRef.current.clear();
       resortPinMapRef.current = map;
+      hadHalosRef.current = false;
     }
 
-    const haloFeatures: Array<{
-      type: "Feature";
-      properties: { fillColor: string; borderColor: string; fillOpacity: number; lineWidth: number };
-      geometry: { type: "Polygon"; coordinates: [number, number][][] };
-    }> = [];
-    let hasSelectedMarkerInPins = false;
+    hadHalosRef.current = reconcileResortPinsAndHalos({
+      map,
+      registry: resortPinRegistryRef.current,
+      pins,
+      unavailableResorts,
+      selectedSlug,
+      activePointLocation,
+      selectedTarget,
+      activeForecast,
+      snowWindow,
+      unit,
+      showSnowHalos,
+      hadHalosPreviously: hadHalosRef.current,
+      onSelectResort: (slug) => onSelectResortRef.current(slug),
+    });
 
-    const pushHalo = (lon: number, lat: number, snowCm: number | null, score: number | null, isCustom: boolean) => {
-      if (!showSnowHalos || snowCm === null || snowCm < 1) return;
-      const colors = score !== null ? getPowderScoreColors(score) : { bg: "#0284c7", border: "#38bdf8", label: "Selected" };
-      haloFeatures.push({
-        type: "Feature",
-        properties: { fillColor: colors.bg, borderColor: colors.border, fillOpacity: isCustom ? 0.1 : 0.06, lineWidth: isCustom ? 1.25 : 0.9 },
-        geometry: { type: "Polygon", coordinates: [createGeoCircleRing(lon, lat, Math.min(8500, Math.max(2200, snowCm * 180)))] },
-      });
-    };
-
-    /** The pins that should be on the map right now, in a form that can be compared cheaply. */
-    const desired: PinState[] = [];
-    /** Click handlers, keyed the same way as the pins they belong to. */
-    const handlers = new Map<string, () => void>();
-
-    for (const pin of pins) {
-      const { item, latitude, longitude } = pin;
-      const isSelected = !activePointLocation && item.slug === selectedSlug;
-      if (isSelected) hasSelectedMarkerInPins = true;
-      const snowCm = getSnowCmForWindow(item, snowWindow);
-      pushHalo(longitude, latitude, snowCm, item.powderScore, false);
-      const key = `resort:${item.slug}`;
-      desired.push({
-        key,
-        name: item.name,
-        latitude,
-        longitude,
-        snowCm,
-        powderScore: item.powderScore,
-        hasNoForecast: false,
-        snowWindow,
-        unit,
-        isSelected,
-        isCustomPoint: false,
-      });
-      handlers.set(key, () => onSelectResortRef.current(item.slug));
-    }
-
-    for (const resort of unavailableResorts) {
-      const isSelected = !activePointLocation && resort.slug === selectedSlug;
-      if (isSelected) hasSelectedMarkerInPins = true;
-      const key = `missing:${resort.slug}`;
-      desired.push({
-        key,
-        name: resort.name,
-        latitude: resort.latitude,
-        longitude: resort.longitude,
-        snowCm: null,
-        powderScore: null,
-        hasNoForecast: true,
-        snowWindow,
-        unit,
-        isSelected,
-        isCustomPoint: false,
-      });
-      handlers.set(key, () => onSelectResortRef.current(resort.slug));
-    }
-
-    if (selectedTarget && (selectedTarget.isCustomPoint || !hasSelectedMarkerInPins)) {
-      const midBand = activeForecast?.bands.mid ?? null;
-      const snowCm = midBand ? getSnowCmForWindow(midBand, snowWindow) : null;
-      const powderScore = midBand ? midBand.powderScore : null;
-      pushHalo(selectedTarget.longitude, selectedTarget.latitude, snowCm, powderScore, selectedTarget.isCustomPoint);
-      const key = selectedTarget.isCustomPoint ? "target:custom" : `target:${selectedSlug}`;
-      desired.push({
-        key,
-        name: selectedTarget.name,
-        latitude: selectedTarget.latitude,
-        longitude: selectedTarget.longitude,
-        snowCm,
-        powderScore,
-        hasNoForecast: false,
-        snowWindow,
-        unit,
-        isSelected: true,
-        isCustomPoint: selectedTarget.isCustomPoint,
-      });
-      if (!selectedTarget.isCustomPoint) {
-        handlers.set(key, () => onSelectResortRef.current(selectedSlug));
-      }
-    }
-
-    // Only the pins whose visible content changed are re-rendered; the rest of
-    // the markers, their DOM nodes, their listeners and their popups are kept.
-    const registry = resortPinRegistryRef.current;
-    const previous = new Map<string, string>();
-    for (const [key, entry] of registry) previous.set(key, entry.fingerprint);
-    const diff = diffPinStates(previous, desired);
-
-    for (const key of diff.removed) {
-      const entry = registry.get(key);
-      if (!entry) continue;
-      entry.marker.remove();
-      registry.delete(key);
-    }
-
-    for (const state of diff.added) {
-      const created = createSnowPinMarker({
-        map,
-        name: state.name,
-        latitude: state.latitude,
-        longitude: state.longitude,
-        snowCm: state.snowCm,
-        powderScore: state.powderScore,
-        hasNoForecast: state.hasNoForecast,
-        snowWindow: state.snowWindow,
-        unit: state.unit,
-        isSelected: state.isSelected,
-        isCustomPoint: state.isCustomPoint,
-        onClick: handlers.get(state.key),
-      });
-      registry.set(state.key, { marker: created.marker, update: created.update, fingerprint: pinFingerprint(state) });
-    }
-
-    for (const state of diff.updated) {
-      const entry = registry.get(state.key);
-      if (!entry) continue;
-      entry.update({
-        name: state.name,
-        latitude: state.latitude,
-        longitude: state.longitude,
-        snowCm: state.snowCm,
-        powderScore: state.powderScore,
-        hasNoForecast: state.hasNoForecast,
-        snowWindow: state.snowWindow,
-        unit: state.unit,
-        isSelected: state.isSelected,
-        isCustomPoint: state.isCustomPoint,
-      });
-      entry.fingerprint = pinFingerprint(state);
-    }
-
-    const haloSource = map.getSource("snow-halos") as GeoJSONSource | undefined;
-    if (haloSource && typeof haloSource.setData === "function") {
-      haloSource.setData({ type: "FeatureCollection", features: haloFeatures });
-    }
     if (!hasFittedInitialRef.current && pins.length > 0) {
       hasFittedInitialRef.current = true;
-      fitToPreset(regionPreset);
+      fitToPreset(regionPresetRef.current);
     }
-  }, [activeForecast, activePointLocation, fitToPreset, mapReady, pins, regionPreset, selectedSlug, selectedTarget, showSnowHalos, snowWindow, unavailableResorts, unit]);
+  }, [
+    activeForecast,
+    activePointLocation,
+    fitToPreset,
+    mapReady,
+    pins,
+    selectedSlug,
+    selectedTarget,
+    showSnowHalos,
+    snowWindow,
+    unavailableResorts,
+    unit,
+  ]);
 
-  const handleSelectPreset = (preset: RegionPreset) => {
-    setRegionPreset(preset);
-    fitToPreset(preset);
-  };
+  const handleSelectPreset = useCallback(
+    (preset: RegionPreset) => {
+      setRegionPreset(preset);
+      fitToPreset(preset);
+    },
+    [fitToPreset],
+  );
+
+  const handleSelectSnowWindow = useCallback((next: string) => {
+    setSnowWindow(next as SnowWindow);
+  }, []);
+
+  const handleTogglePlayRadar = useCallback(() => setIsPlayingRadar((prev) => !prev), []);
+  const handleToggle3d = useCallback(() => setIs3d((prev) => !prev), []);
+  const handleToggleLayersOpen = useCallback(() => setLayersOpen((prev) => !prev), []);
+  const handleCloseLayers = useCallback(() => setLayersOpen(false), []);
+  const handleToggleSnowLine = useCallback(() => setShowSnowLine((prev) => !prev), []);
+  const handleToggleSlopeAngle = useCallback(() => setShowSlopeAngle((prev) => !prev), []);
+  const handleToggleAspect = useCallback(() => setShowAspect((prev) => !prev), []);
+  const handleToggleSkiRuns = useCallback(() => setShowSkiRuns((prev) => !prev), []);
+  const handleToggleSnotel = useCallback(() => setShowSnotel((prev) => !prev), []);
+  const handleToggleRadar = useCallback(() => setShowRadar((prev) => !prev), []);
+  const handleToggleSnowHalos = useCallback(() => setShowSnowHalos((prev) => !prev), []);
 
   const handleJumpToLeader = useCallback(
     (leader: MapStormLeader) => {
@@ -859,26 +704,35 @@ export function useMapController({
     () => summarizeRadarFrame(radarFrames, activeRadarIdx),
     [activeRadarIdx, radarFrames],
   );
+  // Skip sorting all fallback pins on WebGL-capable browsers where the fallback list is never rendered.
   const filteredFallbackPins = useMemo(
-    () => sortFallbackPinsByStorm(pins, regionPreset, snowWindow),
-    [pins, regionPreset, snowWindow],
+    () =>
+      webglUnavailable ? sortFallbackPinsByStorm(pins, regionPreset, snowWindow) : EMPTY_FALLBACK_PINS,
+    [pins, regionPreset, snowWindow, webglUnavailable],
   );
   const stormLeaders = useMemo(
     () => rankMapStormLeaders(pins, regionPreset, snowWindow, 5),
     [pins, regionPreset, snowWindow],
   );
-  const activeOverlayCount =
-    Number(showSnowLine) +
-    Number(showSlopeAngle) +
-    Number(showAspect) +
-    Number(showSkiRuns) +
-    Number(showSnotel && observations.length > 0) +
-    Number(showRadar && radarAvailable) +
-    Number(showSnowHalos);
+  const activeOverlayCount = countActiveMapOverlays({
+    showSnowLine,
+    showSlopeAngle,
+    showAspect,
+    showSkiRuns,
+    showSnotel,
+    observationsCount: observations.length,
+    showRadar,
+    radarAvailable,
+    showSnowHalos,
+  });
   const formattedSnowLine =
     forecastSnowLineM === null ? null : formatElevation(forecastSnowLineM, unit);
-  const filteredUnavailableResorts = unavailableResorts.filter(
-    (resort) => regionPreset === "all" || getContinentForResort(resort) === regionPreset,
+  const filteredUnavailableResorts = useMemo(
+    () =>
+      regionPreset === "all"
+        ? unavailableResorts
+        : unavailableResorts.filter((resort) => getContinentForResort(resort) === regionPreset),
+    [regionPreset, unavailableResorts],
   );
 
   return {
@@ -925,6 +779,18 @@ export function useMapController({
     activeLayerPreset,
     formattedSnowLine,
     handleSelectPreset,
+    handleSelectSnowWindow,
+    handleTogglePlayRadar,
+    handleToggle3d,
+    handleToggleLayersOpen,
+    handleCloseLayers,
+    handleToggleSnowLine,
+    handleToggleSlopeAngle,
+    handleToggleAspect,
+    handleToggleSkiRuns,
+    handleToggleSnotel,
+    handleToggleRadar,
+    handleToggleSnowHalos,
     handleJumpToLeader,
     handleSelectRadarFrame,
     handleStepRadarFrame,
