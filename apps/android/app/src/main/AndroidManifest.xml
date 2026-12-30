@@ -10,10 +10,29 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- cirque://resort/<slug>, the link the Apple app also opens. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cirque" />
+                <data android:host="resort" />
+            </intent-filter>
+            <!-- https://cirque.ski/forecast/<slug>. No autoVerify: see "Deep Links" in apps/android/README.md. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="cirque.ski" />
+                <data android:host="www.cirque.ski" />
+                <data android:pathPrefix="/forecast/" />
             </intent-filter>
         </activity>
     </application>

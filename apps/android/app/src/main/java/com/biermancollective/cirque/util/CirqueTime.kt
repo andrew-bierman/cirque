@@ -35,12 +35,19 @@ internal object CirqueTime {
 
     /** "2:00 AM MST (5 h ago)", with the date once it is over a day old. */
     fun withAge(epochMs: Long, timezone: String, now: Long): String {
+        val formatter = if (now - epochMs >= DAY_MS) dateAndTime else time
+        return "${format(epochMs, timezone, formatter)} (${duration(epochMs, now)} ago)"
+    }
+
+    /** "Jan 5, 2:00 AM MST", for text that is read later, when an age would be wrong. */
+    fun withDate(epochMs: Long, timezone: String): String = format(epochMs, timezone, dateAndTime)
+
+    private fun format(epochMs: Long, timezone: String, formatter: DateTimeFormatter): String {
         val zone = try {
             ZoneId.of(timezone)
         } catch (_: DateTimeException) {
             ZoneOffset.UTC
         }
-        val format = if (now - epochMs >= DAY_MS) dateAndTime else time
-        return "${Instant.ofEpochMilli(epochMs).atZone(zone).format(format)} (${duration(epochMs, now)} ago)"
+        return Instant.ofEpochMilli(epochMs).atZone(zone).format(formatter)
     }
 }
