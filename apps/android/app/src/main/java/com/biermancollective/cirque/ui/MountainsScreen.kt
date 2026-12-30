@@ -250,6 +250,29 @@ fun MountainsScreen(
                         }
                     }
 
+                    if (savedResorts.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Saved Mountains",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        }
+                        items(items = savedResorts, key = { "saved-${it.slug}" }) { resort ->
+                            ResortRowCard(
+                                resort = resort,
+                                compareItem = leadersBySlug[resort.slug],
+                                oldText = leadersBySlug[resort.slug]?.let { RankingStatus.oldText(it, now) },
+                                hasNoForecast = resort.slug in unavailableSlugs,
+                                isSaved = true,
+                                unitSystem = unitSystem,
+                                onToggleSave = { onToggleSave(resort.slug) },
+                                onClick = { onSelectResort(resort.slug) },
+                            )
+                        }
+                    }
+
                     if (state.resorts.size > 1) {
                         item(key = "mountains-filters") {
                             Row(
@@ -293,29 +316,6 @@ fun MountainsScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    if (savedResorts.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Saved Mountains",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                        }
-                        items(items = savedResorts, key = { "saved-${it.slug}" }) { resort ->
-                            ResortRowCard(
-                                resort = resort,
-                                compareItem = leadersBySlug[resort.slug],
-                                oldText = leadersBySlug[resort.slug]?.let { RankingStatus.oldText(it, now) },
-                                hasNoForecast = resort.slug in unavailableSlugs,
-                                isSaved = true,
-                                unitSystem = unitSystem,
-                                onToggleSave = { onToggleSave(resort.slug) },
-                                onClick = { onSelectResort(resort.slug) },
-                            )
                         }
                     }
 
