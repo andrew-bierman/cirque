@@ -82,74 +82,30 @@ public struct AlertsView: View {
 
     @ViewBuilder
     private func triggeredMatchView(_ match: PowderAlertMatch, now: Date) -> some View {
+        let row = TriggeredAlertMatchRow(
+            resortName: match.resortName,
+            snowText: store.formatSnow(match.snow24hCm),
+            headline: CirqueUnits.formatText(match.headline, unit: store.unitSystem),
+            bandTitle: match.band.title,
+            scoreText: String(format: "%.1f", match.powderScore),
+            bestWindow: CirqueUnits.formatText(match.bestWindow, unit: store.unitSystem),
+            oldText: store.oldForecastText(for: match.resortSlug, now: now),
+            showsDisclosure: onSelectResort != nil
+        )
         if let onSelectResort {
             Button {
                 onSelectResort(match.resortSlug, match.band)
             } label: {
-                matchRow(match, now: now, showsDisclosure: true)
+                row.equatable()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("triggered-alert-\(match.resortSlug)-\(match.band.rawValue)")
             .accessibilityHint("Opens \(match.resortName) forecast at the \(match.band.title) elevation band")
         } else {
-            matchRow(match, now: now, showsDisclosure: false)
+            row.equatable()
                 .accessibilityIdentifier("triggered-alert-\(match.resortSlug)-\(match.band.rawValue)")
         }
-    }
-
-    private func matchRow(_ match: PowderAlertMatch, now: Date, showsDisclosure: Bool) -> some View {
-        let formattedHeadline = CirqueUnits.formatText(match.headline, unit: store.unitSystem)
-        let formattedWindow = CirqueUnits.formatText(match.bestWindow, unit: store.unitSystem)
-
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label(match.resortName, systemImage: "snowflake")
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(store.formatSnow(match.snow24hCm))
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(Color.cyan.opacity(0.16), in: Capsule())
-                        .foregroundStyle(.cyan)
-                }
-
-                Text(formattedHeadline)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-
-                HStack(spacing: 6) {
-                    Text("\(match.band.title) band")
-                    Text("•")
-                    Text("Score \(String(format: "%.1f", match.powderScore))")
-                    if !formattedWindow.isEmpty {
-                        Text("•")
-                        Text(formattedWindow)
-                            .lineLimit(1)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                if let oldText = store.oldForecastText(for: match.resortSlug, now: now) {
-                    Label(oldText, systemImage: "clock.arrow.circlepath")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-
-            if showsDisclosure {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
     }
 
     private var alertRulesSection: some View {
@@ -302,7 +258,69 @@ public struct AlertsView: View {
         guard let slug = rule.resortSlug, !slug.isEmpty else {
             return "Any Watched Resort"
         }
-        return store.resorts.first(where: { $0.slug == slug })?.name ?? slug
+        return store.resort(for: slug)?.name ?? slug
+    }
+}
+
+private struct TriggeredAlertMatchRow: View, Equatable {
+    let resortName: String
+    let snowText: String
+    let headline: String
+    let bandTitle: String
+    let scoreText: String
+    let bestWindow: String
+    let oldText: String?
+    let showsDisclosure: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Label(resortName, systemImage: "snowflake")
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(snowText)
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.cyan.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.cyan)
+                }
+
+                Text(headline)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 6) {
+                    Text("\(bandTitle) band")
+                    Text("•")
+                    Text("Score \(scoreText)")
+                    if !bestWindow.isEmpty {
+                        Text("•")
+                        Text(bestWindow)
+                            .lineLimit(1)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                if let oldText {
+                    Label(oldText, systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -345,13 +363,16 @@ private struct AlertRuleEditorSheet: View {
             Form {
                 Section("Storm Presets") {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(PowderAlertPreset.allCases) { preset in
-                                presetButton(preset)
+                        CirqueGlassContainer(spacing: 8) {
+                            HStack(spacing: 8) {
+                                ForEach(PowderAlertPreset.allCases) { preset in
+                                    presetButton(preset)
+                                }
                             }
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
                     }
+                    .sensoryFeedback(.selection, trigger: activePresetID)
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 }
 
@@ -422,6 +443,14 @@ private struct AlertRuleEditorSheet: View {
         }
     }
 
+    private var activePresetID: PowderAlertPreset.ID? {
+        PowderAlertPreset.allCases.first { preset in
+            band == preset.band
+                && minSnowCm == preset.minSnow24hCm
+                && minScore == preset.minPowderScore
+        }?.id
+    }
+
     private func presetButton(_ preset: PowderAlertPreset) -> some View {
         let isActive = band == preset.band
             && minSnowCm == preset.minSnow24hCm
@@ -443,9 +472,10 @@ private struct AlertRuleEditorSheet: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(
-                isActive ? Color.cyan.opacity(0.18) : Color.primary.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .cirqueGlassSurface(
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                tint: isActive ? .cyan : nil,
+                interactive: true
             )
             .foregroundStyle(isActive ? .cyan : .primary)
         }

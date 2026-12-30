@@ -1290,32 +1290,54 @@ public enum CirqueFixtures: Sendable {
         }
     }
 
-    public static func loadResorts() throws -> [Resort] {
+    private static let cachedResorts: Result<[Resort], any Error> = Result {
         try decodeFixture([Resort].self, named: "resorts")
+    }
+    private static let cachedAltaForecast: Result<ForecastResponse, any Error> = Result {
+        try decodeFixture(ForecastResponse.self, named: "forecast-alta")
+    }
+    private static let cachedEnrichedAltaForecast: Result<ForecastResponse, any Error> = Result {
+        try decodeFixture(ForecastResponse.self, named: "forecast-alta-enriched")
+    }
+    private static let cachedAccuracyScorecard: Result<AccuracyScorecard, any Error> = Result {
+        try decodeFixture(AccuracyScorecard.self, named: "accuracy-scorecard")
+    }
+    private static let cachedDashboard: Result<DashboardResponse, any Error> = Result {
+        try decodeFixture(DashboardResponse.self, named: "dashboard")
+    }
+    private static let cachedTrackRecord: Result<TrackRecordResponse, any Error> = Result {
+        try decodeFixture(TrackRecordResponse.self, named: "track-record-alta")
+    }
+    private static let cachedLiveVerificationSummary: Result<LiveVerificationSummary, any Error> = Result {
+        try decodeFixture(LiveVerificationSummary.self, named: "live-verification-summary")
+    }
+
+    public static func loadResorts() throws -> [Resort] {
+        try cachedResorts.get()
     }
 
     public static func loadAltaForecast() throws -> ForecastResponse {
-        try decodeFixture(ForecastResponse.self, named: "forecast-alta")
+        try cachedAltaForecast.get()
     }
 
     public static func loadEnrichedAltaForecast() throws -> ForecastResponse {
-        try decodeFixture(ForecastResponse.self, named: "forecast-alta-enriched")
+        try cachedEnrichedAltaForecast.get()
     }
 
     public static func loadAccuracyScorecard() throws -> AccuracyScorecard {
-        try decodeFixture(AccuracyScorecard.self, named: "accuracy-scorecard")
+        try cachedAccuracyScorecard.get()
     }
 
     public static func loadDashboard() throws -> DashboardResponse {
-        try decodeFixture(DashboardResponse.self, named: "dashboard")
+        try cachedDashboard.get()
     }
 
     public static func loadTrackRecord() throws -> TrackRecordResponse {
-        try decodeFixture(TrackRecordResponse.self, named: "track-record-alta")
+        try cachedTrackRecord.get()
     }
 
     public static func loadLiveVerificationSummary() throws -> LiveVerificationSummary {
-        try decodeFixture(LiveVerificationSummary.self, named: "live-verification-summary")
+        try cachedLiveVerificationSummary.get()
     }
 
     public static func sampleObservations(for resort: Resort) -> ObservationsResponse {
