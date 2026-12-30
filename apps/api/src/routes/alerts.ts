@@ -1,11 +1,8 @@
 import {
   type AlertSeverity,
-  AlertSeveritySchema,
   type AlertsResponse,
-  AlertsResponseSchema,
   type AlertsStatus,
   type WeatherAlert,
-  WeatherAlertSchema,
   getResortBySlug,
 } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
@@ -46,10 +43,18 @@ interface NwsAlertsPayload {
   features?: NwsFeature[];
 }
 
+const VALID_ALERT_SEVERITIES = new Set<AlertSeverity>([
+  "extreme",
+  "severe",
+  "moderate",
+  "minor",
+  "unknown",
+]);
+
 function normalizeSeverity(raw: unknown): AlertSeverity {
   if (typeof raw !== "string") return "unknown";
-  const parsed = AlertSeveritySchema.safeParse(raw.trim().toLowerCase());
-  return parsed.success ? parsed.data : "unknown";
+  const normalized = raw.trim().toLowerCase() as AlertSeverity;
+  return VALID_ALERT_SEVERITIES.has(normalized) ? normalized : "unknown";
 }
 
 /** An unreadable timestamp would otherwise produce an alert that can never expire. */
@@ -91,7 +96,7 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
           ? props.expires
           : defaultExpiry;
 
-    const parsed = WeatherAlertSchema.safeParse({
+    alerts.push({
       id,
       event,
       severity: normalizeSeverity(props.severity),
@@ -104,21 +109,28 @@ export function mapNwsFeatures(features: NwsFeature[], fallbackTimestamp: string
           ? props.senderName
           : "NOAA National Weather Service",
     });
-
-    if (parsed.success) {
-      alerts.push(parsed.data);
-    }
   }
 
   return alerts;
 }
 
 function withoutExpired(alerts: WeatherAlert[], nowMs: number): WeatherAlert[] {
-  return alerts.filter((alert) => {
+  if (alerts.length === 0) return alerts;
+  let filtered: WeatherAlert[] | null = null;
+  for (let i = 0; i < alerts.length; i += 1) {
+    const alert = alerts[i]!;
     const expiresAt = Date.parse(alert.expiresAt);
     // An expiry that cannot be read is treated as past: it must never be listed as active forever.
-    return Number.isFinite(expiresAt) && expiresAt > nowMs;
-  });
+    const isActive = Number.isFinite(expiresAt) && expiresAt > nowMs;
+    if (!isActive) {
+      if (filtered === null) {
+        filtered = alerts.slice(0, i);
+      }
+    } else if (filtered !== null) {
+      filtered.push(alert);
+    }
+  }
+  return filtered ?? alerts;
 }
 
 export const ALERTS_CACHE_CONTROL = "public, max-age=120, stale-while-revalidate=300";
@@ -139,15 +151,34 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
       const nowIso = new Date(nowMs).toISOString();
       const answer = (
         alertsStatus: AlertsStatus,
-        known?: Pick<AlertsResponse, "alerts" | "updatedAt">,
-      ): AlertsResponse =>
-        AlertsResponseSchema.parse({
+        known?: Pick<AlertsResponse, "alerts" | "updatedAt"> & Partial<Pick<AlertsResponse, "status" | "resortSlug" | "resortName">>,
+      ): AlertsResponse => {
+        if (!known) {
+          return {
+            resortSlug: resort.slug,
+            resortName: resort.name,
+            alerts: [],
+            updatedAt: nowIso,
+            status: alertsStatus,
+          };
+        }
+        const activeAlerts = withoutExpired(known.alerts, nowMs);
+        if (
+          known.status === alertsStatus &&
+          activeAlerts === known.alerts &&
+          known.resortSlug === resort.slug &&
+          known.resortName === resort.name
+        ) {
+          return known as AlertsResponse;
+        }
+        return {
           resortSlug: resort.slug,
           resortName: resort.name,
-          alerts: withoutExpired(known?.alerts ?? [], nowMs),
-          updatedAt: known?.updatedAt ?? nowIso,
+          alerts: activeAlerts,
+          updatedAt: known.updatedAt,
           status: alertsStatus,
-        });
+        };
+      };
 
       if (resort.country !== "US") {
         set.headers["Cache-Control"] = ALERTS_CACHE_CONTROL;

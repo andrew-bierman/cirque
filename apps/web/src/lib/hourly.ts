@@ -13,6 +13,13 @@ export const FORECAST_HORIZONS: ReadonlyArray<{
   { value: "7d", label: "7d", hours: 168 },
 ];
 
+const HORIZON_HOURS: Record<ForecastHorizon, number> = {
+  "24h": 24,
+  "48h": 48,
+  "72h": 72,
+  "7d": 168,
+};
+
 export interface HourlyDaySummary {
   date: string;
   label: string;
@@ -30,6 +37,7 @@ export function formatCompassDirection(deg: number): string {
 }
 
 const ZONE_SUFFIX = /(Z|[+-]\d{2}:?\d{2})$/;
+const WALL_CLOCK_DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 /** Serialized option keys, memoized per options object so hot loops never re-stringify. */
 const optionsKeyCache = new WeakMap<object, string>();
@@ -83,12 +91,21 @@ export function formatResortTime(
   }
   // Throws RangeError on unparseable input, so failures are never cached.
   const result = formatter.format(new Date(isWallClock ? `${isoTime}Z` : isoTime));
-  if (formattedCache.size >= FORMATTED_CACHE_LIMIT) formattedCache.clear();
+  if (formattedCache.size >= FORMATTED_CACHE_LIMIT) {
+    const oldestKey = formattedCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      formattedCache.delete(oldestKey);
+    }
+  }
   formattedCache.set(resultKey, result);
   return result;
 }
 
 export function getLocalDateKey(isoTime: string, timezone: string): string {
+  // Valid wall-clock timestamps with day 01..28 cannot roll across months in UTC.
+  if (WALL_CLOCK_DATE_RE.test(isoTime)) {
+    return isoTime.slice(0, 10);
+  }
   try {
     return formatResortTime(
       isoTime,
@@ -146,6 +163,9 @@ export function deriveHourlyDays(hourly: HourlyPoint[], timezone: string): Hourl
     const date = getLocalDateKey(point.time, timezone);
     const existingIdx = indexByDate.get(date);
     if (existingIdx === undefined) {
+      if (days.length >= 7) {
+        break;
+      }
       indexByDate.set(date, days.length);
       days.push({
         date,
@@ -163,11 +183,11 @@ export function deriveHourlyDays(hourly: HourlyPoint[], timezone: string): Hourl
     }
   }
 
-  return days.slice(0, 7);
+  return days;
 }
 
 export function getHorizonHours(horizon: ForecastHorizon): number {
-  return FORECAST_HORIZONS.find((h) => h.value === horizon)?.hours ?? 24;
+  return HORIZON_HOURS[horizon] ?? 24;
 }
 
 export function sliceHourlyBySelection(
