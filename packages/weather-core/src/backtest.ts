@@ -349,15 +349,20 @@ export function summarizeVerificationDataset(
     byRegimeMap[classifyStormIntensityRegime(r.observedSnowCm)].push(sample);
     byTruthMap[r.truthSource ?? "station"].push(sample);
 
-    const rawEntries = Object.entries(r.rawModelErrors).filter(([, err]) => Number.isFinite(err));
-    if (rawEntries.length > 0) {
-      let ensSum = 0;
-      for (const [modelId, errCm] of rawEntries) {
-        const predCm = Math.max(0, r.observedSnowCm + errCm);
-        accumulateModel(modelId, predCm, r.observedSnowCm);
-        ensSum += predCm;
-      }
-      accumulateModel("raw_ensemble_mean", ensSum / rawEntries.length, r.observedSnowCm);
+    const rawErrors = r.rawModelErrors;
+    let ensSum = 0;
+    let ensCount = 0;
+    for (const modelId in rawErrors) {
+      if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+      const errCm = rawErrors[modelId]!;
+      if (!Number.isFinite(errCm)) continue;
+      const predCm = Math.max(0, r.observedSnowCm + errCm);
+      accumulateModel(modelId, predCm, r.observedSnowCm);
+      ensSum += predCm;
+      ensCount += 1;
+    }
+    if (ensCount > 0) {
+      accumulateModel("raw_ensemble_mean", ensSum / ensCount, r.observedSnowCm);
     }
   }
 
@@ -471,17 +476,26 @@ export interface WalkForwardBacktestResult {
   ensembleWeighting: WalkForwardEnsembleComparison | null;
 }
 
-function resolveCausalIssueMs(record: CalibrationObservationRecord): number {
+function resolveCausalIssueMs(record: CalibrationObservationRecord, endMs: number): number {
   if (record.issuedAt) {
     const parsed = Date.parse(record.issuedAt);
     if (Number.isFinite(parsed)) return parsed;
   }
-  const endMs = Date.parse(record.targetWindowEnd);
   if (Number.isFinite(endMs)) {
     return endMs - record.horizonHours * 3600_000;
   }
   return Number.NaN;
 }
+
+interface EligibleBacktestEntry {
+  index: number;
+  resortKey: string;
+  record: CalibrationObservationRecord;
+  issueMs: number;
+  endMs: number;
+}
+
+const BACKTEST_DAY_MS = 24 * 3600_000;
 
 /**
  * Replays verified ledger records strictly chronologically with zero future leakage:
@@ -496,20 +510,43 @@ export function runWalkForwardCalibrationBacktest(
   const allowPooledFallback = options.allowPooledFallback ?? true;
   const stationOnly = options.stationOnly ?? true;
   const resortFilter = options.resortSlug?.trim().toLowerCase() || undefined;
+  const maxAgeDays = clamp(
+    options.maxAgeDays !== undefined && Number.isFinite(options.maxAgeDays)
+      ? options.maxAgeDays
+      : 90,
+    1,
+    365,
+  );
+  const maxAgeMs = maxAgeDays * BACKTEST_DAY_MS;
 
-  const eligible = records
-    .filter((r) => {
-      if (resortFilter && r.resortSlug.trim().toLowerCase() !== resortFilter) return false;
-      if (stationOnly && r.truthSource === "model_analysis") return false;
-      return Number.isFinite(Date.parse(r.targetWindowEnd));
-    })
-    .map((record) => ({
-      record,
-      issueMs: resolveCausalIssueMs(record),
-      endMs: Date.parse(record.targetWindowEnd),
-    }))
-    .filter((item) => Number.isFinite(item.issueMs))
-    .sort((a, b) => a.issueMs - b.issueMs || a.endMs - b.endMs);
+  const eligible: EligibleBacktestEntry[] = [];
+  for (const record of records) {
+    const resortKey = record.resortSlug.trim().toLowerCase();
+    if (resortFilter && resortKey !== resortFilter) continue;
+    if (stationOnly && record.truthSource === "model_analysis") continue;
+    const endMs = Date.parse(record.targetWindowEnd);
+    if (!Number.isFinite(endMs)) continue;
+    const issueMs = resolveCausalIssueMs(record, endMs);
+    if (!Number.isFinite(issueMs)) continue;
+    eligible.push({ index: 0, resortKey, record, issueMs, endMs });
+  }
+  eligible.sort((a, b) => a.issueMs - b.issueMs || a.endMs - b.endMs);
+
+  let hasOutOfOrderIssue = false;
+  for (let i = 0; i < eligible.length; i++) {
+    const entry = eligible[i]!;
+    entry.index = i;
+    if (entry.issueMs > entry.endMs) {
+      hasOutOfOrderIssue = true;
+    }
+  }
+
+  // Sliding causal window sorted by targetWindowEnd so each observation enters & expires O(1) amortized.
+  const eligibleByEndMs = [...eligible].sort((a, b) => a.endMs - b.endMs || a.index - b.index);
+  let closedCursor = 0;
+  const pooledClosed: EligibleBacktestEntry[] = [];
+  let pooledWindowStart = 0;
+  const byResortClosed = new Map<string, { items: EligibleBacktestEntry[]; start: number }>();
 
   const baselineRecords: CalibrationObservationRecord[] = [];
   const calibratedRecords: CalibrationObservationRecord[] = [];
@@ -520,30 +557,93 @@ export function runWalkForwardCalibrationBacktest(
   let equalWeightAbsErrSum = 0;
   let skillWeightedAbsErrSum = 0;
 
+  // Reuse profile fits across records issued at the exact same timestamp (e.g., 24h & 48h horizons).
+  let cachedPooledIssueMs = Number.NaN;
+  let cachedPooledProfile: ReturnType<typeof fitOnlineCalibrationProfile> | null = null;
+  let cachedResortIssueMs = Number.NaN;
+  const cachedResortProfiles = new Map<string, ReturnType<typeof fitOnlineCalibrationProfile>>();
+
+  const sliceActiveRecords = (
+    items: readonly EligibleBacktestEntry[],
+    start: number,
+    currentIndex: number,
+  ): CalibrationObservationRecord[] => {
+    const active: CalibrationObservationRecord[] = [];
+    for (let k = start; k < items.length; k++) {
+      const entry = items[k]!;
+      if (!hasOutOfOrderIssue || entry.index < currentIndex) {
+        active.push(entry.record);
+      }
+    }
+    return active;
+  };
+
   for (let i = 0; i < eligible.length; i++) {
     const current = eligible[i]!;
-    const { record, issueMs } = current;
-    // Strictly causal history: only windows already closed by forecast issuance time
-    const causalHistory: CalibrationObservationRecord[] = [];
-    for (let j = 0; j < i; j++) {
-      const prior = eligible[j]!;
-      if (prior.endMs <= issueMs) {
-        causalHistory.push(prior.record);
+    const { record, issueMs, resortKey } = current;
+    const minEndMs = issueMs - maxAgeMs;
+
+    while (closedCursor < eligibleByEndMs.length && eligibleByEndMs[closedCursor]!.endMs <= issueMs) {
+      const closed = eligibleByEndMs[closedCursor++]!;
+      pooledClosed.push(closed);
+      let resortBucket = byResortClosed.get(closed.resortKey);
+      if (!resortBucket) {
+        resortBucket = { items: [], start: 0 };
+        byResortClosed.set(closed.resortKey, resortBucket);
+      }
+      resortBucket.items.push(closed);
+    }
+
+    while (pooledWindowStart < pooledClosed.length && pooledClosed[pooledWindowStart]!.endMs < minEndMs) {
+      pooledWindowStart++;
+    }
+
+    const resortBucket = byResortClosed.get(resortKey);
+    if (resortBucket) {
+      while (
+        resortBucket.start < resortBucket.items.length &&
+        resortBucket.items[resortBucket.start]!.endMs < minEndMs
+      ) {
+        resortBucket.start++;
       }
     }
 
-    let profile = fitOnlineCalibrationProfile(causalHistory, {
-      ...options,
-      asOf: issueMs,
-      resortSlug: record.resortSlug,
-    });
-    const bucket = record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
-    if (!profile.horizons[bucket].active && allowPooledFallback) {
-      profile = fitOnlineCalibrationProfile(causalHistory, {
+    if (cachedResortIssueMs !== issueMs) {
+      cachedResortIssueMs = issueMs;
+      cachedResortProfiles.clear();
+    }
+
+    let profile = !hasOutOfOrderIssue ? cachedResortProfiles.get(resortKey) : undefined;
+    if (!profile) {
+      const resortHistory = resortBucket
+        ? sliceActiveRecords(resortBucket.items, resortBucket.start, i)
+        : [];
+      profile = fitOnlineCalibrationProfile(resortHistory, {
         ...options,
         asOf: issueMs,
-        resortSlug: undefined,
+        resortSlug: record.resortSlug,
       });
+      if (!hasOutOfOrderIssue) {
+        cachedResortProfiles.set(resortKey, profile);
+      }
+    }
+
+    const bucket = record.horizonHours <= 24 ? "short" : record.horizonHours <= 48 ? "mid" : "extended";
+    if (!profile.horizons[bucket].active && allowPooledFallback) {
+      if (!hasOutOfOrderIssue && cachedPooledIssueMs === issueMs && cachedPooledProfile) {
+        profile = cachedPooledProfile;
+      } else {
+        const pooledHistory = sliceActiveRecords(pooledClosed, pooledWindowStart, i);
+        profile = fitOnlineCalibrationProfile(pooledHistory, {
+          ...options,
+          asOf: issueMs,
+          resortSlug: undefined,
+        });
+        if (!hasOutOfOrderIssue) {
+          cachedPooledIssueMs = issueMs;
+          cachedPooledProfile = profile;
+        }
+      }
     }
 
     const adjusted = applyCalibratedSnowRange(
@@ -583,21 +683,30 @@ export function runWalkForwardCalibrationBacktest(
     crpsDiffs.push(baseCrps - calCrps);
 
     // Evaluate skill-weighted NWP ensemble vs equal-weight raw ensemble
-    const modelEntries = Object.entries(record.rawModelErrors).filter(([, err]) =>
-      Number.isFinite(err),
-    );
-    if (modelEntries.length >= 2) {
-      const equalPred =
-        modelEntries.reduce((sum, [, err]) => sum + Math.max(0, record.observedSnowCm + err), 0) /
-        modelEntries.length;
+    const rawErrors = record.rawModelErrors;
+    const validModelIds: string[] = [];
+    const validPreds: number[] = [];
+    let equalSum = 0;
+    for (const modelId in rawErrors) {
+      if (!Object.prototype.hasOwnProperty.call(rawErrors, modelId)) continue;
+      const err = rawErrors[modelId]!;
+      if (!Number.isFinite(err)) continue;
+      const pred = Math.max(0, record.observedSnowCm + err);
+      validModelIds.push(modelId);
+      validPreds.push(pred);
+      equalSum += pred;
+    }
+    if (validModelIds.length >= 2) {
+      const equalPred = equalSum / validModelIds.length;
+      const baseWeight = 1 / validModelIds.length;
       const weights = resolveCalibratedHorizonModelWeights(
-        modelEntries.map(([modelId]) => ({ modelId, baseWeight: 1 / modelEntries.length })),
+        validModelIds.map((modelId) => ({ modelId, baseWeight })),
         record.horizonHours,
         profile,
       );
       let skillPred = 0;
-      for (const [modelId, err] of modelEntries) {
-        skillPred += (weights.get(modelId) ?? 0) * Math.max(0, record.observedSnowCm + err);
+      for (let m = 0; m < validModelIds.length; m++) {
+        skillPred += (weights.get(validModelIds[m]!) ?? 0) * validPreds[m]!;
       }
       ensembleCount += 1;
       equalWeightAbsErrSum += Math.abs(equalPred - record.observedSnowCm);
