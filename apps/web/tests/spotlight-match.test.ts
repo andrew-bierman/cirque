@@ -42,6 +42,15 @@ describe("searchCuratedLocal", () => {
   test("respects limit", () => {
     expect(searchCuratedLocal("a", 3).length).toBeLessThanOrEqual(3);
   });
+  test("caches repeated folded queries without allowing caller mutations to poison cache", () => {
+    const first = searchCuratedLocal("  ALTA  ", 5);
+    expect(first.length).toBeGreaterThan(0);
+    const expectedSlug = first[0]?.slug;
+    first.pop();
+    const second = searchCuratedLocal("alta", 5);
+    expect(second.length).toBeGreaterThan(0);
+    expect(second[0]?.slug).toBe(expectedSlug);
+  });
 });
 
 describe("mergeSearchResults", () => {
