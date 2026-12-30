@@ -1,4 +1,4 @@
-import { type ForecastResponse, ResortSchema } from "@cirque/contracts";
+import type { ForecastResponse, Resort } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
 import { getOrFetchForecast } from "../pipeline/service";
 import type { RuntimeDeps } from "../types";
@@ -11,14 +11,43 @@ const EDGE_CACHE_CONTROL = "public, max-age=300, s-maxage=1800";
 const CANONICAL_POINT_NAME = "Custom Peak";
 const MAX_POINT_NAME_LENGTH = 100;
 const MAX_TIMEZONE_LENGTH = 100;
+const MAX_VALID_TIMEZONE_CACHE = 128;
+const MAX_INVALID_TIMEZONE_CACHE = 64;
 
-function isValidTimezone(tz: string): boolean {
-  if (tz === "auto") return true;
+const validTimezoneCache = new Set<string>([
+  "auto",
+  "UTC",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/New_York",
+  "America/Anchorage",
+  "America/Vancouver",
+  "Europe/Zurich",
+  "Europe/Paris",
+  "Europe/Vienna",
+  "Asia/Tokyo",
+  "Pacific/Auckland",
+]);
+const invalidTimezoneCache = new Set<string>();
+
+function addBoundedSetEntry(set: Set<string>, value: string, maxSize: number): void {
+  if (set.size >= maxSize) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(value);
+}
+
+export function isValidTimezone(tz: string): boolean {
   if (tz.length === 0 || tz.length > MAX_TIMEZONE_LENGTH) return false;
+  if (validTimezoneCache.has(tz)) return true;
+  if (invalidTimezoneCache.has(tz)) return false;
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    addBoundedSetEntry(validTimezoneCache, tz, MAX_VALID_TIMEZONE_CACHE);
     return true;
   } catch {
+    addBoundedSetEntry(invalidTimezoneCache, tz, MAX_INVALID_TIMEZONE_CACHE);
     return false;
   }
 }
@@ -137,7 +166,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
 
       const region = query.region?.trim() || "Custom Point";
 
-      const syntheticResort = ResortSchema.parse({
+      const syntheticResort: Resort = {
         slug: `point-${snappedLat.toFixed(2)}-${snappedLon.toFixed(2)}`,
         name: CANONICAL_POINT_NAME,
         region: "Custom Point",
@@ -168,7 +197,7 @@ export function createPointForecastRouter(deps?: RuntimeDeps) {
           },
         },
         stations: [],
-      });
+      };
 
       const { env } = getRequestRuntime();
       const refresh = query.refresh === "true" || query.refresh === true;

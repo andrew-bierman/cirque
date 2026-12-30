@@ -23,6 +23,35 @@ const DEFAULT_DASHBOARD_LIMIT = 20;
 const ACTIVE_STORM_THRESHOLD_CM = 15;
 export const DASHBOARD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=900";
 
+interface RankedDashboardData {
+  sorted: CompareResortItem[];
+  unavailableSlugs: string[];
+  complete: boolean;
+  generatedAt: string;
+  activeStormCount: number;
+  maxSnow7dCm: number;
+}
+
+const DEFAULT_UNBOUND_ENV_SCOPE = {};
+const inFlightDashboards = new WeakMap<
+  object,
+  WeakMap<object, Map<string, Promise<RankedDashboardData>>>
+>();
+
+function getDashboardFlightMap(fetchScope: object, envScope: object): Map<string, Promise<RankedDashboardData>> {
+  let byEnv = inFlightDashboards.get(fetchScope);
+  if (!byEnv) {
+    byEnv = new WeakMap();
+    inFlightDashboards.set(fetchScope, byEnv);
+  }
+  let byKey = byEnv.get(envScope);
+  if (!byKey) {
+    byKey = new Map();
+    byEnv.set(envScope, byKey);
+  }
+  return byKey;
+}
+
 export function parseDashboardLimit(raw: string | number | undefined): number {
   if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
     return DEFAULT_DASHBOARD_LIMIT;
@@ -73,64 +102,94 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
         resorts = RESORTS_CATALOG;
       }
 
-      // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-      const {
-        items,
-        unavailableSlugs: failedSlugs,
-        complete: forecastsComplete,
-      } = await fetchCompareForecasts(resorts, env, {
-        refresh: false,
-        fetchFn: deps?.fetchFn,
-        waitUntil: getWaitUntil(),
-      });
       const unknownSlugs = resolved?.unknown ?? [];
-      const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
-      // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
-      const complete = forecastsComplete && unknownSlugs.length === 0;
-      const generatedAt = items.reduce(
-        (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
-        items[0]?.generatedAt ?? new Date().toISOString(),
-      );
+      const canonicalSlugsKey = resolved
+        ? `${resorts.map((r) => r.slug).sort().join(",")}|u:${[...new Set(unknownSlugs)].sort().join(",")}`
+        : "*";
+      const fetchScope = deps?.fetchFn ?? fetch;
+      const envScope = env.FORECAST_BUCKET ?? env.DB ?? DEFAULT_UNBOUND_ENV_SCOPE;
+      const flightMap = getDashboardFlightMap(fetchScope, envScope);
 
-      const sorted = [...items].sort((a, b) => {
-        const snowDiff = b.snow7d.p50Cm - a.snow7d.p50Cm;
-        if (snowDiff !== 0) return snowDiff;
-        const scoreDiff = b.powderScore - a.powderScore;
-        if (scoreDiff !== 0) return scoreDiff;
-        return a.name.localeCompare(b.name);
-      });
+      let flight = flightMap.get(canonicalSlugsKey);
+      if (!flight) {
+        const computePromise = (async (): Promise<RankedDashboardData> => {
+          // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
+          const {
+            items,
+            unavailableSlugs: failedSlugs,
+            complete: forecastsComplete,
+          } = await fetchCompareForecasts(resorts, env, {
+            refresh: false,
+            fetchFn: deps?.fetchFn,
+            waitUntil: getWaitUntil(),
+          });
+          const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+          // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
+          const complete = forecastsComplete && unknownSlugs.length === 0;
+          const generatedAt = items.reduce(
+            (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
+            items[0]?.generatedAt ?? new Date().toISOString(),
+          );
 
-      const leaders = sorted.slice(0, limit);
-      const topResort = sorted[0];
-      const totalResortsTracked = items.length;
-      const activeStormCount = items.filter(
-        (item) => item.snow7d.p50Cm >= ACTIVE_STORM_THRESHOLD_CM,
-      ).length;
-      const maxSnow7dCm = topResort ? roundTo(topResort.snow7d.p50Cm, 1) : 0;
+          const sorted = [...items].sort((a, b) => {
+            const snowDiff = b.snow7d.p50Cm - a.snow7d.p50Cm;
+            if (snowDiff !== 0) return snowDiff;
+            const scoreDiff = b.powderScore - a.powderScore;
+            if (scoreDiff !== 0) return scoreDiff;
+            return a.name.localeCompare(b.name);
+          });
+
+          const topResort = sorted[0];
+          const activeStormCount = sorted.filter(
+            (item) => item.snow7d.p50Cm >= ACTIVE_STORM_THRESHOLD_CM,
+          ).length;
+          const maxSnow7dCm = topResort ? roundTo(topResort.snow7d.p50Cm, 1) : 0;
+
+          return {
+            sorted,
+            unavailableSlugs,
+            complete,
+            generatedAt,
+            activeStormCount,
+            maxSnow7dCm,
+          };
+        })().finally(() => {
+          if (flightMap.get(canonicalSlugsKey) === computePromise) {
+            flightMap.delete(canonicalSlugsKey);
+          }
+        });
+        flightMap.set(canonicalSlugsKey, computePromise);
+        flight = computePromise;
+      }
+
+      const ranked = await flight;
+      const leaders = ranked.sorted.slice(0, limit);
+      const topResort = ranked.sorted[0];
+      const totalResortsTracked = ranked.sorted.length;
 
       const payload: DashboardResponse = DashboardResponseSchema.parse({
-        generatedAt,
+        generatedAt: ranked.generatedAt,
         engineVersion: resolveEngineVersion(env),
         mlModelVersion: env.ML_MODEL_VERSION ?? SLR_MODEL_WEIGHTS.version,
         leaders,
         totalResortsTracked,
-        activeStormCount,
-        maxSnow7dCm,
+        activeStormCount: ranked.activeStormCount,
+        maxSnow7dCm: ranked.maxSnow7dCm,
         topResortSlug: topResort?.slug ?? null,
         summaryHeadline: buildSummaryHeadline({
           totalResortsTracked,
-          activeStormCount,
-          maxSnow7dCm,
+          activeStormCount: ranked.activeStormCount,
+          maxSnow7dCm: ranked.maxSnow7dCm,
           topResort,
         }),
-        ...(unavailableSlugs.length > 0 ? { unavailableSlugs } : {}),
+        ...(ranked.unavailableSlugs.length > 0 ? { unavailableSlugs: ranked.unavailableSlugs } : {}),
       });
 
       return respondWithConditionalJson({
         request,
         set,
         payload,
-        cacheControl: complete ? DASHBOARD_CACHE_CONTROL : "no-store",
+        cacheControl: ranked.complete ? DASHBOARD_CACHE_CONTROL : "no-store",
       });
     },
     {

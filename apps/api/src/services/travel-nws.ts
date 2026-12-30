@@ -110,38 +110,112 @@ export async function fetchQualifiedFeaturesJson(
   }
 }
 
+export interface TravelR2Snapshot {
+  payload: unknown;
+  uploadedMs: number | null;
+}
+
+interface EtagCachedTravelSnapshot extends TravelR2Snapshot {
+  etag: string;
+}
+
+let inFlightTravelR2Reads = new WeakMap<object, Map<string, Promise<TravelR2Snapshot>>>();
+let etagTravelR2Cache = new WeakMap<object, Map<string, EtagCachedTravelSnapshot>>();
+
+/** Clears isolate-local travel R2 coalescing and ETag-validated snapshot caches. */
+export function clearTravelR2Cache(): void {
+  inFlightTravelR2Reads = new WeakMap();
+  etagTravelR2Cache = new WeakMap();
+}
+
+function getBucketMap<T>(store: WeakMap<object, Map<string, T>>, bucket: object): Map<string, T> {
+  let map = store.get(bucket);
+  if (!map) {
+    map = new Map();
+    store.set(bucket, map);
+  }
+  return map;
+}
+
+function extractR2Etag(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as { etag?: unknown; httpEtag?: unknown };
+  if (typeof record.etag === "string" && record.etag.length > 0) return record.etag;
+  if (typeof record.httpEtag === "string" && record.httpEtag.length > 0) return record.httpEtag;
+  return null;
+}
+
 export async function readTravelR2Snapshot(
   env: Env,
   key: string,
-): Promise<{ payload: unknown; uploadedMs: number | null }> {
-  if (!env.FORECAST_BUCKET) return { payload: null, uploadedMs: null };
-  try {
-    const data = await env.FORECAST_BUCKET.get(key);
-    if (
-      data &&
-      "size" in data &&
-      typeof data.size === "number" &&
-      Number.isFinite(data.size) &&
-      data.size >= 0 &&
-      data.size <= TRAVEL_MAX_RESPONSE_BYTES
-    ) {
-      const uploadedRaw =
-        "uploaded" in data
-          ? (data as { uploaded?: unknown }).uploaded
-          : undefined;
-      const uploadedMs =
-        uploadedRaw instanceof Date && Number.isFinite(uploadedRaw.getTime())
-          ? uploadedRaw.getTime()
-          : typeof uploadedRaw === "string" &&
-              Number.isFinite(Date.parse(uploadedRaw))
-            ? Date.parse(uploadedRaw)
-            : null;
-      return { payload: await data.json(), uploadedMs };
-    }
-  } catch {
-    // Unavailable; handled by caller
+): Promise<TravelR2Snapshot> {
+  const bucket = env.FORECAST_BUCKET;
+  if (!bucket) return { payload: null, uploadedMs: null };
+
+  const bucketInFlight = getBucketMap(inFlightTravelR2Reads, bucket);
+  const existingFlight = bucketInFlight.get(key);
+  if (existingFlight) {
+    return existingFlight;
   }
-  return { payload: null, uploadedMs: null };
+
+  const readPromise = (async (): Promise<TravelR2Snapshot> => {
+    const etagCache = getBucketMap(etagTravelR2Cache, bucket);
+    try {
+      const data = await bucket.get(key);
+      if (
+        data &&
+        "size" in data &&
+        typeof data.size === "number" &&
+        Number.isFinite(data.size) &&
+        data.size >= 0 &&
+        data.size <= TRAVEL_MAX_RESPONSE_BYTES
+      ) {
+        const uploadedRaw =
+          "uploaded" in data
+            ? (data as { uploaded?: unknown }).uploaded
+            : undefined;
+        const uploadedMs =
+          uploadedRaw instanceof Date && Number.isFinite(uploadedRaw.getTime())
+            ? uploadedRaw.getTime()
+            : typeof uploadedRaw === "string" &&
+                Number.isFinite(Date.parse(uploadedRaw))
+              ? Date.parse(uploadedRaw)
+              : null;
+
+        const etag = extractR2Etag(data);
+        if (etag) {
+          const cached = etagCache.get(key);
+          if (cached && cached.etag === etag) {
+            const body =
+              "body" in data
+                ? (data as { body?: { cancel?: () => Promise<unknown> } | null }).body
+                : null;
+            await body?.cancel?.().catch(() => {});
+            return { payload: cached.payload, uploadedMs: uploadedMs ?? cached.uploadedMs };
+          }
+        }
+
+        const payload = await data.json();
+        if (etag) {
+          etagCache.set(key, { etag, payload, uploadedMs });
+        } else {
+          etagCache.delete(key);
+        }
+        return { payload, uploadedMs };
+      }
+      etagCache.delete(key);
+    } catch {
+      // Unavailable; handled by caller
+    }
+    return { payload: null, uploadedMs: null };
+  })().finally(() => {
+    if (bucketInFlight.get(key) === readPromise) {
+      bucketInFlight.delete(key);
+    }
+  });
+
+  bucketInFlight.set(key, readPromise);
+  return readPromise;
 }
 
 export async function putTravelR2Text(
@@ -154,6 +228,7 @@ export async function putTravelR2Text(
       await env.FORECAST_BUCKET.put(key, rawText, {
         httpMetadata: { contentType: "application/json" },
       });
+      etagTravelR2Cache.get(env.FORECAST_BUCKET)?.delete(key);
     } catch {
       // Best-effort R2 cache write
     }

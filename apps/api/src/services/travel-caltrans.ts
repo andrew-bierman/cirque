@@ -4,6 +4,7 @@ import type { Env } from "../types";
 import {
   isNwsSnapshotFresh,
   parseNwsZoneAlerts,
+  putTravelR2Text,
   readTravelR2Snapshot,
   refreshNwsZoneAlertsSnapshot,
 } from "./travel-nws";
@@ -107,15 +108,7 @@ export async function refreshCaltransChainSnapshot(
 ): Promise<unknown> {
   const fetched = await fetchQualifiedCaltransPayload(fetcher);
   if (!fetched) return null;
-  if (env.FORECAST_BUCKET && typeof env.FORECAST_BUCKET.put === "function") {
-    try {
-      await env.FORECAST_BUCKET.put(CALTRANS_CHAIN_SNAPSHOT, fetched.rawText, {
-        httpMetadata: { contentType: "application/json" },
-      });
-    } catch {
-      // Best-effort R2 cache write; still return the validated payload
-    }
-  }
+  await putTravelR2Text(env, CALTRANS_CHAIN_SNAPSHOT, fetched.rawText);
   return fetched.payload;
 }
 
@@ -148,21 +141,10 @@ export function createCaltransProvider(fetcher: FetcherLike, clock = Date.now): 
         );
       } else if (env.FORECAST_BUCKET) {
         const [chainSnap, nwsSnap] = await Promise.all([
-          (async () => {
-            try {
-              const data = await env.FORECAST_BUCKET!.get(CALTRANS_CHAIN_SNAPSHOT);
-              // Web imports the API types with a minimal R2 declaration. Require
-              // Workers' actual size metadata before reading a snapshot.
-              if (data && "size" in data && typeof data.size === "number" &&
-                  Number.isFinite(data.size) && data.size >= 0 && data.size <= MAX_RESPONSE_BYTES) {
-                return await data.json();
-              }
-            } catch { /* unavailable; handled below */ }
-            return null;
-          })(),
+          readTravelR2Snapshot(env, CALTRANS_CHAIN_SNAPSHOT),
           readTravelR2Snapshot(env, CALTRANS_NWS_SNAPSHOT),
         ]);
-        payload = chainSnap;
+        payload = chainSnap.payload;
         nwsPayload = nwsSnap.payload;
 
         const initialCheckpoints = parseCaltransCheckpoints(payload, now) ?? [];
