@@ -15,9 +15,37 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only pull requests cancel, so a newer merge to main never cuts off a running one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The Android jobs are the slowest to get through the queue. A pull request runs them only when it touches
+  # something the Android app builds or talks to; main always runs them.
+  android-changes:
+    name: Detect Android changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only "$BASE...HEAD")
+            grep -qE '^(apps/android/|apps/api/|packages/|package\.json|bun\.lock|\.github/workflows/ci\.yml)' <<<"$changed" || run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   qa-lint:
     name: Release Config & Asset QA
     runs-on: ubuntu-latest
@@ -409,6 +437,8 @@ jobs:
 
   android-compose:
     name: Android Jetpack Compose
+    needs: android-changes
+    if: needs.android-changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -431,6 +461,8 @@ jobs:
 
   android-e2e:
     name: Android E2E (emulator, shrunk build)
+    needs: android-changes
+    if: needs.android-changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
