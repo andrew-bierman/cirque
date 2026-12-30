@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { powderAlertRulesAtom } from "@/lib/store";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
@@ -119,6 +120,7 @@ export function PowderAlertsCard({
 }) {
   const [storedRules, setRules] = useAtom(powderAlertRulesAtom);
   const [isAdding, setIsAdding] = useState(false);
+  const prefetchResort = usePrefetchResort();
   const rules = useIsHydrated() ? storedRules : NO_RULES;
   const isAtLimit = rules.length >= MAX_POWDER_ALERT_RULES;
   const matches = useMemo(() => evaluatePowderAlerts(items, rules), [items, rules]);
@@ -193,6 +195,8 @@ export function PowderAlertsCard({
                     <Link
                       to="/forecast/$slug"
                       params={{ slug: item.slug }}
+                      onMouseEnter={() => prefetchResort(item.slug)}
+                      onFocus={() => prefetchResort(item.slug)}
                       className="flex items-center justify-between gap-3 px-3 py-2 text-sm transition-colors hover:bg-surface-subtle/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-glacier"
                     >
                       <span className="flex min-w-0 items-center gap-2 font-medium text-ink">

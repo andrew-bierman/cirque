@@ -4,6 +4,7 @@ import { SnowQualityBadge } from "@/components/snow-quality-badge";
 import { Badge } from "@/components/ui/badge";
 import { getOldRankingLabel } from "@/lib/data-source";
 import { isTypingTarget } from "@/lib/keyboard-shortcuts";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { nextRankingIndex } from "@/lib/ranking-nav";
 import type { SavedMountain } from "@/lib/store";
 import {
@@ -106,6 +107,8 @@ export function DashboardQuickJumpStrip({
   selectedSlug: string;
   unit: UnitSystem;
 }) {
+  const prefetchResort = usePrefetchResort();
+
   return (
     <nav aria-label="Quick resort jump links" className="flex flex-wrap items-center gap-1.5">
       <span className="mr-1 text-xs font-medium text-ink-muted">Jump:</span>
@@ -117,6 +120,8 @@ export function DashboardQuickJumpStrip({
             key={resort.slug}
             to="/forecast/$slug"
             params={{ slug: resort.slug }}
+            onMouseEnter={() => prefetchResort(resort.slug)}
+            onFocus={() => prefetchResort(resort.slug)}
             className={cn(
               "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
               isSelected
@@ -213,6 +218,7 @@ interface RankingRowProps {
   oldLabel: string | null;
   unit: UnitSystem;
   onToggleSaveMountain: (mountain: SavedMountain) => void;
+  onPrefetchResort: (slug: string) => void;
 }
 
 // Rows are memoized so a `now` tick or a single save toggle re-renders one row instead of ~100.
@@ -224,6 +230,7 @@ const MobileRankingRow = memo(function MobileRankingRow({
   oldLabel,
   unit,
   onToggleSaveMountain,
+  onPrefetchResort,
 }: RankingRowProps) {
   const idx = rank - 1;
   return (
@@ -268,6 +275,8 @@ const MobileRankingRow = memo(function MobileRankingRow({
             data-ranking-link
             to="/forecast/$slug"
             params={{ slug: item.slug }}
+            onMouseEnter={() => onPrefetchResort(item.slug)}
+            onFocus={() => onPrefetchResort(item.slug)}
             className="block truncate text-sm font-semibold text-ink hover:text-glacier"
           >
             {item.name}
@@ -305,6 +314,7 @@ const DesktopRankingRow = memo(function DesktopRankingRow({
   oldLabel,
   unit,
   onToggleSaveMountain,
+  onPrefetchResort,
 }: RankingRowProps) {
   const idx = rank - 1;
   return (
@@ -350,6 +360,8 @@ const DesktopRankingRow = memo(function DesktopRankingRow({
               data-ranking-link
               to="/forecast/$slug"
               params={{ slug: item.slug }}
+              onMouseEnter={() => onPrefetchResort(item.slug)}
+              onFocus={() => onPrefetchResort(item.slug)}
               className="font-semibold text-ink transition-colors hover:text-glacier focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
             >
               {item.name}
@@ -407,6 +419,7 @@ export function DashboardRankingsList({
   onToggleSaveMountain: (mountain: SavedMountain) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const prefetchResort = usePrefetchResort();
   const toggleRef = useRef(onToggleSaveMountain);
   useEffect(() => {
     toggleRef.current = onToggleSaveMountain;
@@ -471,6 +484,7 @@ export function DashboardRankingsList({
             oldLabel={getOldRankingLabel(item, now)}
             unit={unit}
             onToggleSaveMountain={stableToggle}
+            onPrefetchResort={prefetchResort}
           />
         ))}
       </div>
@@ -514,6 +528,7 @@ export function DashboardRankingsList({
                 oldLabel={getOldRankingLabel(item, now)}
                 unit={unit}
                 onToggleSaveMountain={stableToggle}
+                onPrefetchResort={prefetchResort}
               />
             ))}
           </tbody>
