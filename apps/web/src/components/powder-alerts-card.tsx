@@ -1,10 +1,17 @@
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import {
+  POWDER_ALERT_PRESETS,
+  findMatchingPowderPreset,
+  previewPowderAlertMatches,
+} from "@/lib/powder-alert-presets";
 import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { powderAlertRulesAtom } from "@/lib/store";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
+import { cn } from "@/lib/utils";
 import {
   type CompareResortItem,
   DEFAULT_POWDER_ALERT_SCORE,
@@ -24,11 +31,13 @@ const NO_RULES: PowderAlertRule[] = [];
 
 function AddPowderAlertForm({
   resorts,
+  items,
   unit,
   onSave,
   onCancel,
 }: {
   resorts: Resort[];
+  items: CompareResortItem[];
   unit: UnitSystem;
   onSave: (rule: PowderAlertRule) => void;
   onCancel: () => void;
@@ -36,6 +45,17 @@ function AddPowderAlertForm({
   const [resortSlug, setResortSlug] = useState("");
   const [minSnow24hCm, setMinSnow24hCm] = useState(DEFAULT_POWDER_ALERT_SNOW_CM);
   const [minPowderScore, setMinPowderScore] = useState(DEFAULT_POWDER_ALERT_SCORE);
+
+  const activePresetId = findMatchingPowderPreset(minSnow24hCm, minPowderScore);
+  const preview = useMemo(
+    () =>
+      previewPowderAlertMatches(items, {
+        resortSlug: resortSlug || null,
+        minSnow24hCm,
+        minPowderScore,
+      }),
+    [items, minPowderScore, minSnow24hCm, resortSlug],
+  );
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -54,6 +74,36 @@ function AddPowderAlertForm({
       onSubmit={handleSubmit}
       className="space-y-3 rounded-xl border border-border bg-surface-subtle/60 p-3"
     >
+      <div className="space-y-1.5">
+        <span className="block text-xs font-medium text-ink-secondary">Quick presets</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Powder alert presets">
+          {POWDER_ALERT_PRESETS.map((preset) => {
+            const isActive = activePresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => {
+                  setMinSnow24hCm(preset.minSnow24hCm);
+                  setMinPowderScore(preset.minPowderScore);
+                }}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+                  isActive
+                    ? "border-glacier bg-glacier-soft text-ink"
+                    : "border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink",
+                )}
+              >
+                <span>{preset.label}</span>
+                <span className="text-ink-muted tabular-nums">
+                  {formatSnow(preset.minSnow24hCm, unit)}+
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <label className="block space-y-1 text-xs font-medium text-ink-secondary">
         <span>Resort</span>
         <Select
@@ -94,6 +144,16 @@ function AddPowderAlertForm({
           className="block w-full accent-glacier max-sm:py-2.5"
         />
       </label>
+      {items.length > 0 && (
+        <p
+          data-testid="powder-alert-preview"
+          className="rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-xs text-ink-secondary tabular-nums"
+        >
+          {preview.count === 0
+            ? "0 resorts match right now — will trigger on the next qualifying storm."
+            : `Matches ${preview.count} ${preview.count === 1 ? "resort" : "resorts"} now: ${preview.sampleNames.join(", ")}${preview.remainingCount > 0 ? ` +${preview.remainingCount} more` : ""}`}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" className="max-sm:h-11" onClick={onCancel}>
           Cancel
@@ -136,7 +196,14 @@ export function PowderAlertsCard({
     <Card data-testid="powder-alerts-card">
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <CardTitle>Powder Alerts</CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle>Powder Alerts</CardTitle>
+            {matches.length > 0 && (
+              <Badge variant="glacier" className="tabular-nums">
+                {matches.length} active
+              </Badge>
+            )}
+          </div>
           <CardDescription>
             Checked against mid-mountain forecasts while Cirque is open. Saved on this device.
           </CardDescription>
@@ -166,6 +233,7 @@ export function PowderAlertsCard({
         {isAdding && (
           <AddPowderAlertForm
             resorts={resorts}
+            items={items}
             unit={unit}
             onCancel={() => setIsAdding(false)}
             onSave={(rule) => {
