@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import type { TrackRecordDay, TrackRecordResponse } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 const TITLE = "Forecast track record";
 /** Keeps a trace of snow from filling the whole width in a dry spell. */
@@ -39,14 +39,16 @@ const STATUS_BADGE: Record<TrackRecordIntervalStatus, { label: string; variant: 
   "below-p10": { label: "Below p10", variant: "amber" },
 };
 
-function DayRow({
+const DayRow = memo(function DayRow({
   day,
+  dayLabel,
   scaleCm,
   observedLabel,
   unit,
   isSelected,
 }: {
   day: TrackRecordDay;
+  dayLabel: string;
   scaleCm: number;
   observedLabel: string;
   unit: UnitSystem;
@@ -63,7 +65,7 @@ function DayRow({
       )}
     >
       <span className={cn(isSelected ? "font-semibold text-glacier" : "text-ink-secondary")}>
-        {formatTrackRecordDay(day.date)}
+        {dayLabel}
       </span>
       <div className="relative mx-1.5 h-2 rounded-full bg-surface-subtle">
         {day.p90Cm > 0 && (
@@ -72,25 +74,25 @@ function DayRow({
             style={{ left: percent(day.p10Cm), width: percent(day.p90Cm - day.p10Cm) }}
           />
         )}
-        {[
-          { cm: day.p50Cm, mark: EXPECTED_MARK },
-          { cm: day.observedCm, mark: OBSERVED_MARK },
-        ].map(({ cm, mark }) => (
-          <div
-            key={mark}
-            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
-            style={{ left: percent(cm) }}
-          >
-            <div className={mark} />
-          </div>
-        ))}
+        <div
+          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: percent(day.p50Cm) }}
+        >
+          <div className={EXPECTED_MARK} />
+        </div>
+        <div
+          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: percent(day.observedCm) }}
+        >
+          <div className={OBSERVED_MARK} />
+        </div>
       </div>
       <span className="text-right font-semibold text-ink">{formatSnow(day.observedCm, unit)}</span>
     </div>
   );
-}
+});
 
-function TrackRecordSummaryStrip({
+const TrackRecordSummaryStrip = memo(function TrackRecordSummaryStrip({
   stats,
   unit,
 }: {
@@ -123,7 +125,7 @@ function TrackRecordSummaryStrip({
       </span>
     </div>
   );
-}
+});
 
 function TrackRecordDayInspector({
   day,
@@ -166,15 +168,23 @@ function TrackRecordDayInspector({
 
 function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit: UnitSystem }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const text = describeTrackRecord(record, unit);
+  const text = useMemo(() => describeTrackRecord(record, unit), [record, unit]);
   const observedLabel = OBSERVED_LABELS[record.truth];
   const stats = useMemo(() => summarizeTrackRecord(record.days), [record.days]);
-  const scaleCm = Math.max(
-    MIN_SCALE_CM,
-    ...record.days.flatMap(({ p90Cm, observedCm }) => [p90Cm, observedCm]),
-  );
-  const inspectedDay =
-    selectedDate !== null ? record.days.find((day) => day.date === selectedDate) : undefined;
+  const { scaleCm, dayLabels, daysByDate } = useMemo(() => {
+    let maxCm = MIN_SCALE_CM;
+    const labels = new Array<string>(record.days.length);
+    const byDate = new Map<string, TrackRecordDay>();
+    for (let i = 0; i < record.days.length; i++) {
+      const day = record.days[i]!;
+      if (day.p90Cm > maxCm) maxCm = day.p90Cm;
+      if (day.observedCm > maxCm) maxCm = day.observedCm;
+      labels[i] = formatTrackRecordDay(day.date);
+      byDate.set(day.date, day);
+    }
+    return { scaleCm: maxCm, dayLabels: labels, daysByDate: byDate };
+  }, [record.days]);
+  const inspectedDay = selectedDate !== null ? daysByDate.get(selectedDate) : undefined;
 
   return (
     <div>
@@ -194,10 +204,11 @@ function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit:
         </span>
       </div>
       <div role="img" aria-label={text.summary}>
-        {record.days.map((day) => (
+        {record.days.map((day, idx) => (
           <DayRow
             key={day.date}
             day={day}
+            dayLabel={dayLabels[idx]!}
             scaleCm={scaleCm}
             observedLabel={observedLabel}
             unit={unit}
@@ -211,7 +222,7 @@ function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit:
         aria-label="Inspect track record day"
         className="mt-2.5 flex flex-wrap items-center gap-1"
       >
-        {record.days.map((day) => {
+        {record.days.map((day, idx) => {
           const active = day.date === inspectedDay?.date;
           return (
             <button
@@ -226,7 +237,7 @@ function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit:
                   : "border-border/60 bg-surface-subtle/40 text-ink-secondary hover:border-border-strong hover:text-ink",
               )}
             >
-              {formatTrackRecordDay(day.date)}
+              {dayLabels[idx]!}
             </button>
           );
         })}

@@ -7,6 +7,7 @@ import { deriveStationSnowpackInsights } from "@/lib/snowpack-metrics";
 import { type UnitSystem, formatElevation, formatSnow, formatSwe, formatTemp } from "@/lib/units";
 import type { ObservationsResponse, SnotelObservation } from "@cirque/contracts";
 import { AlertCircle, Droplets, Radio, RefreshCw } from "lucide-react";
+import { memo, useMemo } from "react";
 
 export interface SnowpackCardProps {
   observations?: ObservationsResponse;
@@ -22,7 +23,7 @@ export interface SnowpackCardProps {
 
 const LOADING_LABEL = "Loading SNOTEL observations";
 
-function StationObservationBlock({
+const StationObservationBlock = memo(function StationObservationBlock({
   station,
   unit,
   timezone,
@@ -33,7 +34,7 @@ function StationObservationBlock({
   timezone: string;
   now: number | null;
 }) {
-  const insights = deriveStationSnowpackInsights(station);
+  const insights = useMemo(() => deriveStationSnowpackInsights(station), [station]);
 
   return (
     <div className="py-4 first:pt-4 last:pb-0">
@@ -103,7 +104,7 @@ function StationObservationBlock({
       )}
     </div>
   );
-}
+});
 
 export function SnowpackCard({
   observations,
@@ -115,6 +116,17 @@ export function SnowpackCard({
   now,
   embedded = false,
 }: SnowpackCardProps) {
+  const unavailableStations = observations?.unavailableStations;
+  const silentStations = useMemo(() => {
+    if (!unavailableStations || unavailableStations.length === 0) return "";
+    let out = "";
+    for (let i = 0; i < unavailableStations.length; i++) {
+      if (i > 0) out += ", ";
+      out += unavailableStations[i]!.stationName;
+    }
+    return out;
+  }, [unavailableStations]);
+
   if (isLoading) {
     if (embedded) {
       return (
@@ -143,9 +155,6 @@ export function SnowpackCard({
   }
 
   const stations = observations?.stations ?? [];
-  const silentStations = (observations?.unavailableStations ?? [])
-    .map(({ stationName }) => stationName)
-    .join(", ");
   const isUnavailable = isError || silentStations !== "";
 
   const body =

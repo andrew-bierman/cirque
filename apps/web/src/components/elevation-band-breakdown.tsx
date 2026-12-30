@@ -11,7 +11,7 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ElevationBandKey, ForecastResponse, Resort } from "@cirque/contracts";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 const PHASE_COPY: Record<BandPhaseStatus, { label: string; className: string }> = {
   snow: {
@@ -37,7 +37,7 @@ export interface ElevationBandBreakdownProps {
   unit: UnitSystem;
 }
 
-export function ElevationBandBreakdown({
+export const ElevationBandBreakdown = memo(function ElevationBandBreakdown({
   resort,
   forecast,
   selectedBand,
@@ -126,4 +126,4 @@ export function ElevationBandBreakdown({
       </div>
     </section>
   );
-}
+});
