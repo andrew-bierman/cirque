@@ -81,35 +81,58 @@ public enum PowderAlertContract: Sendable {
         items: [CompareResortItem],
         rules: [PowderAlertContractRule]
     ) -> [CompareResortItem] {
-        let matched = items.filter { item in
-            rules.contains { rule in
-                rule.isEnabled
-                    && (rule.resortSlug == nil || rule.resortSlug == item.slug)
-                    && item.snow24h.p50Cm >= rule.minSnow24hCm
-                    && item.powderScore >= rule.minPowderScore
+        guard !items.isEmpty, !rules.isEmpty else { return [] }
+
+        var globalRules: [PowderAlertContractRule] = []
+        var rulesBySlug: [String: [PowderAlertContractRule]] = [:]
+        for rule in rules where rule.isEnabled {
+            if let slug = rule.resortSlug {
+                rulesBySlug[slug, default: []].append(rule)
+            } else {
+                globalRules.append(rule)
             }
         }
-        return matched.enumerated().sorted { lhs, rhs in
-            let (a, b) = (lhs.element, rhs.element)
+        guard !globalRules.isEmpty || !rulesBySlug.isEmpty else { return [] }
+
+        var matched: [(index: Int, item: CompareResortItem)] = []
+        for (index, item) in items.enumerated() {
+            let matchesGlobal = globalRules.contains {
+                item.snow24h.p50Cm >= $0.minSnow24hCm && item.powderScore >= $0.minPowderScore
+            }
+            let matchesScoped = !matchesGlobal && (rulesBySlug[item.slug]?.contains {
+                item.snow24h.p50Cm >= $0.minSnow24hCm && item.powderScore >= $0.minPowderScore
+            } ?? false)
+            if matchesGlobal || matchesScoped {
+                matched.append((index: index, item: item))
+            }
+        }
+
+        matched.sort { lhs, rhs in
+            let (a, b) = (lhs.item, rhs.item)
             if a.snow24h.p50Cm != b.snow24h.p50Cm { return a.snow24h.p50Cm > b.snow24h.p50Cm }
             if a.powderScore != b.powderScore { return a.powderScore > b.powderScore }
-            return lhs.offset < rhs.offset  // stable, like Array.prototype.sort
-        }.map(\.element)
+            return lhs.index < rhs.index  // stable, like Array.prototype.sort
+        }
+        return matched.map(\.item)
     }
 
     /// Decodes a JSON array of rules, dropping corrupt entries (see `sanitized`; oversized snowfall is clamped to 200) and keeping the rest,
     /// and truncating to the first `maxRules`, like `migrateUserState` does on the contract side. Non-array input yields no rules.
     public static func decodeRules(from data: Data) -> [PowderAlertContractRule] {
-        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
-        return decodeRules(fromJSONArray: raw)
+        guard let boxes = try? JSONDecoder().decode([LossyPowderAlertRule].self, from: data) else {
+            return []
+        }
+        return collectValidRules(boxes)
     }
 
     /// Reads the optional `powderAlertRules` field of a `UserStateV1` JSON object. States saved
     /// before powder alerts existed simply have no field and decode to `[]`.
     public static func decodeRules(inUserStateJSON data: Data) -> [PowderAlertContractRule] {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = object["powderAlertRules"] as? [Any] else { return [] }
-        return decodeRules(fromJSONArray: raw)
+        guard let envelope = try? JSONDecoder().decode(UserStateRulesEnvelope.self, from: data),
+              let boxes = envelope.powderAlertRules else {
+            return []
+        }
+        return collectValidRules(boxes)
     }
 
     /// Lenient migration of one stored rule: a finite snowfall above `maxSnow24hCm` is clamped to it;
@@ -123,15 +146,27 @@ public enum PowderAlertContract: Sendable {
         return rule.isValid ? rule : nil
     }
 
-    private static func decodeRules(fromJSONArray raw: [Any]) -> [PowderAlertContractRule] {
-        let decoder = JSONDecoder()
-        let valid: [PowderAlertContractRule] = raw.compactMap { entry in
-            guard JSONSerialization.isValidJSONObject(entry),
-                  let data = try? JSONSerialization.data(withJSONObject: entry),
-                  let rule = try? decoder.decode(PowderAlertContractRule.self, from: data) else { return nil }
-            return sanitized(rule)
+    private struct LossyPowderAlertRule: Decodable {
+        let rule: PowderAlertContractRule?
+
+        init(from decoder: Decoder) throws {
+            self.rule = try? PowderAlertContractRule(from: decoder)
         }
-        return Array(valid.prefix(PowderAlertContract.maxRules))
+    }
+
+    private struct UserStateRulesEnvelope: Decodable {
+        let powderAlertRules: [LossyPowderAlertRule]?
+    }
+
+    private static func collectValidRules(_ boxes: [LossyPowderAlertRule]) -> [PowderAlertContractRule] {
+        var result: [PowderAlertContractRule] = []
+        result.reserveCapacity(min(boxes.count, maxRules))
+        for box in boxes {
+            guard let raw = box.rule, let valid = sanitized(raw) else { continue }
+            result.append(valid)
+            if result.count == maxRules { break }
+        }
+        return result
     }
 }
 

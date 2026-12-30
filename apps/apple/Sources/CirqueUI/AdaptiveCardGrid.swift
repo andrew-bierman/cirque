@@ -32,14 +32,17 @@ struct GridTrack: Equatable, Sendable {
                 count / 2,
                 columnsFitting(narrowSide, spacing: spacing, minColumnWidth: minColumnWidth)
             )
-            func side(_ width: CGFloat, lastSpacing: CGFloat) -> [GridTrack] {
-                let columnWidth = (width - spacing * CGFloat(perSide - 1)) / CGFloat(perSide)
-                return (1...perSide).map {
-                    GridTrack(width: columnWidth, spacing: $0 == perSide ? lastSpacing : spacing)
-                }
+            var result: [GridTrack] = []
+            result.reserveCapacity(perSide * 2)
+            let leadingColWidth = (sides.leadingWidth - spacing * CGFloat(perSide - 1)) / CGFloat(perSide)
+            for idx in 1...perSide {
+                result.append(GridTrack(width: leadingColWidth, spacing: idx == perSide ? sides.gutter : spacing))
             }
-            return side(sides.leadingWidth, lastSpacing: sides.gutter)
-                + side(sides.trailingWidth, lastSpacing: spacing)
+            let trailingColWidth = (sides.trailingWidth - spacing * CGFloat(perSide - 1)) / CGFloat(perSide)
+            for _ in 1...perSide {
+                result.append(GridTrack(width: trailingColWidth, spacing: spacing))
+            }
+            return result
         }
 
         return Array(repeating: GridTrack(width: nil, spacing: spacing), count: count)

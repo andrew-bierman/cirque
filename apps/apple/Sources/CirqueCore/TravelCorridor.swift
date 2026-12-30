@@ -337,20 +337,34 @@ public enum TravelVisibility: Sendable {
     }
 
     public static func agencyURL(in data: TravelCorridorResponse) -> URL? {
-        let candidates = [
-            data.road.source.url,
-            data.closure.source.url,
-            data.alerts.source.url,
-            data.traction.source.url
-        ]
-        for candidate in candidates {
-            // Only web links reach the UI; other schemes (tel:, javascript:, app deep links) are skipped.
-            if let url = URL(string: candidate),
-               let scheme = url.scheme?.lowercased(),
-               scheme == "http" || scheme == "https" {
-                return url
-            }
+        validWebURL(data.road.source.url)
+            ?? validWebURL(data.closure.source.url)
+            ?? validWebURL(data.alerts.source.url)
+            ?? validWebURL(data.traction.source.url)
+    }
+
+    private static func validWebURL(_ candidate: String) -> URL? {
+        guard !candidate.isEmpty,
+              let url = URL(string: candidate),
+              let scheme = url.scheme,
+              isHTTPScheme(scheme) else {
+            return nil
         }
-        return nil
+        return url
+    }
+
+    private static func isHTTPScheme(_ scheme: String) -> Bool {
+        let bytes = scheme.utf8
+        let count = bytes.count
+        guard count == 4 || count == 5 else { return false }
+        var iterator = bytes.makeIterator()
+        guard let b0 = iterator.next(), (b0 | 0x20) == UInt8(ascii: "h"),
+              let b1 = iterator.next(), (b1 | 0x20) == UInt8(ascii: "t"),
+              let b2 = iterator.next(), (b2 | 0x20) == UInt8(ascii: "t"),
+              let b3 = iterator.next(), (b3 | 0x20) == UInt8(ascii: "p") else {
+            return false
+        }
+        if count == 4 { return true }
+        return iterator.next().map { ($0 | 0x20) == UInt8(ascii: "s") } ?? false
     }
 }

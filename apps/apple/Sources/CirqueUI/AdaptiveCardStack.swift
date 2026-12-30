@@ -109,9 +109,11 @@ struct TwoColumnLayout: Layout {
             fold: fold
         )
         var frames: [CGRect] = []
+        frames.reserveCapacity(columns.count)
         // Where the next card in each column starts, including the space above it.
         var leadingY: CGFloat = 0
         var trailingY: CGFloat = 0
+        var maxHeight: CGFloat = 0
 
         for (index, column) in columns.enumerated() {
             let frame: CGRect
@@ -134,9 +136,12 @@ struct TwoColumnLayout: Layout {
                 leadingY = frame.maxY + spacing
                 trailingY = leadingY
             }
+            if frame.maxY > maxHeight {
+                maxHeight = frame.maxY
+            }
             frames.append(frame)
         }
-        return Arrangement(frames: frames, height: frames.map(\.maxY).max() ?? 0)
+        return Arrangement(frames: frames, height: maxHeight)
     }
 }
 
