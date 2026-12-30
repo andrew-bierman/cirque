@@ -7,7 +7,6 @@ import {
 import { MapStormLeadersBar } from "@/components/map-storm-leaders-bar";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { SnowWindow } from "@/lib/map-helpers";
 import { formatRankingAge } from "@/lib/data-source";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
@@ -20,6 +19,7 @@ import type {
   SnotelObservation,
 } from "@cirque/contracts";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { memo, useMemo } from "react";
 
 export interface MapPointLocation {
   name: string;
@@ -48,7 +48,7 @@ export interface MapViewProps {
 
 const EMPTY_OBSERVATIONS: SnotelObservation[] = [];
 
-export function MapView({
+export const MapView = memo(function MapView({
   resorts,
   compareItems,
   unavailableResorts,
@@ -78,6 +78,8 @@ export function MapView({
     onSelectLocation,
   });
 
+  const forecastAge = useMemo(() => formatRankingAge(compareItems, now), [compareItems, now]);
+
   return (
     <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -91,7 +93,7 @@ export function MapView({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-          <Tabs value={ctrl.snowWindow} onValueChange={(v) => ctrl.setSnowWindow(v as SnowWindow)}>
+          <Tabs value={ctrl.snowWindow} onValueChange={ctrl.handleSelectSnowWindow}>
             <TabsList>
               <TabsTrigger value="24h">24h Snow</TabsTrigger>
               <TabsTrigger value="48h">48h Snow</TabsTrigger>
@@ -113,7 +115,7 @@ export function MapView({
           activeRadarIdx={ctrl.activeRadarIdx}
           radarFrameSummary={ctrl.radarFrameSummary}
           isPlayingRadar={ctrl.isPlayingRadar}
-          onTogglePlayRadar={() => ctrl.setIsPlayingRadar((prev) => !prev)}
+          onTogglePlayRadar={ctrl.handleTogglePlayRadar}
           onSelectRadarFrame={ctrl.handleSelectRadarFrame}
           onStepRadarFrame={ctrl.handleStepRadarFrame}
         />
@@ -133,12 +135,12 @@ export function MapView({
             basemap={ctrl.basemap}
             onSelectBasemap={ctrl.setBasemap}
             is3d={ctrl.is3d}
-            onToggle3d={() => ctrl.setIs3d((prev) => !prev)}
+            onToggle3d={ctrl.handleToggle3d}
             hasCustomBearing={ctrl.hasCustomBearing}
             onResetNorth3d={ctrl.handleResetNorth3d}
             layersOpen={ctrl.layersOpen}
-            onToggleLayersOpen={() => ctrl.setLayersOpen((prev) => !prev)}
-            onCloseLayers={() => ctrl.setLayersOpen(false)}
+            onToggleLayersOpen={ctrl.handleToggleLayersOpen}
+            onCloseLayers={ctrl.handleCloseLayers}
             activeOverlayCount={ctrl.activeOverlayCount}
             activeLayerPreset={ctrl.activeLayerPreset}
             onApplyLayerPreset={ctrl.handleApplyLayerPreset}
@@ -148,19 +150,19 @@ export function MapView({
             stationsUnavailable={stationsUnavailable}
             radarAvailable={ctrl.radarAvailable}
             showSnowLine={ctrl.showSnowLine}
-            onToggleSnowLine={() => ctrl.setShowSnowLine((prev) => !prev)}
+            onToggleSnowLine={ctrl.handleToggleSnowLine}
             showSlopeAngle={ctrl.showSlopeAngle}
-            onToggleSlopeAngle={() => ctrl.setShowSlopeAngle((prev) => !prev)}
+            onToggleSlopeAngle={ctrl.handleToggleSlopeAngle}
             showAspect={ctrl.showAspect}
-            onToggleAspect={() => ctrl.setShowAspect((prev) => !prev)}
+            onToggleAspect={ctrl.handleToggleAspect}
             showSkiRuns={ctrl.showSkiRuns}
-            onToggleSkiRuns={() => ctrl.setShowSkiRuns((prev) => !prev)}
+            onToggleSkiRuns={ctrl.handleToggleSkiRuns}
             showSnotel={ctrl.showSnotel}
-            onToggleSnotel={() => ctrl.setShowSnotel((prev) => !prev)}
+            onToggleSnotel={ctrl.handleToggleSnotel}
             showRadar={ctrl.showRadar}
-            onToggleRadar={() => ctrl.setShowRadar((prev) => !prev)}
+            onToggleRadar={ctrl.handleToggleRadar}
             showSnowHalos={ctrl.showSnowHalos}
-            onToggleSnowHalos={() => ctrl.setShowSnowHalos((prev) => !prev)}
+            onToggleSnowHalos={ctrl.handleToggleSnowHalos}
           />
 
           {ctrl.webglUnavailable ? (
@@ -195,10 +197,10 @@ export function MapView({
           showSlopeAngle={ctrl.showSlopeAngle}
           pinsCount={ctrl.pins.length}
           snowWindow={ctrl.snowWindow}
-          forecastAge={formatRankingAge(compareItems, now)}
+          forecastAge={forecastAge}
           unavailableResorts={unavailableResorts}
         />
       </Card>
     </section>
   );
-}
+});
