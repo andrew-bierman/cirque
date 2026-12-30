@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { TravelCorridorResponse } from "../src/lib/api";
 import {
+  type TravelCorridorPayload,
   corridorIdForResort,
   deriveTravelCorridorViewModel,
   hasVerifiedTravelData,
 } from "../src/lib/travel-corridor";
 
 function makeCorridorPayload(
-  overrides: Partial<TravelCorridorResponse> = {},
-): TravelCorridorResponse {
+  overrides: Partial<TravelCorridorPayload> = {},
+): TravelCorridorPayload {
   return {
     corridor: {
       id: "little-cottonwood-canyon",
@@ -374,5 +374,85 @@ describe("deriveTravelCorridorViewModel", () => {
     expect(invalid.corridorHeading).toBe("I-70 Vail Pass & Eisenhower-Johnson Tunnel");
     expect(invalid.closure).toEqual({ label: "Road Closed", variant: "rose" });
     expect(invalid.updatedLabel).toBe("Timestamp unavailable");
+  });
+
+  test("maps mt-superior to LCC, surfaces published traction order, fresh checkpoints, and closure details", () => {
+    expect(corridorIdForResort("mt-superior")).toBe("little-cottonwood-canyon");
+
+    const vm = deriveTravelCorridorViewModel(
+      makeCorridorPayload({
+        corridor: {
+          id: "donner-pass-i80",
+          name: "I-80 Donner Summit (Kingvale–Donner Lake)",
+          provider: "caltrans",
+          roadway: "I-80",
+        },
+        traction: {
+          status: "required",
+          publishedOrder: { devicesRequired: true, type: "chains_or_4wd", direction: "EB" },
+          scope: "sampled_checkpoints_only",
+          checkpoints: [
+            {
+              id: "cp-stale",
+              name: "Nyack",
+              direction: "EB",
+              milepost: 155,
+              code: "R-2",
+              updatedAt: "2026-12-19T10:00:00.000Z",
+              statusChangedAt: null,
+              fresh: false,
+            },
+            {
+              id: "cp-truckee",
+              name: "Truckee",
+              direction: "WB",
+              milepost: 185,
+              code: "R-0",
+              updatedAt: "2026-12-19T14:00:00.000Z",
+              statusChangedAt: null,
+              fresh: true,
+            },
+            {
+              id: "cp-kingvale",
+              name: "Kingvale",
+              direction: "EB",
+              milepost: 165,
+              code: "R-2",
+              updatedAt: "2026-12-19T14:05:00.000Z",
+              statusChangedAt: null,
+              fresh: true,
+            },
+          ],
+          source: { url: "https://quickmap.dot.ca.gov/", updatedAt: "2026-12-19T14:05:00.000Z" },
+        },
+        closure: {
+          status: "directional",
+          events: [{ id: 12, scope: "directional", direction: "EB", updatedAt: "2026-12-19T14:02:00.000Z" }],
+          source: { url: "https://quickmap.dot.ca.gov/", updatedAt: "2026-12-19T14:02:00.000Z" },
+        },
+      }),
+    );
+
+    expect(vm.publishedOrderSummary).toBe("Chains or 4WD · EB");
+    expect(vm.checkpoints).toEqual([
+      {
+        id: "cp-kingvale",
+        name: "Kingvale",
+        direction: "EB",
+        milepost: 165,
+        code: "R-2",
+        isActiveRestriction: true,
+      },
+      {
+        id: "cp-truckee",
+        name: "Truckee",
+        direction: "WB",
+        milepost: 185,
+        code: "R-0",
+        isActiveRestriction: false,
+      },
+    ]);
+    expect(vm.closureDetails).toEqual(["Directional closure · EB"]);
+    expect(vm.hasHazard).toBe(true);
   });
 });
