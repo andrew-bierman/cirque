@@ -1,9 +1,20 @@
 import { ChartDataTable } from "@/components/chart-data-table";
-import { Badge } from "@/components/ui/badge";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { describeModels } from "@/lib/chart-text";
+import {
+  type ConsensusTightness,
+  type ModelHorizonKey,
+  type ModelSortOrder,
+  type ModelSpreadSummaryData,
+  getModelHorizonCm,
+  isConsensusModel,
+  shortenModelName,
+  sortModelBreakdown,
+  summarizeModelSpread,
+} from "@/lib/model-spread";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
@@ -21,8 +32,6 @@ export interface ModelComparisonProps {
   unit: UnitSystem;
   embedded?: boolean;
 }
-
-type HorizonKey = "24h" | "48h" | "7d";
 
 interface ModelChartDatum {
   shortName: string;
@@ -42,22 +51,15 @@ interface ModelTooltipProps {
   unit: UnitSystem;
 }
 
+const TIGHTNESS_META: Record<ConsensusTightness, { label: string; variant: BadgeVariant }> = {
+  tight: { label: "Tight agreement", variant: "alpine" },
+  moderate: { label: "Moderate spread", variant: "amber" },
+  wide: { label: "Wide spread", variant: "rose" },
+};
+
 function roundMetric(n: number, decimals = 1): number {
   const factor = 10 ** decimals;
   return Math.round(n * factor) / factor;
-}
-
-function shortenModelName(model: ModelBreakdown): string {
-  if (model.modelId.includes("cirque")) {
-    return "Cirque ML";
-  }
-  return model.displayName.replace(/^NOAA\s+/i, "");
-}
-
-function getHorizonValue(model: ModelBreakdown, horizon: HorizonKey): number {
-  if (horizon === "24h") return model.snow24hCm;
-  if (horizon === "48h") return model.snow48hCm;
-  return model.snow7dCm;
 }
 
 function formatSignedSnowDelta(deltaCm: number, unit: UnitSystem): string {
@@ -67,6 +69,13 @@ function formatSignedSnowDelta(deltaCm: number, unit: UnitSystem): string {
   }
   const sign = deltaCm > 0 ? "+" : "-";
   return `${sign}${formatSnow(Math.abs(deltaCm), unit)}`;
+}
+
+function getDeltaPillClass(isConsensus: boolean, deltaCm: number): string {
+  if (isConsensus) return "border-glacier/30 bg-glacier-soft text-glacier";
+  if (deltaCm > 0) return "border-alpine/30 bg-alpine/10 text-alpine";
+  if (deltaCm < 0) return "border-amber/30 bg-amber/10 text-amber-ink";
+  return "border-border bg-surface-subtle text-ink-muted";
 }
 
 function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
@@ -113,88 +122,242 @@ function ModelSpreadChartCanvas({
   summary,
 }: {
   chartData: ModelChartDatum[];
-  horizon: HorizonKey;
+  horizon: ModelHorizonKey;
   unit: UnitSystem;
   summary: string;
 }) {
-  const {
-    Bar,
-    BarChart,
-    CartesianGrid,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis,
-  } = use(loadRecharts());
+  const { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } = use(
+    loadRecharts(),
+  );
 
   return (
     <div role="img" aria-label={summary} className="h-full w-full">
       <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-        <CartesianGrid
-          stroke="var(--cirque-border)"
-          strokeDasharray="3 3"
-          vertical={false}
-        />
-        <XAxis
-          dataKey="shortName"
-          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-          axisLine={false}
-          tickLine={false}
-          interval={0}
-        />
-        <YAxis
-          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-          axisLine={false}
-          tickLine={false}
-          unit={unit === "imperial" ? '"' : " cm"}
-        />
-        <Tooltip
-          cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
-          content={<ModelSpreadTooltip unit={unit} />}
-        />
-        {horizon === "7d" ? (
-          <Bar
-            dataKey="snow7d"
-            name="7d"
-            fill="var(--cirque-alpine)"
-            radius={[4, 4, 0, 0]}
-            maxBarSize={28}
-            isAnimationActive={false}
+        <BarChart data={chartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+          <CartesianGrid stroke="var(--cirque-border)" strokeDasharray="3 3" vertical={false} />
+          <XAxis
+            dataKey="shortName"
+            tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+            axisLine={false}
+            tickLine={false}
+            interval={0}
           />
-        ) : (
-          <>
+          <YAxis
+            tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+            axisLine={false}
+            tickLine={false}
+            unit={unit === "imperial" ? '"' : " cm"}
+          />
+          <Tooltip
+            cursor={{ fill: "var(--cirque-surface-subtle)", opacity: 0.45 }}
+            content={<ModelSpreadTooltip unit={unit} />}
+          />
+          {horizon === "7d" ? (
             <Bar
-              dataKey="snow24h"
-              name="24h"
-              fill="var(--cirque-glacier)"
+              dataKey="snow7d"
+              name="7d"
+              fill="var(--cirque-alpine)"
               radius={[4, 4, 0, 0]}
-              maxBarSize={22}
+              maxBarSize={28}
               isAnimationActive={false}
             />
-            <Bar
-              dataKey="snow48h"
-              name="48h"
-              fill="var(--cirque-powder)"
-              radius={[4, 4, 0, 0]}
-              maxBarSize={22}
-              isAnimationActive={false}
-            />
-          </>
+          ) : (
+            <>
+              <Bar
+                dataKey="snow24h"
+                name="24h"
+                fill="var(--cirque-glacier)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="snow48h"
+                name="48h"
+                fill="var(--cirque-powder)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+                isAnimationActive={false}
+              />
+            </>
+          )}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function ModelSpreadSummaryBar({
+  spread,
+  sortOrder,
+  onSelectSortOrder,
+  unit,
+}: {
+  spread: ModelSpreadSummaryData;
+  sortOrder: ModelSortOrder;
+  onSelectSortOrder: (next: ModelSortOrder) => void;
+  unit: UnitSystem;
+}) {
+  const tightness = TIGHTNESS_META[spread.tightness];
+
+  return (
+    <div
+      data-testid="model-spread-summary"
+      className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/70 bg-surface-subtle/40 px-3.5 py-2 text-xs tabular-nums"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Badge variant={tightness.variant}>{tightness.label}</Badge>
+        <span className="text-ink-secondary">
+          Spread{" "}
+          <strong className="font-semibold text-ink">{formatSnow(spread.spreadCm, unit)}</strong>
+        </span>
+        {spread.bullishModel && (
+          <span className="text-ink-secondary">
+            High:{" "}
+            <strong className="font-medium text-ink">{spread.bullishModel.shortName}</strong>{" "}
+            <span className="text-alpine">
+              ({formatSignedSnowDelta(spread.bullishModel.deltaCm, unit)})
+            </span>
+          </span>
         )}
-      </BarChart>
-    </ResponsiveContainer>
+        {spread.conservativeModel && (
+          <span className="text-ink-secondary">
+            Low:{" "}
+            <strong className="font-medium text-ink">{spread.conservativeModel.shortName}</strong>{" "}
+            <span className="text-amber-ink">
+              ({formatSignedSnowDelta(spread.conservativeModel.deltaCm, unit)})
+            </span>
+          </span>
+        )}
+      </div>
+
+      <div
+        role="group"
+        aria-label="Sort models"
+        className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-surface p-0.5"
+      >
+        {(
+          [
+            ["default", "Default"],
+            ["snow-desc", "Highest snow"],
+            ["weight-desc", "Weight"],
+          ] as const
+        ).map(([key, label]) => {
+          const active = sortOrder === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelectSortOrder(key)}
+              className={cn(
+                "cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
+                active
+                  ? "bg-surface-elevated text-ink shadow-2xs"
+                  : "text-ink-muted hover:text-ink",
+              )}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ModelBreakdownRow({
+  model,
+  horizon,
+  maxVal,
+  consensusModel,
+  unit,
+}: {
+  model: ModelBreakdown;
+  horizon: ModelHorizonKey;
+  maxVal: number;
+  consensusModel: ModelBreakdown | undefined;
+  unit: UnitSystem;
+}) {
+  const isConsensus = isConsensusModel(model);
+  const valCm = getModelHorizonCm(model, horizon);
+  const pct = Math.min(100, Math.max(3, (valCm / maxVal) * 100));
+  const weightPct = Math.round(model.weight * 100);
+  const activeDeltaCm =
+    valCm - (consensusModel ? getModelHorizonCm(consensusModel, horizon) : valCm);
+
+  return (
+    <div className={cn("py-3", isConsensus && "-mx-3 rounded-xl bg-glacier-soft/45 px-3")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-ink">{model.displayName}</span>
+          {isConsensus ? (
+            <Badge variant="glacier">Ensemble</Badge>
+          ) : (
+            <Badge variant="outline" className="tabular-nums">
+              {weightPct}% weight
+            </Badge>
+          )}
+          <span className="text-xs text-ink-muted tabular-nums">
+            {model.resolutionKm} km · {model.provider}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+          <span className="text-ink-muted">
+            24h: <strong className="font-medium text-ink">{formatSnow(model.snow24hCm, unit)}</strong>
+          </span>
+          <span className="text-ink-muted">
+            48h: <strong className="font-medium text-ink">{formatSnow(model.snow48hCm, unit)}</strong>
+          </span>
+          <span className="text-ink-muted">
+            7d: <strong className="font-medium text-ink">{formatSnow(model.snow7dCm, unit)}</strong>
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center gap-3">
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
+          <div
+            className={cn(
+              "h-full rounded-full transition-all",
+              isConsensus ? "bg-glacier" : "bg-ink-muted/55",
+            )}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div className="flex shrink-0 items-center gap-2 tabular-nums">
+          <span
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+              getDeltaPillClass(isConsensus, activeDeltaCm),
+            )}
+          >
+            {isConsensus ? "Baseline" : formatSignedSnowDelta(activeDeltaCm, unit)}
+          </span>
+          <span className="w-12 text-right text-sm font-semibold text-ink">
+            {formatSnow(valCm, unit)}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
 
 export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
-  const [horizon, setHorizon] = useState<HorizonKey>("24h");
+  const [horizon, setHorizon] = useState<ModelHorizonKey>("24h");
+  const [sortOrder, setSortOrder] = useState<ModelSortOrder>("default");
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartReady = useDeferredRecharts(chartContainerRef);
-  const maxVal = Math.max(1, ...models.map((m) => getHorizonValue(m, horizon)));
+
   const snowLabel = snowUnitLabel(unit);
-  const consensusModel = models.find((m) => m.modelId.includes("cirque")) ?? models[0];
+  const consensusModel = models.find(isConsensusModel) ?? models[0];
+  const spread = useMemo(() => summarizeModelSpread(models, horizon), [models, horizon]);
+  const sortedModels = useMemo(
+    () => sortModelBreakdown(models, horizon, sortOrder),
+    [models, horizon, sortOrder],
+  );
+  const maxVal = Math.max(1, spread.maxCm);
 
   const chartData: ModelChartDatum[] = useMemo(() => {
     const convertSnow = (cm: number) =>
@@ -213,14 +376,10 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
     }));
   }, [models, unit]);
 
-  const horizonValues = models.map((m) => getHorizonValue(m, horizon));
-  const minHorizonCm = horizonValues.length > 0 ? Math.min(...horizonValues) : 0;
-  const maxHorizonCm = horizonValues.length > 0 ? Math.max(...horizonValues) : 0;
-
   const text = useMemo(() => describeModels(chartData, unit), [chartData, unit]);
 
   const horizonSelector = (
-    <Tabs value={horizon} onValueChange={(v) => setHorizon(v as HorizonKey)}>
+    <Tabs value={horizon} onValueChange={(v) => setHorizon(v as ModelHorizonKey)}>
       <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-fit">
         <TabsTrigger value="24h">24h</TabsTrigger>
         <TabsTrigger value="48h">48h</TabsTrigger>
@@ -243,13 +402,24 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
         </div>
       )}
 
+      {models.length >= 2 && (
+        <ModelSpreadSummaryBar
+          spread={spread}
+          sortOrder={sortOrder}
+          onSelectSortOrder={setSortOrder}
+          unit={unit}
+        />
+      )}
+
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
           <span>
-            {horizon === "7d" ? `7d model spread (${snowLabel})` : `24h vs. 48h model spread (${snowLabel})`}
+            {horizon === "7d"
+              ? `7d model spread (${snowLabel})`
+              : `24h vs. 48h model spread (${snowLabel})`}
             {models.length >= 2 && (
               <span className="ml-2 text-ink-secondary tabular-nums">
-                ({formatSnow(minHorizonCm, unit)}–{formatSnow(maxHorizonCm, unit)})
+                ({formatSnow(spread.minCm, unit)}–{formatSnow(spread.maxCm, unit)})
               </span>
             )}
           </span>
@@ -293,95 +463,16 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
       </div>
 
       <div className="divide-y divide-border/60 border-t border-border/70">
-        {models.map((model) => {
-          const isConsensus = model.modelId.includes("cirque");
-          const valCm = getHorizonValue(model, horizon);
-          const pct = Math.min(100, Math.max(3, (valCm / maxVal) * 100));
-          const weightPct = Math.round(model.weight * 100);
-          const delta24hCm = model.snow24hCm - (consensusModel?.snow24hCm ?? model.snow24hCm);
-          const delta48hCm = model.snow48hCm - (consensusModel?.snow48hCm ?? model.snow48hCm);
-          const delta7dCm = model.snow7dCm - (consensusModel?.snow7dCm ?? model.snow7dCm);
-          const activeDeltaCm =
-            horizon === "24h" ? delta24hCm : horizon === "48h" ? delta48hCm : delta7dCm;
-
-          return (
-            <div
-              key={model.modelId}
-              className={cn(
-                "py-3",
-                isConsensus && "-mx-3 rounded-xl bg-glacier-soft/45 px-3",
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-ink">{model.displayName}</span>
-                  {isConsensus ? (
-                    <Badge variant="glacier">Ensemble</Badge>
-                  ) : (
-                    <Badge variant="outline" className="tabular-nums">
-                      {weightPct}% weight
-                    </Badge>
-                  )}
-                  <span className="text-xs text-ink-muted tabular-nums">
-                    {model.resolutionKm} km · {model.provider}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-                  <span className="text-ink-muted">
-                    24h:{" "}
-                    <strong className="font-medium text-ink">
-                      {formatSnow(model.snow24hCm, unit)}
-                    </strong>
-                  </span>
-                  <span className="text-ink-muted">
-                    48h:{" "}
-                    <strong className="font-medium text-ink">
-                      {formatSnow(model.snow48hCm, unit)}
-                    </strong>
-                  </span>
-                  <span className="text-ink-muted">
-                    7d:{" "}
-                    <strong className="font-medium text-ink">
-                      {formatSnow(model.snow7dCm, unit)}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-2 flex items-center gap-3">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-all",
-                      isConsensus ? "bg-glacier" : "bg-ink-muted/55",
-                    )}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-                <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                  <span
-                    className={cn(
-                      "rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                      isConsensus
-                        ? "border-glacier/30 bg-glacier-soft text-glacier"
-                        : activeDeltaCm > 0
-                          ? "border-alpine/30 bg-alpine/10 text-alpine"
-                          : activeDeltaCm < 0
-                            ? "border-amber/30 bg-amber/10 text-amber-ink"
-                            : "border-border bg-surface-subtle text-ink-muted",
-                    )}
-                  >
-                    {isConsensus ? "Baseline" : formatSignedSnowDelta(activeDeltaCm, unit)}
-                  </span>
-                  <span className="w-12 text-right text-sm font-semibold text-ink">
-                    {formatSnow(valCm, unit)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {sortedModels.map((model) => (
+          <ModelBreakdownRow
+            key={model.modelId}
+            model={model}
+            horizon={horizon}
+            maxVal={maxVal}
+            consensusModel={consensusModel}
+            unit={unit}
+          />
+        ))}
       </div>
     </div>
   );
