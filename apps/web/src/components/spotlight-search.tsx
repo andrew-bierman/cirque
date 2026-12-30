@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { trapTabKey } from "@/lib/a11y";
 import { searchLocations } from "@/lib/api";
 import { OPEN_SEARCH_EVENT } from "@/lib/keyboard-shortcuts";
+import { getPopularSpotlightLocations } from "@/lib/model-comparison-export";
 import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { mergeSearchResults, searchCuratedLocal } from "@/lib/spotlight-match";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
@@ -130,39 +131,67 @@ const SpotlightResultsBody = memo(function SpotlightResultsBody({
   onRetry: () => void;
 }) {
   if (!hasSearchQuery) {
-    if (savedMountains.length === 0) {
-      return (
-        <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
-          <div className="px-3 py-3 text-xs text-ink-muted">
-            Type at least 2 characters to search curated resorts and global peaks.
-          </div>
-        </div>
-      );
+    const savedCuratedSlugs = new Set<string>();
+    for (let i = 0; i < savedMountains.length; i += 1) {
+      const m = savedMountains[i]!;
+      if (m.kind === "curated") savedCuratedSlugs.add(m.slug);
     }
+    const popularLocations = getPopularSpotlightLocations(savedCuratedSlugs);
+
     return (
       <div ref={scrollRef} className="max-h-72 overflow-y-auto p-1.5">
-        <div className="space-y-2 px-2.5 py-2.5">
-          <p className="text-xs font-medium text-ink-muted">Saved on this device</p>
-          <div className="flex flex-wrap gap-1.5">
-            {savedMountains.map((m) => (
-              <button
-                key={getSavedMountainId(m)}
-                type="button"
-                onClick={() => onSelectSaved(m)}
-                onMouseEnter={() => {
-                  if (m.kind === "curated") onPrefetchResort(m.slug);
-                }}
-                onFocus={() => {
-                  if (m.kind === "curated") onPrefetchResort(m.slug);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:hover:border-glacier/55 dark:hover:bg-surface-elevated"
-              >
-                <Bookmark className="h-3 w-3 text-glacier" aria-hidden="true" />
-                <span>{m.name}</span>
-              </button>
-            ))}
-          </div>
-          <p className="pt-1 text-xs text-ink-muted">
+        <div className="space-y-3 px-2.5 py-2.5">
+          {savedMountains.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-ink-muted">Saved on this device</p>
+              <div className="flex flex-wrap gap-1.5">
+                {savedMountains.map((m) => (
+                  <button
+                    key={getSavedMountainId(m)}
+                    type="button"
+                    onClick={() => onSelectSaved(m)}
+                    onMouseEnter={() => {
+                      if (m.kind === "curated") onPrefetchResort(m.slug);
+                    }}
+                    onFocus={() => {
+                      if (m.kind === "curated") onPrefetchResort(m.slug);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:hover:border-glacier/55 dark:hover:bg-surface-elevated"
+                  >
+                    <Bookmark className="h-3 w-3 text-glacier" aria-hidden="true" />
+                    <span>{m.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {popularLocations.length > 0 && (
+            <div className="space-y-2" data-testid="spotlight-popular-peaks">
+              <p className="text-xs font-medium text-ink-muted">Popular peaks</p>
+              <div className="flex flex-wrap gap-1.5">
+                {popularLocations.map((loc) => (
+                  <button
+                    key={loc.slug ?? loc.name}
+                    type="button"
+                    onClick={() => onChooseResult(loc)}
+                    onMouseEnter={() => {
+                      if (loc.slug) onPrefetchResort(loc.slug);
+                    }}
+                    onFocus={() => {
+                      if (loc.slug) onPrefetchResort(loc.slug);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface-subtle/60 px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:border-glacier/45 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:hover:border-glacier/50 dark:hover:bg-surface-elevated"
+                  >
+                    <MapPin className="h-3 w-3 text-glacier" aria-hidden="true" />
+                    <span>{loc.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <p className="pt-0.5 text-xs text-ink-muted">
             Type at least 2 characters to search curated resorts and global peaks.
           </p>
         </div>
@@ -366,7 +395,7 @@ function SpotlightSearchInputRow({
   );
 }
 
-export function SpotlightSearch({
+export const SpotlightSearch = memo(function SpotlightSearch({
   onSelectLocation,
   savedMountains,
   onSelectSavedMountain,
@@ -651,4 +680,4 @@ export function SpotlightSearch({
       )}
     </div>
   );
-}
+});
