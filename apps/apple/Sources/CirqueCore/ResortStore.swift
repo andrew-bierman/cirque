@@ -71,7 +71,13 @@ public enum CirqueUnits: Sendable {
     public static func formatSnow(_ cm: Double, unit: UnitSystem, decimals: Int = 1) -> String {
         let value = snowValue(cm, unit: unit)
         guard value.isFinite else { return unavailable }
-        let format = "%.\(decimals)f"
+        let format: String
+        switch decimals {
+        case 0: format = "%.0f"
+        case 1: format = "%.1f"
+        case 2: format = "%.2f"
+        default: format = "%.\(decimals)f"
+        }
         let formatted = String(format: format, value)
         switch unit {
         case .imperial:
@@ -243,7 +249,10 @@ public final class ResortStore {
     private static let alertRulesEncoder = JSONEncoder()
     private static let alertRulesDecoder = JSONDecoder()
 
-    public var resorts: [Resort] = []
+    public var resorts: [Resort] = [] {
+        didSet { rebuildResortIndex() }
+    }
+    @ObservationIgnored private var resortsBySlug: [String: Resort] = [:]
     public var selectedResortSlug: String {
         didSet {
             persistLocalAndCloud(selectedResortSlug, forKey: DefaultsKey.selectedResort)
@@ -401,15 +410,30 @@ public final class ResortStore {
         seedBundledFixtures()
     }
 
+    private func rebuildResortIndex() {
+        var index: [String: Resort] = [:]
+        index.reserveCapacity(resorts.count)
+        for resort in resorts where index[resort.slug] == nil {
+            index[resort.slug] = resort
+        }
+        resortsBySlug = index
+    }
+
+    /// O(1) catalog lookup by slug while registering an `@Observable` dependency on `resorts`.
+    public func resort(for slug: String) -> Resort? {
+        guard !resorts.isEmpty else { return nil }
+        return resortsBySlug[slug]
+    }
+
     public var selectedResort: Resort? {
-        resorts.first(where: { $0.slug == selectedResortSlug }) ?? resorts.first
+        resort(for: selectedResortSlug) ?? resorts.first
     }
 
     /// The resort on screen when it has a catalog slug a Live Activity can follow.
     /// Unlike `selectedResort`, never substitutes another resort for a missing slug.
     public var followableResort: Resort? {
         guard activePointLocation == nil else { return nil }
-        return resorts.first { $0.slug == selectedResortSlug }
+        return resort(for: selectedResortSlug)
     }
 
     /// Whether `forecasts[slug]` holds a real forecast, fetched or disk-cached, rather than the
@@ -544,7 +568,12 @@ public final class ResortStore {
     }
 
     private func resorts(in slugs: [String], missingFrom rows: [CompareResortItem]) -> [Resort] {
-        let missing = Set(slugs).subtracting(rows.map(\.slug))
+        guard !slugs.isEmpty else { return [] }
+        var missing = Set(slugs)
+        for row in rows {
+            missing.remove(row.slug)
+            if missing.isEmpty { return [] }
+        }
         return resorts.filter { missing.contains($0.slug) }
     }
 
@@ -574,22 +603,34 @@ public final class ResortStore {
         activePointLocation?.name ?? selectedResort?.name ?? "Cirque Forecast"
     }
 
+    private static func resortMatchesQuery(_ resort: Resort, query: String) -> Bool {
+        resort.name.localizedCaseInsensitiveContains(query)
+            || resort.region.localizedCaseInsensitiveContains(query)
+            || resort.country.localizedCaseInsensitiveContains(query)
+    }
+
     public var filteredResorts: [Resort] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return resorts }
-        return resorts.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed)
-                || $0.region.localizedCaseInsensitiveContains(trimmed)
-                || $0.country.localizedCaseInsensitiveContains(trimmed)
-        }
+        return resorts.filter { Self.resortMatchesQuery($0, query: trimmed) }
     }
 
     public var alertMatches: [PowderAlertMatch] {
-        let activeForecasts = forecasts
-            .filter { hasLiveForecast(for: $0.key) }
-            .sorted { $0.key < $1.key }
-            .map(\.value)
-        return PowderAlertEngine.evaluate(forecasts: activeForecasts, rules: alertRules)
+        guard alertRules.contains(where: \.isEnabled), !forecasts.isEmpty else { return [] }
+        var activePairs: [(slug: String, forecast: ForecastResponse)] = []
+        activePairs.reserveCapacity(forecasts.count)
+        for (slug, forecast) in forecasts
+        where !bundledForecastSlugs.contains(slug) && forecast.provenance.cacheStatus != .fallback {
+            activePairs.append((slug, forecast))
+        }
+        guard !activePairs.isEmpty else { return [] }
+        if activePairs.count > 1 {
+            activePairs.sort { $0.slug < $1.slug }
+        }
+        return PowderAlertEngine.evaluate(
+            forecasts: activePairs.map(\.forecast),
+            rules: alertRules
+        )
     }
 
     public func isFavorite(_ slug: String) -> Bool {
@@ -615,10 +656,14 @@ public final class ResortStore {
 
     /// Counts currently loaded live forecasts that satisfy a candidate rule (for editor previews).
     public func matchingForecastCount(for rule: PowderAlertRule) -> Int {
+        guard !forecasts.isEmpty else { return 0 }
         var candidate = rule
         candidate.isEnabled = true
+        let targetSlug = candidate.resortSlug
         var count = 0
-        for (slug, forecast) in forecasts where hasLiveForecast(for: slug) {
+        for (slug, forecast) in forecasts
+        where !bundledForecastSlugs.contains(slug) && forecast.provenance.cacheStatus != .fallback {
+            if let targetSlug, forecast.resortSlug != targetSlug { continue }
             if PowderAlertEngine.matches(forecast: forecast, rule: candidate) != nil {
                 count += 1
             }
@@ -639,18 +684,31 @@ public final class ResortStore {
     /// Shown immediately so suggestions do not wait on the network.
     public func catalogSearchResults(limit: Int = 8) -> [SearchLocationResult] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        return filteredResorts.prefix(limit).map(Self.catalogSearchResult(for:))
+        return catalogSearchResults(matching: trimmed, limit: limit)
+    }
+
+    private func catalogSearchResults(matching trimmed: String, limit: Int) -> [SearchLocationResult] {
+        guard limit > 0, !trimmed.isEmpty else { return [] }
+        var matches: [SearchLocationResult] = []
+        matches.reserveCapacity(min(limit, resorts.count))
+        for resort in resorts where Self.resortMatchesQuery(resort, query: trimmed) {
+            matches.append(Self.catalogSearchResult(for: resort))
+            if matches.count == limit { break }
+        }
+        return matches
     }
 
     /// Catalog matches first, then remote rows from the current query only.
     /// A new query shows the catalog alone until its own request returns.
     public var suggestedSearchResults: [SearchLocationResult] {
-        let catalog = catalogSearchResults()
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let catalog = catalogSearchResults(matching: trimmed, limit: 8)
         guard !searchResults.isEmpty, searchResultsQuery == trimmed else { return catalog }
-        var seen = Set(catalog.map(\.id))
+        var seen = Set<String>(minimumCapacity: catalog.count + searchResults.count)
+        for item in catalog { seen.insert(item.id) }
         var merged = catalog
+        merged.reserveCapacity(catalog.count + searchResults.count)
         for result in searchResults where seen.insert(result.id).inserted {
             merged.append(result)
         }
