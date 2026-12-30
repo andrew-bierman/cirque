@@ -1,12 +1,17 @@
 import { getResortBySlug } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
 import {
+  type R2ArchiveIndexResponse,
   getLatestScorecard,
   getLiveVerificationSummary,
   getVerificationLedger,
   listR2HistoricalArchive,
 } from "../storage/cache";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime } from "./runtime";
 
@@ -14,8 +19,52 @@ const MIN_LEDGER_LIMIT = 1;
 const MAX_LEDGER_LIMIT = 100;
 const MIN_ARCHIVE_LIMIT = 1;
 const MAX_ARCHIVE_LIMIT = 200;
+const ARCHIVE_CACHE_TTL_MS = 60_000;
+const MAX_ARCHIVE_CACHE_ENTRIES = 64;
 const RESORT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ARCHIVE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+interface ArchiveCacheEntry {
+  payload: R2ArchiveIndexResponse;
+  expiresAt: number;
+}
+
+let archiveCacheByBucket = new WeakMap<object, Map<string, ArchiveCacheEntry>>();
+
+export function clearArchiveRouteCache(): void {
+  archiveCacheByBucket = new WeakMap();
+}
+
+function getBucketArchiveCache(bucket: object): Map<string, ArchiveCacheEntry> {
+  let cache = archiveCacheByBucket.get(bucket);
+  if (!cache) {
+    cache = new Map();
+    archiveCacheByBucket.set(bucket, cache);
+  }
+  return cache;
+}
+
+function setBoundedArchiveEntry(
+  cache: Map<string, ArchiveCacheEntry>,
+  key: string,
+  entry: ArchiveCacheEntry,
+  nowMs: number,
+): void {
+  cache.delete(key);
+  if (cache.size >= MAX_ARCHIVE_CACHE_ENTRIES) {
+    for (const [k, existing] of cache) {
+      if (existing.expiresAt <= nowMs) {
+        cache.delete(k);
+      }
+    }
+    while (cache.size >= MAX_ARCHIVE_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
+}
 
 type ParseResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -176,7 +225,32 @@ export function createAccuracyRouter() {
           return errorResponse(set, 404, { error: "Resort not found", slug: resort, resort });
         }
         const { env } = getRequestRuntime();
-        const payload = await listR2HistoricalArchive(env, { kind, date, resort, limit });
+        const bucket = env.FORECAST_BUCKET as object | undefined;
+        let payload: R2ArchiveIndexResponse;
+        if (bucket) {
+          const cache = getBucketArchiveCache(bucket);
+          const cacheKey = `${kind}|${date ?? ""}|${resort ?? ""}|${limit ?? ""}`;
+          const nowMs = Date.now();
+          const cached = cache.get(cacheKey);
+          if (cached && cached.expiresAt > nowMs) {
+            cache.delete(cacheKey);
+            cache.set(cacheKey, cached);
+            payload = cached.payload;
+          } else {
+            if (cached) cache.delete(cacheKey);
+            payload = await listR2HistoricalArchive(env, { kind, date, resort, limit });
+            markImmutableJsonPayload(payload);
+            const storedAt = Date.now();
+            setBoundedArchiveEntry(
+              cache,
+              cacheKey,
+              { payload, expiresAt: storedAt + ARCHIVE_CACHE_TTL_MS },
+              storedAt,
+            );
+          }
+        } else {
+          payload = await listR2HistoricalArchive(env, { kind, date, resort, limit });
+        }
         return respondWithConditionalJson({
           request,
           set,

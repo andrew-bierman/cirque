@@ -35,6 +35,9 @@ const CONTINENT_FILTERS: Record<string, (item: IndexedResort) => boolean> = {
     resort.latitude < 0 || SOUTHERN_HEMISPHERE_COUNTRIES.has(resort.country),
 };
 
+const MAX_REGION_QUERY_CACHE_ENTRIES = 128;
+const REGION_QUERY_CACHE = new Map<string, readonly Resort[]>();
+
 // Pre-build static continent & featured continent payloads once at isolate startup so
 // repeated `/v1/resorts?continent=...` calls reuse cached JSON and SHA-256 ETags in O(1).
 const INDEXED_BY_CONTINENT: Record<string, readonly IndexedResort[]> = Object.create(null);
@@ -95,6 +98,16 @@ export function createResortsRouter() {
         });
       }
 
+      const cacheKey = `${continentFilter ?? ""}|${regionFilter ?? ""}|${featuredOnly ? "1" : "0"}`;
+      const cachedRegionPayload = REGION_QUERY_CACHE.get(cacheKey);
+      if (cachedRegionPayload) {
+        return respondWithConditionalJson({
+          request,
+          set,
+          payload: cachedRegionPayload,
+        });
+      }
+
       const payload: Resort[] = [];
       for (let i = 0; i < source.length; i += 1) {
         const item = source[i]!;
@@ -103,10 +116,18 @@ export function createResortsRouter() {
         payload.push(item.resort);
       }
 
+      const resolved: readonly Resort[] = payload.length === 0 ? EMPTY_RESORTS : payload;
+      if (resolved !== EMPTY_RESORTS) {
+        markImmutableJsonPayload(resolved);
+      }
+      if (REGION_QUERY_CACHE.size < MAX_REGION_QUERY_CACHE_ENTRIES) {
+        REGION_QUERY_CACHE.set(cacheKey, resolved);
+      }
+
       return respondWithConditionalJson({
         request,
         set,
-        payload: payload.length === 0 ? EMPTY_RESORTS : payload,
+        payload: resolved,
       });
     },
     {
