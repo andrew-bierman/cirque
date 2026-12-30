@@ -19,10 +19,8 @@ from typing import Any, Sequence
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.biermancollective.cirque.app"
 WHATS_NEW = (
-    "Hourly charts now show the correct hours. If one data request fails, the rest of your "
-    "forecast data stays on screen instead of the whole app dropping to offline. "
-    "The map plots only resorts that have snow data, says when totals are unavailable, "
-    "keeps the selected pin's name visible, and its region follows your pan and zoom."
+    "Preferences now sync through iCloud on iPhone and iPad, so your saved choices "
+    "follow you between your devices."
 )
 
 
