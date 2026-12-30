@@ -212,6 +212,7 @@ class CirqueApiClientCoalescingTest {
                             .code(304)
                             .message("Not Modified")
                             .header("ETag", "\"alerts-v1\"")
+                            .body("".toResponseBody(null))
                             .build()
                     }
                     else -> Response.Builder()
