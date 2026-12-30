@@ -13,18 +13,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -34,6 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.CompareFilters
+import com.biermancollective.cirque.util.CompareRegionFilter
+import com.biermancollective.cirque.util.CompareSnowThreshold
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -52,8 +66,17 @@ fun CompareScreen(
     resortNames: Map<String, String> = emptyMap(),
     now: Long = rememberNow(),
 ) {
-    val sortedItems = remember(state.items, state.sortBy) {
-        sortCompareItems(state.items, state.sortBy)
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var regionFilter by rememberSaveable { mutableStateOf(CompareRegionFilter.ALL) }
+    var snowThreshold by rememberSaveable { mutableStateOf(CompareSnowThreshold.NONE) }
+
+    val hasLocalFilters = searchQuery.isNotBlank() ||
+        regionFilter != CompareRegionFilter.ALL ||
+        snowThreshold != CompareSnowThreshold.NONE
+
+    val sortedItems = remember(state.items, state.sortBy, searchQuery, regionFilter, snowThreshold) {
+        val filtered = CompareFilters.filter(state.items, searchQuery, regionFilter, snowThreshold)
+        sortCompareItems(filtered, state.sortBy)
     }
 
     PullToRefreshBox(
@@ -73,6 +96,7 @@ fun CompareScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
                             selected = !state.savedOnly,
@@ -86,6 +110,65 @@ fun CompareScreen(
                             label = { Text("Saved (${savedSlugs.size})") },
                             modifier = Modifier.semantics { contentDescription = "Show saved resorts only, ${savedSlugs.size} saved" },
                         )
+                        if (hasLocalFilters) {
+                            TextButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    regionFilter = CompareRegionFilter.ALL
+                                    snowThreshold = CompareSnowThreshold.NONE
+                                },
+                            ) {
+                                Text("Reset")
+                            }
+                        }
+                    }
+
+                    if (state.items.size > 1 || hasLocalFilters) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("compare_search_input"),
+                            placeholder = { Text("Filter resorts or regions…") },
+                            singleLine = true,
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear compare filter")
+                                    }
+                                }
+                            },
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CompareRegionFilter.entries.forEach { region ->
+                                FilterChip(
+                                    selected = regionFilter == region,
+                                    onClick = { regionFilter = region },
+                                    label = { Text(region.label) },
+                                    modifier = Modifier.semantics { contentDescription = "Filter region ${region.label}" },
+                                )
+                            }
+                            listOf(CompareSnowThreshold.MODERATE, CompareSnowThreshold.DEEP).forEach { threshold ->
+                                val selected = snowThreshold == threshold
+                                val label = threshold.label(unitSystem)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        snowThreshold = if (selected) CompareSnowThreshold.NONE else threshold
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.semantics { contentDescription = "Filter snowfall $label" },
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -146,24 +229,46 @@ fun CompareScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                text = if (state.savedOnly) {
-                                    "No saved resorts to compare"
-                                } else {
-                                    "No resorts available"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (state.savedOnly) {
-                                    "Bookmark resorts in Mountains to compare your personal lineup side-by-side."
-                                } else {
-                                    "Pull down to refresh resort comparison metrics."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (state.items.isNotEmpty() && hasLocalFilters) {
+                                Text(
+                                    text = "No matching resorts",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Adjust or reset your search, region, or 48h snowfall filter.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        regionFilter = CompareRegionFilter.ALL
+                                        snowThreshold = CompareSnowThreshold.NONE
+                                    },
+                                ) {
+                                    Text("Reset filters")
+                                }
+                            } else {
+                                Text(
+                                    text = if (state.savedOnly) {
+                                        "No saved resorts to compare"
+                                    } else {
+                                        "No resorts available"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (state.savedOnly) {
+                                        "Bookmark resorts in Mountains to compare your personal lineup side-by-side."
+                                    } else {
+                                        "Pull down to refresh resort comparison metrics."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
