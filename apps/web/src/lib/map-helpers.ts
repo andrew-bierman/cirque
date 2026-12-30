@@ -90,7 +90,11 @@ export function terrainElevationM(
 }
 export const DEFAULT_SNOWLINE_M = 2400;
 
+const HTML_ESCAPE_RE = /[&<>"']/;
+const EN_US_INTEGER_FORMAT = new Intl.NumberFormat("en-US");
+
 export function escapeHtml(raw: string): string {
+  if (!HTML_ESCAPE_RE.test(raw)) return raw;
   return raw
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -170,17 +174,47 @@ export function rankMapStormLeaders(
   limit = 5,
 ): MapStormLeader[] {
   const maxItems = Math.max(0, Math.trunc(limit));
-  if (maxItems === 0) return [];
-  return sortFallbackPinsByStorm(pins, preset, snowWindow)
-    .slice(0, maxItems)
-    .map((pin) => ({
+  if (maxItems === 0 || pins.length === 0) return [];
+  let topPins: ResortPinDatum[];
+  if (maxItems <= 16 && maxItems < pins.length) {
+    topPins = [];
+    for (let i = 0; i < pins.length; i++) {
+      const pin = pins[i]!;
+      if (!matchesPreset(pin, preset)) continue;
+      if (
+        topPins.length === maxItems &&
+        comparePinsByStorm(pin, topPins[maxItems - 1]!, snowWindow) >= 0
+      ) {
+        continue;
+      }
+      let insertIdx = topPins.length;
+      while (
+        insertIdx > 0 &&
+        comparePinsByStorm(pin, topPins[insertIdx - 1]!, snowWindow) < 0
+      ) {
+        insertIdx -= 1;
+      }
+      topPins.splice(insertIdx, 0, pin);
+      if (topPins.length > maxItems) {
+        topPins.pop();
+      }
+    }
+  } else {
+    topPins = sortFallbackPinsByStorm(pins, preset, snowWindow).slice(0, maxItems);
+  }
+  const leaders = new Array<MapStormLeader>(topPins.length);
+  for (let i = 0; i < topPins.length; i++) {
+    const pin = topPins[i]!;
+    leaders[i] = {
       slug: pin.item.slug,
       name: pin.item.name,
       snowCm: getSnowCmForWindow(pin.item, snowWindow),
       powderScore: pin.item.powderScore,
       latitude: pin.latitude,
       longitude: pin.longitude,
-    }));
+    };
+  }
+  return leaders;
 }
 
 /** Steps a radar timeline frame index forward or backward with clean wrap-around. */
@@ -617,9 +651,9 @@ export function createSnowPinMarker({
 function formatDualElevation(elevationM: number, unit: UnitSystem): string {
   const roundedM = Math.round(elevationM);
   const roundedFt = Math.round(mToFt(roundedM));
-  return unit === "imperial"
-    ? `${roundedFt.toLocaleString("en-US")} ft / ${roundedM.toLocaleString("en-US")} m`
-    : `${roundedM.toLocaleString("en-US")} m / ${roundedFt.toLocaleString("en-US")} ft`;
+  const mStr = EN_US_INTEGER_FORMAT.format(roundedM);
+  const ftStr = EN_US_INTEGER_FORMAT.format(roundedFt);
+  return unit === "imperial" ? `${ftStr} ft / ${mStr} m` : `${mStr} m / ${ftStr} ft`;
 }
 
 function createInspectorRow(label: string): { row: HTMLDivElement; valueEl: HTMLDivElement } {

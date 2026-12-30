@@ -67,6 +67,9 @@ const MAX_LABEL_LENGTH = {
   country: MAX_COUNTRY_LENGTH,
 } as const;
 
+const MAX_VALID_TIMEZONE_CACHE_ENTRIES = 128;
+const validTimezoneCache = new Map<string, boolean>();
+
 function isValidPointTimezone(timezone: string): boolean {
   if (timezone === "auto") {
     return true;
@@ -74,12 +77,26 @@ function isValidPointTimezone(timezone: string): boolean {
   if (timezone.length === 0 || timezone.length > MAX_TIMEZONE_LENGTH) {
     return false;
   }
+  const cached = validTimezoneCache.get(timezone);
+  if (cached !== undefined) {
+    validTimezoneCache.delete(timezone);
+    validTimezoneCache.set(timezone, cached);
+    return cached;
+  }
+  let valid: boolean;
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: timezone });
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  while (validTimezoneCache.size >= MAX_VALID_TIMEZONE_CACHE_ENTRIES) {
+    const oldestKey = validTimezoneCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    validTimezoneCache.delete(oldestKey);
+  }
+  validTimezoneCache.set(timezone, valid);
+  return valid;
 }
 
 export function validateCirqueSearch(

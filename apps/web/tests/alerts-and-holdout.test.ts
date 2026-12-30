@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { WeatherAlert } from "@cirque/contracts";
 import {
   formatAlertCountdown,
+  formatAlertExpiry,
   sortWeatherAlertsBySeverity,
 } from "../src/lib/alerts-format";
 import {
@@ -53,6 +54,20 @@ describe("alerts-format", () => {
     expect(formatAlertCountdown(alert, Date.parse("2026-12-29T15:15:00Z"))).toBe("3h 15m left");
     expect(formatAlertCountdown(alert, Date.parse("2026-12-29T18:05:00Z"))).toBe("25m left");
     expect(formatAlertCountdown(alert, Date.parse("2026-12-29T19:00:00Z"))).toBeNull();
+  });
+
+  test("formatAlertExpiry formats valid timestamps using cached timezone formatters and falls back safely", () => {
+    expect(formatAlertExpiry("")).toBeNull();
+    expect(formatAlertExpiry("not-a-timestamp")).toBeNull();
+
+    const first = formatAlertExpiry("2026-12-29T20:30:00Z", "America/Denver");
+    const second = formatAlertExpiry("2026-12-29T20:30:00Z", "America/Denver");
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+
+    // Invalid timezone falls back to ISO prefix without throwing
+    expect(formatAlertExpiry("2026-12-29T20:30:00Z", "Not/A_Zone")).toBe("2026-12-29 20:30");
+    expect(formatAlertExpiry("2026-12-29T20:30:00Z", "Not/A_Zone")).toBe("2026-12-29 20:30");
   });
 });
 
