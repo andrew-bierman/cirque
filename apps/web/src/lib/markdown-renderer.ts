@@ -21,13 +21,27 @@ export interface StructuredPageDoc {
   data: Record<string, unknown>;
 }
 
+const PIPE_RE = /\|/g;
+const NEWLINE_RE = /\r?\n/g;
+const BACKTICK_RUN_RE = /`+/g;
+
 function escapeTableCell(cell: string): string {
-  return cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+  let out = cell;
+  if (out.includes("|")) {
+    out = out.replace(PIPE_RE, "\\|");
+  }
+  if (out.includes("\n") || out.includes("\r")) {
+    out = out.replace(NEWLINE_RE, " ");
+  }
+  return out.trim();
 }
 
 function codeFenceFor(content: string): string {
+  if (!content.includes("`")) {
+    return "```";
+  }
   let maxRun = 0;
-  for (const match of content.matchAll(/`+/g)) {
+  for (const match of content.matchAll(BACKTICK_RUN_RE)) {
     if (match[0].length > maxRun) {
       maxRun = match[0].length;
     }
@@ -54,16 +68,21 @@ function renderBlock(block: DocBlock): string {
             .join("\n")
         : "";
     case "table": {
-      if (block.headers.length === 0) return "";
-      const headerRow = `| ${block.headers.map(escapeTableCell).join(" | ")} |`;
-      const sepRow = `| ${block.headers.map(() => "---").join(" | ")} |`;
-      const bodyRows = block.rows.map((row) => {
-        const padded = block.headers.map((_, idx) =>
-          escapeTableCell(row[idx] ?? ""),
-        );
-        return `| ${padded.join(" | ")} |`;
-      });
-      return [headerRow, sepRow, ...bodyRows].join("\n");
+      const colCount = block.headers.length;
+      if (colCount === 0) return "";
+      const rows = new Array<string>(block.rows.length + 2);
+      rows[0] = `| ${block.headers.map(escapeTableCell).join(" | ")} |`;
+      rows[1] = `${"| --- ".repeat(colCount)}|`;
+      for (let r = 0; r < block.rows.length; r++) {
+        const row = block.rows[r]!;
+        let line = "| ";
+        for (let c = 0; c < colCount; c++) {
+          if (c > 0) line += " | ";
+          line += escapeTableCell(row[c] ?? "");
+        }
+        rows[r + 2] = `${line} |`;
+      }
+      return rows.join("\n");
     }
     case "code": {
       const lang = block.language ?? "";
