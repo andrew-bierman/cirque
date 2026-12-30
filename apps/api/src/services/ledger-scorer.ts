@@ -45,11 +45,14 @@ function resolveBandElevationM(resort: Resort, bandKey: string): number {
 interface OpenMeteoHourlySnowfall {
   timestampsMs: number[];
   snowfallCm: Array<number | null>;
+  isSorted: boolean;
 }
+
+const EXPLICIT_UTC_ZONE_RE = /([zZ]|[+-]\d{2}:\d{2})$/;
 
 function parseUtcTimestampMs(raw: unknown): number {
   if (typeof raw !== "string" || !raw) return Number.NaN;
-  const normalized = /([zZ]|[+-]\d{2}:\d{2})$/.test(raw) ? raw : `${raw}Z`;
+  const normalized = EXPLICIT_UTC_ZONE_RE.test(raw) ? raw : `${raw}Z`;
   return Date.parse(normalized);
 }
 
@@ -98,19 +101,45 @@ async function fetchOpenMeteoPastSnowfall(
     return null;
   }
 
-  const timestampsMs = hourly.time.map(parseUtcTimestampMs);
-  const snowfallCm = rawSnow.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null));
-  return { timestampsMs, snowfallCm };
+  const len = Math.min(hourly.time.length, rawSnow.length);
+  const timestampsMs = new Array<number>(len);
+  const snowfallCm = new Array<number | null>(len);
+  let isSorted = true;
+  let prevTs = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < len; i++) {
+    const ts = parseUtcTimestampMs(hourly.time[i]);
+    timestampsMs[i] = ts;
+    if (!Number.isFinite(ts) || ts < prevTs) {
+      isSorted = false;
+    } else {
+      prevTs = ts;
+    }
+    const v = rawSnow[i];
+    snowfallCm[i] = typeof v === "number" && Number.isFinite(v) ? v : null;
+  }
+  return { timestampsMs, snowfallCm, isSorted };
+}
+
+function lowerBoundTimestamp(timestampsMs: readonly number[], targetMs: number): number {
+  let lo = 0;
+  let hi = timestampsMs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (timestampsMs[mid]! < targetMs) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
 }
 
 function integrateWindowSnowfallCm(
   series: OpenMeteoHourlySnowfall,
-  targetWindowStart: string,
-  targetWindowEnd: string,
+  startMs: number,
+  endMs: number,
   horizonHours: number,
 ): number | null {
-  const startMs = Date.parse(targetWindowStart);
-  const endMs = Date.parse(targetWindowEnd);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
     return null;
   }
@@ -118,12 +147,24 @@ function integrateWindowSnowfallCm(
   let sum = 0;
   let matchedHours = 0;
   const len = Math.min(series.timestampsMs.length, series.snowfallCm.length);
-  for (let i = 0; i < len; i++) {
-    const ts = series.timestampsMs[i]!;
-    const snow = series.snowfallCm[i];
-    if (Number.isFinite(ts) && ts >= startMs && ts < endMs && snow !== null) {
-      sum += Math.max(0, snow);
-      matchedHours += 1;
+  if (series.isSorted) {
+    for (let i = lowerBoundTimestamp(series.timestampsMs, startMs); i < len; i++) {
+      const ts = series.timestampsMs[i]!;
+      if (ts >= endMs) break;
+      const snow = series.snowfallCm[i];
+      if (snow !== null) {
+        sum += snow > 0 ? snow : 0;
+        matchedHours += 1;
+      }
+    }
+  } else {
+    for (let i = 0; i < len; i++) {
+      const ts = series.timestampsMs[i]!;
+      const snow = series.snowfallCm[i];
+      if (Number.isFinite(ts) && ts >= startMs && ts < endMs && snow !== null) {
+        sum += snow > 0 ? snow : 0;
+        matchedHours += 1;
+      }
     }
   }
 
@@ -145,12 +186,12 @@ function buildScoreRow(
   nowIso: string,
 ): ScoreRow {
   const modelTotals = parseNumericRecord(row.modelTotalsJson);
-  const rawModelErrors = Object.fromEntries(
-    Object.entries(modelTotals).map(([modelId, total]) => [
-      modelId,
-      roundTo(total - observedSnowCm, 2),
-    ]),
-  );
+  const rawModelErrors: Record<string, number> = {};
+  for (const modelId in modelTotals) {
+    if (Object.hasOwn(modelTotals, modelId)) {
+      rawModelErrors[modelId] = roundTo(modelTotals[modelId]! - observedSnowCm, 2);
+    }
+  }
   return {
     id: `score:${row.id}`,
     ledgerId: row.id,
@@ -171,12 +212,24 @@ function buildScoreRow(
 }
 
 async function saveScores(db: ReturnType<typeof createDb>, scores: ScoreRow[]): Promise<void> {
-  for (let i = 0; i < scores.length; i += SCORES_PER_INSERT) {
+  if (scores.length === 0) return;
+  if (scores.length <= SCORES_PER_INSERT) {
     await db
       .insert(verificationScores)
-      .values(scores.slice(i, i + SCORES_PER_INSERT))
+      .values(scores)
       .onConflictDoNothing({ target: verificationScores.id });
+    return;
   }
+  const inserts: Promise<unknown>[] = [];
+  for (let i = 0; i < scores.length; i += SCORES_PER_INSERT) {
+    inserts.push(
+      db
+        .insert(verificationScores)
+        .values(scores.slice(i, i + SCORES_PER_INSERT))
+        .onConflictDoNothing({ target: verificationScores.id }),
+    );
+  }
+  await Promise.all(inserts);
 }
 
 async function scoreResortRows(
@@ -187,31 +240,35 @@ async function scoreResortRows(
 ): Promise<ScoreRow[]> {
   const nowIso = now.toISOString();
   const hours = 3600_000;
-  const earliestStartMs = Math.min(
-    now.getTime(),
-    ...rows.map((row) => Date.parse(row.targetWindowStart)).filter(Number.isFinite),
-  );
+  const parsedRows = new Array<{ row: LedgerRow; startMs: number; endMs: number }>(rows.length);
+  let earliestStartMs = now.getTime();
+  let latestEndMs = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const startMs = Date.parse(row.targetWindowStart);
+    const endMs = Date.parse(row.targetWindowEnd);
+    parsedRows[i] = { row, startMs, endMs };
+    if (Number.isFinite(startMs) && startMs < earliestStartMs) earliestStartMs = startMs;
+    if (Number.isFinite(endMs) && endMs > latestEndMs) latestEndMs = endMs;
+  }
+  if (latestEndMs < earliestStartMs) latestEndMs = earliestStartMs;
 
   if (!hasSnotelStation(resort)) {
     // No station to compare with: use Open-Meteo's own past hourly snowfall
     const pastDays = Math.ceil((now.getTime() - earliestStartMs) / (24 * hours)) + 1;
     const series = await fetchOpenMeteoPastSnowfall(resort, pastDays, fetchFn);
     if (!series) return [];
-    return rows.flatMap((row) => {
-      const observedSnowCm = integrateWindowSnowfallCm(
-        series,
-        row.targetWindowStart,
-        row.targetWindowEnd,
-        row.horizonHours,
-      );
-      return observedSnowCm === null ? [] : [buildScoreRow(row, observedSnowCm, null, nowIso)];
-    });
+    const scored: ScoreRow[] = [];
+    for (let i = 0; i < parsedRows.length; i++) {
+      const { row, startMs, endMs } = parsedRows[i]!;
+      const observedSnowCm = integrateWindowSnowfallCm(series, startMs, endMs, row.horizonHours);
+      if (observedSnowCm !== null) {
+        scored.push(buildScoreRow(row, observedSnowCm, null, nowIso));
+      }
+    }
+    return scored;
   }
 
-  const latestEndMs = Math.max(
-    earliestStartMs,
-    ...rows.map((row) => Date.parse(row.targetWindowEnd)).filter(Number.isFinite),
-  );
   const stationSeriesList = await fetchSnotelHourlySeries(resort, {
     beginDate: new Date(earliestStartMs - 24 * hours),
     endDate: new Date(Math.min(now.getTime(), latestEndMs + 24 * hours)),
@@ -219,24 +276,32 @@ async function scoreResortRows(
   });
   if (!stationSeriesList) return [];
 
-  return rows.flatMap((row) => {
-    const windowStartMs = Date.parse(row.targetWindowStart);
-    const windowEndMs = Date.parse(row.targetWindowEnd);
+  // Cache station distance order per elevation band instead of re-sorting on every ledger row.
+  const stationsByBandElev = new Map<number, typeof stationSeriesList>();
+  const scored: ScoreRow[] = [];
+  for (let i = 0; i < parsedRows.length; i++) {
+    const { row, startMs, endMs } = parsedRows[i]!;
     const bandElevationM = resolveBandElevationM(resort, row.bandKey);
-    const nearestFirst = [...stationSeriesList].sort(
-      (a, b) =>
-        Math.abs(a.station.elevationM - bandElevationM) -
-        Math.abs(b.station.elevationM - bandElevationM),
-    );
-    for (const { snwdCm, wteqMm } of nearestFirst) {
-      const depthChangeCm = computeWindowDepthDeltaCm(snwdCm, windowStartMs, windowEndMs);
-      if (depthChangeCm === null) continue;
-      const swe = findNearestSeriesValue(wteqMm, windowEndMs);
-      const sweMm = swe ? roundTo(Math.max(0, swe.value), 2) : null;
-      return [buildScoreRow(row, depthChangeCm, sweMm, nowIso)];
+    let nearestFirst = stationsByBandElev.get(bandElevationM);
+    if (!nearestFirst) {
+      nearestFirst = [...stationSeriesList].sort(
+        (a, b) =>
+          Math.abs(a.station.elevationM - bandElevationM) -
+          Math.abs(b.station.elevationM - bandElevationM),
+      );
+      stationsByBandElev.set(bandElevationM, nearestFirst);
     }
-    return [];
-  });
+    for (let s = 0; s < nearestFirst.length; s++) {
+      const { snwdCm, wteqMm } = nearestFirst[s]!;
+      const depthChangeCm = computeWindowDepthDeltaCm(snwdCm, startMs, endMs);
+      if (depthChangeCm === null) continue;
+      const swe = findNearestSeriesValue(wteqMm, endMs);
+      const sweMm = swe ? roundTo(Math.max(0, swe.value), 2) : null;
+      scored.push(buildScoreRow(row, depthChangeCm, sweMm, nowIso));
+      break;
+    }
+  }
+  return scored;
 }
 
 /**

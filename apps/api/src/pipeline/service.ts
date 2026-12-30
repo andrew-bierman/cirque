@@ -152,11 +152,15 @@ async function resolveForecastMiss(
     resolvedEdgeModels = pending;
   }
 
-  const resolvedCalibration: OnlineCalibrationProfile | undefined =
+  // Overlap D1 online calibration lookup with Open-Meteo fetch + R2 ML weights inside generateResortForecast.
+  const resolvedCalibration:
+    | OnlineCalibrationProfile
+    | Promise<OnlineCalibrationProfile | undefined>
+    | undefined =
     options?.calibration !== undefined
       ? (options.calibration ?? undefined)
       : env.DB && !isSyntheticPoint && hasSnotelStation(resort)
-        ? await getResortCalibrationProfile(env, resort.slug)
+        ? getResortCalibrationProfile(env, resort.slug)
         : undefined;
 
   let forecast: ForecastResponse;

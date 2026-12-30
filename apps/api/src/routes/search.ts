@@ -19,17 +19,22 @@ const MAX_SEARCH_QUERY_LENGTH = 100;
 const GEOCODING_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_GEOCODING_CACHE_ENTRIES = 256;
 
-interface IndexedCuratedSearchEntry {
+interface NormalizedSearchEntry {
   nameLower: string;
-  slugLower: string;
   regionLower: string;
+  countryLower: string;
   location: SearchLocationResult;
+}
+
+interface IndexedCuratedSearchEntry extends NormalizedSearchEntry {
+  slugLower: string;
 }
 
 const CURATED_SEARCH_INDEX: readonly IndexedCuratedSearchEntry[] = RESORTS_CATALOG.map((resort) => ({
   nameLower: resort.name.toLowerCase(),
   slugLower: resort.slug.toLowerCase(),
   regionLower: resort.region.toLowerCase(),
+  countryLower: resort.country.toLowerCase(),
   location: SearchLocationResultSchema.parse({
     slug: resort.slug,
     name: resort.name,
@@ -127,30 +132,38 @@ function firstText(...values: unknown[]): string | undefined {
   return undefined;
 }
 
+function normalizeSearchEntry(location: SearchLocationResult): NormalizedSearchEntry {
+  return {
+    nameLower: location.name.toLowerCase(),
+    regionLower: location.region.toLowerCase(),
+    countryLower: location.country.toLowerCase(),
+    location,
+  };
+}
+
 function isDuplicateLocation(
-  existing: SearchLocationResult,
-  candidate: SearchLocationResult,
+  existing: NormalizedSearchEntry,
+  candidate: NormalizedSearchEntry,
 ): boolean {
-  const dLat = Math.abs(existing.latitude - candidate.latitude);
-  const dLon = Math.abs(existing.longitude - candidate.longitude);
+  const dLat = Math.abs(existing.location.latitude - candidate.location.latitude);
+  const dLon = Math.abs(existing.location.longitude - candidate.location.longitude);
   if (dLat < 0.05 && dLon < 0.05) {
     return true;
   }
 
-  const existingName = existing.name.toLowerCase();
-  const candidateName = candidate.name.toLowerCase();
   if (
     dLat < 0.15 &&
     dLon < 0.15 &&
-    (existingName.includes(candidateName) || candidateName.includes(existingName))
+    (existing.nameLower.includes(candidate.nameLower) ||
+      candidate.nameLower.includes(existing.nameLower))
   ) {
     return true;
   }
 
   return (
-    existingName === candidateName &&
-    existing.region.toLowerCase() === candidate.region.toLowerCase() &&
-    existing.country.toLowerCase() === candidate.country.toLowerCase()
+    existing.nameLower === candidate.nameLower &&
+    existing.regionLower === candidate.regionLower &&
+    existing.countryLower === candidate.countryLower
   );
 }
 
@@ -210,10 +223,13 @@ async function fetchGeocodingLocations(params: {
         if (edgeMatch) {
           const edgeJson = (await edgeMatch.json()) as unknown;
           if (Array.isArray(edgeJson)) {
-            const locations = edgeJson
-              .map((item) => SearchLocationResultSchema.safeParse(item))
-              .filter((parsed): parsed is { success: true; data: SearchLocationResult } => parsed.success)
-              .map((parsed) => parsed.data);
+            const locations: SearchLocationResult[] = [];
+            for (let i = 0; i < edgeJson.length; i++) {
+              const parsed = SearchLocationResultSchema.safeParse(edgeJson[i]);
+              if (parsed.success) {
+                locations.push(parsed.data);
+              }
+            }
             setBoundedGeocodingCacheEntry(
               memCache,
               queryLower,
@@ -319,6 +335,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
       }
 
       const queryLower = q.toLowerCase();
+      const matchedEntries: NormalizedSearchEntry[] = [];
       const results: SearchLocationResult[] = [];
       for (const item of CURATED_SEARCH_INDEX) {
         if (
@@ -326,6 +343,7 @@ export function createSearchRouter(deps?: RuntimeDeps) {
           item.slugLower.includes(queryLower) ||
           item.regionLower.includes(queryLower)
         ) {
+          matchedEntries.push(item);
           results.push(item.location);
         }
       }
@@ -353,9 +371,18 @@ export function createSearchRouter(deps?: RuntimeDeps) {
         return results;
       }
 
-      for (const candidate of outcome.locations) {
-        if (results.some((existing) => isDuplicateLocation(existing, candidate))) continue;
-        results.push(candidate);
+      for (let i = 0; i < outcome.locations.length; i++) {
+        const normalizedCandidate = normalizeSearchEntry(outcome.locations[i]!);
+        let duplicate = false;
+        for (let j = 0; j < matchedEntries.length; j++) {
+          if (isDuplicateLocation(matchedEntries[j]!, normalizedCandidate)) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) continue;
+        matchedEntries.push(normalizedCandidate);
+        results.push(normalizedCandidate.location);
       }
 
       return respondWithConditionalJson({
