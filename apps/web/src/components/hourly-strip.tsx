@@ -14,15 +14,20 @@ import {
   type HourlyDaySummary,
   deriveHourlyDays,
   getHorizonHours,
-  getLocalDateKey,
   sliceHourlyBySelection,
 } from "@/lib/hourly";
+import {
+  buildHourlyGlobalIndex,
+  buildHourlySliceMetrics,
+  findActiveWaveIdByIndex,
+  resolveHighlightJumpTarget,
+} from "@/lib/hourly-strip-metrics";
 import { type StormWave, extractStormWaves } from "@/lib/storm-intelligence";
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { HourlyHighlights, HourlyPoint } from "@cirque/contracts";
 import { X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type { HourlyMetricLens };
 
@@ -37,7 +42,29 @@ export interface HourlyStripProps {
   onSelectDate?: (date: string | null) => void;
 }
 
-function HourlyStripHeader({
+function scrollHourCardIntoView(
+  container: HTMLDivElement | null,
+  time: string,
+  options: { focus?: boolean; inline?: ScrollLogicalPosition } = {},
+): boolean {
+  const btn = container?.querySelector<HTMLButtonElement>(
+    `[data-hour-time="${CSS.escape(time)}"]`,
+  );
+  if (!btn) {
+    return false;
+  }
+  if (options.focus) {
+    btn.focus({ preventScroll: true });
+  }
+  btn.scrollIntoView({
+    behavior: preferredScrollBehavior(),
+    block: "nearest",
+    inline: options.inline ?? "nearest",
+  });
+  return true;
+}
+
+const HourlyStripHeader = memo(function HourlyStripHeader({
   activeDaySummary,
   horizon,
   sliceLength,
@@ -46,8 +73,10 @@ function HourlyStripHeader({
   timezone,
   unit,
   selectedDate,
+  selectedHourTime,
   onSelectDate,
   onSelectHorizon,
+  onJumpToHour,
 }: {
   activeDaySummary: HourlyDaySummary | undefined;
   horizon: ForecastHorizon;
@@ -57,8 +86,10 @@ function HourlyStripHeader({
   timezone: string;
   unit: UnitSystem;
   selectedDate: string | null;
+  selectedHourTime: string | null;
   onSelectDate: (date: string | null) => void;
   onSelectHorizon: (next: ForecastHorizon) => void;
+  onJumpToHour: (time: string) => void;
 }) {
   return (
     <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
@@ -89,6 +120,8 @@ function HourlyStripHeader({
             hourlyHighlights={hourlyHighlights}
             timezone={timezone}
             unit={unit}
+            selectedHourTime={selectedHourTime}
+            onJumpToHour={onJumpToHour}
           />
         )}
       </div>
@@ -126,21 +159,7 @@ function HourlyStripHeader({
       </div>
     </CardHeader>
   );
-}
-
-function findActiveWaveId(
-  hourly: readonly HourlyPoint[],
-  inspectedPoint: HourlyPoint | undefined,
-  stormWaves: readonly StormWave[],
-): string | null {
-  if (!inspectedPoint || stormWaves.length === 0) return null;
-  const globalIdx = hourly.findIndex((pt) => pt.time === inspectedPoint.time);
-  if (globalIdx === -1) return null;
-  const match = stormWaves.find(
-    (wave) => globalIdx >= wave.startIndex && globalIdx <= wave.endIndex,
-  );
-  return match?.id ?? null;
-}
+});
 
 export function HourlyStrip({
   hourly,
@@ -164,28 +183,38 @@ export function HourlyStrip({
   const selectedDate =
     controlledSelectedDate !== undefined ? controlledSelectedDate : internalSelectedDate;
 
-  const applyHorizon = (next: ForecastHorizon) => {
-    if (onHorizonChange) {
-      onHorizonChange(next);
-    } else {
-      setInternalHorizon(next);
-    }
-  };
+  const applyHorizon = useCallback(
+    (next: ForecastHorizon) => {
+      if (onHorizonChange) {
+        onHorizonChange(next);
+      } else {
+        setInternalHorizon(next);
+      }
+    },
+    [onHorizonChange],
+  );
 
-  const setSelectedDate = (next: string | null) => {
-    if (onSelectDate) {
-      onSelectDate(next);
-    } else {
-      setInternalSelectedDate(next);
-    }
-  };
+  const setSelectedDate = useCallback(
+    (next: string | null) => {
+      if (onSelectDate) {
+        onSelectDate(next);
+      } else {
+        setInternalSelectedDate(next);
+      }
+    },
+    [onSelectDate],
+  );
 
-  const setHorizon = (next: ForecastHorizon) => {
-    applyHorizon(next);
-    setSelectedDate(null);
-  };
+  const setHorizon = useCallback(
+    (next: ForecastHorizon) => {
+      applyHorizon(next);
+      setSelectedDate(null);
+    },
+    [applyHorizon, setSelectedDate],
+  );
 
   const days = useMemo(() => deriveHourlyDays(hourly, timezone), [hourly, timezone]);
+  const globalIndexByTime = useMemo(() => buildHourlyGlobalIndex(hourly), [hourly]);
   const stormWaves = useMemo(() => extractStormWaves(hourly, timezone), [hourly, timezone]);
   const peakWaveTimes = useMemo(
     () => new Set(stormWaves.map((wave) => wave.peakTime)),
@@ -200,109 +229,128 @@ export function HourlyStrip({
     [hourly, timezone, horizon, selectedDate],
   );
 
-  const cumulativeSnowCm = useMemo(() => {
-    let running = 0;
-    return slice.map((pt) => {
-      running += pt.snowfallCm;
-      return running;
-    });
-  }, [slice]);
-
-  // Day-boundary tags depend only on the slice, not on the selected hour; compute once per slice.
-  const dayTags = useMemo(() => {
-    let prevKey: string | null = null;
-    return slice.map((pt) => {
-      const key = getLocalDateKey(pt.time, timezone);
-      const tag = prevKey !== null && key !== prevKey ? dayLabelByDate.get(key) : undefined;
-      prevKey = key;
-      return tag;
-    });
-  }, [slice, timezone, dayLabelByDate]);
-
-  const maxSnow = Math.max(0.5, ...slice.map((h) => h.snowfallCm));
-  const totalSliceSnowCm = cumulativeSnowCm[cumulativeSnowCm.length - 1] ?? 0;
+  const sliceMetrics = useMemo(
+    () => buildHourlySliceMetrics(slice, timezone, dayLabelByDate),
+    [slice, timezone, dayLabelByDate],
+  );
+  const { cumulativeSnowCm, dayTags, maxSnow, totalSliceSnowCm, indexByTime } = sliceMetrics;
 
   const effectiveSelectedHourTime = useMemo(() => {
     if (slice.length === 0) return null;
-    if (selectedHourTime && slice.some((pt) => pt.time === selectedHourTime)) {
+    if (selectedHourTime && indexByTime.has(selectedHourTime)) {
       return selectedHourTime;
     }
     return slice[0]?.time ?? null;
-  }, [selectedHourTime, slice]);
+  }, [selectedHourTime, slice, indexByTime]);
 
-  // Scroll strip back to start when horizon/day changes, unless jumping to a storm wave peak.
+  // Reset horizontal scroll only when the visible window (horizon/day) changes — never when
+  // clicking an hour card inside the current slice — and honor pending storm/peak jump targets.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const targetHour = pendingScrollHourRef.current;
     if (targetHour) {
       pendingScrollHourRef.current = null;
-      const btn = el.querySelector<HTMLButtonElement>(
-        `[data-hour-time="${CSS.escape(targetHour)}"]`,
-      );
-      if (btn) {
-        btn.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "center" });
+      if (scrollHourCardIntoView(el, targetHour, { inline: "center" })) {
         return;
       }
     }
     el.scrollTo({ left: 0, behavior: preferredScrollBehavior() });
-  }, [horizon, selectedDate, effectiveSelectedHourTime]);
+  }, [horizon, selectedDate]);
 
-  const activeDaySummary = selectedDate
-    ? days.find((d) => d.date === selectedDate)
-    : undefined;
-  const activeIndex = Math.max(
-    0,
-    slice.findIndex((pt) => pt.time === effectiveSelectedHourTime),
+  const activeDaySummary = useMemo(
+    () => (selectedDate ? days.find((d) => d.date === selectedDate) : undefined),
+    [days, selectedDate],
   );
+  const activeIndex = effectiveSelectedHourTime
+    ? (indexByTime.get(effectiveSelectedHourTime) ?? 0)
+    : 0;
   const inspectedPoint = slice[activeIndex] ?? slice[0];
   const inspectedCumulCm = cumulativeSnowCm[activeIndex] ?? 0;
   const activeWaveId = useMemo(
-    () => findActiveWaveId(hourly, inspectedPoint, stormWaves),
-    [hourly, inspectedPoint, stormWaves],
+    () => findActiveWaveIdByIndex(globalIndexByTime, inspectedPoint?.time, stormWaves),
+    [globalIndexByTime, inspectedPoint?.time, stormWaves],
   );
 
-  const handleSelectWave = (wave: StormWave) => {
-    pendingScrollHourRef.current = wave.peakTime;
-    setSelectedHourTime(wave.peakTime);
+  const handleSelectWave = useCallback(
+    (wave: StormWave) => {
+      pendingScrollHourRef.current = wave.peakTime;
+      setSelectedHourTime(wave.peakTime);
 
-    const neededHours = getHorizonHours(wave.requiredHorizon);
-    const currentHours = getHorizonHours(horizon);
-    if (selectedDate !== null || currentHours < neededHours) {
-      applyHorizon(currentHours >= neededHours ? horizon : wave.requiredHorizon);
-      setSelectedDate(null);
-      return;
-    }
-    const btn = scrollRef.current?.querySelector<HTMLButtonElement>(
-      `[data-hour-time="${CSS.escape(wave.peakTime)}"]`,
-    );
-    if (btn) {
-      pendingScrollHourRef.current = null;
-      btn.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "center" });
-    }
-  };
+      const neededHours = getHorizonHours(wave.requiredHorizon);
+      const currentHours = getHorizonHours(horizon);
+      if (selectedDate !== null || currentHours < neededHours) {
+        if (currentHours < neededHours) {
+          applyHorizon(wave.requiredHorizon);
+        }
+        if (selectedDate !== null) {
+          setSelectedDate(null);
+        }
+        return;
+      }
+      if (scrollHourCardIntoView(scrollRef.current, wave.peakTime, { inline: "center" })) {
+        pendingScrollHourRef.current = null;
+      }
+    },
+    [horizon, selectedDate, applyHorizon, setSelectedDate],
+  );
 
-  const scrollByStep = (direction: -1 | 1) => {
+  const handleJumpToHour = useCallback(
+    (targetTime: string) => {
+      const resolution = resolveHighlightJumpTarget(
+        globalIndexByTime,
+        targetTime,
+        horizon,
+        selectedDate,
+        indexByTime,
+      );
+      if (!resolution.found) {
+        return;
+      }
+      setSelectedHourTime(targetTime);
+      if (!resolution.needsViewChange) {
+        scrollHourCardIntoView(scrollRef.current, targetTime, { inline: "center" });
+        return;
+      }
+      pendingScrollHourRef.current = targetTime;
+      if (resolution.nextHorizon !== horizon) {
+        applyHorizon(resolution.nextHorizon);
+      }
+      if (resolution.clearSelectedDate) {
+        setSelectedDate(null);
+      }
+    },
+    [globalIndexByTime, horizon, selectedDate, indexByTime, applyHorizon, setSelectedDate],
+  );
+
+  const scrollByStep = useCallback((direction: -1 | 1) => {
     const el = scrollRef.current;
     if (!el) return;
     const distance = Math.max(240, Math.round(el.clientWidth * 0.72));
     el.scrollBy({ left: direction * distance, behavior: preferredScrollBehavior() });
-  };
+  }, []);
 
-  const handleStripKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (delta === 0) return;
-    e.preventDefault();
-    const targetIdx = Math.max(0, Math.min(slice.length - 1, activeIndex + delta));
-    const targetPt = slice[targetIdx];
-    if (!targetPt) return;
-    setSelectedHourTime(targetPt.time);
-    const btn = scrollRef.current?.querySelector<HTMLButtonElement>(
-      `[data-hour-time="${CSS.escape(targetPt.time)}"]`,
-    );
-    btn?.focus({ preventScroll: true });
-    btn?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "nearest", inline: "nearest" });
-  };
+  const handleStripKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>) => {
+      let targetIdx: number | null = null;
+      if (e.key === "ArrowRight") {
+        targetIdx = Math.min(slice.length - 1, activeIndex + 1);
+      } else if (e.key === "ArrowLeft") {
+        targetIdx = Math.max(0, activeIndex - 1);
+      } else if (e.key === "Home") {
+        targetIdx = 0;
+      } else if (e.key === "End") {
+        targetIdx = slice.length - 1;
+      }
+      if (targetIdx === null) return;
+      e.preventDefault();
+      const targetPt = slice[targetIdx];
+      if (!targetPt) return;
+      setSelectedHourTime(targetPt.time);
+      scrollHourCardIntoView(scrollRef.current, targetPt.time, { focus: true });
+    },
+    [slice, activeIndex],
+  );
 
   const firstTime = hourly[0]?.time;
 
@@ -317,8 +365,10 @@ export function HourlyStrip({
         timezone={timezone}
         unit={unit}
         selectedDate={selectedDate}
+        selectedHourTime={inspectedPoint?.time ?? null}
         onSelectDate={setSelectedDate}
         onSelectHorizon={setHorizon}
+        onJumpToHour={handleJumpToHour}
       />
 
       <CardContent className="space-y-3 pt-0 pb-4">
@@ -346,26 +396,22 @@ export function HourlyStrip({
           aria-label="Hourly forecast timeline"
           className="cirque-scroll flex gap-1.5 overflow-x-auto rounded-xl px-1 pb-1.5 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
         >
-          {slice.map((point, idx) => {
-            const isNow = point.time === firstTime;
-            const isSelected = point.time === inspectedPoint?.time;
-            return (
-              <HourlyHourCard
-                key={point.time}
-                point={point}
-                timezone={timezone}
-                unit={unit}
-                lens={lens}
-                maxSnow={maxSnow}
-                isNow={isNow}
-                isSelected={isSelected}
-                isPeakWaveHour={peakWaveTimes.has(point.time)}
-                dayTag={dayTags[idx]}
-                cumulCm={cumulativeSnowCm[idx] ?? 0}
-                onSelect={setSelectedHourTime}
-              />
-            );
-          })}
+          {slice.map((point, idx) => (
+            <HourlyHourCard
+              key={point.time}
+              point={point}
+              timezone={timezone}
+              unit={unit}
+              lens={lens}
+              maxSnow={maxSnow}
+              isNow={point.time === firstTime}
+              isSelected={point.time === inspectedPoint?.time}
+              isPeakWaveHour={peakWaveTimes.has(point.time)}
+              dayTag={dayTags[idx]}
+              cumulCm={cumulativeSnowCm[idx] ?? 0}
+              onSelect={setSelectedHourTime}
+            />
+          ))}
         </div>
 
         {inspectedPoint && (

@@ -45,6 +45,12 @@ export interface FetchClientOptions {
   allowFixtureFallback?: boolean;
   isProd?: boolean;
   signal?: AbortSignal;
+  /**
+   * Coalesce concurrent identical GET requests sharing the same URL and fetch implementation.
+   * Defaults to `true` in browser runtimes and `false` during SSR so server isolates never
+   * share in-flight I/O across requests.
+   */
+  coalesce?: boolean;
 }
 
 export interface ApiResult<T> {
@@ -174,8 +180,19 @@ interface EtagCacheEntry {
   unavailableSlugs?: string[];
 }
 
+interface RawJsonResponse<T> {
+  data: T;
+  unavailableSlugs?: string[];
+}
+
+interface InFlightJsonEntry {
+  controller: AbortController;
+  promise: Promise<RawJsonResponse<unknown>>;
+  activeCallers: number;
+}
+
 let apiEtagCaches = new WeakMap<object, Map<string, EtagCacheEntry>>();
-let apiInFlightGets = new WeakMap<object, Map<string, Promise<ApiResult<unknown>>>>();
+let apiInFlightGets = new WeakMap<object, Map<string, InFlightJsonEntry>>();
 
 export function clearApiClientCache(): void {
   apiEtagCaches = new WeakMap();
@@ -214,6 +231,166 @@ function parseUnavailableSlugs(headers: Headers): string[] | undefined {
   return slugs?.length ? slugs : undefined;
 }
 
+function abortErrorFromSignal(signal: AbortSignal): DOMException {
+  if (signal.reason instanceof DOMException && signal.reason.name === "AbortError") {
+    return signal.reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+async function executeRawJsonFetch<T>(
+  url: string,
+  fetchFn: typeof fetch,
+  etagCache: Map<string, EtagCacheEntry>,
+  signal: AbortSignal | undefined,
+): Promise<RawJsonResponse<T>> {
+  const cached = etagCache.get(url);
+  const headers: Record<string, string> = cached
+    ? { Accept: "application/json", "If-None-Match": cached.etag }
+    : { Accept: "application/json" };
+
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      headers,
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    const reason = err instanceof Error ? err.message : "Network request failed";
+    throw new ApiError(reason, { status: 0, url, isNetworkError: true });
+  }
+
+  if (response.status === 304) {
+    void response.body?.cancel()?.catch(() => {});
+    if (!cached) {
+      throw new ApiError("Received 304 Not Modified without a cached response", {
+        status: 304,
+        url,
+        isNetworkError: false,
+      });
+    }
+    const refreshedEtag = response.headers.get("ETag")?.trim() || cached.etag;
+    const refreshedSlugs =
+      response.headers.get(UNAVAILABLE_SLUGS_HEADER) !== null
+        ? parseUnavailableSlugs(response.headers)
+        : cached.unavailableSlugs;
+    if (hasNoStoreDirective(response.headers.get("Cache-Control"))) {
+      etagCache.delete(url);
+    } else {
+      setBoundedEtagEntry(etagCache, url, {
+        etag: refreshedEtag,
+        data: cached.data,
+        unavailableSlugs: refreshedSlugs,
+      });
+    }
+    return {
+      data: cached.data as T,
+      ...(refreshedSlugs?.length ? { unavailableSlugs: refreshedSlugs } : {}),
+    };
+  }
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(response);
+    throw new ApiError(message, {
+      status: response.status,
+      url,
+      isNetworkError: false,
+    });
+  }
+
+  const data = (await response.json()) as T;
+  const unavailableSlugs = parseUnavailableSlugs(response.headers);
+  const etag = response.headers.get("ETag")?.trim();
+  const noStore = hasNoStoreDirective(response.headers.get("Cache-Control"));
+  if (etag && !noStore) {
+    setBoundedEtagEntry(etagCache, url, { etag, data, unavailableSlugs });
+  } else if (noStore) {
+    etagCache.delete(url);
+  }
+
+  return { data, ...(unavailableSlugs?.length ? { unavailableSlugs } : {}) };
+}
+
+function awaitCoalescedJsonFetch<T>(
+  url: string,
+  fetchFn: typeof fetch,
+  etagCache: Map<string, EtagCacheEntry>,
+  callerSignal: AbortSignal | undefined,
+): Promise<RawJsonResponse<T>> {
+  if (callerSignal?.aborted) {
+    return Promise.reject(abortErrorFromSignal(callerSignal));
+  }
+
+  const inFlight = getScopedStore(apiInFlightGets, fetchFn);
+  let entry = inFlight.get(url);
+  if (!entry) {
+    const controller = new AbortController();
+    const created: InFlightJsonEntry = {
+      controller,
+      promise: Promise.resolve({ data: undefined }),
+      activeCallers: 0,
+    };
+    created.promise = executeRawJsonFetch<unknown>(url, fetchFn, etagCache, controller.signal).finally(
+      () => {
+        if (inFlight.get(url) === created) {
+          inFlight.delete(url);
+        }
+      },
+    );
+    inFlight.set(url, created);
+    entry = created;
+  }
+
+  entry.activeCallers += 1;
+
+  return new Promise<RawJsonResponse<T>>((resolve, reject) => {
+    let settled = false;
+
+    const release = (): boolean => {
+      if (settled) {
+        return false;
+      }
+      settled = true;
+      callerSignal?.removeEventListener("abort", onAbort);
+      entry.activeCallers = Math.max(0, entry.activeCallers - 1);
+      return true;
+    };
+
+    const onAbort = () => {
+      if (!release()) {
+        return;
+      }
+      if (entry.activeCallers === 0) {
+        if (inFlight.get(url) === entry) {
+          inFlight.delete(url);
+        }
+        entry.controller.abort();
+      }
+      reject(abortErrorFromSignal(callerSignal!));
+    };
+
+    callerSignal?.addEventListener("abort", onAbort, { once: true });
+
+    entry.promise.then(
+      (result) => {
+        if (!release()) {
+          return;
+        }
+        resolve(result as RawJsonResponse<T>);
+      },
+      (err) => {
+        if (!release()) {
+          return;
+        }
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function requestJson<T>(
   path: string,
   options: FetchClientOptions & { fallback?: () => T } = {},
@@ -225,100 +402,32 @@ export async function requestJson<T>(
   const fetchFn = options.fetchImpl ?? fetch;
   const canFallback = options.allowFixtureFallback ?? !isProd;
   const etagCache = getScopedStore(apiEtagCaches, fetchFn);
-  const canCoalesce = options.signal === undefined;
+  // In the browser, coalesce concurrent GETs even when callers pass an AbortSignal (e.g. TanStack
+  // Query). Outside the browser (Cloudflare Workers SSR), never coalesce on the global fetch so
+  // concurrent SSR requests never share cross-request I/O.
+  const shouldCoalesce =
+    options.coalesce ??
+    (typeof window !== "undefined" ||
+      (options.signal === undefined && options.fetchImpl !== undefined));
 
-  const execute = async (): Promise<ApiResult<T>> => {
-    const cached = etagCache.get(url);
-    const headers: Record<string, string> = cached
-      ? { Accept: "application/json", "If-None-Match": cached.etag }
-      : { Accept: "application/json" };
-
-    let response: Response;
-    try {
-      response = await fetchFn(url, {
-        headers,
-        signal: options.signal,
-      });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        throw err;
-      }
-      if (canFallback && options.fallback) {
-        return { data: options.fallback(), fromFallback: true };
-      }
-      const reason = err instanceof Error ? err.message : "Network request failed";
-      throw new ApiError(reason, { status: 0, url, isNetworkError: true });
+  try {
+    const raw = shouldCoalesce
+      ? await awaitCoalescedJsonFetch<T>(url, fetchFn, etagCache, options.signal)
+      : await executeRawJsonFetch<T>(url, fetchFn, etagCache, options.signal);
+    return {
+      data: raw.data,
+      fromFallback: false,
+      ...(raw.unavailableSlugs?.length ? { unavailableSlugs: [...raw.unavailableSlugs] } : {}),
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
     }
-
-    if (response.status === 304) {
-      if (!cached) {
-        throw new ApiError("Received 304 Not Modified without a cached response", {
-          status: 304,
-          url,
-          isNetworkError: false,
-        });
-      }
-      const refreshedEtag = response.headers.get("ETag")?.trim() || cached.etag;
-      const refreshedSlugs =
-        response.headers.get(UNAVAILABLE_SLUGS_HEADER) !== null
-          ? parseUnavailableSlugs(response.headers)
-          : cached.unavailableSlugs;
-      if (hasNoStoreDirective(response.headers.get("Cache-Control"))) {
-        etagCache.delete(url);
-      } else {
-        setBoundedEtagEntry(etagCache, url, {
-          etag: refreshedEtag,
-          data: cached.data,
-          unavailableSlugs: refreshedSlugs,
-        });
-      }
-      return {
-        data: cached.data as T,
-        fromFallback: false,
-        ...(refreshedSlugs?.length ? { unavailableSlugs: refreshedSlugs } : {}),
-      };
+    if (err instanceof ApiError && err.isNetworkError && canFallback && options.fallback) {
+      return { data: options.fallback(), fromFallback: true };
     }
-
-    if (!response.ok) {
-      const message = await extractErrorMessage(response);
-      throw new ApiError(message, {
-        status: response.status,
-        url,
-        isNetworkError: false,
-      });
-    }
-
-    const data = (await response.json()) as T;
-    const unavailableSlugs = parseUnavailableSlugs(response.headers);
-    const etag = response.headers.get("ETag")?.trim();
-    const noStore = hasNoStoreDirective(response.headers.get("Cache-Control"));
-    if (etag && !noStore) {
-      setBoundedEtagEntry(etagCache, url, { etag, data, unavailableSlugs });
-    } else if (noStore) {
-      etagCache.delete(url);
-    }
-
-    return { data, fromFallback: false, ...(unavailableSlugs?.length ? { unavailableSlugs } : {}) };
-  };
-
-  if (!canCoalesce) {
-    return execute();
+    throw err;
   }
-
-  const inFlight = getScopedStore(apiInFlightGets, fetchFn);
-  const coalesceKey = `${canFallback && options.fallback ? "fb" : "strict"}:${url}`;
-  const existing = inFlight.get(coalesceKey);
-  if (existing) {
-    return existing as Promise<ApiResult<T>>;
-  }
-
-  const promise = execute().finally(() => {
-    if (inFlight.get(coalesceKey) === promise) {
-      inFlight.delete(coalesceKey);
-    }
-  });
-  inFlight.set(coalesceKey, promise as Promise<ApiResult<unknown>>);
-  return promise;
 }
 
 export async function fetchResorts(options?: FetchClientOptions): Promise<ApiResult<Resort[]>> {
