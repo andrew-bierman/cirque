@@ -1,6 +1,14 @@
 import { z } from "zod";
+export interface ObjectBucketObjectLike {
+  json(): Promise<unknown>;
+  size?: number;
+  etag?: string;
+  httpEtag?: string;
+  body?: { cancel?: () => Promise<unknown> } | null;
+}
+
 export interface ObjectBucketLike {
-  get(key: string): Promise<{ json(): Promise<unknown>; size?: number } | null>;
+  get(key: string): Promise<ObjectBucketObjectLike | null>;
 }
 
 import { clamp, computeSnowFraction, computeWetBulbTempC, roundTo } from "./physics";
@@ -338,10 +346,52 @@ function warnEdgeModel(event: string, fields: Record<string, unknown>): void {
   console.warn(`[edge-ml] ${event} ${JSON.stringify(fields)}`);
 }
 
+interface EtagCachedEdgeModel {
+  etag: string;
+  weights: CirqueEdgeModelWeights;
+}
+
+let inFlightEdgeModelReads = new WeakMap<
+  ObjectBucketLike,
+  Map<string, Promise<EdgeModelLoadResult>>
+>();
+let etagValidatedEdgeModels = new WeakMap<
+  ObjectBucketLike,
+  Map<string, EtagCachedEdgeModel>
+>();
+
+/** Clears isolate-local R2 edge-model coalescing and ETag-validated caches. */
+export function clearEdgeModelCaches(): void {
+  inFlightEdgeModelReads = new WeakMap();
+  etagValidatedEdgeModels = new WeakMap();
+}
+
+function getBucketMap<T>(
+  store: WeakMap<ObjectBucketLike, Map<string, T>>,
+  bucket: ObjectBucketLike,
+): Map<string, T> {
+  let map = store.get(bucket);
+  if (!map) {
+    map = new Map();
+    store.set(bucket, map);
+  }
+  return map;
+}
+
+function extractObjectEtag(obj: ObjectBucketObjectLike): string | null {
+  if (typeof obj.etag === "string" && obj.etag.length > 0) return obj.etag;
+  if (typeof obj.httpEtag === "string" && obj.httpEtag.length > 0) return obj.httpEtag;
+  return null;
+}
+
 /**
  * Reads and validates one weights object. Never throws: every failure is returned with a
  * reason, and everything except a plain missing key is logged, so a corrupt upload that
  * silently demotes the forecast to an older model or to physics leaves a trace.
+ *
+ * Concurrent loads for the same `(bucket, key)` coalesce into a single R2 read and parse,
+ * and objects carrying a matching R2 `etag`/`httpEtag` reuse the previously validated weights
+ * (preserving the compiled Float64Array MLP cache without re-running Zod over ~12k floats).
  */
 async function readEdgeModelByKey(
   bucket: ObjectBucketLike | undefined,
@@ -350,29 +400,63 @@ async function readEdgeModelByKey(
   if (!bucket) {
     return { weights: null, failure: "missing" };
   }
-  let failure: EdgeModelLoadFailure = "unreadable";
-  let detail: string;
-  try {
-    const obj = await bucket.get(key);
-    if (!obj) {
-      return { weights: null, failure: "missing" };
-    }
-    if (typeof obj.size === "number" && obj.size > MAX_EDGE_MODEL_BYTES) {
-      failure = "oversized";
-      detail = `${obj.size} bytes exceeds ${MAX_EDGE_MODEL_BYTES}`;
-    } else {
-      const parsed = parseCirqueEdgeModelWeights(await obj.json());
-      if (parsed.ok) {
-        return { weights: parsed.weights };
-      }
-      failure = "invalid";
-      detail = parsed.reason;
-    }
-  } catch (error) {
-    detail = describeError(error);
+
+  const bucketInFlight = getBucketMap(inFlightEdgeModelReads, bucket);
+  const existingFlight = bucketInFlight.get(key);
+  if (existingFlight) {
+    return existingFlight;
   }
-  warnEdgeModel("rejected weights", { key, failure, detail });
-  return { weights: null, failure, detail };
+
+  const loadPromise = (async (): Promise<EdgeModelLoadResult> => {
+    const etagCache = getBucketMap(etagValidatedEdgeModels, bucket);
+    let failure: EdgeModelLoadFailure = "unreadable";
+    let detail: string;
+    try {
+      const obj = await bucket.get(key);
+      if (!obj) {
+        etagCache.delete(key);
+        return { weights: null, failure: "missing" };
+      }
+      if (typeof obj.size === "number" && obj.size > MAX_EDGE_MODEL_BYTES) {
+        await obj.body?.cancel?.().catch(() => {});
+        etagCache.delete(key);
+        failure = "oversized";
+        detail = `${obj.size} bytes exceeds ${MAX_EDGE_MODEL_BYTES}`;
+      } else {
+        const rawEtag = extractObjectEtag(obj);
+        if (rawEtag) {
+          const cached = etagCache.get(key);
+          if (cached && cached.etag === rawEtag) {
+            await obj.body?.cancel?.().catch(() => {});
+            return { weights: cached.weights };
+          }
+        }
+        const parsed = parseCirqueEdgeModelWeights(await obj.json());
+        if (parsed.ok) {
+          if (rawEtag) {
+            etagCache.set(key, { etag: rawEtag, weights: parsed.weights });
+          } else {
+            etagCache.delete(key);
+          }
+          return { weights: parsed.weights };
+        }
+        etagCache.delete(key);
+        failure = "invalid";
+        detail = parsed.reason;
+      }
+    } catch (error) {
+      detail = describeError(error);
+    }
+    warnEdgeModel("rejected weights", { key, failure, detail });
+    return { weights: null, failure, detail };
+  })().finally(() => {
+    if (bucketInFlight.get(key) === loadPromise) {
+      bucketInFlight.delete(key);
+    }
+  });
+
+  bucketInFlight.set(key, loadPromise);
+  return loadPromise;
 }
 
 /** Reads shared by the fallback chains of one load, so no key is fetched or logged twice. */
@@ -518,13 +602,14 @@ export async function loadEdgeModelsForCountry(
   return { shortHorizon, multiHorizon };
 }
 
+const GELU_SQRT_2_OVER_PI = Math.sqrt(2 / Math.PI);
+
 function softplus(x: number): number {
   return x > 20 ? x : Math.log1p(Math.exp(x));
 }
 
 function gelu(x: number): number {
-  const c = Math.sqrt(2 / Math.PI);
-  return 0.5 * x * (1 + Math.tanh(c * (x + 0.044715 * x * x * x)));
+  return 0.5 * x * (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (x + 0.044715 * x * x * x)));
 }
 
 function layerNorm(vec: number[], weight?: number[], bias?: number[]): number[] {
@@ -546,14 +631,220 @@ function layerNorm(vec: number[], weight?: number[], bias?: number[]): number[] 
   return out;
 }
 
-/**
- * Pure-TypeScript forward pass for the calibrated monotonic PyTorch Quantile MLP.
- */
-export function evaluateQuantileMlp(
-  features: readonly number[],
+interface CompiledMlpLayer {
+  inDim: number;
+  outDim: number;
+  weights: Float64Array;
+  bias: Float64Array;
+  lnWeight: Float64Array | null;
+  lnBias: Float64Array | null;
+}
+
+interface CompiledQuantileMlp {
+  inputDim: number;
+  inputMean: Float64Array;
+  inputStdClamped: Float64Array;
+  pinMask: Uint8Array;
+  layers: CompiledMlpLayer[];
+  bufA: Float64Array;
+  bufB: Float64Array;
+}
+
+const compiledMlpCache = new WeakMap<QuantileMlpWeights, CompiledQuantileMlp | null>();
+
+function compileQuantileMlp(mlp: QuantileMlpWeights): CompiledQuantileMlp | null {
+  const cached = compiledMlpCache.get(mlp);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const inputDim = mlp.inputMean.length;
+  if (inputDim === 0 || mlp.inputStd.length !== inputDim || mlp.layers.length === 0) {
+    compiledMlpCache.set(mlp, null);
+    return null;
+  }
+
+  const inputMean = new Float64Array(inputDim);
+  const inputStdClamped = new Float64Array(inputDim);
+  const pinMask = new Uint8Array(inputDim);
+  for (let i = 0; i < inputDim; i++) {
+    inputMean[i] = mlp.inputMean[i]!;
+    const std = mlp.inputStd[i]!;
+    inputStdClamped[i] = Math.max(1e-6, std);
+    pinMask[i] = std <= EDGE_MLP_DEGENERATE_STD ? 1 : 0;
+  }
+
+  const layers: CompiledMlpLayer[] = [];
+  let maxWidth = inputDim;
+  let prevDim = inputDim;
+
+  for (let l = 0; l < mlp.layers.length; l++) {
+    const layer = mlp.layers[l]!;
+    const outDim = layer.weight.length;
+    if (outDim === 0 || layer.bias.length !== outDim) {
+      compiledMlpCache.set(mlp, null);
+      return null;
+    }
+
+    const weights = new Float64Array(outDim * prevDim);
+    for (let r = 0; r < outDim; r++) {
+      const row = layer.weight[r]!;
+      if (row.length !== prevDim) {
+        compiledMlpCache.set(mlp, null);
+        return null;
+      }
+      const offset = r * prevDim;
+      for (let c = 0; c < prevDim; c++) {
+        weights[offset + c] = row[c]!;
+      }
+    }
+
+    const bias = new Float64Array(outDim);
+    for (let r = 0; r < outDim; r++) {
+      bias[r] = layer.bias[r]!;
+    }
+
+    let lnWeight: Float64Array | null = null;
+    if (layer.lnWeight !== undefined) {
+      if (layer.lnWeight.length !== outDim) {
+        compiledMlpCache.set(mlp, null);
+        return null;
+      }
+      lnWeight = new Float64Array(outDim);
+      for (let r = 0; r < outDim; r++) lnWeight[r] = layer.lnWeight[r]!;
+    }
+
+    let lnBias: Float64Array | null = null;
+    if (layer.lnBias !== undefined) {
+      if (layer.lnBias.length !== outDim) {
+        compiledMlpCache.set(mlp, null);
+        return null;
+      }
+      lnBias = new Float64Array(outDim);
+      for (let r = 0; r < outDim; r++) lnBias[r] = layer.lnBias[r]!;
+    }
+
+    layers.push({ inDim: prevDim, outDim, weights, bias, lnWeight, lnBias });
+    if (outDim > maxWidth) maxWidth = outDim;
+    prevDim = outDim;
+  }
+
+  const compiled: CompiledQuantileMlp = {
+    inputDim,
+    inputMean,
+    inputStdClamped,
+    pinMask,
+    layers,
+    bufA: new Float64Array(maxWidth),
+    bufB: new Float64Array(maxWidth),
+  };
+  compiledMlpCache.set(mlp, compiled);
+  return compiled;
+}
+
+function finalizeQuantileMlpOutput(
+  out0: number,
+  out1: number,
+  out2: number,
+  features: readonly number[] | Float64Array,
   mlp: QuantileMlpWeights,
 ): { p10Cm: number; p50Cm: number; p90Cm: number } {
-  let x = features.map((v, i) => (v - mlp.inputMean[i]!) / Math.max(1e-6, mlp.inputStd[i]!));
+  const q10 = softplus(out0);
+  const q50 = q10 + softplus(out1);
+  const q90 = q50 + softplus(out2);
+  let lowerOffset = mlp.conformalOffsetCm;
+  let upperOffset = mlp.conformalOffsetCm;
+  if (mlp.mondrianConformal) {
+    const cond = features[mlp.mondrianConformal.featureIndex] ?? 0;
+    let bin = 0;
+    for (const edge of mlp.mondrianConformal.binEdges) {
+      if (cond >= edge) bin += 1;
+      else break;
+    }
+    const maxBin =
+      Math.min(
+        mlp.mondrianConformal.lowerOffsetsCm.length,
+        mlp.mondrianConformal.upperOffsetsCm.length,
+      ) - 1;
+    const clampedBin = Math.max(0, Math.min(maxBin, bin));
+    lowerOffset = mlp.mondrianConformal.lowerOffsetsCm[clampedBin] ?? lowerOffset;
+    upperOffset = mlp.mondrianConformal.upperOffsetsCm[clampedBin] ?? upperOffset;
+  }
+  const p50Cm = roundTo(Math.max(0, q50), 2);
+  const p10Cm = roundTo(clamp(q10 - lowerOffset, 0, p50Cm), 2);
+  const p90Cm = roundTo(Math.max(p50Cm, q90 + upperOffset), 2);
+  return { p10Cm, p50Cm, p90Cm };
+}
+
+/**
+ * Pure-TypeScript forward pass for the calibrated monotonic PyTorch Quantile MLP.
+ * Uses a lazily compiled contiguous Float64Array layout with reusable scratch buffers
+ * and fused in-place LayerNorm + GELU for zero-allocation Worker inference.
+ */
+export function evaluateQuantileMlp(
+  features: readonly number[] | Float64Array,
+  mlp: QuantileMlpWeights,
+): { p10Cm: number; p50Cm: number; p90Cm: number } {
+  const compiled = compileQuantileMlp(mlp);
+  if (compiled && features.length === compiled.inputDim) {
+    let src = compiled.bufA;
+    let dst = compiled.bufB;
+    const { inputDim, inputMean, inputStdClamped, layers } = compiled;
+    for (let i = 0; i < inputDim; i++) {
+      src[i] = (features[i]! - inputMean[i]!) / inputStdClamped[i]!;
+    }
+
+    const lastLayerIdx = layers.length - 1;
+    for (let l = 0; l <= lastLayerIdx; l++) {
+      const { inDim, outDim, weights, bias, lnWeight, lnBias } = layers[l]!;
+      for (let r = 0; r < outDim; r++) {
+        const offset = r * inDim;
+        let acc = bias[r]!;
+        for (let c = 0; c < inDim; c++) {
+          acc += weights[offset + c]! * src[c]!;
+        }
+        dst[r] = acc;
+      }
+
+      if (l < lastLayerIdx) {
+        let sum = 0;
+        for (let i = 0; i < outDim; i++) sum += dst[i]!;
+        const mean = sum / outDim;
+        let sq = 0;
+        for (let i = 0; i < outDim; i++) {
+          const d = dst[i]! - mean;
+          sq += d * d;
+        }
+        const invStd = 1 / Math.sqrt(sq / outDim + 1e-5);
+        for (let i = 0; i < outDim; i++) {
+          const norm = (dst[i]! - mean) * invStd;
+          const affine = norm * (lnWeight ? lnWeight[i]! : 1) + (lnBias ? lnBias[i]! : 0);
+          dst[i] =
+            0.5 *
+            affine *
+            (1 + Math.tanh(GELU_SQRT_2_OVER_PI * (affine + 0.044715 * affine * affine * affine)));
+        }
+      }
+
+      const prevSrc = src;
+      src = dst;
+      dst = prevSrc;
+    }
+
+    const outDim = layers[lastLayerIdx]!.outDim;
+    return finalizeQuantileMlpOutput(
+      outDim > 0 ? src[0]! : 0,
+      outDim > 1 ? src[1]! : 0,
+      outDim > 2 ? src[2]! : 0,
+      features,
+      mlp,
+    );
+  }
+
+  let x = Array.from(
+    features,
+    (v, i) => (v - mlp.inputMean[i]!) / Math.max(1e-6, mlp.inputStd[i]!),
+  );
   for (let l = 0; l < mlp.layers.length; l++) {
     const layer = mlp.layers[l]!;
     const out = new Array<number>(layer.bias.length);
@@ -571,30 +862,7 @@ export function evaluateQuantileMlp(
     }
   }
 
-  const q10 = softplus(x[0] ?? 0);
-  const q50 = q10 + softplus(x[1] ?? 0);
-  const q90 = q50 + softplus(x[2] ?? 0);
-  let lowerOffset = mlp.conformalOffsetCm;
-  let upperOffset = mlp.conformalOffsetCm;
-  if (mlp.mondrianConformal) {
-    const cond = features[mlp.mondrianConformal.featureIndex] ?? 0;
-    let bin = 0;
-    for (const edge of mlp.mondrianConformal.binEdges) {
-      if (cond >= edge) bin += 1;
-      else break;
-    }
-    const maxBin = Math.min(
-      mlp.mondrianConformal.lowerOffsetsCm.length,
-      mlp.mondrianConformal.upperOffsetsCm.length,
-    ) - 1;
-    const clampedBin = Math.max(0, Math.min(maxBin, bin));
-    lowerOffset = mlp.mondrianConformal.lowerOffsetsCm[clampedBin] ?? lowerOffset;
-    upperOffset = mlp.mondrianConformal.upperOffsetsCm[clampedBin] ?? upperOffset;
-  }
-  const p50Cm = roundTo(Math.max(0, q50), 2);
-  const p10Cm = roundTo(clamp(q10 - lowerOffset, 0, p50Cm), 2);
-  const p90Cm = roundTo(Math.max(p50Cm, q90 + upperOffset), 2);
-  return { p10Cm, p50Cm, p90Cm };
+  return finalizeQuantileMlpOutput(x[0] ?? 0, x[1] ?? 0, x[2] ?? 0, features, mlp);
 }
 
 function finiteOr(value: number | undefined, fallback: number): number {
@@ -615,15 +883,27 @@ function windwardAlignment(windDirDeg: number, aspectDeg: number): number {
 
 /**
  * Replaces features whose exported std marks them constant in training with the training
- * mean (z-score 0, exactly what the network saw for every training row). Without this a
- * resort slope of 24 against a training constant of 18 becomes a z-score of 6,000,000,
- * LayerNorm renormalises around it, and the quantiles stop depending on precipitation.
+ * mean (z-score 0, exactly what the network saw for every training row) in-place.
  */
-function pinUntrainedFeatures(features: number[], mlp: QuantileMlpWeights): number[] {
-  return features.map((value, i) =>
-    (mlp.inputStd[i] ?? 1) <= EDGE_MLP_DEGENERATE_STD ? (mlp.inputMean[i] ?? value) : value,
-  );
+function pinUntrainedFeaturesInPlace(features: Float64Array, mlp: QuantileMlpWeights): void {
+  const compiled = compileQuantileMlp(mlp);
+  if (compiled && compiled.inputDim === features.length) {
+    const { pinMask, inputMean } = compiled;
+    for (let i = 0; i < features.length; i++) {
+      if (pinMask[i]) {
+        features[i] = inputMean[i]!;
+      }
+    }
+    return;
+  }
+  for (let i = 0; i < features.length; i++) {
+    if ((mlp.inputStd[i] ?? 1) <= EDGE_MLP_DEGENERATE_STD) {
+      features[i] = mlp.inputMean[i] ?? features[i]!;
+    }
+  }
 }
+
+const SCRATCH_MLP_INPUT = new Float64Array(EDGE_MLP_INPUT_DIM);
 
 const nonFiniteMlpReported = new WeakSet<object>();
 
@@ -736,23 +1016,22 @@ export function evaluateCirqueEdgeModel(
       input.slopeDeg !== undefined && Number.isFinite(input.slopeDeg)
         ? clamp(input.slopeDeg, 0, 90)
         : 24;
-    const mlpVec = [
-      p10Swe,
-      rawPrecipMm,
-      p90Swe,
-      spreadMm,
-      tempC,
-      temp700,
-      dgzProximity,
-      windKph,
-      align,
-      elevAnom,
-      slopeDeg,
-      Math.sin(aspectRad),
-      Math.cos(aspectRad),
-      lakeFactor,
-    ];
-    const mlpOut = evaluateQuantileMlp(pinUntrainedFeatures(mlpVec, weights.mlp), weights.mlp);
+    SCRATCH_MLP_INPUT[0] = p10Swe;
+    SCRATCH_MLP_INPUT[1] = rawPrecipMm;
+    SCRATCH_MLP_INPUT[2] = p90Swe;
+    SCRATCH_MLP_INPUT[3] = spreadMm;
+    SCRATCH_MLP_INPUT[4] = tempC;
+    SCRATCH_MLP_INPUT[5] = temp700;
+    SCRATCH_MLP_INPUT[6] = dgzProximity;
+    SCRATCH_MLP_INPUT[7] = windKph;
+    SCRATCH_MLP_INPUT[8] = align;
+    SCRATCH_MLP_INPUT[9] = elevAnom;
+    SCRATCH_MLP_INPUT[10] = slopeDeg;
+    SCRATCH_MLP_INPUT[11] = Math.sin(aspectRad);
+    SCRATCH_MLP_INPUT[12] = Math.cos(aspectRad);
+    SCRATCH_MLP_INPUT[13] = lakeFactor;
+    pinUntrainedFeaturesInPlace(SCRATCH_MLP_INPUT, weights.mlp);
+    const mlpOut = evaluateQuantileMlp(SCRATCH_MLP_INPUT, weights.mlp);
     // Weights that bypassed schema validation, or that overflow in the forward pass, yield
     // NaN here. `Math.max(0, NaN)` is NaN, so fall through to the scalar SWE x SLR path
     // rather than emit a non-finite snowfall quantile.
