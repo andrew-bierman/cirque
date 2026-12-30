@@ -230,9 +230,21 @@ export function createUdotProvider(
                 : "no_qualified_keyless_feed",
             };
 
-      const combinedAlerts = [...events.alerts, ...nws.items].sort((a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt),
-      );
+      let combinedAlerts: TravelResult["alerts"]["items"];
+      if (events.alerts.length === 0) {
+        combinedAlerts = nws.items;
+      } else if (nws.items.length === 0) {
+        combinedAlerts =
+          events.alerts.length <= 1
+            ? events.alerts
+            : [...events.alerts].sort((a, b) =>
+                a.updatedAt > b.updatedAt ? -1 : a.updatedAt < b.updatedAt ? 1 : 0,
+              );
+      } else {
+        combinedAlerts = [...events.alerts, ...nws.items].sort((a, b) =>
+          a.updatedAt > b.updatedAt ? -1 : a.updatedAt < b.updatedAt ? 1 : 0,
+        );
+      }
       const latestAlertAt = combinedAlerts[0]?.updatedAt ?? null;
       const alerts: TravelResult["alerts"] =
         combinedAlerts.length > 0

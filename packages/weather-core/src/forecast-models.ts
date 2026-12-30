@@ -262,47 +262,70 @@ export interface BandHourModelOutput {
   temp700mbC: number | null;
 }
 
-function isWithinConus(lat: number, lon: number): boolean {
-  return lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66;
-}
-
-function resolveModelIdsForResort(resort: Resort): string[] {
-  const country = resort.country.toUpperCase();
-  if (country === "US" && isWithinConus(resort.latitude, resort.longitude)) {
-    return [
-      "ecmwf_ifs025",
-      "ncep_hrrr_conus",
-      "ncep_nbm_conus",
-      "gfs_seamless",
-    ];
-  }
-  if (country === "CA") {
-    return ["ecmwf_ifs025", "gem_seamless", "gfs_seamless", "icon_seamless"];
-  }
-  if (EUROPEAN_COUNTRIES.has(country)) {
-    return [
-      "ecmwf_ifs025",
-      "icon_seamless",
-      "meteofrance_seamless",
-      "gfs_seamless",
-    ];
-  }
-  if (country === "JP") {
-    return ["ecmwf_ifs025", "jma_seamless", "gfs_seamless", "icon_seamless"];
-  }
-  return ["ecmwf_ifs025", "icon_seamless", "gfs_seamless"];
-}
-
-export function selectModelsForResort(resort: Resort): OpenMeteoModelSpec[] {
-  const modelIds = resolveModelIdsForResort(resort);
+function buildNormalizedModelSpecs(
+  modelIds: readonly string[],
+): readonly OpenMeteoModelSpec[] {
   const selected = modelIds
     .map((id) => MODEL_SPECS_BY_ID.get(id))
     .filter((spec): spec is OpenMeteoModelSpec => spec !== undefined);
   const total = selected.reduce((sum, m) => sum + m.baseWeight, 0);
-  return selected.map((m) => ({
-    ...m,
-    baseWeight: m.baseWeight / total,
-  }));
+  return selected.map((m) =>
+    Object.freeze({
+      ...m,
+      baseWeight: m.baseWeight / total,
+    }),
+  );
+}
+
+const CONUS_MODELS = buildNormalizedModelSpecs([
+  "ecmwf_ifs025",
+  "ncep_hrrr_conus",
+  "ncep_nbm_conus",
+  "gfs_seamless",
+]);
+const CANADA_MODELS = buildNormalizedModelSpecs([
+  "ecmwf_ifs025",
+  "gem_seamless",
+  "gfs_seamless",
+  "icon_seamless",
+]);
+const EUROPE_MODELS = buildNormalizedModelSpecs([
+  "ecmwf_ifs025",
+  "icon_seamless",
+  "meteofrance_seamless",
+  "gfs_seamless",
+]);
+const JAPAN_MODELS = buildNormalizedModelSpecs([
+  "ecmwf_ifs025",
+  "jma_seamless",
+  "gfs_seamless",
+  "icon_seamless",
+]);
+const GLOBAL_MODELS = buildNormalizedModelSpecs([
+  "ecmwf_ifs025",
+  "icon_seamless",
+  "gfs_seamless",
+]);
+
+function isWithinConus(lat: number, lon: number): boolean {
+  return lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66;
+}
+
+export function selectModelsForResort(resort: Resort): OpenMeteoModelSpec[] {
+  const country = resort.country.toUpperCase();
+  if (country === "US" && isWithinConus(resort.latitude, resort.longitude)) {
+    return [...CONUS_MODELS];
+  }
+  if (country === "CA") {
+    return [...CANADA_MODELS];
+  }
+  if (EUROPEAN_COUNTRIES.has(country)) {
+    return [...EUROPE_MODELS];
+  }
+  if (country === "JP") {
+    return [...JAPAN_MODELS];
+  }
+  return [...GLOBAL_MODELS];
 }
 
 /**
@@ -398,6 +421,9 @@ export function weightedMeanAndStd(
   return { mean, std: Math.sqrt(Math.max(0, varSum / weightSum)) };
 }
 
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+
 export function weightedCircularMeanDeg(
   items: Array<{ value: number; weight: number }>,
 ): number {
@@ -405,7 +431,8 @@ export function weightedCircularMeanDeg(
   let sinSum = 0;
   let cosSum = 0;
   let weightSum = 0;
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (
       !Number.isFinite(item.value) ||
       !Number.isFinite(item.weight) ||
@@ -413,7 +440,7 @@ export function weightedCircularMeanDeg(
     ) {
       continue;
     }
-    const rad = (item.value * Math.PI) / 180;
+    const rad = item.value * DEG_TO_RAD;
     sinSum += Math.sin(rad) * item.weight;
     cosSum += Math.cos(rad) * item.weight;
     weightSum += item.weight;
@@ -422,13 +449,32 @@ export function weightedCircularMeanDeg(
   const meanSin = sinSum / weightSum;
   const meanCos = cosSum / weightSum;
   if (Math.hypot(meanSin, meanCos) < 1e-12) return 0;
-  const deg = (Math.atan2(meanSin, meanCos) * 180) / Math.PI;
+  const deg = Math.atan2(meanSin, meanCos) * RAD_TO_DEG;
   return ((deg % 360) + 360) % 360;
 }
 
 const ISO_TWO_DIGIT_HOUR_RE = /T(\d{2}):/;
 const UTC_WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SAKAMOTO_MONTH_OFFSETS = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4] as const;
+const DAYS_IN_GREGORIAN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 const EXPLICIT_ZONE_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function parseAsciiDigits(str: string, start: number, len: number): number {
+  let out = 0;
+  for (let i = 0; i < len; i++) {
+    const d = str.charCodeAt(start + i) - 48;
+    if (d < 0 || d > 9) return -1;
+    out = out * 10 + d;
+  }
+  return out;
+}
+
+function daysInGregorianMonth(year: number, month: number): number {
+  if (month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)) {
+    return 29;
+  }
+  return DAYS_IN_GREGORIAN_MONTH[month] ?? 0;
+}
 
 export function parseIsoHour(timeStr: string): number {
   if (timeStr.length >= 14 && timeStr.charCodeAt(10) === 84 && timeStr.charCodeAt(13) === 58) {
@@ -447,6 +493,34 @@ export function isOvernightHour(hour: number): boolean {
 }
 
 export function formatDayName(dateStr: string): string {
+  // Pure-integer Sakamoto fast path for canonical YYYY-MM-DD strings (zero Date/string allocation).
+  if (
+    dateStr.length === 10 &&
+    dateStr.charCodeAt(4) === 45 &&
+    dateStr.charCodeAt(7) === 45
+  ) {
+    const year = parseAsciiDigits(dateStr, 0, 4);
+    const month = parseAsciiDigits(dateStr, 5, 2);
+    const day = parseAsciiDigits(dateStr, 8, 2);
+    if (
+      year >= 1 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= daysInGregorianMonth(year, month)
+    ) {
+      const y = month < 3 ? year - 1 : year;
+      const dow =
+        (y +
+          Math.floor(y / 4) -
+          Math.floor(y / 100) +
+          Math.floor(y / 400) +
+          SAKAMOTO_MONTH_OFFSETS[month - 1]! +
+          day) %
+        7;
+      return UTC_WEEKDAY_SHORT[dow] ?? "Day";
+    }
+  }
   const dt = new Date(`${dateStr}T12:00:00Z`);
   if (Number.isNaN(dt.getTime())) return "Day";
   return UTC_WEEKDAY_SHORT[dt.getUTCDay()] ?? "Day";
@@ -456,6 +530,44 @@ function parseOpenMeteoTimestampMs(
   timeStr: string,
   utcOffsetSeconds: number,
 ): number {
+  const len = timeStr.length;
+  // Fast path for Open-Meteo's canonical wall-clock format: "YYYY-MM-DDTHH:MM" or "YYYY-MM-DDTHH:MM:SS"
+  if (
+    (len === 16 || len === 19) &&
+    timeStr.charCodeAt(4) === 45 &&
+    timeStr.charCodeAt(7) === 45 &&
+    timeStr.charCodeAt(10) === 84 &&
+    timeStr.charCodeAt(13) === 58 &&
+    (len === 16 || timeStr.charCodeAt(16) === 58)
+  ) {
+    const year = parseAsciiDigits(timeStr, 0, 4);
+    const month = parseAsciiDigits(timeStr, 5, 2);
+    const day = parseAsciiDigits(timeStr, 8, 2);
+    const hour = parseAsciiDigits(timeStr, 11, 2);
+    const minute = parseAsciiDigits(timeStr, 14, 2);
+    const second = len === 19 ? parseAsciiDigits(timeStr, 17, 2) : 0;
+    if (
+      year >= 1 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= daysInGregorianMonth(year, month) &&
+      hour >= 0 &&
+      hour <= 23 &&
+      minute >= 0 &&
+      minute <= 59 &&
+      second >= 0 &&
+      second <= 59
+    ) {
+      const offsetSeconds = Number.isFinite(utcOffsetSeconds)
+        ? utcOffsetSeconds
+        : 0;
+      return (
+        Date.UTC(year, month - 1, day, hour, minute, second) -
+        offsetSeconds * 1000
+      );
+    }
+  }
   if (EXPLICIT_ZONE_RE.test(timeStr)) {
     return Date.parse(timeStr);
   }

@@ -63,8 +63,14 @@ export function parseNwsZoneAlerts(
     if (latestMs === null || sentMs > latestMs) latestMs = sentMs;
   }
 
+  if (items.length > 1) {
+    items.sort((a, b) =>
+      a.updatedAt > b.updatedAt ? -1 : a.updatedAt < b.updatedAt ? 1 : 0,
+    );
+  }
+
   return {
-    items: items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    items,
     latestUpdatedAt: latestMs === null ? null : iso(latestMs),
   };
 }
@@ -119,6 +125,8 @@ interface EtagCachedTravelSnapshot extends TravelR2Snapshot {
   etag: string;
 }
 
+const MAX_TRAVEL_R2_ETAG_ENTRIES = 64;
+
 let inFlightTravelR2Reads = new WeakMap<object, Map<string, Promise<TravelR2Snapshot>>>();
 let etagTravelR2Cache = new WeakMap<object, Map<string, EtagCachedTravelSnapshot>>();
 
@@ -137,11 +145,39 @@ function getBucketMap<T>(store: WeakMap<object, Map<string, T>>, bucket: object)
   return map;
 }
 
+function setBoundedTravelR2Etag(
+  cache: Map<string, EtagCachedTravelSnapshot>,
+  key: string,
+  entry: EtagCachedTravelSnapshot,
+): void {
+  cache.delete(key);
+  while (cache.size >= MAX_TRAVEL_R2_ETAG_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(key, entry);
+}
+
 function extractR2Etag(data: unknown): string | null {
   if (!data || typeof data !== "object") return null;
   const record = data as { etag?: unknown; httpEtag?: unknown };
   if (typeof record.etag === "string" && record.etag.length > 0) return record.etag;
   if (typeof record.httpEtag === "string" && record.httpEtag.length > 0) return record.httpEtag;
+  return null;
+}
+
+function parseUploadedMs(data: object): number | null {
+  if (!("uploaded" in data)) return null;
+  const uploadedRaw = (data as { uploaded?: unknown }).uploaded;
+  if (uploadedRaw instanceof Date) {
+    const ts = uploadedRaw.getTime();
+    return Number.isFinite(ts) ? ts : null;
+  }
+  if (typeof uploadedRaw === "string") {
+    const ts = Date.parse(uploadedRaw);
+    return Number.isFinite(ts) ? ts : null;
+  }
   return null;
 }
 
@@ -161,7 +197,10 @@ export async function readTravelR2Snapshot(
   const readPromise = (async (): Promise<TravelR2Snapshot> => {
     const etagCache = getBucketMap(etagTravelR2Cache, bucket);
     try {
-      const data = await bucket.get(key);
+      const cached = etagCache.get(key);
+      const data = cached
+        ? await bucket.get(key, { onlyIf: { etagDoesNotMatch: cached.etag } })
+        : await bucket.get(key);
       if (
         data &&
         "size" in data &&
@@ -170,34 +209,34 @@ export async function readTravelR2Snapshot(
         data.size >= 0 &&
         data.size <= TRAVEL_MAX_RESPONSE_BYTES
       ) {
-        const uploadedRaw =
-          "uploaded" in data
-            ? (data as { uploaded?: unknown }).uploaded
-            : undefined;
-        const uploadedMs =
-          uploadedRaw instanceof Date && Number.isFinite(uploadedRaw.getTime())
-            ? uploadedRaw.getTime()
-            : typeof uploadedRaw === "string" &&
-                Number.isFinite(Date.parse(uploadedRaw))
-              ? Date.parse(uploadedRaw)
-              : null;
-
+        const uploadedMs = parseUploadedMs(data);
         const etag = extractR2Etag(data);
-        if (etag) {
-          const cached = etagCache.get(key);
-          if (cached && cached.etag === etag) {
-            const body =
-              "body" in data
-                ? (data as { body?: { cancel?: () => Promise<unknown> } | null }).body
-                : null;
-            await body?.cancel?.().catch(() => {});
+        const hasJsonBody =
+          "json" in data && typeof (data as { json?: unknown }).json === "function";
+
+        if (!hasJsonBody) {
+          // Conditional R2 hit (304 Not Modified): server skipped body transfer because ETag matched.
+          if (cached && (!etag || cached.etag === etag)) {
+            setBoundedTravelR2Etag(etagCache, key, cached);
             return { payload: cached.payload, uploadedMs: uploadedMs ?? cached.uploadedMs };
           }
+          etagCache.delete(key);
+          return { payload: null, uploadedMs: null };
         }
 
-        const payload = await data.json();
+        if (etag && cached && cached.etag === etag) {
+          const body =
+            "body" in data
+              ? (data as { body?: { cancel?: () => Promise<unknown> } | null }).body
+              : null;
+          await body?.cancel?.().catch(() => {});
+          setBoundedTravelR2Etag(etagCache, key, cached);
+          return { payload: cached.payload, uploadedMs: uploadedMs ?? cached.uploadedMs };
+        }
+
+        const payload = await (data as R2ObjectBody).json();
         if (etag) {
-          etagCache.set(key, { etag, payload, uploadedMs });
+          setBoundedTravelR2Etag(etagCache, key, { etag, payload, uploadedMs });
         } else {
           etagCache.delete(key);
         }
