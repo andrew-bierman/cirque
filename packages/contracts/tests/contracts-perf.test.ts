@@ -1,0 +1,59 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type CompareResortItem,
+  type PowderAlertRule,
+  RESORTS_CATALOG,
+  evaluatePowderAlerts,
+  getResortBySlug,
+} from "../src";
+
+function sampleItem(slug: string, snow24hCm: number, powderScore: number): CompareResortItem {
+  return {
+    slug,
+    name: slug,
+    region: "Utah Wasatch",
+    country: "US",
+    midElevationM: 2900,
+    snow24h: { p10Cm: snow24hCm * 0.7, p50Cm: snow24hCm, p90Cm: snow24hCm * 1.3 },
+    snow48h: { p10Cm: snow24hCm, p50Cm: snow24hCm * 1.5, p90Cm: snow24hCm * 2 },
+    snow7d: { p10Cm: snow24hCm * 1.5, p50Cm: snow24hCm * 2.5, p90Cm: snow24hCm * 3.5 },
+    avgSlr24h: 13,
+    snowQuality: "dry_powder",
+    powderScore,
+    confidencePct: 84,
+    currentTempC: -6,
+    windHoldRisk: "low",
+  };
+}
+
+describe("contracts O(1) lookup and indexed powder alerts", () => {
+  test("getResortBySlug resolves every catalog entry and rejects unknown slugs", () => {
+    for (const resort of RESORTS_CATALOG) {
+      expect(getResortBySlug(resort.slug)).toBe(resort);
+    }
+    expect(getResortBySlug("")).toBeUndefined();
+    expect(getResortBySlug("definitely-not-a-resort")).toBeUndefined();
+    expect(getResortBySlug("__proto__")).toBeUndefined();
+    expect(getResortBySlug("constructor")).toBeUndefined();
+  });
+
+  test("evaluatePowderAlerts combines global and per-slug rules without duplicates and sorts snowiest first", () => {
+    const items = [
+      sampleItem("brighton", 18, 7.8),
+      sampleItem("alta", 24, 9.1),
+      sampleItem("snowbird", 18, 8.6),
+      sampleItem("jackson-hole", 10, 8.9),
+    ];
+    const rules: PowderAlertRule[] = [
+      { id: "disabled", resortSlug: null, minSnow24hCm: 0, minPowderScore: 0, isEnabled: false },
+      { id: "global", resortSlug: null, minSnow24hCm: 18, minPowderScore: 7.5, isEnabled: true },
+      { id: "alta-specific", resortSlug: "alta", minSnow24hCm: 15, minPowderScore: 8.0, isEnabled: true },
+      { id: "jackson-low", resortSlug: "jackson-hole", minSnow24hCm: 8, minPowderScore: 8.5, isEnabled: true },
+    ];
+
+    const matches = evaluatePowderAlerts(items, rules);
+    expect(matches.map((m) => m.slug)).toEqual(["alta", "snowbird", "brighton", "jackson-hole"]);
+    expect(evaluatePowderAlerts(items, [rules[0]!])).toEqual([]);
+    expect(evaluatePowderAlerts([], rules)).toEqual([]);
+  });
+});

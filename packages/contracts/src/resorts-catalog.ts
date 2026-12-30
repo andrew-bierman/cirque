@@ -1639,6 +1639,10 @@ export const RESORTS_CATALOG: Resort[] = [
   },
 ];
 
+const RESORT_BY_SLUG = new Map<string, Resort>(
+  RESORTS_CATALOG.map((resort) => [resort.slug, resort]),
+);
+
 export function getResortBySlug(slug: string): Resort | undefined {
-  return RESORTS_CATALOG.find((r) => r.slug === slug);
+  return RESORT_BY_SLUG.get(slug);
 }
