@@ -25,6 +25,11 @@ enum class CompareSnowThreshold(val minSnow48hCm: Double) {
 }
 
 object CompareFilters {
+    val activeSnowThresholds: List<CompareSnowThreshold> = listOf(
+        CompareSnowThreshold.MODERATE,
+        CompareSnowThreshold.DEEP,
+    )
+
     private val northAmericaCountries = setOf("US", "CA", "MX", "USA", "CANADA")
     private val europeCountries = setOf(
         "FR", "AT", "CH", "IT", "SE", "NO", "ES", "AD", "DE",
@@ -34,7 +39,15 @@ object CompareFilters {
 
     fun matchesRegion(country: String, filter: CompareRegionFilter): Boolean {
         if (filter == CompareRegionFilter.ALL) return true
-        val normalized = country.trim().uppercase(Locale.US)
+        val normalized = if (
+            country.length == 2 &&
+            country[0] in 'A'..'Z' &&
+            country[1] in 'A'..'Z'
+        ) {
+            country
+        } else {
+            country.trim().uppercase(Locale.US)
+        }
         return when (filter) {
             CompareRegionFilter.ALL -> true
             CompareRegionFilter.NORTH_AMERICA -> normalized in northAmericaCountries
@@ -44,13 +57,16 @@ object CompareFilters {
         }
     }
 
+    private fun matchesTrimmedQuery(item: CompareResortItem, needle: String): Boolean =
+        item.name.contains(needle, ignoreCase = true) ||
+            item.region.contains(needle, ignoreCase = true) ||
+            item.country.contains(needle, ignoreCase = true) ||
+            item.slug.contains(needle, ignoreCase = true)
+
     fun matchesQuery(item: CompareResortItem, rawQuery: String): Boolean {
-        val needle = rawQuery.trim().lowercase(Locale.US)
+        val needle = rawQuery.trim()
         if (needle.isEmpty()) return true
-        return item.name.lowercase(Locale.US).contains(needle) ||
-            item.region.lowercase(Locale.US).contains(needle) ||
-            item.country.lowercase(Locale.US).contains(needle) ||
-            item.slug.lowercase(Locale.US).contains(needle)
+        return matchesTrimmedQuery(item, needle)
     }
 
     fun filter(
@@ -60,17 +76,17 @@ object CompareFilters {
         snowThreshold: CompareSnowThreshold,
     ): List<CompareResortItem> {
         val trimmedQuery = query.trim()
-        if (
-            trimmedQuery.isEmpty() &&
-            region == CompareRegionFilter.ALL &&
-            snowThreshold == CompareSnowThreshold.NONE
-        ) {
+        val hasQuery = trimmedQuery.isNotEmpty()
+        val hasRegion = region != CompareRegionFilter.ALL
+        val hasThreshold = snowThreshold != CompareSnowThreshold.NONE
+        if (!hasQuery && !hasRegion && !hasThreshold) {
             return items
         }
+        val minSnow48hCm = snowThreshold.minSnow48hCm
         return items.filter { item ->
-            (snowThreshold == CompareSnowThreshold.NONE || item.snow48h.p50Cm >= snowThreshold.minSnow48hCm) &&
-                matchesRegion(item.country, region) &&
-                matchesQuery(item, trimmedQuery)
+            (!hasThreshold || item.snow48h.p50Cm >= minSnow48hCm) &&
+                (!hasRegion || matchesRegion(item.country, region)) &&
+                (!hasQuery || matchesTrimmedQuery(item, trimmedQuery))
         }
     }
 }

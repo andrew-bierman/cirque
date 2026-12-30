@@ -156,7 +156,7 @@ fun CompareScreen(
                                     modifier = Modifier.semantics { contentDescription = "Filter region ${region.label}" },
                                 )
                             }
-                            listOf(CompareSnowThreshold.MODERATE, CompareSnowThreshold.DEEP).forEach { threshold ->
+                            CompareFilters.activeSnowThresholds.forEach { threshold ->
                                 val selected = snowThreshold == threshold
                                 val label = threshold.label(unitSystem)
                                 FilterChip(
@@ -371,7 +371,7 @@ private fun CompareResortCard(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = String.format(Locale.US, "%.1f", item.powderScore),
+                        text = scoreText,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -384,10 +384,10 @@ private fun CompareResortCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                CompareMetricCell("24h", CirqueUnits.formatSnowRange(item.snow24h, unitSystem))
+                CompareMetricCell("24h", snow24hText)
                 CompareMetricCell("48h", CirqueUnits.formatSnowRange(item.snow48h, unitSystem))
-                CompareMetricCell("7d", CirqueUnits.formatSnowRange(item.snow7d, unitSystem))
-                CompareMetricCell("Temp", CirqueUnits.formatTemp(item.currentTempC, unitSystem))
+                CompareMetricCell("7d", snow7dText)
+                CompareMetricCell("Temp", tempText)
             }
 
             Row(
