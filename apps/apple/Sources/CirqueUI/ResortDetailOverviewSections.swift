@@ -15,8 +15,7 @@ extension ResortDetailView {
                     Text("\(store.formatElevation(band.elevationM)) • \(band.snowQuality.displayName)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
@@ -33,8 +32,7 @@ extension ResortDetailView {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
             }
 
@@ -63,20 +61,17 @@ extension ResortDetailView {
                 HStack(spacing: 4) {
                     Image(systemName: "thermometer.snowflake")
                     Text(store.formatTemp(band.currentTempC))
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
                 HStack(spacing: 4) {
                     Image(systemName: "wind")
                     Text(store.formatWind(band.currentWindKph))
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles")
                     Text(String(format: "%.1f:1 SLR", band.avgSlr24h))
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
                 Spacer()
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% agree")
@@ -149,13 +144,11 @@ extension ResortDetailView {
             Text(store.formatSnow(range.p50Cm))
                 .font(.system(.title2, design: .rounded, weight: .bold).monospacedDigit())
                 .foregroundStyle(highlight ? Color.cyan : Color.primary)
-                .contentTransition(.numericText())
-                .animation(.snappy, value: store.selectedBand)
+                .cirqueNumericTransition(value: store.selectedBand)
             Text("p10–p90: \(store.formatSnowRange(range))")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .contentTransition(.numericText())
-                .animation(.snappy, value: store.selectedBand)
+                .cirqueNumericTransition(value: store.selectedBand)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -205,8 +198,7 @@ extension ResortDetailView {
             bentoTile(title: "Snow Line", systemImage: "mountain.2.fill") {
                 Text(snowLineM.map { store.formatElevation($0) } ?? "--")
                     .font(.system(.title2, design: .rounded, weight: .bold))
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: store.selectedBand)
+                    .cirqueNumericTransition(value: store.selectedBand)
                 Spacer(minLength: 4)
                 if let firstDay {
                     Text("Range \(store.formatElevation(firstDay.snowLineMinM))–\(store.formatElevation(firstDay.snowLineMaxM))")
@@ -223,15 +215,13 @@ extension ResortDetailView {
             bentoTile(title: "Wind & Gusts", systemImage: "wind") {
                 Text(store.formatWind(band.currentWindKph))
                     .font(.system(.title2, design: .rounded, weight: .bold))
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: store.selectedBand)
+                    .cirqueNumericTransition(value: store.selectedBand)
                 Spacer(minLength: 4)
                 if let gustKph {
                     Text("Gusts to \(store.formatWind(gustKph))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                 }
                 Text("Hold risk: \(forecast.briefing.windHoldRisk.displayName)")
                     .font(.caption2.weight(.semibold))
@@ -241,8 +231,7 @@ extension ResortDetailView {
             bentoTile(title: "SLR & Quality", systemImage: "sparkles") {
                 Text(String(format: "%.1f:1", band.avgSlr24h))
                     .font(.system(.title2, design: .rounded, weight: .bold))
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: store.selectedBand)
+                    .cirqueNumericTransition(value: store.selectedBand)
                 Spacer(minLength: 4)
                 Text(band.snowQuality.displayName)
                     .font(.caption.weight(.semibold))
@@ -250,16 +239,14 @@ extension ResortDetailView {
                 Text("Overnight \(store.formatSnow(band.snowOvernightCm))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: store.selectedBand)
+                    .cirqueNumericTransition(value: store.selectedBand)
             }
 
             bentoTile(title: "Powder Score", systemImage: "snowflake") {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(String(format: "%.1f", band.powderScore))
                         .font(.system(.title2, design: .rounded, weight: .bold))
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.selectedBand)
+                        .cirqueNumericTransition(value: store.selectedBand)
                     Text("/ 10")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -297,8 +284,40 @@ extension ResortDetailView {
     }
 
     func elevationPicker(resort: Resort?, forecast: ForecastResponse) -> some View {
+        ElevationBandPickerSection(
+            store: store,
+            resort: resort,
+            forecast: forecast,
+            snowQualityNote: formattedBriefingText(forecast.briefing.snowQualityNote)
+        )
+    }
+
+
+    func windHoldColor(_ risk: WindHoldRisk) -> Color {
+        switch risk {
+        case .low: .green
+        case .moderate: .orange
+        case .high: .red
+        }
+    }
+}
+
+private struct ElevationBandPickerSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var store: ResortStore
+    let resort: Resort?
+    let forecast: ForecastResponse
+    let snowQualityNote: String
+
+    private var bandSelection: Binding<ElevationBandKey> {
+        CirqueMotionPolicy.shouldAnimate(reduceMotion: reduceMotion)
+            ? $store.selectedBand.animation(.snappy)
+            : $store.selectedBand
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Elevation Band", selection: $store.selectedBand.animation(.snappy)) {
+            Picker("Elevation Band", selection: bandSelection) {
                 ForEach(ElevationBandKey.allCases) { key in
                     let bandElevationM = resort?.bands[key].elevationM ?? forecast.bands[key].elevationM
                     Text("\(key.title) \(store.formatElevation(bandElevationM))").tag(key)
@@ -319,20 +338,11 @@ extension ResortDetailView {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(formattedBriefingText(forecast.briefing.snowQualityNote))
+                Text(snowQualityNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-
-
-    func windHoldColor(_ risk: WindHoldRisk) -> Color {
-        switch risk {
-        case .low: .green
-        case .moderate: .orange
-        case .high: .red
         }
     }
 }
