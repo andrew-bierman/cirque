@@ -68,6 +68,14 @@ function awdbUtcOffset(stationId: string): string {
 }
 
 const AWDB_ZONE_SUFFIX_RE = /[+-]\d{2}:?\d{2}$/;
+const DAYS_IN_GREGORIAN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function daysInGregorianMonth(year: number, month: number): number {
+  if (month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)) {
+    return 29;
+  }
+  return DAYS_IN_GREGORIAN_MONTH[month] ?? 0;
+}
 
 function parseAsciiInt(raw: string, start: number, len: number): number {
   let out = 0;
@@ -100,10 +108,6 @@ function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
       const second = len === 19 ? parseAsciiInt(rawDate, 17, 2) : 0;
       if (
         year >= 1900 &&
-        month >= 1 &&
-        month <= 12 &&
-        day >= 1 &&
-        day <= 31 &&
         hour >= 0 &&
         hour <= 23 &&
         minute >= 0 &&
@@ -111,11 +115,13 @@ function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
         second >= 0 &&
         second <= 59
       ) {
-        const baseUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-        const check = new Date(baseUtc);
-        if (check.getUTCMonth() === month - 1 && check.getUTCDate() === day) {
-          return baseUtc + (utcOffset === "-09:00" ? 9 : 8) * 3600_000;
+        if (month < 1 || month > 12 || day < 1 || day > daysInGregorianMonth(year, month)) {
+          return Number.NaN;
         }
+        return (
+          Date.UTC(year, month - 1, day, hour, minute, second) +
+          (utcOffset === "-09:00" ? 9 : 8) * 3600_000
+        );
       }
     }
   }
@@ -249,6 +255,72 @@ const INTERIOR_NEIGHBOR_CONSISTENCY_CM = 15;
 const EDGE_SPIKE_DEVIATION_CM = 35;
 const EDGE_NEIGHBOR_CONSISTENCY_CM = 10;
 
+function isSnowDepthSpikeAt(series: readonly SnotelTimestampedValue[], i: number): boolean {
+  const curr = series[i]!;
+  if (i > 0 && i < series.length - 1) {
+    const prev = series[i - 1]!;
+    const next = series[i + 1]!;
+    const dtPrev = curr.timestampMs - prev.timestampMs;
+    const dtNext = next.timestampMs - curr.timestampMs;
+    if (
+      dtPrev > 0 &&
+      dtNext > 0 &&
+      dtPrev <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+      dtNext <= MAX_INTERIOR_SPIKE_SPAN_MS
+    ) {
+      const diffPrev = Math.abs(curr.value - prev.value);
+      const diffNext = Math.abs(curr.value - next.value);
+      const neighborDiff = Math.abs(next.value - prev.value);
+      if (
+        diffPrev > INTERIOR_SPIKE_DEVIATION_CM &&
+        diffNext > INTERIOR_SPIKE_DEVIATION_CM &&
+        neighborDiff <= INTERIOR_NEIGHBOR_CONSISTENCY_CM
+      ) {
+        return true;
+      }
+    }
+  } else if (i === 0) {
+    const next = series[1]!;
+    const next2 = series[2]!;
+    const dt1 = next.timestampMs - curr.timestampMs;
+    const dt2 = next2.timestampMs - next.timestampMs;
+    if (
+      dt1 > 0 &&
+      dt2 > 0 &&
+      dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
+      dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+      Math.abs(curr.value - next.value) > EDGE_SPIKE_DEVIATION_CM &&
+      Math.abs(next2.value - next.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
+    ) {
+      return true;
+    }
+  } else if (i === series.length - 1) {
+    const prev = series[i - 1]!;
+    const prev2 = series[i - 2]!;
+    const dt1 = curr.timestampMs - prev.timestampMs;
+    const dt2 = prev.timestampMs - prev2.timestampMs;
+    if (
+      dt1 > 0 &&
+      dt2 > 0 &&
+      dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
+      dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
+      Math.abs(curr.value - prev.value) > EDGE_SPIKE_DEVIATION_CM &&
+      Math.abs(prev.value - prev2.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findFirstSnowDepthSpikeIndex(series: readonly SnotelTimestampedValue[]): number {
+  if (series.length < 3) return -1;
+  for (let i = 0; i < series.length; i++) {
+    if (isSnowDepthSpikeAt(series, i)) return i;
+  }
+  return -1;
+}
+
 /**
  * Rejects isolated single-sample SNOTEL ultrasonic snow-depth glitches (transducer bridging,
  * blowing-snow echoes, or brief 0 cm dropouts) without distorting legitimate snowfall ramps.
@@ -257,65 +329,14 @@ const EDGE_NEIGHBOR_CONSISTENCY_CM = 10;
 export function despikeSnowDepthSeries(
   series: readonly SnotelTimestampedValue[],
 ): SnotelTimestampedValue[] {
-  if (series.length < 3) return [...series];
+  const firstSpike = findFirstSnowDepthSpikeIndex(series);
+  if (firstSpike === -1) return [...series];
 
-  const kept: SnotelTimestampedValue[] = [];
-  for (let i = 0; i < series.length; i++) {
-    const curr = series[i]!;
-    if (i > 0 && i < series.length - 1) {
-      const prev = series[i - 1]!;
-      const next = series[i + 1]!;
-      const dtPrev = curr.timestampMs - prev.timestampMs;
-      const dtNext = next.timestampMs - curr.timestampMs;
-      if (
-        dtPrev > 0 &&
-        dtNext > 0 &&
-        dtPrev <= MAX_INTERIOR_SPIKE_SPAN_MS &&
-        dtNext <= MAX_INTERIOR_SPIKE_SPAN_MS
-      ) {
-        const diffPrev = Math.abs(curr.value - prev.value);
-        const diffNext = Math.abs(curr.value - next.value);
-        const neighborDiff = Math.abs(next.value - prev.value);
-        if (
-          diffPrev > INTERIOR_SPIKE_DEVIATION_CM &&
-          diffNext > INTERIOR_SPIKE_DEVIATION_CM &&
-          neighborDiff <= INTERIOR_NEIGHBOR_CONSISTENCY_CM
-        ) {
-          continue;
-        }
-      }
-    } else if (i === 0) {
-      const next = series[1]!;
-      const next2 = series[2]!;
-      const dt1 = next.timestampMs - curr.timestampMs;
-      const dt2 = next2.timestampMs - next.timestampMs;
-      if (
-        dt1 > 0 &&
-        dt2 > 0 &&
-        dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
-        dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
-        Math.abs(curr.value - next.value) > EDGE_SPIKE_DEVIATION_CM &&
-        Math.abs(next2.value - next.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
-      ) {
-        continue;
-      }
-    } else if (i === series.length - 1) {
-      const prev = series[i - 1]!;
-      const prev2 = series[i - 2]!;
-      const dt1 = curr.timestampMs - prev.timestampMs;
-      const dt2 = prev.timestampMs - prev2.timestampMs;
-      if (
-        dt1 > 0 &&
-        dt2 > 0 &&
-        dt1 <= MAX_EDGE_SPIKE_SPAN_MS &&
-        dt2 <= MAX_INTERIOR_SPIKE_SPAN_MS &&
-        Math.abs(curr.value - prev.value) > EDGE_SPIKE_DEVIATION_CM &&
-        Math.abs(prev.value - prev2.value) <= EDGE_NEIGHBOR_CONSISTENCY_CM
-      ) {
-        continue;
-      }
+  const kept = series.slice(0, firstSpike);
+  for (let i = firstSpike + 1; i < series.length; i++) {
+    if (!isSnowDepthSpikeAt(series, i)) {
+      kept.push(series[i]!);
     }
-    kept.push(curr);
   }
   return kept;
 }
@@ -334,7 +355,17 @@ export function computeWindowDepthDeltaCm(
   if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs) || windowEndMs <= windowStartMs) {
     return null;
   }
-  const cleaned = despikeSnowDepthSeries(snwdCm);
+  // Zero-alloc fast path when the series contains no ultrasonic spikes (the common case).
+  const firstSpike = findFirstSnowDepthSpikeIndex(snwdCm);
+  let cleaned: SnotelTimestampedValue[] = snwdCm;
+  if (firstSpike !== -1) {
+    cleaned = snwdCm.slice(0, firstSpike);
+    for (let i = firstSpike + 1; i < snwdCm.length; i++) {
+      if (!isSnowDepthSpikeAt(snwdCm, i)) {
+        cleaned.push(snwdCm[i]!);
+      }
+    }
+  }
   const startPt = findNearestSeriesValue(cleaned, windowStartMs, maxOffsetMs);
   const endPt = findNearestSeriesValue(cleaned, windowEndMs, maxOffsetMs);
   if (!startPt || !endPt || endPt.timestampMs <= startPt.timestampMs) {
@@ -370,20 +401,22 @@ export function withRecentReadingsOnly(
   nowMs: number,
 ): ObservationsResponse {
   const stations = observations.stations;
-  let hasSilent = false;
+  let firstSilentIdx = -1;
   for (let i = 0; i < stations.length; i++) {
     const obs = stations[i]!;
     if (!(nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS)) {
-      hasSilent = true;
+      firstSilentIdx = i;
       break;
     }
   }
-  if (!hasSilent) return observations;
-  const recent: SnotelObservation[] = [];
+  if (firstSilentIdx === -1) return observations;
+  const recent: SnotelObservation[] = stations.slice(0, firstSilentIdx);
   const unavailable: UnavailableStation[] = observations.unavailableStations
     ? [...observations.unavailableStations]
     : [];
-  for (let i = 0; i < stations.length; i++) {
+  const firstSilent = stations[firstSilentIdx]!;
+  unavailable.push({ stationId: firstSilent.stationId, stationName: firstSilent.stationName });
+  for (let i = firstSilentIdx + 1; i < stations.length; i++) {
     const obs = stations[i]!;
     if (nowMs - Date.parse(obs.observedAt) <= MAX_READING_AGE_MS) {
       recent.push(obs);

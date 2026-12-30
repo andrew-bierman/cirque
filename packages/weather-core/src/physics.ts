@@ -47,11 +47,28 @@ export function finiteOr(value: number | null | undefined, fallback: number): nu
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+const POW10 = [1, 10, 100, 1000, 10000, 100000, 1000000] as const;
+
 export function roundTo(value: number, decimals: number): number {
-  const factor = 10 ** decimals;
+  const factor =
+    decimals >= 0 && decimals <= 6 && (decimals | 0) === decimals
+      ? POW10[decimals]!
+      : 10 ** decimals;
   const scaled = value * factor;
   // Scaling a huge finite value (1e308) overflows; rounding it could only make it non-finite
   return Number.isFinite(scaled) ? Math.round(scaled) / factor : value;
+}
+
+// Precomputed Stull (2011) RH-only terms for integer relative humidity 5..100 (the 99% Open-Meteo case).
+// Eliminates 2 Math.atan, 1 Math.sqrt, and 1 Math.pow per wet-bulb evaluation.
+const STULL_RH_SCALE = new Float64Array(101);
+const STULL_RH_OFFSET = new Float64Array(101);
+for (let rh = 5; rh <= 100; rh++) {
+  STULL_RH_SCALE[rh] = Math.atan(0.151977 * Math.sqrt(rh + 8.313659));
+  STULL_RH_OFFSET[rh] =
+    -Math.atan(rh - 1.676331) +
+    0.00391838 * rh ** 1.5 * Math.atan(0.023101 * rh) -
+    4.686035;
 }
 
 /**
@@ -60,6 +77,9 @@ export function roundTo(value: number, decimals: number): number {
 export function computeWetBulbTempC(tempC: number, rhPct: number): number {
   if (!Number.isFinite(tempC)) return Number.NaN;
   const rh = clamp(finiteOr(rhPct, 70), 5, 100);
+  if ((rh | 0) === rh) {
+    return tempC * STULL_RH_SCALE[rh]! + Math.atan(tempC + rh) + STULL_RH_OFFSET[rh]!;
+  }
   return (
     tempC * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
     Math.atan(tempC + rh) -

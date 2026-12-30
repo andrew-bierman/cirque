@@ -15,8 +15,9 @@ import {
   computeWindHoldRisk,
   roundTo,
 } from "./physics";
-import { computeModelHourForBand } from "./forecast-band";
+import { computeModelHourForBandInto } from "./forecast-band";
 import {
+  type BandHourModelOutput,
   resolveModelWeightForHorizon,
   type RawModelSeries,
   weightedMeanAndStd,
@@ -323,14 +324,37 @@ export function computeModelAgreementPct(
   horizonHours: number,
 ): number {
   const totals: Array<{ value: number; weight: number }> = [];
-  for (const m of models) {
+  const scratch: BandHourModelOutput = {
+    snowfallCm: 0,
+    precipMm: 0,
+    tempC: 0,
+    rhPct: 0,
+    apparentTempC: 0,
+    slr: 0,
+    windKph: 0,
+    windGustKph: 0,
+    windDirDeg: 0,
+    freezingLevelM: 0,
+    snowLineM: 0,
+    precipProbPct: 0,
+    cloudCoverPct: 0,
+    visibilityM: 0,
+    snowFraction: 0,
+    isInversion: false,
+    scourFactor: 1,
+    hasPrecip: false,
+    temp700mbC: null,
+  };
+  for (let mIdx = 0; mIdx < models.length; mIdx++) {
+    const m = models[mIdx]!;
     let sum = 0;
     let validHours = 0;
     const count = Math.min(horizonHours, m.tempC.length);
     for (let i = 0; i < count; i++) {
-      const out = computeModelHourForBand(m, i, gridElevM, midBand);
-      if (!out?.hasPrecip) continue;
-      sum += out.snowfallCm;
+      if (!computeModelHourForBandInto(m, i, gridElevM, midBand, scratch) || !scratch.hasPrecip) {
+        continue;
+      }
+      sum += scratch.snowfallCm;
       validHours += 1;
     }
     if (validHours > 0) {
@@ -352,17 +376,26 @@ function findBestWindow(hourly: HourlyPoint[], maxLength: number): string {
   const windowHours = Math.min(hourly.length, maxLength);
   if (windowHours < 4) return "Next 24h";
   const span = Math.min(6, windowHours);
-  let bestSum = 0;
+  let windowSum = 0;
+  for (let j = 0; j < span; j++) {
+    windowSum += hourly[j]!.snowfallCm;
+  }
+  let bestSum = windowSum;
   let bestStart = 0;
   const lastStart = windowHours - span;
-  for (let i = 0; i <= lastStart; i++) {
-    let sum = 0;
-    for (let j = 0; j < span; j++) {
-      sum += hourly[i + j]!.snowfallCm;
-    }
-    if (sum > bestSum) {
-      bestSum = sum;
-      bestStart = i;
+  for (let i = 1; i <= lastStart; i++) {
+    windowSum += hourly[i + span - 1]!.snowfallCm - hourly[i - 1]!.snowfallCm;
+    if (windowSum > bestSum + 1e-12) {
+      // Re-sum the 6-element window on candidate improvement to keep tie-breaking exact
+      let exactSum = 0;
+      for (let j = 0; j < span; j++) {
+        exactSum += hourly[i + j]!.snowfallCm;
+      }
+      windowSum = exactSum;
+      if (exactSum > bestSum) {
+        bestSum = exactSum;
+        bestStart = i;
+      }
     }
   }
   if (bestSum < 1.0) {
