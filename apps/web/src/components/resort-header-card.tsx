@@ -31,6 +31,7 @@ import type {
   Resort,
   SeasonMode,
   SnotelObservation,
+  SummerMetrics,
   TrailCondition,
 } from "@cirque/contracts";
 import { summarizeSnowUncertainty } from "@/lib/uncertainty";
@@ -80,6 +81,78 @@ function pickPrimaryObservation(observations?: ObservationsResponse): SnotelObse
   return null;
 }
 
+function SummerHeroColumns({
+  summer,
+  modelAgreementPct,
+}: {
+  summer: SummerMetrics;
+  modelAgreementPct: number;
+}) {
+  return (
+    <>
+      {/* Alpine Trail Score (Summer Primary Focal Point) */}
+      <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+            <Mountain className="h-3.5 w-3.5 text-alpine" aria-hidden="true" />
+            Alpine Trail Score
+          </span>
+          <span className="text-xs font-medium text-alpine">
+            {getTrailScoreTier(summer.trailScore)}
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
+            {summer.trailScore.toFixed(1)}
+            <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
+          </p>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-alpine via-emerald-400 to-glacier"
+              style={{
+                width: `${Math.min(100, Math.max(4, summer.trailScore * 10))}%`,
+              }}
+            />
+          </div>
+        </div>
+
+        <p className="text-xs text-ink-secondary tabular-nums">
+          Trail Condition:{" "}
+          <strong className="font-medium text-ink">{summer.trailCondition}</strong>
+        </p>
+      </div>
+
+      {/* Lightning Risk & Convective Window */}
+      <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+            <CloudLightning className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+            Lightning Risk
+          </span>
+          <Badge
+            variant={LIGHTNING_RISK_VARIANT[summer.lightningRisk]}
+            className="capitalize"
+          >
+            {summer.lightningRisk}
+          </Badge>
+        </div>
+
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-ink-muted">Convective Window</p>
+          <p className="text-lg font-semibold tracking-tight text-ink tabular-nums">
+            {summer.convectiveWindow}
+          </p>
+        </div>
+
+        <p className="text-xs text-ink-muted tabular-nums">
+          {modelAgreementPct}% model agreement
+        </p>
+      </div>
+    </>
+  );
+}
+
 export function ResortHeroCard({
   resort,
   selectedBand,
@@ -119,6 +192,7 @@ export function ResortHeroCard({
     bandForecast.snow24h,
     forecast.briefing.modelAgreementPct,
     forecast.models,
+    unit,
   );
 
   return (
@@ -201,67 +275,10 @@ export function ResortHeroCard({
         </div>
 
         {summer ? (
-          <>
-            {/* Alpine Trail Score (Summer Primary Focal Point) */}
-            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-                  <Mountain className="h-3.5 w-3.5 text-alpine" aria-hidden="true" />
-                  Alpine Trail Score
-                </span>
-                <span className="text-xs font-medium text-alpine">
-                  {getTrailScoreTier(summer.trailScore)}
-                </span>
-              </div>
-
-              <div className="space-y-2.5">
-                <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
-                  {summer.trailScore.toFixed(1)}
-                  <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
-                </p>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-alpine via-emerald-400 to-glacier"
-                    style={{
-                      width: `${Math.min(100, Math.max(4, summer.trailScore * 10))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <p className="text-xs text-ink-secondary tabular-nums">
-                Trail Condition:{" "}
-                <strong className="font-medium text-ink">{summer.trailCondition}</strong>
-              </p>
-            </div>
-
-            {/* Lightning Risk & Convective Window */}
-            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-                  <CloudLightning className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-                  Lightning Risk
-                </span>
-                <Badge
-                  variant={LIGHTNING_RISK_VARIANT[summer.lightningRisk]}
-                  className="capitalize"
-                >
-                  {summer.lightningRisk}
-                </Badge>
-              </div>
-
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-ink-muted">Convective Window</p>
-                <p className="text-lg font-semibold tracking-tight text-ink tabular-nums">
-                  {summer.convectiveWindow}
-                </p>
-              </div>
-
-              <p className="text-xs text-ink-muted tabular-nums">
-                {forecast.briefing.modelAgreementPct}% model agreement
-              </p>
-            </div>
-          </>
+          <SummerHeroColumns
+            summer={summer}
+            modelAgreementPct={forecast.briefing.modelAgreementPct}
+          />
         ) : (
           <>
             {/* 24h Expected Snowfall (Primary Focal Point) */}
@@ -281,7 +298,7 @@ export function ResortHeroCard({
                 <p className="text-xs text-ink-muted tabular-nums">
                   {formatSnowInterval(bandForecast.snow24h, unit)} likely range
                 </p>
-                <SnowUncertaintyRow uncertainty={uncertainty24h} />
+                <SnowUncertaintyRow uncertainty={uncertainty24h} unit={unit} />
               </div>
 
               <p className="text-xs text-ink-secondary tabular-nums">

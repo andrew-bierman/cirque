@@ -1,3 +1,4 @@
+import { type UnitSystem, formatSnow } from "@/lib/units";
 import type { ModelBreakdown, SnowRange } from "@cirque/contracts";
 
 export type ConfidenceTier = "high" | "moderate" | "low";
@@ -59,6 +60,7 @@ export function summarizeSnowUncertainty(
   range: SnowRange,
   modelAgreementPct: number,
   models?: readonly ModelBreakdown[],
+  unit: UnitSystem = "metric",
 ): SnowUncertaintySummary {
   const p50Cm = Number.isFinite(range.p50Cm) ? Math.max(0, range.p50Cm) : 0;
   const p10Cm = Number.isFinite(range.p10Cm) ? clamp(range.p10Cm, 0, p50Cm) : p50Cm;
@@ -98,7 +100,7 @@ export function summarizeSnowUncertainty(
       if (model.snow24hCm > maxModel.snow24hCm) maxModel = model;
     }
     if (maxModel.snow24hCm - minModel.snow24hCm >= MODEL_DIVERGENCE_THRESHOLD_CM) {
-      modelDivergenceNote = `${maxModel.displayName} ${Math.round(maxModel.snow24hCm)} cm vs ${minModel.displayName} ${Math.round(minModel.snow24hCm)} cm`;
+      modelDivergenceNote = `${maxModel.displayName} ${formatSnow(maxModel.snow24hCm, unit)} vs ${minModel.displayName} ${formatSnow(minModel.snow24hCm, unit)}`;
     }
   }
 

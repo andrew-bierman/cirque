@@ -1,5 +1,9 @@
 import { ResortHeroCard } from "@/components/resort-header-card";
 import { Badge } from "@/components/ui/badge";
+import {
+  copyTextToClipboard,
+  formatResortBriefingText,
+} from "@/lib/forecast-export";
 import { getStormSlabAdvisory, copyForecastUrl } from "@/lib/resort-header-utils";
 import {
   type UnitSystem,
@@ -19,6 +23,7 @@ import {
   AlertTriangle,
   Bookmark,
   Check,
+  ClipboardList,
   Compass,
   Share2,
   X,
@@ -40,17 +45,102 @@ export interface ResortHeaderProps {
 
 type CopyState = "idle" | "copied" | "failed";
 
-const COPY_STATE_LABEL: Record<CopyState, string> = {
+interface CopyActionLabels {
+  idle: string;
+  copied: string;
+  failed: string;
+  copiedAnnouncement: string;
+  failedAnnouncement: string;
+}
+
+const SHARE_LABELS: CopyActionLabels = {
   idle: "Share",
   copied: "Copied",
   failed: "Copy failed",
+  copiedAnnouncement: "Forecast link copied to clipboard",
+  failedAnnouncement: "Could not copy the forecast link",
 };
 
-const COPY_STATE_ANNOUNCEMENT: Record<CopyState, string> = {
-  idle: "",
-  copied: "Forecast link copied to clipboard",
-  failed: "Could not copy the forecast link",
+const BRIEFING_LABELS: CopyActionLabels = {
+  idle: "Briefing",
+  copied: "Briefing copied",
+  failed: "Briefing failed",
+  copiedAnnouncement: "Forecast briefing copied to clipboard",
+  failedAnnouncement: "Could not copy the forecast briefing",
 };
+
+function HeaderCopyButton({
+  title,
+  labels,
+  idleIcon,
+  onCopy,
+}: {
+  title: string;
+  labels: CopyActionLabels;
+  idleIcon: React.ReactNode;
+  onCopy: () => Promise<boolean>;
+}) {
+  const [state, setState] = useState<CopyState>("idle");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleClick = async () => {
+    const ok = await onCopy();
+    setState(ok ? "copied" : "failed");
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => {
+      setState("idle");
+      timerRef.current = null;
+    }, 2000);
+  };
+
+  const announcement =
+    state === "copied"
+      ? labels.copiedAnnouncement
+      : state === "failed"
+        ? labels.failedAnnouncement
+        : "";
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={handleClick}
+        title={title}
+        className={cn(
+          "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
+          state === "copied"
+            ? "border-glacier/40 bg-glacier-soft text-glacier"
+            : state === "failed"
+              ? "border-rose/40 bg-rose/10 text-rose-ink"
+              : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
+        )}
+      >
+        {state === "copied" ? (
+          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : state === "failed" ? (
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          idleIcon
+        )}
+        <span>{labels[state]}</span>
+      </button>
+      {/* Always mounted so assistive tech registers the live region before it changes. */}
+      <span aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
+    </>
+  );
+}
 
 function getPowderTier(powderScore: number): string {
   if (powderScore >= 9) return "Deep Powder";
@@ -70,30 +160,6 @@ export function ResortHeader({
   isSaved = false,
   onToggleSave,
 }: ResortHeaderProps) {
-  const [copyState, setCopyState] = useState<CopyState>("idle");
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleShare = async () => {
-    const href = typeof window !== "undefined" ? window.location.href : "";
-    const ok = await copyForecastUrl(href);
-    setCopyState(ok ? "copied" : "failed");
-    if (copyTimerRef.current !== null) {
-      clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = setTimeout(() => {
-      setCopyState("idle");
-      copyTimerRef.current = null;
-    }, 2000);
-  };
-
   const bandForecast: BandForecast = forecast.bands[selectedBand];
   const activeBandMeta = resort.bands[selectedBand];
   const today = bandForecast.daily[0];
@@ -106,6 +172,26 @@ export function ResortHeader({
     forecast.bands.base.elevationM;
 
   const powderTier = getPowderTier(bandForecast.powderScore);
+
+  const handleShare = () => {
+    const href = typeof window !== "undefined" ? window.location.href : "";
+    return copyForecastUrl(href);
+  };
+
+  const handleCopyBriefing = () => {
+    const href = typeof window !== "undefined" ? window.location.href : undefined;
+    const summary = formatResortBriefingText({
+      forecast,
+      bandForecast,
+      activeBandMeta,
+      snowLineM,
+      powderTier,
+      slabAdvisory,
+      unit,
+      url: href,
+    });
+    return copyTextToClipboard(summary);
+  };
 
   return (
     <section className="space-y-4">
@@ -137,7 +223,7 @@ export function ResortHeader({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:justify-end sm:pt-0.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end sm:pt-0.5">
           {onToggleSave && (
             <button
               type="button"
@@ -158,32 +244,18 @@ export function ResortHeader({
               <span>{isSaved ? "Saved" : "Save"}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleShare}
+          <HeaderCopyButton
+            title="Copy plain-text storm briefing"
+            labels={BRIEFING_LABELS}
+            idleIcon={<ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />}
+            onCopy={handleCopyBriefing}
+          />
+          <HeaderCopyButton
             title="Copy forecast link"
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier",
-              copyState === "copied"
-                ? "border-glacier/40 bg-glacier-soft text-glacier"
-                : copyState === "failed"
-                  ? "border-rose/40 bg-rose/10 text-rose-ink"
-                  : "border-border-strong/75 bg-surface-subtle/80 text-ink-secondary hover:bg-surface hover:text-ink",
-            )}
-          >
-            {copyState === "copied" ? (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : copyState === "failed" ? (
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{COPY_STATE_LABEL[copyState]}</span>
-          </button>
-          {/* Always mounted so assistive tech registers the live region before it changes. */}
-          <span aria-live="polite" className="sr-only">
-            {COPY_STATE_ANNOUNCEMENT[copyState]}
-          </span>
+            labels={SHARE_LABELS}
+            idleIcon={<Share2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            onCopy={handleShare}
+          />
         </div>
       </div>
 
