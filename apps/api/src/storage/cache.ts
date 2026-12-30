@@ -33,6 +33,22 @@ interface R2ObjectLike {
   json?: () => Promise<unknown>;
 }
 
+type ConditionalR2Get = (
+  key: string,
+  options?: { onlyIf?: { etagDoesNotMatch?: string } },
+) => Promise<R2ObjectLike | null>;
+
+function getR2Object(
+  bucket: R2Bucket,
+  key: string,
+  conditionalEtag?: string,
+): Promise<R2ObjectLike | null> {
+  const getter = bucket.get.bind(bucket) as unknown as ConditionalR2Get;
+  return conditionalEtag
+    ? getter(key, { onlyIf: { etagDoesNotMatch: conditionalEtag } })
+    : getter(key);
+}
+
 function extractR2Etag(
   obj: { etag?: unknown; httpEtag?: unknown } | null | undefined,
 ): string | undefined {
@@ -183,11 +199,7 @@ async function readForecastEnvelopeWithStatus(
       ? previous.r2Etag
       : undefined;
   try {
-    const obj = (
-      conditionalEtag
-        ? await env.FORECAST_BUCKET.get(key, { onlyIf: { etagDoesNotMatch: conditionalEtag } })
-        : await env.FORECAST_BUCKET.get(key)
-    ) as R2ObjectLike | null;
+    const obj = await getR2Object(env.FORECAST_BUCKET, key, conditionalEtag);
     if (!obj) {
       return { result: null, failed: false };
     }
@@ -749,13 +761,7 @@ async function getCachedResource<T>(params: {
       const conditionalEtag =
         mem?.r2Etag && mem.expiresAt > readNow ? mem.r2Etag : undefined;
       try {
-        const obj = (
-          conditionalEtag
-            ? await env.FORECAST_BUCKET.get(r2Key, {
-                onlyIf: { etagDoesNotMatch: conditionalEtag },
-              })
-            : await env.FORECAST_BUCKET.get(r2Key)
-        ) as R2ObjectLike | null;
+        const obj = await getR2Object(env.FORECAST_BUCKET, r2Key, conditionalEtag);
         if (obj) {
           if (isUnchangedR2Object(obj, conditionalEtag) && mem && mem.expiresAt > readNow) {
             cancelUnusedR2Body(obj);
