@@ -22,8 +22,11 @@ struct CalendarDayTests {
         #expect(CalendarDay.date(from: "2026-00-10") == nil)
         #expect(CalendarDay.date(from: "2026-01-00") == nil)
         #expect(CalendarDay.date(from: "2026-12-32") == nil)
-        // 2026 is not a leap year.
+        // 2026 is not a leap year; century years not divisible by 400 are also not leap years.
         #expect(CalendarDay.date(from: "2026-02-29") == nil)
+        #expect(CalendarDay.date(from: "1900-02-29") == nil)
+        #expect(CalendarDay.date(from: "2000-02-29") != nil)
+        #expect(CalendarDay.date(from: "2000-02-29") == CalendarDay.date(from: "2000-02-29"))
     }
 
     @Test("Text that only looks like a day is not a day")
