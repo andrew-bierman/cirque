@@ -45,16 +45,27 @@ public enum StormRankingFilter: Sendable {
         case .all:
             return true
         case .northAmerica:
-            return northAmericaCountries.contains(country.uppercased())
+            return northAmericaCountries.contains(normalizedCountry(country))
         case .europe:
-            return europeCountries.contains(country.uppercased())
+            return europeCountries.contains(normalizedCountry(country))
         case .japan:
-            return country.uppercased() == "JP"
+            let bytes = country.utf8
+            guard bytes.count == 2 else { return false }
+            var iter = bytes.makeIterator()
+            guard let b0 = iter.next(), let b1 = iter.next() else { return false }
+            return (b0 | 0x20) == UInt8(ascii: "j") && (b1 | 0x20) == UInt8(ascii: "p")
         case .southernHemisphere:
-            return southernHemisphereCountries.contains(country.uppercased())
+            return southernHemisphereCountries.contains(normalizedCountry(country))
         case .saved:
             return favorites.contains(slug)
         }
+    }
+
+    private static func normalizedCountry(_ country: String) -> String {
+        if country.utf8.allSatisfy({ $0 < UInt8(ascii: "a") || $0 > UInt8(ascii: "z") }) {
+            return country
+        }
+        return country.uppercased()
     }
 
     public static func matchesQuery(
@@ -77,12 +88,14 @@ public enum StormRankingFilter: Sendable {
         query: String = "",
         favorites: Set<String>
     ) -> [CompareResortItem] {
+        guard !items.isEmpty else { return [] }
+        if region == .saved && favorites.isEmpty { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = items.filter { item in
+        var filtered = items.filter { item in
             matchesRegion(region, country: item.country, slug: item.slug, favorites: favorites)
                 && matchesQuery(trimmed, name: item.name, region: item.region, country: item.country)
         }
-        return filtered.sorted { lhs, rhs in
+        filtered.sort { lhs, rhs in
             let primaryLHS = sortMetric(lhs, by: sort)
             let primaryRHS = sortMetric(rhs, by: sort)
             if primaryLHS != primaryRHS {
@@ -93,6 +106,7 @@ public enum StormRankingFilter: Sendable {
             }
             return lhs.slug < rhs.slug
         }
+        return filtered
     }
 
     public static func filterUnavailable(
@@ -101,6 +115,8 @@ public enum StormRankingFilter: Sendable {
         query: String = "",
         favorites: Set<String>
     ) -> [Resort] {
+        guard !resorts.isEmpty else { return [] }
+        if region == .saved && favorites.isEmpty { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return resorts.filter { resort in
             matchesRegion(region, country: resort.country, slug: resort.slug, favorites: favorites)

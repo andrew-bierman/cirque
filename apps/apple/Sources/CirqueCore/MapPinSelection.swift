@@ -48,19 +48,33 @@ public enum MapPinSelection {
         candidates: [MapPinCandidate],
         limit: Int = 3
     ) -> [String] {
-        guard limit > 0 else { return [] }
-        let snowing = candidates.compactMap { candidate -> (slug: String, snowCm: Double)? in
-            guard let snowCm = candidate.snowCm, snowCm.isFinite, snowCm > 0 else { return nil }
-            return (candidate.slug, snowCm)
-        }
-        return snowing
-            .sorted { lhs, rhs in
-                if lhs.snowCm != rhs.snowCm {
-                    return lhs.snowCm > rhs.snowCm
+        guard limit > 0, !candidates.isEmpty else { return [] }
+        var top: [(slug: String, snowCm: Double)] = []
+        top.reserveCapacity(min(candidates.count, limit))
+
+        for candidate in candidates {
+            guard let snowCm = candidate.snowCm, snowCm.isFinite, snowCm > 0 else { continue }
+            if top.count == limit {
+                let tail = top[limit - 1]
+                if snowCm < tail.snowCm || (snowCm == tail.snowCm && candidate.slug >= tail.slug) {
+                    continue
                 }
-                return lhs.slug < rhs.slug
             }
-            .prefix(limit)
-            .map(\.slug)
+            var insertAt = top.count
+            while insertAt > 0 {
+                let prev = top[insertAt - 1]
+                if snowCm > prev.snowCm || (snowCm == prev.snowCm && candidate.slug < prev.slug) {
+                    insertAt -= 1
+                } else {
+                    break
+                }
+            }
+            if top.count == limit {
+                top.removeLast()
+            }
+            top.insert((candidate.slug, snowCm), at: insertAt)
+        }
+
+        return top.map(\.slug)
     }
 }
