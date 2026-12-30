@@ -99,6 +99,7 @@ fun MapScreen(
         listOf(ALL_REGIONS) + resorts.map { it.region }.distinct().sorted()
     }
     var savedRegion by rememberSaveable { mutableStateOf(ALL_REGIONS) }
+    var stormsOnly by rememberSaveable { mutableStateOf(false) }
     var selectedSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
     // Offset has no built-in saver, so the pan is kept as two saveable floats.
@@ -114,10 +115,19 @@ fun MapScreen(
 
     // A restored region can be missing from a refreshed catalog; fall back to all resorts.
     val selectedRegion = if (savedRegion in regions) savedRegion else ALL_REGIONS
-    val filteredResorts = remember(resorts, selectedRegion) {
-        if (selectedRegion == ALL_REGIONS) resorts else resorts.filter { it.region == selectedRegion }
-    }
     val leaderBySlug = remember(leaders) { leaders.associateBy { it.slug } }
+    val activeStormCount = remember(resorts, leaderBySlug) {
+        countActiveMapStorms(resorts, leaderBySlug)
+    }
+    val effectiveStormsOnly = stormsOnly && activeStormCount > 0
+    val filteredResorts = remember(resorts, selectedRegion, effectiveStormsOnly, leaderBySlug) {
+        filterMapResorts(
+            resorts = resorts,
+            selectedRegion = selectedRegion,
+            stormsOnly = effectiveStormsOnly,
+            leaderBySlug = leaderBySlug,
+        )
+    }
     val missingText = if (hasRanking) "No current forecast" else "Forecast not loaded"
     val selectedResort = remember(filteredResorts, selectedSlug) {
         filteredResorts.firstOrNull { it.slug == selectedSlug } ?: filteredResorts.firstOrNull()
@@ -156,7 +166,31 @@ fun MapScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            regions.forEach { region ->
+            FilterChip(
+                selected = selectedRegion == ALL_REGIONS && !effectiveStormsOnly,
+                onClick = {
+                    savedRegion = ALL_REGIONS
+                    stormsOnly = false
+                    scale = 1f
+                    panX = 0f
+                    panY = 0f
+                },
+                label = { Text(ALL_REGIONS) },
+            )
+            if (activeStormCount > 0) {
+                FilterChip(
+                    selected = effectiveStormsOnly,
+                    onClick = {
+                        stormsOnly = !stormsOnly
+                        scale = 1f
+                        panX = 0f
+                        panY = 0f
+                    },
+                    modifier = Modifier.testTag("map_storms_filter_chip"),
+                    label = { Text("Storms ($activeStormCount)") },
+                )
+            }
+            regions.drop(1).forEach { region ->
                 FilterChip(
                     selected = selectedRegion == region,
                     onClick = {
@@ -180,7 +214,29 @@ fun MapScreen(
                     shape = MaterialTheme.shapes.large,
                 ),
         ) {
-            if (isShowingList) {
+            if (effectiveStormsOnly && filteredResorts.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (selectedRegion == ALL_REGIONS) {
+                                "No active storms right now"
+                            } else {
+                                "No active storms in $selectedRegion"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = { stormsOnly = false }) {
+                            Text("Show all resorts")
+                        }
+                    }
+                }
+            } else if (isShowingList) {
                 ResortList(
                     resorts = filteredResorts,
                     leaderBySlug = leaderBySlug,
@@ -354,6 +410,14 @@ private fun ResortPins(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     val tapHitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
     val currentOnTransform by rememberUpdatedState(onTransform)
+    val currentOnSelectPin by rememberUpdatedState(onSelectPin)
+    val currentScale by rememberUpdatedState(scale)
+    val currentPan by rememberUpdatedState(pan)
+    val pinLabelsBySlug = remember(resorts, leaderBySlug, unitSystem, missingText, now) {
+        resorts.associate { resort ->
+            resort.slug to mapPinLabel(resort, leaderBySlug[resort.slug], unitSystem, missingText, now)
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -362,19 +426,24 @@ private fun ResortPins(
             .pointerInput(resorts, bounds) {
                 detectTransformGestures { _, panChange, zoom, _ -> currentOnTransform(panChange, zoom) }
             }
-            .pointerInput(resorts, bounds, scale, pan, tapHitRadiusPx) {
+            .pointerInput(resorts, bounds, tapHitRadiusPx) {
                 detectTapGestures { tap ->
                     // Pins can overlap, so a touch picks the nearest one, not the one drawn last.
-                    resorts
-                        .map { resort ->
-                            val pin = projectToCanvas(
-                                resort, bounds, size.width.toFloat(), size.height.toFloat(), scale, pan,
-                            )
-                            resort.slug to hypot(pin.x - tap.x, pin.y - tap.y)
+                    var nearestSlug: String? = null
+                    var nearestDistance = tapHitRadiusPx
+                    val w = size.width.toFloat()
+                    val h = size.height.toFloat()
+                    val latestScale = currentScale
+                    val latestPan = currentPan
+                    for (resort in resorts) {
+                        val pin = projectToCanvas(resort, bounds, w, h, latestScale, latestPan)
+                        val distance = hypot(pin.x - tap.x, pin.y - tap.y)
+                        if (distance < nearestDistance) {
+                            nearestDistance = distance
+                            nearestSlug = resort.slug
                         }
-                        .filter { (_, distance) -> distance < tapHitRadiusPx }
-                        .minByOrNull { (_, distance) -> distance }
-                        ?.let { (slug, _) -> onSelectPin(slug) }
+                    }
+                    nearestSlug?.let(currentOnSelectPin)
                 }
             },
     ) {
@@ -398,7 +467,7 @@ private fun ResortPins(
                 key(resort.slug) {
                     val leader = leaderBySlug[resort.slug]
                     ResortPin(
-                        label = mapPinLabel(resort, leader, unitSystem, missingText, now),
+                        label = pinLabelsBySlug[resort.slug] ?: resort.name,
                         slug = resort.slug,
                         snow24hCm = leader?.snow24h?.p50Cm,
                         isSelected = resort.slug == selectedSlug,
@@ -516,6 +585,7 @@ private fun ResortList(
     now: Long,
     onSelectResort: (String) -> Unit,
 ) {
+    val sortedResorts = remember(resorts) { resorts.sortedBy { it.name } }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -523,7 +593,7 @@ private fun ResortList(
         // Clear of the buttons in the top corner.
         contentPadding = PaddingValues(top = 56.dp, bottom = 8.dp),
     ) {
-        items(resorts.sortedBy { it.name }, key = { it.slug }) { resort ->
+        items(sortedResorts, key = { it.slug }) { resort ->
             val leader = leaderBySlug[resort.slug]
             Row(
                 modifier = Modifier
@@ -590,6 +660,24 @@ private fun MapEmptyState(
     }
 }
 
+internal fun filterMapResorts(
+    resorts: List<Resort>,
+    selectedRegion: String,
+    stormsOnly: Boolean,
+    leaderBySlug: Map<String, CompareResortItem>,
+): List<Resort> = resorts.filter { resort ->
+    val matchesRegion = selectedRegion == ALL_REGIONS || resort.region == selectedRegion
+    val matchesStorm = !stormsOnly || (leaderBySlug[resort.slug]?.snow24h?.p50Cm ?: 0.0) >= STORM_CM
+    matchesRegion && matchesStorm
+}
+
+internal fun countActiveMapStorms(
+    resorts: List<Resort>,
+    leaderBySlug: Map<String, CompareResortItem>,
+): Int = resorts.count { resort ->
+    (leaderBySlug[resort.slug]?.snow24h?.p50Cm ?: 0.0) >= STORM_CM
+}
+
 /**
  * Snow data for the map pins. The dashboard covers the whole catalog while `/v1/compare`
  * returns only featured or saved resorts. For a resort in both, the newer forecast wins,
@@ -598,8 +686,18 @@ private fun MapEmptyState(
 internal fun mergeMapLeaders(
     dashboardLeaders: List<CompareResortItem>,
     compareItems: List<CompareResortItem>,
-): List<CompareResortItem> =
-    (dashboardLeaders + compareItems).groupBy { it.slug }.values.map(::newestForecast)
+): List<CompareResortItem> {
+    val merged = LinkedHashMap<String, CompareResortItem>(dashboardLeaders.size + compareItems.size)
+    for (item in dashboardLeaders) {
+        val existing = merged[item.slug]
+        merged[item.slug] = if (existing == null) item else newestForecast(listOf(existing, item))
+    }
+    for (item in compareItems) {
+        val existing = merged[item.slug]
+        merged[item.slug] = if (existing == null) item else newestForecast(listOf(existing, item))
+    }
+    return merged.values.toList()
+}
 
 private const val ALL_REGIONS = "All"
 private const val STORM_CM = 15.0

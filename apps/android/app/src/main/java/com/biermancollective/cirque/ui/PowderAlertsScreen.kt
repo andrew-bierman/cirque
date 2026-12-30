@@ -87,6 +87,9 @@ fun PowderAlertsScreen(
     now: Long = rememberNow(),
 ) {
     var isAdding by rememberSaveable { mutableStateOf(false) }
+    val resortNamesBySlug = remember(resorts) {
+        resorts.associate { it.slug to it.name }
+    }
 
     Scaffold(
         topBar = {
@@ -141,6 +144,7 @@ fun PowderAlertsScreen(
                 if (isAdding) {
                     AddPowderAlertCard(
                         resorts = resorts,
+                        resortNamesBySlug = resortNamesBySlug,
                         unitSystem = unitSystem,
                         onSave = {
                             onAddRule(it)
@@ -182,7 +186,7 @@ fun PowderAlertsScreen(
 
             items(rules, key = { "rule-${it.id}" }) { rule ->
                 val name = rule.resortSlug?.let { slug ->
-                    resorts.firstOrNull { it.slug == slug }?.name ?: slug
+                    resortNamesBySlug[slug] ?: slug
                 } ?: ANY_RESORT_LABEL
                 PowderAlertRuleCard(
                     rule = rule,
@@ -287,6 +291,7 @@ private fun PowderAlertRuleCard(
 @Composable
 private fun AddPowderAlertCard(
     resorts: List<Resort>,
+    resortNamesBySlug: Map<String, String>,
     unitSystem: UnitSystem,
     onSave: (PowderAlertRule) -> Unit,
     onCancel: () -> Unit,
@@ -295,7 +300,7 @@ private fun AddPowderAlertCard(
     var minSnowCm by rememberSaveable { mutableStateOf(PowderAlertRule.DEFAULT_MIN_SNOW_24H_CM) }
     var minScore by rememberSaveable { mutableStateOf(PowderAlertRule.DEFAULT_MIN_POWDER_SCORE) }
     var isMenuOpen by remember { mutableStateOf(false) }
-    val selectedResortLabel = resorts.firstOrNull { it.slug == resortSlug }?.name ?: ANY_RESORT_LABEL
+    val selectedResortLabel = resortSlug?.let { resortNamesBySlug[it] } ?: ANY_RESORT_LABEL
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
