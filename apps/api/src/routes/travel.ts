@@ -8,8 +8,14 @@ import {
   corridors,
   createCdotProvider,
   createUdotProvider,
+  type Corridor,
   type TravelProvider,
 } from "../services/travel-status";
+
+const CORRIDOR_BY_ID = new Map<string, Corridor>(
+  corridors.map((corridor) => [corridor.id, corridor]),
+);
+const CORRIDORS_LIST_PAYLOAD = { corridors };
 
 export function createTravelRouter(deps?: RuntimeDeps) {
   // Wrap global fetch so Cloudflare Workers never throws Illegal invocation when unbound.
@@ -19,6 +25,7 @@ export function createTravelRouter(deps?: RuntimeDeps) {
     caltrans: createCaltransProvider(fetcher),
     cdot: createCdotProvider(fetcher),
   };
+
   return new Elysia({ prefix: "/v1/travel", aot: false })
     .get(
       "/corridors",
@@ -26,7 +33,7 @@ export function createTravelRouter(deps?: RuntimeDeps) {
         respondWithConditionalJson({
           request,
           set,
-          payload: { corridors },
+          payload: CORRIDORS_LIST_PAYLOAD,
           cacheControl: "public, max-age=3600, stale-while-revalidate=86400",
         }),
       {
@@ -41,7 +48,7 @@ export function createTravelRouter(deps?: RuntimeDeps) {
     .get(
       "/corridors/:id",
       ({ params, set }) => {
-        const corridor = corridors.find(({ id }) => id === params.id);
+        const corridor = CORRIDOR_BY_ID.get(params.id);
         if (!corridor) {
           return errorResponse(set, 404, {
             error: "No travel provider configured for this corridor",

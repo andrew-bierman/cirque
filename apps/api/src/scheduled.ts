@@ -28,13 +28,32 @@ async function refreshResortBatch(
   refreshed: string[];
   failed: string[];
 }> {
+  if (resorts.length === 0) {
+    return { refreshed: [], failed: [] };
+  }
   const refreshed: string[] = [];
   const failed: string[] = [];
-  const usEdgeModels =
-    env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "US") : null;
-  const globalEdgeModels =
-    env.DB || env.FORECAST_BUCKET ? await loadEdgeModelsForCountry(env.FORECAST_BUCKET, "CH") : null;
-  const calibrationProfiles = env.DB ? await loadResortCalibrationProfiles(env) : null;
+  const shouldLoadEdgeModels = Boolean(env.DB || env.FORECAST_BUCKET);
+  let hasUsResort = false;
+  let hasGlobalResort = false;
+  for (const resort of resorts) {
+    if (resort.country.trim().toUpperCase() === "US") {
+      hasUsResort = true;
+    } else {
+      hasGlobalResort = true;
+    }
+    if (hasUsResort && hasGlobalResort) break;
+  }
+
+  const [usEdgeModels, globalEdgeModels, calibrationProfiles] = await Promise.all([
+    shouldLoadEdgeModels && hasUsResort
+      ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, "US")
+      : Promise.resolve(null),
+    shouldLoadEdgeModels && hasGlobalResort
+      ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, "CH")
+      : Promise.resolve(null),
+    env.DB ? loadResortCalibrationProfiles(env) : Promise.resolve(null),
+  ]);
   const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_REFRESH_BATCH_SIZE));
 
   for (let i = 0; i < resorts.length; i += batchSize) {
@@ -43,21 +62,25 @@ async function refreshResortBatch(
       batch.map(async (resort) => {
         const resortEdgeModels =
           resort.country.trim().toUpperCase() === "US" ? usEdgeModels : globalEdgeModels;
-        const [forecast] = await Promise.allSettled([
-          getOrFetchForecast(resort, env, {
-            refresh: true,
-            fetchFn: options?.fetchFn,
-            edgeModels: resortEdgeModels ?? undefined,
-            calibration: calibrationProfiles?.get(resort.slug) ?? null,
-          }),
-        ]);
-        // Stations are a separate feed: refresh them even when the models failed
-        if (hasSnotelStation(resort)) {
-          await getOrFetchObservations(resort, env, {
-            refresh: true,
-            fetchFn: options?.fetchFn,
-          });
-        }
+        const forecastTask = getOrFetchForecast(resort, env, {
+          refresh: true,
+          fetchFn: options?.fetchFn,
+          edgeModels: resortEdgeModels ?? undefined,
+          calibration: calibrationProfiles?.get(resort.slug) ?? null,
+        });
+        // Stations are a separate feed: refresh them in parallel even if the models fail.
+        const observationsTask = hasSnotelStation(resort)
+          ? getOrFetchObservations(resort, env, {
+              refresh: true,
+              fetchFn: options?.fetchFn,
+            })
+          : null;
+
+        const [forecast, observations] = observationsTask
+          ? await Promise.allSettled([forecastTask, observationsTask])
+          : [await Promise.allSettled([forecastTask]).then(([res]) => res), null];
+
+        if (observations?.status === "rejected") throw observations.reason;
         if (forecast.status === "rejected") throw forecast.reason;
         if (forecast.value.provenance.cacheStatus !== "live") {
           throw new Error(`Models unavailable for ${resort.slug}; kept the earlier forecast`);
