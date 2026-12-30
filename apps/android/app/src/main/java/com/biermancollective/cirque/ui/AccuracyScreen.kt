@@ -18,18 +18,28 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.AccuracyScorecard
 import com.biermancollective.cirque.model.LiveVerificationSummary
+import com.biermancollective.cirque.util.AccuracyModelSort
+import com.biermancollective.cirque.util.AccuracyStats
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
@@ -233,6 +243,14 @@ private fun OfflineHoldoutsCard(
     scorecard: AccuracyScorecard,
     unitSystem: UnitSystem,
 ) {
+    var modelSort by rememberSaveable { mutableStateOf(AccuracyModelSort.MAE) }
+    val horizonBars = remember(scorecard.horizons) {
+        AccuracyStats.buildHorizonBars(scorecard.horizons)
+    }
+    val sortedModels = remember(scorecard.models, modelSort) {
+        AccuracyStats.sortModels(scorecard.models, modelSort)
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -249,34 +267,70 @@ private fun OfflineHoldoutsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            scorecard.horizons.forEach { horizon ->
+            horizonBars.forEach { bar ->
+                val horizon = bar.horizon
                 HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${horizon.horizonHours}h Horizon",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${horizon.horizonHours}h Horizon",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Cirque ${CirqueUnits.formatSnow(horizon.cirqueMaeCm, unitSystem)} vs Raw ${CirqueUnits.formatSnow(horizon.rawNwpMaeCm, unitSystem)} (${horizon.improvementPct.roundToInt()}% better)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { bar.cirqueFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clearAndSetSemantics {},
                     )
-                    Text(
-                        text = "Cirque ${CirqueUnits.formatSnow(horizon.cirqueMaeCm, unitSystem)} vs Raw ${CirqueUnits.formatSnow(horizon.rawNwpMaeCm, unitSystem)} (${horizon.improvementPct.roundToInt()}% better)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                    LinearProgressIndicator(
+                        progress = { bar.rawNwpFraction },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clearAndSetSemantics {},
                     )
                 }
             }
 
-            if (scorecard.models.isNotEmpty()) {
+            if (sortedModels.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
                     text = "Model Scorecard",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                scorecard.models.forEach { model ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AccuracyModelSort.entries.forEach { option ->
+                        FilterChip(
+                            selected = modelSort == option,
+                            onClick = { modelSort = option },
+                            label = {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                    }
+                }
+                sortedModels.forEach { model ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,6 +338,7 @@ private fun OfflineHoldoutsCard(
                         Text(
                             text = model.displayName,
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (model.category == "cirque_ml") FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
