@@ -364,6 +364,13 @@ public struct SnowWidgetLoader: Sendable {
 
 /// Resorts offered by the widget's configuration picker.
 public struct SnowWidgetCatalog: Sendable {
+    private static let cachedBundledResorts: [SnowWidgetResort] = {
+        let resorts = (try? CirqueFixtures.loadResorts()) ?? []
+        return resorts.isEmpty ? [.fallback] : resorts.map(SnowWidgetResort.init)
+    }()
+
+    private static let cachedBundledIndex: [String: SnowWidgetResort] = index(cachedBundledResorts)
+
     private let client: CirqueAPIClient
 
     public init(client: CirqueAPIClient = .forWidgets()) {
@@ -371,8 +378,7 @@ public struct SnowWidgetCatalog: Sendable {
     }
 
     public static func bundled() -> [SnowWidgetResort] {
-        let resorts = (try? CirqueFixtures.loadResorts()) ?? []
-        return resorts.isEmpty ? [.fallback] : resorts.map(SnowWidgetResort.init)
+        cachedBundledResorts
     }
 
     public func resorts() async -> [SnowWidgetResort] {
@@ -386,20 +392,22 @@ public struct SnowWidgetCatalog: Sendable {
         let resorts = await resorts()
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return resorts }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         return resorts.filter { resort in
-            [resort.name, resort.region, resort.slug].contains {
-                $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+            resort.name.range(of: query, options: options) != nil
+                || resort.region.range(of: query, options: options) != nil
+                || resort.slug.range(of: query, options: options) != nil
         }
     }
 
     /// Resolves configured slugs. The system asks on every timeline reload, so the network is
     /// only used for slugs the bundled catalog does not know.
     public func resorts(for slugs: [String]) async -> [SnowWidgetResort] {
-        var known = Self.index(Self.bundled())
-        if slugs.contains(where: { known[$0] == nil }) {
-            known.merge(Self.index(await resorts())) { bundled, _ in bundled }
+        if !slugs.contains(where: { Self.cachedBundledIndex[$0] == nil }) {
+            return slugs.map { Self.cachedBundledIndex[$0] ?? SnowWidgetResort(unlistedSlug: $0) }
         }
+        var known = Self.cachedBundledIndex
+        known.merge(Self.index(await resorts())) { bundled, _ in bundled }
         return slugs.map { known[$0] ?? SnowWidgetResort(unlistedSlug: $0) }
     }
 
