@@ -1,10 +1,17 @@
 package com.biermancollective.cirque
 
 import com.biermancollective.cirque.model.CompareResortItem
+import com.biermancollective.cirque.model.ElevationBand
+import com.biermancollective.cirque.model.ElevationBandKey
+import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.ResortBands
 import com.biermancollective.cirque.model.SnowQuality
 import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.ui.CompareSort
+import com.biermancollective.cirque.ui.MapSnowWindow
 import com.biermancollective.cirque.model.mergeAlertResorts
+import com.biermancollective.cirque.ui.countActiveMapStorms
+import com.biermancollective.cirque.ui.filterMapResorts
 import com.biermancollective.cirque.ui.mergeMapLeaders
 import com.biermancollective.cirque.ui.sortCompareItems
 import org.junit.Assert.assertEquals
@@ -126,6 +133,22 @@ class UiLogicTest {
         }
     }
 
+    private fun resort(slug: String, region: String = "Utah") = Resort(
+        slug = slug,
+        name = slug.replaceFirstChar { it.uppercase() },
+        region = region,
+        country = "US",
+        timezone = "America/Denver",
+        latitude = 40.58,
+        longitude = -111.63,
+        primaryAspect = "N",
+        bands = ResortBands(
+            base = ElevationBand(ElevationBandKey.BASE, "Base", 2600.0, 8530.0),
+            mid = ElevationBand(ElevationBandKey.MID, "Mid", 2900.0, 9514.0),
+            summit = ElevationBand(ElevationBandKey.SUMMIT, "Summit", 3300.0, 10826.0),
+        ),
+    )
+
     @Test
     fun sortCompareItemsHandlesEmptyInputAndDoesNotMutateTheSource() {
         val items = listOf(item("a", snow24h = 1.0), item("b", snow24h = 9.0))
@@ -135,5 +158,24 @@ class UiLogicTest {
         }
         sortCompareItems(items, CompareSort.SNOW_24H)
         assertEquals(listOf("a", "b"), slugs(items))
+    }
+
+    @Test
+    fun mapSnowWindowFiltersAndCountsStormsAcross24h48hAnd7d() {
+        val resorts = listOf(resort("alta"), resort("brighton"), resort("snowbird"))
+        val leaders = mapOf(
+            "alta" to item("alta", snow24h = 18.0, snow48h = 22.0, snow7d = 35.0),
+            "brighton" to item("brighton", snow24h = 8.0, snow48h = 28.0, snow7d = 40.0),
+            "snowbird" to item("snowbird", snow24h = 4.0, snow48h = 12.0, snow7d = 55.0),
+        )
+
+        assertEquals(1, countActiveMapStorms(resorts, leaders, MapSnowWindow.H24))
+        assertEquals(listOf("alta"), filterMapResorts(resorts, "All", true, leaders, MapSnowWindow.H24).map { it.slug })
+
+        assertEquals(1, countActiveMapStorms(resorts, leaders, MapSnowWindow.H48))
+        assertEquals(listOf("brighton"), filterMapResorts(resorts, "All", true, leaders, MapSnowWindow.H48).map { it.slug })
+
+        assertEquals(1, countActiveMapStorms(resorts, leaders, MapSnowWindow.D7))
+        assertEquals(listOf("snowbird"), filterMapResorts(resorts, "All", true, leaders, MapSnowWindow.D7).map { it.slug })
     }
 }

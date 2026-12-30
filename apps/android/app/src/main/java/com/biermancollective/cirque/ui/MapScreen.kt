@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.model.CompareResortItem
 import com.biermancollective.cirque.model.Resort
+import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.model.newestForecast
 import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.UnitSystem
@@ -81,6 +82,25 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+enum class MapSnowWindow(
+    val label: String,
+    val legendTitle: String,
+    val spokenWindow: String,
+    val stormCm: Double,
+    val moderateCm: Double,
+) {
+    H24("24h", "24h snow", "24 hours", STORM_CM, MODERATE_CM),
+    H48("48h", "48h snow", "48 hours", 25.0, 10.0),
+    D7("7d", "7d snow", "7 days", 45.0, 15.0),
+    ;
+
+    fun snowRange(item: CompareResortItem): SnowRange = when (this) {
+        H24 -> item.snow24h
+        H48 -> item.snow48h
+        D7 -> item.snow7d
+    }
+}
 
 @Composable
 fun MapScreen(
@@ -100,6 +120,7 @@ fun MapScreen(
     }
     var savedRegion by rememberSaveable { mutableStateOf(ALL_REGIONS) }
     var stormsOnly by rememberSaveable { mutableStateOf(false) }
+    var snowWindow by rememberSaveable { mutableStateOf(MapSnowWindow.H24) }
     var selectedSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
     // Offset has no built-in saver, so the pan is kept as two saveable floats.
@@ -116,16 +137,17 @@ fun MapScreen(
     // A restored region can be missing from a refreshed catalog; fall back to all resorts.
     val selectedRegion = if (savedRegion in regions) savedRegion else ALL_REGIONS
     val leaderBySlug = remember(leaders) { leaders.associateBy { it.slug } }
-    val activeStormCount = remember(resorts, leaderBySlug) {
-        countActiveMapStorms(resorts, leaderBySlug)
+    val activeStormCount = remember(resorts, leaderBySlug, snowWindow) {
+        countActiveMapStorms(resorts, leaderBySlug, snowWindow)
     }
     val effectiveStormsOnly = stormsOnly && activeStormCount > 0
-    val filteredResorts = remember(resorts, selectedRegion, effectiveStormsOnly, leaderBySlug) {
+    val filteredResorts = remember(resorts, selectedRegion, effectiveStormsOnly, leaderBySlug, snowWindow) {
         filterMapResorts(
             resorts = resorts,
             selectedRegion = selectedRegion,
             stormsOnly = effectiveStormsOnly,
             leaderBySlug = leaderBySlug,
+            snowWindow = snowWindow,
         )
     }
     val missingText = if (hasRanking) "No current forecast" else "Forecast not loaded"
@@ -190,6 +212,16 @@ fun MapScreen(
                     label = { Text("Storms ($activeStormCount)") },
                 )
             }
+            MapSnowWindow.entries.forEach { window ->
+                FilterChip(
+                    selected = snowWindow == window,
+                    onClick = { snowWindow = window },
+                    modifier = Modifier
+                        .testTag("map_window_${window.label}")
+                        .semantics { contentDescription = "Show ${window.spokenWindow} snowfall on map" },
+                    label = { Text(window.label) },
+                )
+            }
             regions.drop(1).forEach { region ->
                 FilterChip(
                     selected = selectedRegion == region,
@@ -240,6 +272,7 @@ fun MapScreen(
                 ResortList(
                     resorts = filteredResorts,
                     leaderBySlug = leaderBySlug,
+                    snowWindow = snowWindow,
                     unitSystem = unitSystem,
                     missingText = missingText,
                     now = now,
@@ -250,6 +283,7 @@ fun MapScreen(
                     resorts = filteredResorts,
                     leaderBySlug = leaderBySlug,
                     selectedSlug = selectedResort?.slug,
+                    snowWindow = snowWindow,
                     unitSystem = unitSystem,
                     missingText = missingText,
                     now = now,
@@ -300,7 +334,7 @@ fun MapScreen(
         }
 
         if (!isShowingList) {
-            MapLegend(unitSystem = unitSystem)
+            MapLegend(snowWindow = snowWindow, unitSystem = unitSystem)
         }
 
         if (selectedResort != null) {
@@ -343,7 +377,7 @@ fun MapScreen(
                         )
                         if (leader != null) {
                             Text(
-                                text = "24h ${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} · Score ${String.format(Locale.US, "%.1f", leader.powderScore)}",
+                                text = "${snowWindow.label} ${CirqueUnits.formatSnowRange(snowWindow.snowRange(leader), unitSystem)} · Score ${String.format(Locale.US, "%.1f", leader.powderScore)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -375,21 +409,22 @@ fun MapScreen(
 private fun mapPinLabel(
     resort: Resort,
     leader: CompareResortItem?,
+    snowWindow: MapSnowWindow,
     unitSystem: UnitSystem,
     missingText: String,
     now: Long,
 ): String {
     if (leader == null) return "${resort.name}, ${missingText.replaceFirstChar { it.lowercase() }}"
-    val snow = "${CirqueUnits.formatSnowRange(leader.snow24h, unitSystem)} of snow in 24 hours"
+    val snow = "${CirqueUnits.formatSnowRange(snowWindow.snowRange(leader), unitSystem)} of snow in ${snowWindow.spokenWindow}"
     return listOfNotNull(resort.name, snow, RankingStatus.oldText(leader, now)).joinToString(", ")
 }
 
-/** Colors for 24-hour snow. A resort without a forecast has none and is drawn as a ring. */
+/** Colors for snowfall over the active map window. A resort without a forecast has none and is drawn as a ring. */
 @Composable
-private fun pinColor(snow24hCm: Double): Color = when {
-    snow24hCm >= STORM_CM -> Color(0xFF00B4D8)
-    snow24hCm >= MODERATE_CM -> MaterialTheme.colorScheme.primary
-    snow24hCm > TRACE_CM -> Color(0xFF38A169)
+private fun pinColor(snowCm: Double, snowWindow: MapSnowWindow = MapSnowWindow.H24): Color = when {
+    snowCm >= snowWindow.stormCm -> Color(0xFF00B4D8)
+    snowCm >= snowWindow.moderateCm -> MaterialTheme.colorScheme.primary
+    snowCm > TRACE_CM -> Color(0xFF38A169)
     else -> MaterialTheme.colorScheme.secondary
 }
 
@@ -398,6 +433,7 @@ private fun ResortPins(
     resorts: List<Resort>,
     leaderBySlug: Map<String, CompareResortItem>,
     selectedSlug: String?,
+    snowWindow: MapSnowWindow,
     unitSystem: UnitSystem,
     missingText: String,
     now: Long,
@@ -413,9 +449,9 @@ private fun ResortPins(
     val currentOnSelectPin by rememberUpdatedState(onSelectPin)
     val currentScale by rememberUpdatedState(scale)
     val currentPan by rememberUpdatedState(pan)
-    val pinLabelsBySlug = remember(resorts, leaderBySlug, unitSystem, missingText, now) {
+    val pinLabelsBySlug = remember(resorts, leaderBySlug, snowWindow, unitSystem, missingText, now) {
         resorts.associate { resort ->
-            resort.slug to mapPinLabel(resort, leaderBySlug[resort.slug], unitSystem, missingText, now)
+            resort.slug to mapPinLabel(resort, leaderBySlug[resort.slug], snowWindow, unitSystem, missingText, now)
         }
     }
 
@@ -469,7 +505,8 @@ private fun ResortPins(
                     ResortPin(
                         label = pinLabelsBySlug[resort.slug] ?: resort.name,
                         slug = resort.slug,
-                        snow24hCm = leader?.snow24h?.p50Cm,
+                        snowCm = leader?.let { snowWindow.snowRange(it).p50Cm },
+                        snowWindow = snowWindow,
                         isSelected = resort.slug == selectedSlug,
                         position = position,
                         onSelect = { onSelectPin(resort.slug) },
@@ -485,12 +522,13 @@ private fun ResortPins(
 private fun ResortPin(
     label: String,
     slug: String,
-    snow24hCm: Double?,
+    snowCm: Double?,
+    snowWindow: MapSnowWindow,
     isSelected: Boolean,
     position: Offset,
     onSelect: () -> Unit,
 ) {
-    val fill = snow24hCm?.let { pinColor(it) }
+    val fill = snowCm?.let { pinColor(it, snowWindow) }
     val ringColor = MaterialTheme.colorScheme.outline
     val selectedColor = MaterialTheme.colorScheme.onSurface
     val focusColor = MaterialTheme.colorScheme.primary
@@ -538,13 +576,13 @@ private fun ResortPin(
 }
 
 @Composable
-private fun MapLegend(unitSystem: UnitSystem) {
+private fun MapLegend(snowWindow: MapSnowWindow, unitSystem: UnitSystem) {
     val ringColor = MaterialTheme.colorScheme.outline
     val entries = listOf(
-        "${CirqueUnits.formatSnow(STORM_CM, unitSystem, decimals = 0)}+" to pinColor(STORM_CM),
-        "${CirqueUnits.formatSnow(MODERATE_CM, unitSystem, decimals = 0)}+" to pinColor(MODERATE_CM),
-        "Less" to pinColor(TRACE_CM * 2),
-        "No snow" to pinColor(0.0),
+        "${CirqueUnits.formatSnow(snowWindow.stormCm, unitSystem, decimals = 0)}+" to pinColor(snowWindow.stormCm, snowWindow),
+        "${CirqueUnits.formatSnow(snowWindow.moderateCm, unitSystem, decimals = 0)}+" to pinColor(snowWindow.moderateCm, snowWindow),
+        "Less" to pinColor(TRACE_CM * 2, snowWindow),
+        "No snow" to pinColor(0.0, snowWindow),
         "No forecast" to null,
     )
     Row(
@@ -555,7 +593,7 @@ private fun MapLegend(unitSystem: UnitSystem) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = "24h snow", style = MaterialTheme.typography.labelSmall)
+        Text(text = snowWindow.legendTitle, style = MaterialTheme.typography.labelSmall)
         entries.forEach { (label, color) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -580,6 +618,7 @@ private fun MapLegend(unitSystem: UnitSystem) {
 private fun ResortList(
     resorts: List<Resort>,
     leaderBySlug: Map<String, CompareResortItem>,
+    snowWindow: MapSnowWindow,
     unitSystem: UnitSystem,
     missingText: String,
     now: Long,
@@ -612,7 +651,7 @@ private fun ResortList(
                 Text(
                     text = leader?.let {
                         listOfNotNull(
-                            "24h ${CirqueUnits.formatSnowRange(it.snow24h, unitSystem)}",
+                            "${snowWindow.label} ${CirqueUnits.formatSnowRange(snowWindow.snowRange(it), unitSystem)}",
                             RankingStatus.oldText(it, now),
                         ).joinToString(" · ")
                     } ?: missingText,
@@ -665,17 +704,20 @@ internal fun filterMapResorts(
     selectedRegion: String,
     stormsOnly: Boolean,
     leaderBySlug: Map<String, CompareResortItem>,
+    snowWindow: MapSnowWindow = MapSnowWindow.H24,
 ): List<Resort> = resorts.filter { resort ->
     val matchesRegion = selectedRegion == ALL_REGIONS || resort.region == selectedRegion
-    val matchesStorm = !stormsOnly || (leaderBySlug[resort.slug]?.snow24h?.p50Cm ?: 0.0) >= STORM_CM
+    val matchesStorm = !stormsOnly ||
+        (leaderBySlug[resort.slug]?.let { snowWindow.snowRange(it).p50Cm } ?: 0.0) >= snowWindow.stormCm
     matchesRegion && matchesStorm
 }
 
 internal fun countActiveMapStorms(
     resorts: List<Resort>,
     leaderBySlug: Map<String, CompareResortItem>,
+    snowWindow: MapSnowWindow = MapSnowWindow.H24,
 ): Int = resorts.count { resort ->
-    (leaderBySlug[resort.slug]?.snow24h?.p50Cm ?: 0.0) >= STORM_CM
+    (leaderBySlug[resort.slug]?.let { snowWindow.snowRange(it).p50Cm } ?: 0.0) >= snowWindow.stormCm
 }
 
 /**
