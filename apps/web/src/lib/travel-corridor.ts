@@ -48,8 +48,19 @@ export interface TravelCorridorViewModel {
   updatedLabel: string;
 }
 
+const CHECKED_TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const UPPERCASE_TRAVEL_TOKENS = new Set(["4WD", "AWD", "EB", "WB", "NB", "SB"]);
+
 export function corridorIdForResort(slug: string): string | null {
-  return RESORT_CORRIDORS[slug] ?? null;
+  return Object.prototype.hasOwnProperty.call(RESORT_CORRIDORS, slug)
+    ? RESORT_CORRIDORS[slug]!
+    : null;
 }
 
 export function hasVerifiedTravelData(data: TravelCorridorPayload): boolean {
@@ -102,14 +113,9 @@ function pickLatestValidTimestamp(candidates: Array<string | null | undefined>):
 
 function formatCheckedTimestamp(iso: string | null | undefined): string {
   if (!iso) return "Timestamp unavailable";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Timestamp unavailable";
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "Timestamp unavailable";
+  return CHECKED_TIMESTAMP_FORMAT.format(ms);
 }
 
 function humanizeToken(raw: string): string {
@@ -121,7 +127,7 @@ function humanizeToken(raw: string): string {
     .filter(Boolean)
     .map((part) => {
       const upper = part.toUpperCase();
-      if (upper === "4WD" || upper === "AWD" || upper === "EB" || upper === "WB" || upper === "NB" || upper === "SB") {
+      if (UPPERCASE_TRAVEL_TOKENS.has(upper)) {
         return upper;
       }
       if (part.toLowerCase() === "or") return "or";

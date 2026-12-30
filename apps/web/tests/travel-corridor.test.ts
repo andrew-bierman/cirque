@@ -455,4 +455,10 @@ describe("deriveTravelCorridorViewModel", () => {
     expect(vm.closureDetails).toEqual(["Directional closure · EB"]);
     expect(vm.hasHazard).toBe(true);
   });
+
+  test("guards prototype properties in corridorIdForResort", () => {
+    expect(corridorIdForResort("toString")).toBeNull();
+    expect(corridorIdForResort("constructor")).toBeNull();
+    expect(corridorIdForResort("__proto__")).toBeNull();
+  });
 });

@@ -31,6 +31,20 @@ const ALERTS_FRESH_MS = HOUR_MS;
 
 export const UNKNOWN_VALUE = "—";
 
+const SAME_DAY_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+
+const MULTI_DAY_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+
 function getAgeMs(iso: string, now: number): number {
   return Math.max(0, now - Date.parse(iso));
 }
@@ -43,14 +57,11 @@ function formatDuration(ageMs: number): string {
 
 /** "2:00 AM MST (5 h ago)", in resort time. */
 export function formatTimeWithAge(iso: string, timezone: string, now: number | null): string {
-  if (Number.isNaN(Date.parse(iso))) return "at an unknown time";
-  const isOverADay = now !== null && getAgeMs(iso, now) >= DAY_MS;
-  const options: Intl.DateTimeFormatOptions = {
-    ...(isOverADay ? { month: "short", day: "numeric" } : {}),
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  };
+  const parsedMs = Date.parse(iso);
+  if (Number.isNaN(parsedMs)) return "at an unknown time";
+  const ageMs = now === null ? null : Math.max(0, now - parsedMs);
+  const options =
+    ageMs !== null && ageMs >= DAY_MS ? MULTI_DAY_TIME_OPTIONS : SAME_DAY_TIME_OPTIONS;
   let time: string;
   try {
     time = formatResortTime(iso, timezone, options);
@@ -58,7 +69,7 @@ export function formatTimeWithAge(iso: string, timezone: string, now: number | n
     // A map point can ask for "auto" instead of a real time zone
     time = formatResortTime(iso, "UTC", options);
   }
-  return now === null ? time : `${time} (${formatDuration(getAgeMs(iso, now))} ago)`;
+  return ageMs === null ? time : `${time} (${formatDuration(ageMs)} ago)`;
 }
 
 export type ForecastState = "current" | "old" | "sample";
@@ -112,12 +123,25 @@ export function formatRankingAge(
   now: number | null,
 ): string | null {
   if (now === null) return null;
-  const ages = items.flatMap(({ generatedAt }) =>
-    generatedAt ? [getAgeMs(generatedAt, now)] : [],
-  );
-  if (ages.length === 0) return null;
-  const newest = formatDuration(Math.min(...ages));
-  const oldest = formatDuration(Math.max(...ages));
+  let minAge = Number.POSITIVE_INFINITY;
+  let maxAge = Number.NEGATIVE_INFINITY;
+  let found = false;
+  for (let i = 0; i < items.length; i++) {
+    const generatedAt = items[i]!.generatedAt;
+    if (!generatedAt) continue;
+    const age = getAgeMs(generatedAt, now);
+    if (!found) {
+      minAge = age;
+      maxAge = age;
+      found = true;
+    } else {
+      if (age < minAge) minAge = age;
+      if (age > maxAge) maxAge = age;
+    }
+  }
+  if (!found) return null;
+  const newest = formatDuration(minAge);
+  const oldest = formatDuration(maxAge);
   return newest === oldest
     ? `Forecasts made ${newest} ago`
     : `Forecasts made ${newest} to ${oldest} ago`;
@@ -129,9 +153,23 @@ export function getUnavailableResorts(
   unavailableSlugs: readonly string[],
   shown: readonly CompareResortItem[],
 ): Resort[] {
+  if (unavailableSlugs.length === 0 || resorts.length === 0) return [];
   const unavailable = new Set(unavailableSlugs);
-  const shownSlugs = new Set(shown.map(({ slug }) => slug));
-  return resorts.filter(({ slug }) => unavailable.has(slug) && !shownSlugs.has(slug));
+  if (shown.length === 0) {
+    return resorts.filter(({ slug }) => unavailable.has(slug));
+  }
+  const shownSlugs = new Set<string>();
+  for (let i = 0; i < shown.length; i++) {
+    shownSlugs.add(shown[i]!.slug);
+  }
+  const out: Resort[] = [];
+  for (let i = 0; i < resorts.length; i++) {
+    const resort = resorts[i]!;
+    if (unavailable.has(resort.slug) && !shownSlugs.has(resort.slug)) {
+      out.push(resort);
+    }
+  }
+  return out;
 }
 
 /**
@@ -155,6 +193,19 @@ export const NO_ALERTS_OFFERED: AlertsSource = {
   lastCheckedAt: null,
 };
 
+function filterActiveAlerts(alerts: WeatherAlert[], now: number): WeatherAlert[] {
+  if (alerts.length === 0) return alerts;
+  let hasExpired = false;
+  for (let i = 0; i < alerts.length; i++) {
+    if (Date.parse(alerts[i]!.expiresAt) <= now) {
+      hasExpired = true;
+      break;
+    }
+  }
+  if (!hasExpired) return alerts;
+  return alerts.filter(({ expiresAt }) => !(Date.parse(expiresAt) <= now));
+}
+
 export function describeAlerts(
   answer: AlertsResponse | undefined,
   request: { isError: boolean; isFetching?: boolean; receivedAt: number },
@@ -167,10 +218,11 @@ export function describeAlerts(
       lastCheckedAt: null,
     };
   }
-  const alerts = answer.alerts.filter(({ expiresAt }) => !(Date.parse(expiresAt) <= now));
+  const alerts = filterActiveAlerts(answer.alerts, now);
   if (answer.status === "not_covered") return { state: "not_covered", alerts, lastCheckedAt: null };
 
-  const isFresh = getAgeMs(answer.updatedAt, now) <= ALERTS_FRESH_MS;
+  const updatedAtMs = Date.parse(answer.updatedAt);
+  const isFresh = Math.max(0, now - updatedAtMs) <= ALERTS_FRESH_MS;
   if (answer.status === "current" && isFresh && !request.isError) {
     return { state: "current", alerts, lastCheckedAt: null };
   }
@@ -182,7 +234,7 @@ export function describeAlerts(
   const wasCheckedBefore =
     answer.status === "current" ||
     alerts.length > 0 ||
-    request.receivedAt - Date.parse(answer.updatedAt) > 5 * MINUTE_MS;
+    request.receivedAt - updatedAtMs > 5 * MINUTE_MS;
   return {
     state: "unavailable",
     alerts,
@@ -205,17 +257,31 @@ export function keepRecentReadings(
   now: number,
 ): ObservationsResponse | undefined {
   if (!observations) return undefined;
-  const isRecent = ({ observedAt }: SnotelObservation) =>
-    getAgeMs(observedAt, now) <= READING_MAX_AGE_MS;
-  const silent = observations.stations.filter((station) => !isRecent(station));
-  if (silent.length === 0) return observations;
+  const stations = observations.stations;
+  let hasSilent = false;
+  for (let i = 0; i < stations.length; i++) {
+    if (!(getAgeMs(stations[i]!.observedAt, now) <= READING_MAX_AGE_MS)) {
+      hasSilent = true;
+      break;
+    }
+  }
+  if (!hasSilent) return observations;
+  const recent: SnotelObservation[] = [];
+  const unavailable = observations.unavailableStations
+    ? [...observations.unavailableStations]
+    : [];
+  for (let i = 0; i < stations.length; i++) {
+    const station = stations[i]!;
+    if (getAgeMs(station.observedAt, now) <= READING_MAX_AGE_MS) {
+      recent.push(station);
+    } else {
+      unavailable.push({ stationId: station.stationId, stationName: station.stationName });
+    }
+  }
   return {
     ...observations,
-    stations: observations.stations.filter(isRecent),
-    unavailableStations: [
-      ...(observations.unavailableStations ?? []),
-      ...silent.map(({ stationId, stationName }) => ({ stationId, stationName })),
-    ],
+    stations: recent,
+    unavailableStations: unavailable,
   };
 }
 
