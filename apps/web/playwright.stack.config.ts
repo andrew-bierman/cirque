@@ -24,7 +24,13 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: process.env.CI ? [["html", { open: "never" }], ["list"]] : "list",
-  use: { baseURL: WEB_URL, headless: true, trace: "retain-on-failure" },
+  use: {
+    baseURL: WEB_URL,
+    headless: true,
+    trace: "retain-on-failure",
+    // Playwright cannot route requests that a service worker answers. offline-shell.spec.ts allows it.
+    serviceWorkers: "block",
+  },
   projects: [
     {
       name: "desktop-chromium",

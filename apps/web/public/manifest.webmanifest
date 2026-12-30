@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Cirque — Open Mountain Weather",
+  "short_name": "Cirque",
+  "description": "Elevation-calibrated mountain snow forecasts across Base, Mid, and Summit bands.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0B1E3D",
+  "background_color": "#0B1E3D",
+  "icons": [
+    { "src": "/cirque-icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Dashboard", "url": "/dashboard" },
+    { "name": "Snow map", "url": "/map" },
+    { "name": "Compare mountains", "url": "/compare" }
+  ]
+}
