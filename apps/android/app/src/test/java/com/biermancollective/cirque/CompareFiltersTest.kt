@@ -6,6 +6,7 @@ import com.biermancollective.cirque.model.SnowRange
 import com.biermancollective.cirque.util.CompareFilters
 import com.biermancollective.cirque.util.CompareRegionFilter
 import com.biermancollective.cirque.util.CompareSnowThreshold
+import com.biermancollective.cirque.util.CompareWindFilter
 import com.biermancollective.cirque.util.UnitSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,7 @@ class CompareFiltersTest {
         region: String,
         country: String,
         snow48hP50Cm: Double,
+        windHoldRisk: String = "low",
     ) = CompareResortItem(
         slug = slug,
         name = name,
@@ -33,7 +35,7 @@ class CompareFiltersTest {
         powderScore = 8.4,
         confidencePct = 82.0,
         currentTempC = -6.0,
-        windHoldRisk = "low",
+        windHoldRisk = windHoldRisk,
     )
 
     private val catalog = listOf(
@@ -81,5 +83,40 @@ class CompareFiltersTest {
         assertEquals("15cm+ 48h", CompareSnowThreshold.MODERATE.label(UnitSystem.METRIC))
         assertEquals("12\"+ 48h", CompareSnowThreshold.DEEP.label(UnitSystem.IMPERIAL))
         assertEquals("30cm+ 48h", CompareSnowThreshold.DEEP.label(UnitSystem.METRIC))
+    }
+
+    @Test
+    fun windFilterSelectsLowWindResortsCaseInsensitively() {
+        assertTrue(CompareFilters.matchesWind("low", CompareWindFilter.LOW_ONLY))
+        assertTrue(CompareFilters.matchesWind("LOW", CompareWindFilter.LOW_ONLY))
+        assertFalse(CompareFilters.matchesWind("moderate", CompareWindFilter.LOW_ONLY))
+        assertFalse(CompareFilters.matchesWind("high", CompareWindFilter.LOW_ONLY))
+        assertTrue(CompareFilters.matchesWind("high", CompareWindFilter.ALL))
+
+        val windyCatalog = listOf(
+            item("alta", "Alta Ski Area", "Utah Wasatch", "US", 38.0, windHoldRisk = "low"),
+            item("mammoth", "Mammoth Mountain", "Sierra", "US", 42.0, windHoldRisk = "high"),
+            item("jackson", "Jackson Hole", "Wyoming", "US", 32.0, windHoldRisk = "moderate"),
+        )
+        assertEquals(
+            listOf("alta"),
+            CompareFilters.filter(
+                windyCatalog,
+                "",
+                CompareRegionFilter.NORTH_AMERICA,
+                CompareSnowThreshold.DEEP,
+                CompareWindFilter.LOW_ONLY,
+            ).map { it.slug },
+        )
+    }
+
+    @Test
+    fun relativeSnowFractionNormalizesAndClampsSafely() {
+        val leader = item("alta", "Alta", "Utah", "US", 40.0)
+        val half = item("brighton", "Brighton", "Utah", "US", 20.0)
+        assertEquals(1.0f, CompareFilters.relativeSnowFraction(leader, 40.0), 0.0001f)
+        assertEquals(0.5f, CompareFilters.relativeSnowFraction(half, 40.0), 0.0001f)
+        assertEquals(0.0f, CompareFilters.relativeSnowFraction(half, 0.0), 0.0001f)
+        assertEquals(0.0f, CompareFilters.relativeSnowFraction(half, Double.NaN), 0.0001f)
     }
 }

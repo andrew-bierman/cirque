@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -39,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +51,7 @@ import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.CompareFilters
 import com.biermancollective.cirque.util.CompareRegionFilter
 import com.biermancollective.cirque.util.CompareSnowThreshold
+import com.biermancollective.cirque.util.CompareWindFilter
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -69,14 +73,40 @@ fun CompareScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var regionFilter by rememberSaveable { mutableStateOf(CompareRegionFilter.ALL) }
     var snowThreshold by rememberSaveable { mutableStateOf(CompareSnowThreshold.NONE) }
+    var windFilter by rememberSaveable { mutableStateOf(CompareWindFilter.ALL) }
 
     val hasLocalFilters = searchQuery.isNotBlank() ||
         regionFilter != CompareRegionFilter.ALL ||
-        snowThreshold != CompareSnowThreshold.NONE
+        snowThreshold != CompareSnowThreshold.NONE ||
+        windFilter != CompareWindFilter.ALL
 
-    val sortedItems = remember(state.items, state.sortBy, searchQuery, regionFilter, snowThreshold) {
-        val filtered = CompareFilters.filter(state.items, searchQuery, regionFilter, snowThreshold)
+    val sortedItems = remember(
+        state.items,
+        state.sortBy,
+        searchQuery,
+        regionFilter,
+        snowThreshold,
+        windFilter,
+    ) {
+        val filtered = CompareFilters.filter(
+            items = state.items,
+            query = searchQuery,
+            region = regionFilter,
+            snowThreshold = snowThreshold,
+            windFilter = windFilter,
+        )
         sortCompareItems(filtered, state.sortBy)
+    }
+
+    val maxSnow48hCm = remember(sortedItems) {
+        if (sortedItems.size >= 2) {
+            sortedItems.maxOf { item ->
+                val cm = item.snow48h.p50Cm
+                if (cm.isFinite() && cm > 0.0) cm else 0.0
+            }
+        } else {
+            0.0
+        }
     }
 
     PullToRefreshBox(
@@ -116,6 +146,7 @@ fun CompareScreen(
                                     searchQuery = ""
                                     regionFilter = CompareRegionFilter.ALL
                                     snowThreshold = CompareSnowThreshold.NONE
+                                    windFilter = CompareWindFilter.ALL
                                 },
                             ) {
                                 Text("Reset")
@@ -168,6 +199,21 @@ fun CompareScreen(
                                     modifier = Modifier.semantics { contentDescription = "Filter snowfall $label" },
                                 )
                             }
+                            val lowWindSelected = windFilter == CompareWindFilter.LOW_ONLY
+                            FilterChip(
+                                selected = lowWindSelected,
+                                onClick = {
+                                    windFilter = if (lowWindSelected) {
+                                        CompareWindFilter.ALL
+                                    } else {
+                                        CompareWindFilter.LOW_ONLY
+                                    }
+                                },
+                                label = { Text(CompareWindFilter.LOW_ONLY.label) },
+                                modifier = Modifier
+                                    .testTag("compare_wind_filter_chip")
+                                    .semantics { contentDescription = "Filter low wind hold risk resorts" },
+                            )
                         }
                     }
 
@@ -236,7 +282,7 @@ fun CompareScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "Adjust or reset your search, region, or 48h snowfall filter.",
+                                    text = "Adjust or reset your search, region, snowfall, or wind filter.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -245,6 +291,7 @@ fun CompareScreen(
                                         searchQuery = ""
                                         regionFilter = CompareRegionFilter.ALL
                                         snowThreshold = CompareSnowThreshold.NONE
+                                        windFilter = CompareWindFilter.ALL
                                     },
                                 ) {
                                     Text("Reset filters")
@@ -283,10 +330,16 @@ fun CompareScreen(
                     }
                 }
                 items(sortedItems, key = { it.slug }) { item ->
+                    val relativeSnow = if (maxSnow48hCm > 0.0) {
+                        CompareFilters.relativeSnowFraction(item, maxSnow48hCm)
+                    } else {
+                        null
+                    }
                     CompareResortCard(
                         item = item,
                         oldText = RankingStatus.oldText(item, now),
                         unitSystem = unitSystem,
+                        relativeSnowFraction = relativeSnow,
                         onClick = { onSelectResort(item.slug) },
                     )
                 }
@@ -323,6 +376,7 @@ private fun CompareResortCard(
     item: CompareResortItem,
     oldText: String?,
     unitSystem: UnitSystem,
+    relativeSnowFraction: Float?,
     onClick: () -> Unit,
 ) {
     val scoreText = String.format(Locale.US, "%.1f", item.powderScore)
@@ -388,6 +442,16 @@ private fun CompareResortCard(
                 CompareMetricCell("48h", CirqueUnits.formatSnowRange(item.snow48h, unitSystem))
                 CompareMetricCell("7d", snow7dText)
                 CompareMetricCell("Temp", tempText)
+            }
+
+            if (relativeSnowFraction != null) {
+                LinearProgressIndicator(
+                    progress = { relativeSnowFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clearAndSetSemantics {},
+                )
             }
 
             Row(

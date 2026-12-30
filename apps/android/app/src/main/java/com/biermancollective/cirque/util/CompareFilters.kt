@@ -24,6 +24,11 @@ enum class CompareSnowThreshold(val minSnow48hCm: Double) {
     }
 }
 
+enum class CompareWindFilter(val label: String) {
+    ALL("Any Wind"),
+    LOW_ONLY("Low Wind"),
+}
+
 object CompareFilters {
     val activeSnowThresholds: List<CompareSnowThreshold> = listOf(
         CompareSnowThreshold.MODERATE,
@@ -69,22 +74,37 @@ object CompareFilters {
         return matchesTrimmedQuery(item, needle)
     }
 
+    fun matchesWind(windHoldRisk: String, filter: CompareWindFilter): Boolean {
+        if (filter == CompareWindFilter.ALL) return true
+        return windHoldRisk.equals("low", ignoreCase = true)
+    }
+
+    fun relativeSnowFraction(item: CompareResortItem, maxSnow48hCm: Double): Float {
+        if (!maxSnow48hCm.isFinite() || maxSnow48hCm <= 0.0) return 0f
+        val value = item.snow48h.p50Cm
+        if (!value.isFinite() || value <= 0.0) return 0f
+        return (value / maxSnow48hCm).toFloat().coerceIn(0f, 1f)
+    }
+
     fun filter(
         items: List<CompareResortItem>,
         query: String,
         region: CompareRegionFilter,
         snowThreshold: CompareSnowThreshold,
+        windFilter: CompareWindFilter = CompareWindFilter.ALL,
     ): List<CompareResortItem> {
         val trimmedQuery = query.trim()
         val hasQuery = trimmedQuery.isNotEmpty()
         val hasRegion = region != CompareRegionFilter.ALL
         val hasThreshold = snowThreshold != CompareSnowThreshold.NONE
-        if (!hasQuery && !hasRegion && !hasThreshold) {
+        val hasWind = windFilter != CompareWindFilter.ALL
+        if (!hasQuery && !hasRegion && !hasThreshold && !hasWind) {
             return items
         }
         val minSnow48hCm = snowThreshold.minSnow48hCm
         return items.filter { item ->
             (!hasThreshold || item.snow48h.p50Cm >= minSnow48hCm) &&
+                (!hasWind || matchesWind(item.windHoldRisk, windFilter)) &&
                 (!hasRegion || matchesRegion(item.country, region)) &&
                 (!hasQuery || matchesTrimmedQuery(item, trimmedQuery))
         }
