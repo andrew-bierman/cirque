@@ -8,22 +8,30 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { isChunkLoadError, tryChunkReload } from "@/lib/chunk-reload";
 import {
   NO_ALERTS_OFFERED,
+  type AlertsSource,
   describeAlerts,
   getUnavailableResorts,
   keepRecentReadings,
 } from "@/lib/data-source";
+import { areAlertsSourcesEqual } from "@/lib/forecast-shell-utils";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import type { ThemeMode } from "@/lib/theme";
 import type { UnitSystem } from "@/lib/units";
 import type { useAppQueries } from "@/lib/use-app-queries";
+import { useStableCallback } from "@/lib/use-stable-callback";
 import type {
   BandForecast,
+  CompareResortItem,
   ElevationBandKey,
   ForecastResponse,
   Resort,
   SearchLocationResult,
 } from "@cirque/contracts";
 import { type ReactNode, Suspense, lazy, useMemo, useState } from "react";
+
+const EMPTY_COMPARE_ITEMS: CompareResortItem[] = [];
+const EMPTY_RESORTS: Resort[] = [];
+const EMPTY_SLUGS: readonly string[] = [];
 
 function lazyWithReload<P extends object>(
   loader: () => Promise<{ default: (props: P) => ReactNode }>,
@@ -81,15 +89,31 @@ function useUnavailableResorts(
 ) {
   const compare = compareQuery.data;
   const dashboard = withDashboard ? dashboardQuery.data?.data : undefined;
-  return useMemo(
-    () =>
-      getUnavailableResorts(
-        resorts,
-        [...(compare?.unavailableSlugs ?? []), ...(dashboard?.unavailableSlugs ?? [])],
-        [...(compare?.data ?? []), ...(dashboard?.leaders ?? [])],
-      ),
-    [compare, dashboard, resorts],
-  );
+  return useMemo(() => {
+    const compareSlugs = compare?.unavailableSlugs;
+    const dashboardSlugs = dashboard?.unavailableSlugs;
+    const slugs =
+      compareSlugs && dashboardSlugs
+        ? [...compareSlugs, ...dashboardSlugs]
+        : (compareSlugs ?? dashboardSlugs ?? EMPTY_SLUGS);
+    if (slugs.length === 0) return EMPTY_RESORTS;
+    const compareItems = compare?.data;
+    const dashboardLeaders = dashboard?.leaders;
+    const shown =
+      compareItems && dashboardLeaders
+        ? [...compareItems, ...dashboardLeaders]
+        : (compareItems ?? dashboardLeaders ?? EMPTY_COMPARE_ITEMS);
+    return getUnavailableResorts(resorts, slugs, shown);
+  }, [compare, dashboard, resorts]);
+}
+
+function useStableAlertsSource(next: AlertsSource): AlertsSource {
+  const [stable, setStable] = useState<AlertsSource>(next);
+  if (!areAlertsSourcesEqual(stable, next)) {
+    setStable(next);
+    return next;
+  }
+  return stable;
 }
 
 type AppMainContentProps = {
@@ -131,12 +155,16 @@ function AppDashboardTab({
   // card appears only once nothing is in flight and there is still nothing to rank.
   const isFatalError = allowPreHydrationData && anyError && !anyPending;
   const isRefreshError = allowPreHydrationData && anyError;
+  const handleRetryDashboard = useStableCallback(() => {
+    void dashboardQuery.refetch();
+    void compareQuery.refetch();
+  });
   return (
     <DashboardView
       resorts={resorts}
       dashboard={allowPreHydrationData ? dashboardQuery.data?.data : undefined}
-      compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? []) : []}
-      unavailableResorts={allowPreHydrationData ? unavailableResorts : []}
+      compareItems={allowPreHydrationData ? (compareQuery.data?.data ?? EMPTY_COMPARE_ITEMS) : EMPTY_COMPARE_ITEMS}
+      unavailableResorts={allowPreHydrationData ? unavailableResorts : EMPTY_RESORTS}
       now={queries.now}
       isLoading={!allowPreHydrationData || anyPending}
       isError={isFatalError}
@@ -148,10 +176,7 @@ function AppDashboardTab({
             ? compareQuery.error.message
             : undefined
       }
-      onRetry={() => {
-        void dashboardQuery.refetch();
-        void compareQuery.refetch();
-      }}
+      onRetry={handleRetryDashboard}
       unit={effectiveUnit}
       selectedSlug={activeResort.slug}
       savedMountains={effectiveSavedMountains}
@@ -183,7 +208,7 @@ function AppForecastTab(props: AppMainContentProps) {
     observationsQuery,
   } = queries;
   const forecastError = pointLocation ? pointForecastQuery.error : curatedForecastQuery.error;
-  const alerts = pointLocation
+  const rawAlerts = pointLocation
     ? NO_ALERTS_OFFERED
     : describeAlerts(
         alertsQuery.data,
@@ -194,7 +219,20 @@ function AppForecastTab(props: AppMainContentProps) {
         },
         queries.now ?? Date.now(),
       );
+  const alerts = useStableAlertsSource(rawAlerts);
   const stationReadings = useStationReadings(queries);
+  const handleRetryForecast = useStableCallback(() => {
+    void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch());
+  });
+  const handleToggleCurrentSave = useStableCallback(() => {
+    onToggleSaveMountain(activeSavedTarget);
+  });
+  const handleRetryAlerts = useStableCallback(() => {
+    void alertsQuery.refetch();
+  });
+  const handleRetryObservations = useStableCallback(() => {
+    void observationsQuery.refetch();
+  });
   // Remount per location so selected day / horizon / telemetry tab never leak from one
   // mountain to the next. Band is a search param and is deliberately not part of the key,
   // and the key is stable across refetches for the same location.
@@ -211,9 +249,7 @@ function AppForecastTab(props: AppMainContentProps) {
       selectedBand={selectedBand}
       onSelectBand={onSelectBand}
       onReturnToResort={onSelectResort}
-      onRetry={() =>
-        void (pointLocation ? pointForecastQuery.refetch() : curatedForecastQuery.refetch())
-      }
+      onRetry={handleRetryForecast}
       isError={queries.isForecastUnavailable}
       errorMessage={
         forecastError instanceof Error
@@ -223,16 +259,16 @@ function AppForecastTab(props: AppMainContentProps) {
       pointLocation={pointLocation}
       unit={effectiveUnit}
       isSaved={isCurrentSaved}
-      onToggleSave={() => onToggleSaveMountain(activeSavedTarget)}
+      onToggleSave={handleToggleCurrentSave}
       alerts={alerts}
       now={queries.now}
-      onRetryAlerts={() => void alertsQuery.refetch()}
+      onRetryAlerts={handleRetryAlerts}
       observations={pointLocation ? undefined : stationReadings}
       observationsLoading={!pointLocation && observationsQuery.isPending}
       observationsError={
         !pointLocation && !observationsQuery.isPending && !stationReadings
       }
-      onRetryObservations={() => void observationsQuery.refetch()}
+      onRetryObservations={handleRetryObservations}
     />
   );
 }
@@ -274,7 +310,7 @@ function AppMapTab({
       <Suspense fallback={<MapSkeleton />}>
         <LazyMapView
           resorts={resorts}
-          compareItems={compareQuery.data?.data ?? []}
+          compareItems={compareQuery.data?.data ?? EMPTY_COMPARE_ITEMS}
           unavailableResorts={unavailableResorts}
           observations={stationReadings?.stations}
           stationsUnavailable={!stationReadings || Boolean(stationReadings.unavailableStations?.length)}
@@ -305,7 +341,9 @@ function AppCompareTab({
   const { activeResort, compareQuery } = queries;
   const unavailableResorts = useUnavailableResorts(queries);
   const allowPreHydrationData = isHydrated || ssrHasData;
-  const effectiveItems = allowPreHydrationData ? (compareQuery.data?.data ?? []) : [];
+  const effectiveItems = allowPreHydrationData
+    ? (compareQuery.data?.data ?? EMPTY_COMPARE_ITEMS)
+    : EMPTY_COMPARE_ITEMS;
   const hasCachedCompare = effectiveItems.length > 0;
   const effectiveIsError = allowPreHydrationData && compareQuery.isError;
   if (effectiveIsError && !hasCachedCompare) {
@@ -327,7 +365,7 @@ function AppCompareTab({
       )}
       <CompareView
         items={effectiveItems}
-        unavailableResorts={allowPreHydrationData ? unavailableResorts : []}
+        unavailableResorts={allowPreHydrationData ? unavailableResorts : EMPTY_RESORTS}
         now={queries.now}
         isLoading={(!allowPreHydrationData || compareQuery.isPending) && !hasCachedCompare}
         unit={effectiveUnit}
