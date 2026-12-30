@@ -27,19 +27,17 @@ const HORIZON_NAMES: Record<ForecastHorizon, string> = {
 
 const NO_DATA = "No forecast hours to show.";
 
+const EN_US_NUMBER_FORMAT = new Intl.NumberFormat("en-US");
+const DOUBLE_QUOTE_RE = /"/g;
+const TRACK_RECORD_DAY_CACHE_LIMIT = 512;
+const trackRecordDayCache = new Map<string, string>();
+
+const formatNumber = (value: number) => EN_US_NUMBER_FORMAT.format(value);
+
 /** Screen readers read `5"` as "5 quote", so sentences spell the unit. */
-const withUnit = (value: number, unit: string) => `${value.toLocaleString("en-US")} ${unit}`;
+const withUnit = (value: number, unit: string) => `${formatNumber(value)} ${unit}`;
 
-const spellInches = (text: string) => text.replace(/"/g, " in");
-
-function findPeak<T>(items: T[], getValue: (item: T) => number): T | undefined {
-  return items.reduce<T | undefined>(
-    (peak, item) => (peak === undefined || getValue(item) > getValue(peak) ? item : peak),
-    undefined,
-  );
-}
-
-const minMax = (values: number[]) => [Math.min(...values), Math.max(...values)] as const;
+const spellInches = (text: string) => text.replace(DOUBLE_QUOTE_RE, " in");
 
 export interface SnowfallPoint {
   label: string;
@@ -66,29 +64,39 @@ export function describeSnowfall(
     `Running total (${units.snow})`,
     `Snow line (${units.elevation})`,
   ];
-  const rows = points.map((point) => [
-    point.label,
-    ...[point.p50, point.p10, point.p90, point.cumulative, point.snowLine].map((value) =>
-      value.toLocaleString("en-US"),
-    ),
-  ]);
-  const peak = findPeak(points, ({ p50 }) => p50);
-  if (!peak) return { summary: NO_DATA, columns, rows };
+  const count = points.length;
+  if (count === 0) return { summary: NO_DATA, columns, rows: [] };
 
-  const total = points[points.length - 1]!.cumulative;
-  const span = isDaily ? `${points.length} days` : HORIZON_NAMES[window];
+  const rows: string[][] = new Array(count);
+  let peak = points[0]!;
+  let lowLine = peak.snowLine;
+  let highLine = peak.snowLine;
+  for (let i = 0; i < count; i += 1) {
+    const point = points[i]!;
+    rows[i] = [
+      point.label,
+      formatNumber(point.p50),
+      formatNumber(point.p10),
+      formatNumber(point.p90),
+      formatNumber(point.cumulative),
+      formatNumber(point.snowLine),
+    ];
+    if (point.p50 > peak.p50) peak = point;
+    if (point.snowLine < lowLine) lowLine = point.snowLine;
+    if (point.snowLine > highLine) highLine = point.snowLine;
+  }
+
+  const total = points[count - 1]!.cumulative;
+  const span = isDaily ? `${count} days` : HORIZON_NAMES[window];
   const range = totalRange
-    ? `, likely ${totalRange.low.toLocaleString("en-US")} to ${withUnit(totalRange.high, units.snow)}`
+    ? `, likely ${formatNumber(totalRange.low)} to ${withUnit(totalRange.high, units.snow)}`
     : "";
-  const [lowLine, highLine] = minMax(points.map(({ snowLine }) => snowLine));
+  const peakSentence =
+    peak.p50 > 0
+      ? `Most in one ${isDaily ? "day" : "hour"}: ${withUnit(peak.p50, units.snow)} (${peak.p10} to ${peak.p90}), ${peak.label}.`
+      : `No single ${isDaily ? "day" : "hour"} brings measurable snow.`;
   return {
-    summary: [
-      `Snowfall over the next ${span}: ${withUnit(total, units.snow)} expected${range}.`,
-      peak.p50 > 0
-        ? `Most in one ${isDaily ? "day" : "hour"}: ${withUnit(peak.p50, units.snow)} (${peak.p10} to ${peak.p90}), ${peak.label}.`
-        : `No single ${isDaily ? "day" : "hour"} brings measurable snow.`,
-      `Snow line ${lowLine.toLocaleString("en-US")} to ${withUnit(highLine, units.elevation)}.`,
-    ].join(" "),
+    summary: `Snowfall over the next ${span}: ${withUnit(total, units.snow)} expected${range}. ${peakSentence} Snow line ${formatNumber(lowLine)} to ${withUnit(highLine, units.elevation)}.`,
     columns,
     rows,
   };
@@ -113,36 +121,49 @@ export function describeAtmosphere(
   const columns = isTemp
     ? ["Time", "Air temperature", "Wind chill", "Freezing level"]
     : ["Time", "Sustained wind", "Ridge gust", "Snow line"];
-  const rows = points.map((point) =>
-    isTemp
-      ? [
-          point.label,
-          formatTemp(point.rawTempC, unit),
-          formatTemp(point.rawApparentTempC, unit),
-          formatElevation(point.freezingLevelM, unit),
-        ]
-      : [
-          point.label,
-          formatWind(point.rawWindKph, unit),
-          formatWind(point.rawWindGustKph, unit),
-          formatElevation(point.snowLineM, unit),
-        ],
-  );
-  if (points.length === 0) return { summary: NO_DATA, columns, rows };
+  const count = points.length;
+  if (count === 0) return { summary: NO_DATA, columns, rows: [] };
 
-  const span = `next ${points.length} hours`;
+  const rows: string[][] = new Array(count);
+  const span = `next ${count} hours`;
   if (isTemp) {
-    const coldest = findPeak(points, ({ rawTempC }) => -rawTempC)!;
-    const [low, high] = minMax(points.map(({ rawTempC }) => rawTempC));
-    const chill = Math.min(...points.map(({ rawApparentTempC }) => rawApparentTempC));
+    let coldest = points[0]!;
+    let high = coldest.rawTempC;
+    let chill = coldest.rawApparentTempC;
+    for (let i = 0; i < count; i += 1) {
+      const point = points[i]!;
+      rows[i] = [
+        point.label,
+        formatTemp(point.rawTempC, unit),
+        formatTemp(point.rawApparentTempC, unit),
+        formatElevation(point.freezingLevelM, unit),
+      ];
+      if (point.rawTempC < coldest.rawTempC) coldest = point;
+      if (point.rawTempC > high) high = point.rawTempC;
+      if (point.rawApparentTempC < chill) chill = point.rawApparentTempC;
+    }
     return {
-      summary: `Air temperature over the ${span}: ${formatTemp(low, unit)} to ${formatTemp(high, unit)}, coldest ${coldest.label}. Lowest wind chill ${formatTemp(chill, unit)}.`,
+      summary: `Air temperature over the ${span}: ${formatTemp(coldest.rawTempC, unit)} to ${formatTemp(high, unit)}, coldest ${coldest.label}. Lowest wind chill ${formatTemp(chill, unit)}.`,
       columns,
       rows,
     };
   }
-  const strongest = findPeak(points, ({ rawWindGustKph }) => rawWindGustKph)!;
-  const [low, high] = minMax(points.map(({ rawWindKph }) => rawWindKph));
+
+  let strongest = points[0]!;
+  let low = strongest.rawWindKph;
+  let high = strongest.rawWindKph;
+  for (let i = 0; i < count; i += 1) {
+    const point = points[i]!;
+    rows[i] = [
+      point.label,
+      formatWind(point.rawWindKph, unit),
+      formatWind(point.rawWindGustKph, unit),
+      formatElevation(point.snowLineM, unit),
+    ];
+    if (point.rawWindGustKph > strongest.rawWindGustKph) strongest = point;
+    if (point.rawWindKph < low) low = point.rawWindKph;
+    if (point.rawWindKph > high) high = point.rawWindKph;
+  }
   return {
     summary: `Sustained wind over the ${span}: ${formatWind(low, unit)} to ${formatWind(high, unit)}. Strongest ridge gust ${formatWind(strongest.rawWindGustKph, unit)}, ${strongest.label}.`,
     columns,
@@ -159,21 +180,22 @@ export interface BandPoint {
 }
 
 export function describeBands(points: BandPoint[], unit: UnitSystem): ChartText {
-  const snow = (cm: number) => formatSnow(cm, unit);
+  const count = points.length;
+  const summaryParts: string[] = new Array(count);
+  const rows: string[][] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const point = points[i]!;
+    const s24 = formatSnow(point.raw24hCm, unit);
+    const s48 = formatSnow(point.raw48hCm, unit);
+    const s7d = formatSnow(point.raw7dCm, unit);
+    summaryParts[i] =
+      `${point.bandLabel}: 24 hours ${spellInches(s24)}, 48 hours ${spellInches(s48)}, 7 days ${spellInches(s7d)}.`;
+    rows[i] = [`${point.bandLabel} (${point.elevationLabel})`, s24, s48, s7d];
+  }
   return {
-    summary: `Expected snow by elevation. ${points
-      .map(
-        (point) =>
-          `${point.bandLabel}: 24 hours ${spellInches(snow(point.raw24hCm))}, 48 hours ${spellInches(snow(point.raw48hCm))}, 7 days ${spellInches(snow(point.raw7dCm))}.`,
-      )
-      .join(" ")}`,
+    summary: `Expected snow by elevation. ${summaryParts.join(" ")}`,
     columns: ["Elevation", "24 h", "48 h", "7 days"],
-    rows: points.map((point) => [
-      `${point.bandLabel} (${point.elevationLabel})`,
-      snow(point.raw24hCm),
-      snow(point.raw48hCm),
-      snow(point.raw7dCm),
-    ]),
+    rows,
   };
 }
 
@@ -187,26 +209,57 @@ export interface DensityPoint {
 
 export function describeDensity(points: DensityPoint[], unit: UnitSystem): ChartText {
   const columns = ["Time", "Water", "Snow-to-liquid ratio", "Snowfall"];
-  const rows = points.map((point) => [
-    point.label,
-    formatSwe(point.rawPrecipMm, unit),
-    point.slr === null ? UNKNOWN_VALUE : `${point.slr}:1`,
-    formatSnow(point.rawSnowCm, unit, { decimals: 1 }),
-  ]);
-  const wettest = findPeak(points, ({ rawPrecipMm }) => rawPrecipMm);
-  if (!wettest) return { summary: NO_DATA, columns, rows };
+  const count = points.length;
+  if (count === 0) return { summary: NO_DATA, columns, rows: [] };
 
-  const total = points.reduce((sum, { rawPrecipMm }) => sum + rawPrecipMm, 0);
-  const ratios = points.flatMap(({ slr }) => (slr === null ? [] : [slr]));
-  const [low, high] = minMax(ratios);
-  const water = `Water over the next ${points.length} hours: ${spellInches(formatSwe(total, unit))}`;
+  const rows: string[][] = new Array(count);
+  const first = points[0]!;
+  const firstSwe = formatSwe(first.rawPrecipMm, unit);
+  rows[0] = [
+    first.label,
+    firstSwe,
+    first.slr === null ? UNKNOWN_VALUE : `${first.slr}:1`,
+    formatSnow(first.rawSnowCm, unit, { decimals: 1 }),
+  ];
+
+  let wettest = first;
+  let wettestSwe = firstSwe;
+  let total = first.rawPrecipMm;
+  let hasRatio = first.slr !== null;
+  let lowRatio = first.slr ?? Infinity;
+  let highRatio = first.slr ?? -Infinity;
+
+  for (let i = 1; i < count; i += 1) {
+    const point = points[i]!;
+    const sweFormatted = formatSwe(point.rawPrecipMm, unit);
+    rows[i] = [
+      point.label,
+      sweFormatted,
+      point.slr === null ? UNKNOWN_VALUE : `${point.slr}:1`,
+      formatSnow(point.rawSnowCm, unit, { decimals: 1 }),
+    ];
+    total += point.rawPrecipMm;
+    if (point.rawPrecipMm > wettest.rawPrecipMm) {
+      wettest = point;
+      wettestSwe = sweFormatted;
+    }
+    if (point.slr !== null) {
+      hasRatio = true;
+      if (point.slr < lowRatio) lowRatio = point.slr;
+      if (point.slr > highRatio) highRatio = point.slr;
+    }
+  }
+
+  const water = `Water over the next ${count} hours: ${spellInches(formatSwe(total, unit))}`;
+  const waterSentence =
+    wettest.rawPrecipMm > 0
+      ? `${water}, most ${wettest.label} (${spellInches(wettestSwe)}).`
+      : `${water}.`;
+  const ratioSentence = hasRatio
+    ? `Snow-to-liquid ratio ${lowRatio}:1 to ${highRatio}:1.`
+    : "No snow to measure a ratio for.";
   return {
-    summary: [
-      wettest.rawPrecipMm > 0
-        ? `${water}, most ${wettest.label} (${spellInches(formatSwe(wettest.rawPrecipMm, unit))}).`
-        : `${water}.`,
-      ratios.length > 0 ? `Snow-to-liquid ratio ${low}:1 to ${high}:1.` : "No snow to measure a ratio for.",
-    ].join(" "),
+    summary: `${waterSentence} ${ratioSentence}`,
     columns,
     rows,
   };
@@ -219,22 +272,50 @@ export interface ModelPoint {
 }
 
 export function describeModels(points: ModelPoint[], unit: UnitSystem): ChartText {
-  const snow = (cm: number) => formatSnow(cm, unit);
   const columns = ["Model", "24 h", "48 h"];
-  const rows = points.map((point) => [
-    point.displayName,
-    snow(point.raw24hCm),
-    snow(point.raw48hCm),
-  ]);
-  if (points.length === 0) return { summary: "No model results to show.", columns, rows };
+  const count = points.length;
+  if (count === 0) return { summary: "No model results to show.", columns, rows: [] };
 
-  const describeSpread = (name: string, getValue: (point: ModelPoint) => number) => {
-    const lowest = findPeak(points, (point) => -getValue(point))!;
-    const highest = findPeak(points, getValue)!;
-    return `${name}: ${spellInches(snow(getValue(lowest)))} (${lowest.displayName}) to ${spellInches(snow(getValue(highest)))} (${highest.displayName}).`;
-  };
+  const rows: string[][] = new Array(count);
+  const first = points[0]!;
+  const first24 = formatSnow(first.raw24hCm, unit);
+  const first48 = formatSnow(first.raw48hCm, unit);
+  rows[0] = [first.displayName, first24, first48];
+
+  let low24 = first;
+  let high24 = first;
+  let low48 = first;
+  let high48 = first;
+  let low24Str = first24;
+  let high24Str = first24;
+  let low48Str = first48;
+  let high48Str = first48;
+
+  for (let i = 1; i < count; i += 1) {
+    const point = points[i]!;
+    const s24 = formatSnow(point.raw24hCm, unit);
+    const s48 = formatSnow(point.raw48hCm, unit);
+    rows[i] = [point.displayName, s24, s48];
+    if (point.raw24hCm < low24.raw24hCm) {
+      low24 = point;
+      low24Str = s24;
+    }
+    if (point.raw24hCm > high24.raw24hCm) {
+      high24 = point;
+      high24Str = s24;
+    }
+    if (point.raw48hCm < low48.raw48hCm) {
+      low48 = point;
+      low48Str = s48;
+    }
+    if (point.raw48hCm > high48.raw48hCm) {
+      high48 = point;
+      high48Str = s48;
+    }
+  }
+
   return {
-    summary: `Snowfall from ${points.length} models. ${describeSpread("24 hours", ({ raw24hCm }) => raw24hCm)} ${describeSpread("48 hours", ({ raw48hCm }) => raw48hCm)}`,
+    summary: `Snowfall from ${count} models. 24 hours: ${spellInches(low24Str)} (${low24.displayName}) to ${spellInches(high24Str)} (${high24.displayName}). 48 hours: ${spellInches(low48Str)} (${low48.displayName}) to ${spellInches(high48Str)} (${high48.displayName}).`,
     columns,
     rows,
   };
@@ -260,26 +341,51 @@ export const formatTrackRecordDay = (date: string) => {
     // over to another month, the way the Apple and Android apps show it.
     return date;
   }
-  return TRACK_RECORD_DAY.format(new Date(`${date}T00:00:00Z`));
+  const cached = trackRecordDayCache.get(date);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const formatted = TRACK_RECORD_DAY.format(new Date(`${date}T00:00:00Z`));
+  if (trackRecordDayCache.size >= TRACK_RECORD_DAY_CACHE_LIMIT) {
+    const oldestKey = trackRecordDayCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      trackRecordDayCache.delete(oldestKey);
+    }
+  }
+  trackRecordDayCache.set(date, formatted);
+  return formatted;
 };
 
 export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSystem): ChartText {
   const { days, headline, truth } = record;
-  const snow = (cm: number) => formatSnow(cm, unit);
   const observedLabel = OBSERVED_LABELS[truth];
   const columns = ["Day", "Low", "Expected", "High", observedLabel, "In range"];
-  const rows = days.map((day) => [
-    formatTrackRecordDay(day.date),
-    snow(day.p10Cm),
-    snow(day.p50Cm),
-    snow(day.p90Cm),
-    snow(day.observedCm),
-    day.isInRange ? "Yes" : "No",
-  ]);
-  const snowiest = findPeak(days, ({ observedCm }) => observedCm);
-  if (!snowiest) return { summary: headline, columns, rows };
+  const count = days.length;
+  if (count === 0) return { summary: headline, columns, rows: [] };
+
+  const rows: string[][] = new Array(count);
+  let snowiestObserved = -Infinity;
+  let snowiestRow: string[] | undefined;
+
+  for (let i = 0; i < count; i += 1) {
+    const day = days[i]!;
+    const row = [
+      formatTrackRecordDay(day.date),
+      formatSnow(day.p10Cm, unit),
+      formatSnow(day.p50Cm, unit),
+      formatSnow(day.p90Cm, unit),
+      formatSnow(day.observedCm, unit),
+      day.isInRange ? "Yes" : "No",
+    ];
+    rows[i] = row;
+    if (snowiestRow === undefined || day.observedCm > snowiestObserved) {
+      snowiestObserved = day.observedCm;
+      snowiestRow = row;
+    }
+  }
+
   return {
-    summary: `${headline} ${days.length} checked ${days.length === 1 ? "day" : "days"}. Snowiest: ${formatTrackRecordDay(snowiest.date)}, ${observedLabel.toLowerCase()} ${spellInches(snow(snowiest.observedCm))}, forecast ${spellInches(snow(snowiest.p10Cm))} to ${spellInches(snow(snowiest.p90Cm))}.`,
+    summary: `${headline} ${count} checked ${count === 1 ? "day" : "days"}. Snowiest: ${snowiestRow![0]}, ${observedLabel.toLowerCase()} ${spellInches(snowiestRow![4]!)}, forecast ${spellInches(snowiestRow![1]!)} to ${spellInches(snowiestRow![3]!)}.`,
     columns,
     rows,
   };

@@ -20,11 +20,15 @@ export function getStormSlabAdvisory(
   bandForecast: BandForecast,
 ): StormSlabAdvisory {
   const snow24hCm = bandForecast.snow24h.p50Cm;
-  const hourly24h = bandForecast.hourly.slice(0, 24);
-  const maxHourlyWindKph = hourly24h.reduce(
-    (max, point) => Math.max(max, point.windKph),
-    0,
-  );
+  const hourly = bandForecast.hourly;
+  const limit = hourly.length < 24 ? hourly.length : 24;
+  let maxHourlyWindKph = 0;
+  for (let i = 0; i < limit; i += 1) {
+    const windKph = hourly[i]!.windKph;
+    if (windKph > maxHourlyWindKph) {
+      maxHourlyWindKph = windKph;
+    }
+  }
   const maxWind24hKph = Math.max(
     bandForecast.currentWindKph,
     maxHourlyWindKph,

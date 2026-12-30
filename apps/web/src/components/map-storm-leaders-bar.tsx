@@ -6,6 +6,7 @@ import {
 import { type UnitSystem, formatSnow } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { Snowflake } from "lucide-react";
+import { memo } from "react";
 
 export interface MapStormLeadersBarProps {
   leaders: readonly MapStormLeader[];
@@ -16,7 +17,7 @@ export interface MapStormLeadersBarProps {
   onJumpToLeader: (leader: MapStormLeader) => void;
 }
 
-export function MapStormLeadersBar({
+export const MapStormLeadersBar = memo(function MapStormLeadersBar({
   leaders,
   snowWindow,
   unit,
@@ -71,4 +72,4 @@ export function MapStormLeadersBar({
       </div>
     </div>
   );
-}
+});
