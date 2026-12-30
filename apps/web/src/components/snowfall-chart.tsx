@@ -1,12 +1,15 @@
 import { ChartDataTable } from "@/components/chart-data-table";
 import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  type SnowLineBandStatus,
   type SnowfallChartDatum,
   type SnowfallChartWindow,
   buildSnowfallSeries,
+  describeSnowLineStatus,
   roundMetric,
 } from "@/lib/chart-metrics";
 import { type ChartText, describeSnowfall } from "@/lib/chart-text";
@@ -38,6 +41,7 @@ const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
   snowLabel,
   elevLabel,
   bandElevation,
+  peakLabel,
   summary,
 }: {
   data: SnowfallChartDatum[];
@@ -46,6 +50,7 @@ const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
   snowLabel: string;
   elevLabel: string;
   bandElevation: number;
+  peakLabel: string | null;
   summary: string;
 }) {
   const {
@@ -193,6 +198,15 @@ const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
           strokeDasharray="4 4"
           strokeOpacity={0.55}
         />
+        {activeLabel === null && peakLabel !== null && (
+          <ReferenceLine
+            yAxisId="snow"
+            x={peakLabel}
+            stroke="var(--cirque-glacier)"
+            strokeDasharray="3 3"
+            strokeOpacity={0.5}
+          />
+        )}
         {activeLabel !== null && (
           <ReferenceLine yAxisId="snow" x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
         )}
@@ -202,6 +216,70 @@ const SnowfallChartCanvas = memo(function SnowfallChartCanvas({
     </ChartScrub>
   );
 });
+
+function SnowfallInsightStrip({
+  totalCumulative,
+  peakPoint,
+  measurablePeriods,
+  totalPeriods,
+  snowLineStatus,
+  windowMode,
+  unit,
+  snowLabel,
+}: {
+  totalCumulative: number;
+  peakPoint: SnowfallChartDatum | null;
+  measurablePeriods: number;
+  totalPeriods: number;
+  snowLineStatus: SnowLineBandStatus;
+  windowMode: SnowfallChartWindow;
+  unit: UnitSystem;
+  snowLabel: string;
+}) {
+  if (totalPeriods === 0) return null;
+  const periodUnit = windowMode === "daily" ? "days" : "hrs";
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-xs tabular-nums">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface-subtle/70 px-2.5 py-0.5 text-ink-secondary">
+        <span className="text-ink-muted">Window total:</span>
+        <strong className="font-semibold text-ink">
+          {formatSnowDisplayValue(totalCumulative, unit)} {snowLabel}
+        </strong>
+      </span>
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface-subtle/70 px-2.5 py-0.5 text-ink-secondary">
+        <span className="text-ink-muted">Active:</span>
+        <strong className="font-semibold text-ink">
+          {measurablePeriods}/{totalPeriods} {periodUnit}
+        </strong>
+      </span>
+      {peakPoint && (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface-subtle/70 px-2.5 py-0.5 text-ink-secondary">
+          <span className="text-ink-muted">Peak:</span>
+          <strong className="font-semibold text-ink">
+            {formatSnowDisplayValue(peakPoint.p50, unit)} {snowLabel}
+            {windowMode === "daily" ? "" : "/hr"} ({peakPoint.label})
+          </strong>
+        </span>
+      )}
+      {snowLineStatus === "below" && (
+        <Badge variant="alpine" className="text-[11px]">
+          All-snow elevation
+        </Badge>
+      )}
+      {snowLineStatus === "crosses" && (
+        <Badge variant="amber" className="text-[11px]">
+          Snow line crosses band
+        </Badge>
+      )}
+      {snowLineStatus === "above" && (
+        <Badge variant="amber" className="text-[11px]">
+          Snow line above band
+        </Badge>
+      )}
+    </div>
+  );
+}
 
 export function SnowfallChart({
   band,
@@ -239,10 +317,11 @@ export function SnowfallChart({
     return unit === "imperial" ? Math.round(band.elevationFt) : Math.round(band.elevationM);
   }, [band.elevationFt, band.elevationM, unit]);
 
-  const { data, totalCumulative, peakPoint } = useMemo(
+  const { data, totalCumulative, peakPoint, measurablePeriods, minSnowLine, maxSnowLine } = useMemo(
     () => buildSnowfallSeries(band.hourly, band.daily, windowMode, timezone, unit),
     [band.daily, band.hourly, timezone, unit, windowMode],
   );
+  const snowLineStatus = describeSnowLineStatus(minSnowLine, maxSnowLine, bandElevation);
 
   const text: ChartText = useMemo(() => {
     const windowRange =
@@ -299,6 +378,17 @@ export function SnowfallChart({
         </div>
       )}
 
+      <SnowfallInsightStrip
+        totalCumulative={totalCumulative}
+        peakPoint={peakPoint}
+        measurablePeriods={measurablePeriods}
+        totalPeriods={data.length}
+        snowLineStatus={snowLineStatus}
+        windowMode={windowMode}
+        unit={unit}
+        snowLabel={snowLabel}
+      />
+
       <div ref={chartContainerRef} className="min-h-[260px] w-full flex-1">
         {chartReady ? (
           <Suspense fallback={<Skeleton className="h-[260px] w-full rounded-xl" />}>
@@ -309,6 +399,7 @@ export function SnowfallChart({
               snowLabel={snowLabel}
               elevLabel={elevLabel}
               bandElevation={bandElevation}
+              peakLabel={peakPoint?.label ?? null}
               summary={text.summary}
             />
           </Suspense>

@@ -59,11 +59,15 @@ export interface AtmosphericDatum {
 export interface AtmosphericStats {
   minTempC: number;
   maxTempC: number;
+  minApparentTempC: number;
+  coldestLabel: string | null;
   peakGustKph: number;
+  peakGustLabel: string | null;
   minFreezeM: number;
   maxFreezeM: number;
   minSnowLineM: number;
   maxSnowLineM: number;
+  freezingHours: number;
   windHoldHours: number;
   snowLineCrossesBand: boolean;
 }
@@ -77,7 +81,7 @@ export interface AtmosphericSeriesResult {
 
 /**
  * Single-pass builder for the 48h atmospheric chart, precomputing summary statistics,
- * Y-axis domains, wind-hold exposure hours, and snow-line crossing detection.
+ * Y-axis domains, wind-hold exposure hours, sub-freezing persistence, and snow-line crossings.
  */
 export function buildAtmosphericSeries(
   hourly: readonly HourlyPoint[],
@@ -96,11 +100,15 @@ export function buildAtmosphericSeries(
       stats: {
         minTempC: 0,
         maxTempC: 0,
+        minApparentTempC: 0,
+        coldestLabel: null,
         peakGustKph: 0,
+        peakGustLabel: null,
         minFreezeM: bandElevationM,
         maxFreezeM: bandElevationM,
         minSnowLineM: bandElevationM,
         maxSnowLineM: bandElevationM,
+        freezingHours: 0,
         windHoldHours: 0,
         snowLineCrossesBand: false,
       },
@@ -112,7 +120,10 @@ export function buildAtmosphericSeries(
   const data = new Array<AtmosphericDatum>(count);
   let minTempC = Number.POSITIVE_INFINITY;
   let maxTempC = Number.NEGATIVE_INFINITY;
+  let minApparentTempC = Number.POSITIVE_INFINITY;
+  let coldestLabel: string | null = null;
   let peakGustKph = Number.NEGATIVE_INFINITY;
+  let peakGustLabel: string | null = null;
   let minFreezeM = Number.POSITIVE_INFINITY;
   let maxFreezeM = Number.NEGATIVE_INFINITY;
   let minSnowLineM = Number.POSITIVE_INFINITY;
@@ -120,17 +131,19 @@ export function buildAtmosphericSeries(
   let minPlotTemp = freezingThreshold;
   let maxPlotTemp = freezingThreshold;
   let maxPlotGust = 0;
+  let freezingHours = 0;
   let windHoldHours = 0;
 
   for (let idx = 0; idx < count; idx++) {
     const h = hourly[idx]!;
+    const label = formatHourAxisLabel(h.time, timezone, idx);
     const temp = roundMetric(isImperial ? cToF(h.tempC) : h.tempC, 1);
     const apparentTemp = roundMetric(isImperial ? cToF(h.apparentTempC) : h.apparentTempC, 1);
     const wind = roundMetric(isImperial ? kphToMph(h.windKph) : h.windKph, 1);
     const windGust = roundMetric(isImperial ? kphToMph(h.windGustKph) : h.windGustKph, 1);
 
     data[idx] = {
-      label: formatHourAxisLabel(h.time, timezone, idx),
+      label,
       temp,
       apparentTemp,
       wind,
@@ -145,11 +158,19 @@ export function buildAtmosphericSeries(
 
     if (h.tempC < minTempC) minTempC = h.tempC;
     if (h.tempC > maxTempC) maxTempC = h.tempC;
-    if (h.windGustKph > peakGustKph) peakGustKph = h.windGustKph;
+    if (h.apparentTempC < minApparentTempC) {
+      minApparentTempC = h.apparentTempC;
+      coldestLabel = label;
+    }
+    if (h.windGustKph > peakGustKph) {
+      peakGustKph = h.windGustKph;
+      peakGustLabel = label;
+    }
     if (h.freezingLevelM < minFreezeM) minFreezeM = h.freezingLevelM;
     if (h.freezingLevelM > maxFreezeM) maxFreezeM = h.freezingLevelM;
     if (h.snowLineM < minSnowLineM) minSnowLineM = h.snowLineM;
     if (h.snowLineM > maxSnowLineM) maxSnowLineM = h.snowLineM;
+    if (h.tempC <= 0) freezingHours += 1;
     if (h.windGustKph >= WIND_HOLD_THRESHOLD_KPH) windHoldHours += 1;
 
     const lowerPlot = temp < apparentTemp ? temp : apparentTemp;
@@ -164,11 +185,15 @@ export function buildAtmosphericSeries(
     stats: {
       minTempC,
       maxTempC,
+      minApparentTempC,
+      coldestLabel,
       peakGustKph,
+      peakGustLabel,
       minFreezeM,
       maxFreezeM,
       minSnowLineM,
       maxSnowLineM,
+      freezingHours,
       windHoldHours,
       snowLineCrossesBand: minSnowLineM <= bandElevationM && maxSnowLineM > bandElevationM,
     },
@@ -189,15 +214,32 @@ export interface SnowfallChartDatum {
   snowLine: number;
 }
 
+export type SnowLineBandStatus = "below" | "crosses" | "above" | "none";
+
 export interface SnowfallSeriesResult {
   data: SnowfallChartDatum[];
   totalCumulative: number;
   peakPoint: SnowfallChartDatum | null;
+  measurablePeriods: number;
+  minSnowLine: number | null;
+  maxSnowLine: number | null;
+}
+
+/** Classifies how the forecast snow-line span relates to the selected elevation band. */
+export function describeSnowLineStatus(
+  minSnowLine: number | null,
+  maxSnowLine: number | null,
+  bandElevation: number,
+): SnowLineBandStatus {
+  if (minSnowLine === null || maxSnowLine === null) return "none";
+  if (maxSnowLine <= bandElevation) return "below";
+  if (minSnowLine > bandElevation) return "above";
+  return "crosses";
 }
 
 /**
  * Single-pass builder for the snowfall & snow-line trajectory chart across hourly horizons
- * or multi-day daily summaries, tracking cumulative snowfall and the peak snowfall period.
+ * or multi-day daily summaries, tracking cumulative snowfall, peak period, and snow-line bounds.
  */
 export function buildSnowfallSeries(
   hourly: readonly HourlyPoint[],
@@ -216,12 +258,16 @@ export function buildSnowfallSeries(
     const data = new Array<SnowfallChartDatum>(count);
     let runningCm = 0;
     let peakPoint: SnowfallChartDatum | null = null;
+    let measurablePeriods = 0;
+    let minSnowLine = Number.POSITIVE_INFINITY;
+    let maxSnowLine = Number.NEGATIVE_INFINITY;
 
     for (let idx = 0; idx < count; idx++) {
       const h = hourly[idx]!;
       const p10 = convertSnow(h.snowP10Cm);
       const p50 = convertSnow(h.snowfallCm);
       const p90 = convertSnow(h.snowP90Cm);
+      const snowLine = convertElev(h.snowLineM);
       runningCm += h.snowfallCm;
       const datum: SnowfallChartDatum = {
         label: formatHourAxisLabel(h.time, timezone, idx),
@@ -230,18 +276,26 @@ export function buildSnowfallSeries(
         p90,
         spread: roundMetric(Math.max(0, p90 - p10), 2),
         cumulative: convertSnow(runningCm),
-        snowLine: convertElev(h.snowLineM),
+        snowLine,
       };
       data[idx] = datum;
-      if (datum.p50 > 0 && (!peakPoint || datum.p50 > peakPoint.p50)) {
-        peakPoint = datum;
+      if (p50 > 0) {
+        measurablePeriods += 1;
+        if (!peakPoint || p50 > peakPoint.p50) {
+          peakPoint = datum;
+        }
       }
+      if (snowLine < minSnowLine) minSnowLine = snowLine;
+      if (snowLine > maxSnowLine) maxSnowLine = snowLine;
     }
 
     return {
       data,
       totalCumulative: count > 0 ? data[count - 1]!.cumulative : 0,
       peakPoint,
+      measurablePeriods,
+      minSnowLine: count > 0 ? minSnowLine : null,
+      maxSnowLine: count > 0 ? maxSnowLine : null,
     };
   }
 
@@ -249,12 +303,18 @@ export function buildSnowfallSeries(
   const data = new Array<SnowfallChartDatum>(count);
   let runningDailyCm = 0;
   let peakPoint: SnowfallChartDatum | null = null;
+  let measurablePeriods = 0;
+  let minSnowLine = Number.POSITIVE_INFINITY;
+  let maxSnowLine = Number.NEGATIVE_INFINITY;
 
   for (let idx = 0; idx < count; idx++) {
     const d = daily[idx]!;
     const p10 = convertSnow(d.snow.p10Cm);
     const p50 = convertSnow(d.snow.p50Cm);
     const p90 = convertSnow(d.snow.p90Cm);
+    const snowLine = convertElev((d.snowLineMinM + d.snowLineMaxM) / 2);
+    const minLine = convertElev(d.snowLineMinM);
+    const maxLine = convertElev(d.snowLineMaxM);
     runningDailyCm += d.snow.p50Cm;
     const datum: SnowfallChartDatum = {
       label: d.dayName,
@@ -263,18 +323,26 @@ export function buildSnowfallSeries(
       p90,
       spread: roundMetric(Math.max(0, p90 - p10), 2),
       cumulative: convertSnow(runningDailyCm),
-      snowLine: convertElev((d.snowLineMinM + d.snowLineMaxM) / 2),
+      snowLine,
     };
     data[idx] = datum;
-    if (datum.p50 > 0 && (!peakPoint || datum.p50 > peakPoint.p50)) {
-      peakPoint = datum;
+    if (p50 > 0) {
+      measurablePeriods += 1;
+      if (!peakPoint || p50 > peakPoint.p50) {
+        peakPoint = datum;
+      }
     }
+    if (minLine < minSnowLine) minSnowLine = minLine;
+    if (maxLine > maxSnowLine) maxSnowLine = maxLine;
   }
 
   return {
     data,
     totalCumulative: count > 0 ? data[count - 1]!.cumulative : 0,
     peakPoint,
+    measurablePeriods,
+    minSnowLine: count > 0 ? minSnowLine : null,
+    maxSnowLine: count > 0 ? maxSnowLine : null,
   };
 }
 
@@ -293,7 +361,12 @@ export interface BandBarDatum {
 export function buildElevationBandSeries(
   bands: ForecastResponse["bands"],
   unit: UnitSystem,
-): { bandData: BandBarDatum[]; summit7dBonusCm: number } {
+): {
+  bandData: BandBarDatum[];
+  summit24hBonusCm: number;
+  summit7dBonusCm: number;
+  orographicRatio7d: number | null;
+} {
   const isImperial = unit === "imperial";
   const convertSnow = (cm: number) => roundMetric(isImperial ? cmToIn(cm) : cm, isImperial ? 1 : 0);
 
@@ -312,9 +385,16 @@ export function buildElevationBandSeries(
     };
   });
 
+  const summit24hBonusCm = Math.max(0, bands.summit.snow24h.p50Cm - bands.base.snow24h.p50Cm);
   const summit7dBonusCm = Math.max(0, bands.summit.snow7d.p50Cm - bands.base.snow7d.p50Cm);
-  return { bandData, summit7dBonusCm };
+  const orographicRatio7d =
+    bands.base.snow7d.p50Cm >= 2 && bands.summit.snow7d.p50Cm > bands.base.snow7d.p50Cm
+      ? roundMetric(bands.summit.snow7d.p50Cm / bands.base.snow7d.p50Cm, 1)
+      : null;
+  return { bandData, summit24hBonusCm, summit7dBonusCm, orographicRatio7d };
 }
+
+export type DensityQualityTier = "Blower" | "Dry Powder" | "Balanced" | "Dense";
 
 export interface DensityDatum {
   label: string;
@@ -329,20 +409,49 @@ export function buildDensitySeries(
   hourly: readonly HourlyPoint[],
   timezone: string,
   unit: UnitSystem,
-): { densityData: DensityDatum[]; totalSweMm: number; slrDomainMax: number } {
+): {
+  densityData: DensityDatum[];
+  totalSweMm: number;
+  slrDomainMax: number;
+  peakSlr: number | null;
+  peakSlrLabel: string | null;
+  wettestHourMm: number;
+  wettestHourLabel: string | null;
+  densityTier: DensityQualityTier | null;
+} {
   const count = Math.min(48, hourly.length);
   const isImperial = unit === "imperial";
   const densityData = new Array<DensityDatum>(count);
   let totalSweMm = 0;
   let maxSlr = 0;
+  let peakSlr: number | null = null;
+  let peakSlrLabel: string | null = null;
+  let wettestHourMm = 0;
+  let wettestHourLabel: string | null = null;
+  let slrWeightedSum = 0;
+  let slrWeightTotal = 0;
 
   for (let idx = 0; idx < count; idx++) {
     const h = hourly[idx]!;
+    const label = formatHourAxisLabel(h.time, timezone, idx);
     const slr = h.slr > 0 ? roundMetric(h.slr, 1) : null;
-    if (slr !== null && slr > maxSlr) maxSlr = slr;
+    if (slr !== null) {
+      if (slr > maxSlr) maxSlr = slr;
+      if (peakSlr === null || slr > peakSlr) {
+        peakSlr = slr;
+        peakSlrLabel = label;
+      }
+      const weight = h.snowfallCm > 0 ? h.snowfallCm : 1;
+      slrWeightedSum += h.slr * weight;
+      slrWeightTotal += weight;
+    }
+    if (h.precipMm > wettestHourMm) {
+      wettestHourMm = h.precipMm;
+      wettestHourLabel = label;
+    }
     totalSweMm += h.precipMm;
     densityData[idx] = {
-      label: formatHourAxisLabel(h.time, timezone, idx),
+      label,
       precip: roundMetric(isImperial ? mmToIn(h.precipMm) : h.precipMm, isImperial ? 2 : 1),
       slr,
       rawPrecipMm: h.precipMm,
@@ -351,9 +460,23 @@ export function buildDensitySeries(
     };
   }
 
+  let densityTier: DensityQualityTier | null = null;
+  if (slrWeightTotal > 0) {
+    const avgSlr = slrWeightedSum / slrWeightTotal;
+    if (avgSlr >= 15) densityTier = "Blower";
+    else if (avgSlr >= 12) densityTier = "Dry Powder";
+    else if (avgSlr >= 9) densityTier = "Balanced";
+    else densityTier = "Dense";
+  }
+
   return {
     densityData,
     totalSweMm,
     slrDomainMax: Math.max(20, Math.ceil(maxSlr + 2)),
+    peakSlr,
+    peakSlrLabel,
+    wettestHourMm,
+    wettestHourLabel,
+    densityTier,
   };
 }
