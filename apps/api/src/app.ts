@@ -26,6 +26,43 @@ const DYNAMIC_LIMIT = 60;
 const GENERAL_LIMIT = 180;
 const MAX_RATE_BUCKETS = 4096;
 
+const ROOT_INDEX_PAYLOAD = {
+  service: "cirque-api",
+  docs: "/v1/health",
+  endpoints: [
+    "/v1/health",
+    "/v1/travel/corridors",
+    "/v1/travel/corridors/:id",
+    "/v1/resorts",
+    "/v1/resorts/search",
+    "/v1/resorts/:slug/forecast",
+    "/v1/resorts/:slug/observations",
+    "/v1/resorts/:slug/alerts",
+    "/v1/resorts/:slug/track-record",
+    "/v1/forecast/point",
+    "/v1/compare",
+    "/v1/dashboard",
+    "/v1/accuracy",
+    "/v1/accuracy/live-summary",
+    "/v1/accuracy/ledger",
+  ],
+} as const;
+
+function extractClientIp(request: Request): string {
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (cfIp) {
+    const trimmed = cfIp.trim();
+    if (trimmed) return trimmed;
+  }
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const commaIdx = forwarded.indexOf(",");
+    const first = (commaIdx === -1 ? forwarded : forwarded.slice(0, commaIdx)).trim();
+    if (first) return first;
+  }
+  return "anonymous";
+}
+
 export interface RateEntry {
   count: number;
   resetAt: number;
@@ -119,10 +156,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
       .onBeforeHandle({ as: "global" }, ({ path, request, set }) => {
         if (!path.startsWith("/v1/")) return;
 
-        const clientIp =
-          request.headers.get("cf-connecting-ip")?.trim() ||
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-          "anonymous";
+        const clientIp = extractClientIp(request);
 
         const isDynamic =
           path.startsWith("/v1/forecast/point") || path.startsWith("/v1/resorts/search");
@@ -162,27 +196,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
         console.error("Unhandled API error:", error);
         return status(500, { error: "Internal server error" });
       })
-      .get("/", () => ({
-        service: "cirque-api",
-        docs: "/v1/health",
-        endpoints: [
-          "/v1/health",
-          "/v1/travel/corridors",
-          "/v1/travel/corridors/:id",
-          "/v1/resorts",
-          "/v1/resorts/search",
-          "/v1/resorts/:slug/forecast",
-          "/v1/resorts/:slug/observations",
-          "/v1/resorts/:slug/alerts",
-          "/v1/resorts/:slug/track-record",
-          "/v1/forecast/point",
-          "/v1/compare",
-          "/v1/dashboard",
-          "/v1/accuracy",
-          "/v1/accuracy/live-summary",
-          "/v1/accuracy/ledger",
-        ],
-      }))
+      .get("/", () => ROOT_INDEX_PAYLOAD)
       .use(createHealthRouter())
       .use(createTravelRouter(deps))
       // Mount /v1/resorts/search before /:slug routes so "search" is never matched as a slug
