@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import com.biermancollective.cirque.model.ObservationsResponse
 import com.biermancollective.cirque.model.SummerMetrics
 import com.biermancollective.cirque.model.WeatherAlert
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.ModelSpreadAndSnowpack
 import com.biermancollective.cirque.util.SnowUncertaintySummary
 import com.biermancollective.cirque.util.UnitSystem
 import java.util.Locale
@@ -205,6 +207,7 @@ internal fun Past24hObservationsCard(
             observations.stations.take(3).forEach { station ->
                 val snow24h = station.takeUnless { it.isMissing(StationReading.SNOW_24H) }
                     ?.let { CirqueUnits.formatSnow(it.snow24hCm, unitSystem) }
+                val insight = remember(station) { ModelSpreadAndSnowpack.deriveSnowpackInsight(station) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,6 +223,13 @@ internal fun Past24hObservationsCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (insight.densityPct != null && insight.densityClass != null) {
+                            Text(
+                                text = "${insight.densityPct}% SWE density • ${insight.densityClass.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
@@ -255,7 +265,8 @@ internal fun Past24hObservationsCard(
 @Composable
 internal fun WeatherAlertsPanel(resortSlug: String, alerts: List<WeatherAlert>) {
     var expanded by rememberSaveable(resortSlug) { mutableStateOf(false) }
-    val topAlert = alerts.minByOrNull { it.severity.ordinal }
+    val sortedAlerts = remember(alerts) { alerts.sortedBy { it.severity.ordinal } }
+    val topAlert = sortedAlerts.firstOrNull()
     val topSeverity = topAlert?.severity ?: AlertSeverity.UNKNOWN
     val containerColor = when (topSeverity) {
         AlertSeverity.EXTREME, AlertSeverity.SEVERE -> MaterialTheme.colorScheme.errorContainer
@@ -315,7 +326,7 @@ internal fun WeatherAlertsPanel(resortSlug: String, alerts: List<WeatherAlert>) 
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    alerts.forEach { alert ->
+                    sortedAlerts.forEach { alert ->
                         HorizontalDivider(color = contentColor.copy(alpha = 0.25f))
                         AlertItemRow(alert = alert)
                     }

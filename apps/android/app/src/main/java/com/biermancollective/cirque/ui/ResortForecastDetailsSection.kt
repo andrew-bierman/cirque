@@ -46,7 +46,9 @@ import com.biermancollective.cirque.model.ForecastResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
 import com.biermancollective.cirque.util.BandPhaseStatus
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.DailyWindHoldBadge
 import com.biermancollective.cirque.util.ElevationBandBreakdown
+import com.biermancollective.cirque.util.ModelSpreadAndSnowpack
 import com.biermancollective.cirque.util.SnowUncertaintySummary
 import com.biermancollective.cirque.util.TravelVisibility
 import com.biermancollective.cirque.util.UnitSystem
@@ -297,6 +299,7 @@ internal fun DailyForecastCard(
     day: DailySummary,
     unitSystem: UnitSystem,
 ) {
+    val windBadge = remember(day.gustMaxKph) { ModelSpreadAndSnowpack.windHoldBadge(day) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,11 +314,29 @@ internal fun DailyForecastCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "${day.dayName} • ${day.date}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${day.dayName} • ${day.date}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (windBadge != null) {
+                        Text(
+                            text = windBadge.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (windBadge == DailyWindHoldBadge.HIGH) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                        )
+                    }
+                }
                 Text(
                     text = CirqueUnits.formatSnowRange(day.snow, unitSystem),
                     style = MaterialTheme.typography.titleSmall,
@@ -344,6 +365,9 @@ internal fun ModelsAndPhysicsCard(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
 ) {
+    val spreadSummary = remember(forecast.models) {
+        ModelSpreadAndSnowpack.summarizeModelSpread(forecast.models)
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -388,29 +412,53 @@ internal fun ModelsAndPhysicsCard(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (spreadSummary != null && forecast.models.size > 1) {
+                        Text(
+                            text = "${spreadSummary.level.label} • 24h range ${CirqueUnits.formatSnow(spreadSummary.min24hCm, unitSystem)}–${CirqueUnits.formatSnow(spreadSummary.max24hCm, unitSystem)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                     HorizontalDivider()
                     forecast.models.forEach { model ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        val barFraction = if (spreadSummary != null) {
+                            (model.snow24hCm / spreadSummary.maxBar24hCm).toFloat().coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = model.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "${model.provider} • ${String.format(Locale.US, "%.1f km", model.resolutionKm)} • ${(model.weight * 100).roundToInt()}% weight",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Text(
-                                    text = model.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = "${model.provider} • ${String.format(Locale.US, "%.1f km", model.resolutionKm)} • ${(model.weight * 100).roundToInt()}% weight",
+                                    text = "24h ${CirqueUnits.formatSnow(model.snow24hCm, unitSystem)} / 7d ${CirqueUnits.formatSnow(model.snow7dCm, unitSystem, decimals = 0)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                            Text(
-                                text = "24h ${CirqueUnits.formatSnow(model.snow24hCm, unitSystem)} / 7d ${CirqueUnits.formatSnow(model.snow7dCm, unitSystem, decimals = 0)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            if (spreadSummary != null && spreadSummary.max24hCm > 0.0) {
+                                LinearProgressIndicator(
+                                    progress = { barFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clearAndSetSemantics {},
+                                )
+                            }
                         }
                     }
 
