@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biermancollective.cirque.BuildConfig
 import com.biermancollective.cirque.model.SeasonMode
+import com.biermancollective.cirque.util.CirqueUnits
 import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 
@@ -121,6 +122,12 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Text(
+                        text = CirqueUnits.formatUnitPreview(unitSystem),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
             }
         }
