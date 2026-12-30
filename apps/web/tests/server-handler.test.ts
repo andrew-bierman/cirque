@@ -130,4 +130,28 @@ describe("web server handler and security headers", () => {
     );
     expect(wrapped.headers.get("X-Frame-Options")).toBe("DENY");
   });
+
+  test("memoizes static LLM docs and handles HEAD /llms-full.txt cleanly", async () => {
+    const fallback = async () => new Response("fallback", { status: 500 });
+    const headFull = await handleWebRequest(
+      new Request("https://cirque.ski/llms-full.txt", { method: "HEAD" }),
+      fallback,
+    );
+    expect(headFull.status).toBe(200);
+    expect(headFull.headers.get("Content-Type")).toContain("text/plain");
+    expect(headFull.headers.get("Strict-Transport-Security")).toContain("max-age=31536000");
+    expect(await headFull.text()).toBe("");
+
+    const firstResearch = await handleWebRequest(
+      new Request("https://cirque.ski/research.md"),
+      fallback,
+    );
+    const secondResearch = await handleWebRequest(
+      new Request("https://cirque.ski/research.md"),
+      fallback,
+    );
+    expect(firstResearch.status).toBe(200);
+    expect(secondResearch.status).toBe(200);
+    expect(await firstResearch.text()).toBe(await secondResearch.text());
+  });
 });

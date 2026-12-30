@@ -1,6 +1,5 @@
 import { getResortBySlug } from "@cirque/contracts";
 import { Elysia, t } from "elysia";
-import { z } from "zod";
 import {
   getLatestScorecard,
   getLiveVerificationSummary,
@@ -13,70 +12,108 @@ import { getRequestRuntime } from "./runtime";
 
 const MIN_LEDGER_LIMIT = 1;
 const MAX_LEDGER_LIMIT = 100;
+const MIN_ARCHIVE_LIMIT = 1;
+const MAX_ARCHIVE_LIMIT = 200;
 const RESORT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ARCHIVE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-const ArchiveQuerySchema = z.object({
-  kind: z.enum(["forecasts", "verification"]).optional().default("forecasts"),
-  date: z
-    .string()
-    .optional()
-    .transform((value) => value?.trim() || undefined)
-    .refine((value) => value === undefined || ARCHIVE_DATE_REGEX.test(value), {
-      message: "Invalid 'date' query parameter (expected YYYY-MM-DD)",
-    }),
-  resort: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim();
-      return trimmed ? trimmed.toLowerCase() : undefined;
-    })
-    .refine((value) => value === undefined || RESORT_SLUG_REGEX.test(value), {
-      message: "Invalid 'resort' query parameter",
-    }),
-  limit: z
-    .union([z.string(), z.number()])
-    .optional()
-    .transform((value) => {
-      if (value === undefined) return undefined;
-      const trimmed = String(value).trim();
-      if (!trimmed) return undefined;
-      const numeric = parseDecimalNumber(trimmed);
-      if (!Number.isFinite(numeric)) return Number.NaN;
-      return Math.min(200, Math.max(1, Math.floor(numeric)));
-    })
-    .refine((value) => value === undefined || Number.isFinite(value), {
-      message: "Invalid 'limit' query parameter",
-    }),
-});
+type ParseResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
-const LedgerQuerySchema = z.object({
-  resort: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim();
-      return trimmed ? trimmed.toLowerCase() : undefined;
-    })
-    .refine((value) => value === undefined || RESORT_SLUG_REGEX.test(value), {
-      message: "Invalid 'resort' query parameter",
-    }),
-  limit: z
-    .union([z.string(), z.number()])
-    .optional()
-    .transform((value) => {
-      if (value === undefined) return undefined;
-      const trimmed = String(value).trim();
-      if (!trimmed) return undefined;
-      const numeric = parseDecimalNumber(trimmed);
-      if (!Number.isFinite(numeric)) return Number.NaN;
-      return Math.min(MAX_LEDGER_LIMIT, Math.max(MIN_LEDGER_LIMIT, Math.floor(numeric)));
-    })
-    .refine((value) => value === undefined || Number.isFinite(value), {
-      message: "Invalid 'limit' query parameter",
-    }),
-});
+function parseOptionalResort(value: unknown): ParseResult<string | undefined> {
+  if (value === undefined) return { ok: true, data: undefined };
+  if (typeof value !== "string") {
+    return { ok: false, error: "Invalid 'resort' query parameter" };
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return { ok: true, data: undefined };
+  const normalized = trimmed.toLowerCase();
+  if (!RESORT_SLUG_REGEX.test(normalized)) {
+    return { ok: false, error: "Invalid 'resort' query parameter" };
+  }
+  return { ok: true, data: normalized };
+}
+
+function parseOptionalLimit(
+  value: unknown,
+  min: number,
+  max: number,
+): ParseResult<number | undefined> {
+  if (value === undefined) return { ok: true, data: undefined };
+  if (typeof value !== "string" && typeof value !== "number") {
+    return { ok: false, error: "Invalid 'limit' query parameter" };
+  }
+  const trimmed = typeof value === "string" ? value.trim() : String(value).trim();
+  if (!trimmed) return { ok: true, data: undefined };
+  const numeric = parseDecimalNumber(trimmed);
+  if (!Number.isFinite(numeric)) {
+    return { ok: false, error: "Invalid 'limit' query parameter" };
+  }
+  return { ok: true, data: Math.min(max, Math.max(min, Math.floor(numeric))) };
+}
+
+function parseLedgerQuery(query: {
+  resort?: unknown;
+  limit?: unknown;
+}): ParseResult<{ resort?: string; limit?: number }> {
+  const resort = parseOptionalResort(query.resort);
+  if (!resort.ok) return resort;
+  const limit = parseOptionalLimit(query.limit, MIN_LEDGER_LIMIT, MAX_LEDGER_LIMIT);
+  if (!limit.ok) return limit;
+  return { ok: true, data: { resort: resort.data, limit: limit.data } };
+}
+
+function parseArchiveQuery(query: {
+  kind?: unknown;
+  date?: unknown;
+  resort?: unknown;
+  limit?: unknown;
+}): ParseResult<{
+  kind: "forecasts" | "verification";
+  date?: string;
+  resort?: string;
+  limit?: number;
+}> {
+  let kind: "forecasts" | "verification" = "forecasts";
+  if (query.kind !== undefined) {
+    if (query.kind !== "forecasts" && query.kind !== "verification") {
+      return {
+        ok: false,
+        error: "Invalid 'kind' query parameter (expected 'forecasts' or 'verification')",
+      };
+    }
+    kind = query.kind;
+  }
+
+  let date: string | undefined;
+  if (query.date !== undefined) {
+    if (typeof query.date !== "string") {
+      return {
+        ok: false,
+        error: "Invalid 'date' query parameter (expected YYYY-MM-DD)",
+      };
+    }
+    const trimmedDate = query.date.trim();
+    if (trimmedDate) {
+      if (!ARCHIVE_DATE_REGEX.test(trimmedDate)) {
+        return {
+          ok: false,
+          error: "Invalid 'date' query parameter (expected YYYY-MM-DD)",
+        };
+      }
+      date = trimmedDate;
+    }
+  }
+
+  const resort = parseOptionalResort(query.resort);
+  if (!resort.ok) return resort;
+  const limit = parseOptionalLimit(query.limit, MIN_ARCHIVE_LIMIT, MAX_ARCHIVE_LIMIT);
+  if (!limit.ok) return limit;
+
+  return {
+    ok: true,
+    data: { kind, date, resort: resort.data, limit: limit.data },
+  };
+}
 
 export function createAccuracyRouter() {
   return new Elysia({ prefix: "/v1/accuracy", aot: false })
@@ -93,10 +130,9 @@ export function createAccuracyRouter() {
     .get(
       "/ledger",
       async ({ query, request, set }) => {
-        const parsed = LedgerQuerySchema.safeParse(query);
-        if (!parsed.success) {
-          const message = parsed.error.issues[0]?.message ?? "Invalid ledger query parameters";
-          return errorResponse(set, 400, { error: message });
+        const parsed = parseLedgerQuery(query);
+        if (!parsed.ok) {
+          return errorResponse(set, 400, { error: parsed.error });
         }
 
         const { resort, limit } = parsed.data;
@@ -126,10 +162,9 @@ export function createAccuracyRouter() {
     .get(
       "/archive",
       async ({ query, request, set }) => {
-        const parsed = ArchiveQuerySchema.safeParse(query);
-        if (!parsed.success) {
-          const message = parsed.error.issues[0]?.message ?? "Invalid archive query parameters";
-          return errorResponse(set, 400, { error: message });
+        const parsed = parseArchiveQuery(query);
+        if (!parsed.ok) {
+          return errorResponse(set, 400, { error: parsed.error });
         }
         const { kind, date, resort, limit } = parsed.data;
         if (resort && !date) {
