@@ -29,6 +29,7 @@ export function MapStormLeadersBar({
   return (
     <div
       data-testid="map-storm-leaders"
+      role="group"
       aria-label={`Top ${snowWindow} storm leaders`}
       className="flex items-center gap-2 overflow-x-auto border-b border-border bg-surface px-4 py-2"
     >
