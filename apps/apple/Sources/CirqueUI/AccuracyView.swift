@@ -118,8 +118,9 @@ public struct AccuracyView: View {
                     LabeledContent("Last verified", value: VerificationTimestamp.display(verifiedAt))
                 }
                 ForEach(live.models) { model in
-                    metricsRow(
+                    AccuracyMetricsRow(
                         title: model.displayName,
+                        subtitle: nil,
                         detail: "\(model.sampleCount.formatted()) events",
                         metrics: [
                             Metric(label: "MAE", value: store.formatSnow(model.maeCm)),
@@ -128,6 +129,7 @@ public struct AccuracyView: View {
                             Metric(label: "Brier 12\"", value: String(format: "%.3f", model.brier12in))
                         ]
                     )
+                    .equatable()
                 }
             } else {
                 Text("Live verification rows will appear as D1 collects daily SNOTEL and station matches.")
@@ -148,8 +150,9 @@ public struct AccuracyView: View {
     private func breakdownSection(title: String, items: [LiveVerificationBreakdown]) -> some View {
         Section(title) {
             ForEach(items) { item in
-                metricsRow(
+                AccuracyMetricsRow(
                     title: item.label,
+                    subtitle: nil,
                     detail: "\(item.sampleCount.formatted()) events",
                     metrics: [
                         Metric(label: "MAE", value: store.formatSnow(item.maeCm)),
@@ -157,39 +160,49 @@ public struct AccuracyView: View {
                         Metric(label: "80% Cov", value: coverageText(item.coverage80pct))
                     ]
                 )
+                .equatable()
             }
         }
     }
 
     private var mlBenchmarksSection: some View {
-        Section("Holdout ML Benchmarks") {
-            metricsRow(
+        let unitLabel = CirqueUnits.snowUnitLabel(store.unitSystem)
+
+        return Section("Holdout ML Benchmarks") {
+            AccuracyMetricsRow(
                 title: "Cirque-3.0 CONUS",
                 subtitle: "3 km HRRR + Mondrian (506-Stn 2025–26)",
                 detail: "US",
                 metrics: [
-                    Metric(label: "CRPS", value: "2.70 cm"),
-                    Metric(label: "MAE", value: "4.29 cm"),
+                    Metric(label: "CRPS", value: store.formatSnow(2.70, decimals: 2)),
+                    Metric(label: "MAE", value: store.formatSnow(4.29, decimals: 2)),
                     Metric(label: "80% Cov", value: "80.4%")
                 ]
             )
+            .equatable()
 
-            metricsRow(
+            AccuracyMetricsRow(
                 title: "Cirque-3.0 Global",
                 subtitle: "286-Station ARCO-ERA5 (Global 5-Region)",
                 detail: "Global",
                 metrics: [
-                    Metric(label: "CRPS", value: "3.15 cm"),
-                    Metric(label: "MAE", value: "4.75 cm"),
+                    Metric(label: "CRPS", value: store.formatSnow(3.15, decimals: 2)),
+                    Metric(label: "MAE", value: store.formatSnow(4.75, decimals: 2)),
                     Metric(label: "80% Cov", value: "81.6%")
                 ]
             )
+            .equatable()
 
             DisclosureGroup("Reading the metrics") {
                 Group {
-                    Text("CRPS & MAE: Range accuracy and average miss in cm (lower is better).")
+                    Text("CRPS & MAE: Range accuracy and average miss in \(unitLabel) (lower is better).")
                     Text("80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
-                    Text("Unseen 2025–26 Holdout: Cirque-3.0 CONUS scores 2.70 cm CRPS (4.29 cm MAE) vs 5.76 cm CRPS (7.19 cm MAE) for raw NOAA HRRR 3 km.")
+                    Text(
+                        CirqueUnits.formatText(
+                            "Unseen 2025–26 Holdout: Cirque-3.0 CONUS scores 2.70 cm CRPS (4.29 cm MAE) vs 5.76 cm CRPS (7.19 cm MAE) for raw NOAA HRRR 3 km.",
+                            unit: store.unitSystem
+                        )
+                    )
                     Text("Global 5-Region: Cirque-3.0 Global calibrates 286 stations across North America, Europe, Japan, and the Southern Hemisphere.")
                     Text("SNOTEL QC (WTEQ vs SNWD): Snow pillows verify liquid mass separately from ultrasonic depth (median 8.57:1 SLR).")
                     Text("700 hPa DGZ: ~10,000 ft storm layer (-12°C to -18°C) that grows light flakes.")
@@ -202,44 +215,35 @@ public struct AccuracyView: View {
 
     private func horizonChartSection(_ scorecard: AccuracyScorecard) -> some View {
         let unit = store.unitSystem
-        let axisLabel = "MAE (\(CirqueUnits.snowUnitLabel(unit)))"
+        let rows = scorecard.horizons.map { horizon in
+            HorizonMAERow(
+                id: horizon.id,
+                label: "\(horizon.horizonHours)h",
+                cirqueValue: CirqueUnits.snowValue(horizon.cirqueMaeCm, unit: unit),
+                nwsValue: CirqueUnits.snowValue(horizon.nwsMaeCm, unit: unit),
+                rawValue: CirqueUnits.snowValue(horizon.rawNwpMaeCm, unit: unit),
+                cirqueText: store.formatSnow(horizon.cirqueMaeCm),
+                nwsText: store.formatSnow(horizon.nwsMaeCm),
+                rawText: store.formatSnow(horizon.rawNwpMaeCm),
+                improvementPct: Int(horizon.improvementPct.rounded())
+            )
+        }
 
         return Section("MAE by Forecast Horizon (Lower is Better)") {
-            Chart {
-                ForEach(scorecard.horizons) { horizon in
-                    BarMark(
-                        x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE", CirqueUnits.snowValue(horizon.cirqueMaeCm, unit: unit))
-                    )
-                    .position(by: .value("Model", "Cirque ML"))
-                    .foregroundStyle(Color.cyan)
-
-                    BarMark(
-                        x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE", CirqueUnits.snowValue(horizon.nwsMaeCm, unit: unit))
-                    )
-                    .position(by: .value("Model", "NWS Blend"))
-                    .foregroundStyle(Color.indigo)
-
-                    BarMark(
-                        x: .value("Horizon", "\(horizon.horizonHours)h"),
-                        y: .value("MAE", CirqueUnits.snowValue(horizon.rawNwpMaeCm, unit: unit))
-                    )
-                    .position(by: .value("Model", "Raw NWP"))
-                    .foregroundStyle(Color.secondary.opacity(0.6))
-                }
-            }
-            .chartYAxisLabel(axisLabel)
-            .frame(height: 210)
-            .padding(.vertical, 8)
+            HorizonMAEChartCard(
+                axisLabel: "MAE (\(CirqueUnits.snowUnitLabel(unit)))",
+                rows: rows
+            )
+            .equatable()
         }
     }
 
     private func modelMetricsSection(_ scorecard: AccuracyScorecard) -> some View {
         Section("Model Verification Metrics") {
             ForEach(scorecard.models) { model in
-                metricsRow(
+                AccuracyMetricsRow(
                     title: model.displayName,
+                    subtitle: nil,
                     detail: model.category.displayName,
                     metrics: [
                         Metric(label: "MAE", value: store.formatSnow(model.maeCm)),
@@ -249,6 +253,7 @@ public struct AccuracyView: View {
                         Metric(label: "Skill", value: String(format: "%+.0f%%", model.skillScoreVsRaw * 100))
                     ]
                 )
+                .equatable()
             }
         }
     }
@@ -256,19 +261,32 @@ public struct AccuracyView: View {
     private func notesSection(_ scorecard: AccuracyScorecard) -> some View {
         Section("Methodology Notes") {
             ForEach(scorecard.notes, id: \.self) { note in
-                Text(note)
+                Text(CirqueUnits.formatText(note, unit: store.unitSystem))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
     }
 
-    private func metricsRow(
-        title: String,
-        subtitle: String? = nil,
-        detail: String,
-        metrics: [Metric]
-    ) -> some View {
+    private func coverageText(_ coverage: Double?) -> String {
+        coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+    }
+}
+
+private struct Metric: Identifiable, Equatable, Sendable {
+    let label: String
+    let value: String
+
+    var id: String { label }
+}
+
+private struct AccuracyMetricsRow: View, Equatable {
+    let title: String
+    let subtitle: String?
+    let detail: String
+    let metrics: [Metric]
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -282,7 +300,7 @@ public struct AccuracyView: View {
                 }
                 Spacer()
                 Text(detail)
-                    .font(.subheadline)
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
@@ -295,7 +313,7 @@ public struct AccuracyView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text(metric.value)
-                                .font(.subheadline)
+                                .font(.subheadline.monospacedDigit())
                         }
                         .lineLimit(1)
                     }
@@ -303,22 +321,99 @@ public struct AccuracyView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(metrics) { metric in
                         LabeledContent(metric.label, value: metric.value)
-                            .font(.subheadline)
+                            .font(.subheadline.monospacedDigit())
                     }
                 }
             }
         }
         .accessibilityElement(children: .combine)
     }
-
-    private func coverageText(_ coverage: Double?) -> String {
-        coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
-    }
 }
 
-private struct Metric: Identifiable {
+private struct HorizonMAERow: Identifiable, Equatable, Sendable {
+    let id: Int
     let label: String
-    let value: String
+    let cirqueValue: Double
+    let nwsValue: Double
+    let rawValue: Double
+    let cirqueText: String
+    let nwsText: String
+    let rawText: String
+    let improvementPct: Int
+}
 
-    var id: String { label }
+private struct HorizonMAEChartCard: View, Equatable {
+    let axisLabel: String
+    let rows: [HorizonMAERow]
+
+    @State private var selectedHorizon: String?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.axisLabel == rhs.axisLabel && lhs.rows == rhs.rows
+    }
+
+    private var selectedRow: HorizonMAERow? {
+        guard let selectedHorizon else { return nil }
+        return rows.first { $0.label == selectedHorizon }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let selected = selectedRow {
+                HStack(spacing: 10) {
+                    Text(selected.label)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                    Text("ML \(selected.cirqueText)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.cyan)
+                    Text("NWS \(selected.nwsText)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.indigo)
+                    Spacer(minLength: 4)
+                    Text("-\(selected.improvementPct)% vs Raw")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.green)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            Chart {
+                ForEach(rows) { horizon in
+                    BarMark(
+                        x: .value("Horizon", horizon.label),
+                        y: .value("MAE", horizon.cirqueValue)
+                    )
+                    .position(by: .value("Model", "Cirque ML"))
+                    .foregroundStyle(Color.cyan)
+
+                    BarMark(
+                        x: .value("Horizon", horizon.label),
+                        y: .value("MAE", horizon.nwsValue)
+                    )
+                    .position(by: .value("Model", "NWS Blend"))
+                    .foregroundStyle(Color.indigo)
+
+                    BarMark(
+                        x: .value("Horizon", horizon.label),
+                        y: .value("MAE", horizon.rawValue)
+                    )
+                    .position(by: .value("Model", "Raw NWP"))
+                    .foregroundStyle(Color.secondary.opacity(0.6))
+
+                    if selectedHorizon == horizon.label {
+                        RuleMark(x: .value("Selected", horizon.label))
+                            .foregroundStyle(Color.cyan.opacity(0.45))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                }
+            }
+            .chartXSelection(value: $selectedHorizon)
+            .chartYAxisLabel(axisLabel)
+            .frame(height: 210)
+            .padding(.vertical, 4)
+            .sensoryFeedback(.selection, trigger: selectedHorizon)
+        }
+    }
 }

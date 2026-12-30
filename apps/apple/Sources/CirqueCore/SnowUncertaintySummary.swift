@@ -47,6 +47,18 @@ public struct SnowUncertaintySummary: Sendable, Equatable {
         self.prob12InPct = Int((Self.estimateExceedanceProbability(threshold: 30.48, p10: safeP10, p50: safeP50, p90: safeP90) * 100).rounded())
     }
 
+    /// Unit-aware probability pills for significant (6" / 15 cm) and deep (12" / 30 cm) snow thresholds.
+    public func exceedanceBadges(unit: UnitSystem) -> [String] {
+        var badges: [String] = []
+        if prob6InPct >= 10 {
+            badges.append(unit == .imperial ? "6\"+ \(prob6InPct)%" : "15 cm+ \(prob6InPct)%")
+        }
+        if prob12InPct >= 10 {
+            badges.append(unit == .imperial ? "12\"+ \(prob12InPct)%" : "30 cm+ \(prob12InPct)%")
+        }
+        return badges
+    }
+
     public static func estimateExceedanceProbability(threshold: Double, p10: Double, p50: Double, p90: Double) -> Double {
         guard threshold.isFinite, p50.isFinite else { return 0 }
         let safeP50 = max(0, p50)
