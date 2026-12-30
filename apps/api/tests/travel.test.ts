@@ -878,7 +878,7 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
       ENVIRONMENT: "production",
       FORECAST_BUCKET: bucket1,
     });
-    expect(upstream1).toHaveLength(3);
+    expect(upstream1.sort()).toEqual([UDOT_EVENTS_FEED, NWS_UTZ111_ALERTS_FEED].sort());
     expect(stored1.has(UDOT_EVENTS_SNAPSHOT)).toBe(true);
     expect(stored1.has(UDOT_NWS_SNAPSHOT)).toBe(true);
 
@@ -947,7 +947,7 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
       ENVIRONMENT: "production",
       FORECAST_BUCKET: bucket2,
     });
-    expect(upstream2).toHaveLength(3);
+    expect(upstream2).toEqual([NWS_UTZ111_ALERTS_FEED]);
 
     // Case 3: RTR and NWS are fresh, but events snapshot R2 uploaded time is stale (> 30m old)
     const stored3 = new Map<string, { value: string; uploaded?: Date }>([
@@ -1006,7 +1006,7 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
       ENVIRONMENT: "production",
       FORECAST_BUCKET: bucket3,
     });
-    expect(upstream3).toHaveLength(3);
+    expect(upstream3).toEqual([UDOT_EVENTS_FEED]);
   });
 
   test("never treats an undated NWS or events snapshot as current", () => {
@@ -1106,7 +1106,7 @@ describe("UDOT keyless ArcGIS & NWS travel feeds", () => {
     });
 
     expect(upstream.sort()).toEqual(
-      [UDOT_EVENTS_FEED, NWS_UTZ111_ALERTS_FEED, UDOT_RTR_FEED].sort(),
+      [UDOT_EVENTS_FEED, NWS_UTZ111_ALERTS_FEED].sort(),
     );
     expect(result.road.status).toBe("reported");
     expect(stored.get(UDOT_EVENTS_SNAPSHOT)).toBe(JSON.stringify(eventsFixture));

@@ -11,8 +11,8 @@ const JSON_RESPONSE_HEADERS = { "content-type": "application/json; charset=utf-8
 
 interface PrecomputedConditionalPayload {
   serialized?: string;
-  strongEtag?: Promise<string>;
-  weakEtag?: Promise<string>;
+  /** Shared SHA-256 hex digest reused for both strong (`"<hex>"`) and weak (`W/"<hex>"`) ETags. */
+  etagHex?: Promise<string>;
 }
 
 const precomputedJsonCache = new WeakMap<object, PrecomputedConditionalPayload>();
@@ -52,8 +52,18 @@ function normalizeEtagToken(tag: string): string {
 }
 
 function mergeVaryHeader(existing: string | number | undefined, vary: string | string[]): string {
-  if (existing === undefined && typeof vary === "string" && !vary.includes(",")) {
-    return vary.trim();
+  if (typeof vary === "string" && !vary.includes(",")) {
+    const trimmedVary = vary.trim();
+    if (existing === undefined) return trimmedVary;
+    if (typeof existing === "string" && !existing.includes(",")) {
+      const trimmedExisting = existing.trim();
+      if (!trimmedExisting) return trimmedVary;
+      if (!trimmedVary) return trimmedExisting;
+      if (trimmedExisting.toLowerCase() === trimmedVary.toLowerCase()) {
+        return trimmedExisting;
+      }
+      return `${trimmedExisting}, ${trimmedVary}`;
+    }
   }
   const incoming = Array.isArray(vary) ? vary : vary.split(",");
   const seen = new Set<string>();
@@ -73,6 +83,16 @@ function mergeVaryHeader(existing: string | number | undefined, vary: string | s
   return merged.join(", ");
 }
 
+async function computeEtagHex(serialized: string): Promise<string> {
+  const bytes = TEXT_ENCODER.encode(serialized);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return bytesToHex(new Uint8Array(digest, 0, 16));
+}
+
+function formatEtag(hex: string, weak: boolean): string {
+  return weak ? `W/"${hex}"` : `"${hex}"`;
+}
+
 /**
  * Computes a deterministic strong or weak ETag header value from a JSON-serializable payload.
  */
@@ -81,11 +101,8 @@ export async function computeEtag(
   options?: { weak?: boolean },
 ): Promise<string> {
   const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
-  const bytes = TEXT_ENCODER.encode(serialized);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = bytesToHex(new Uint8Array(digest, 0, 16));
-  const tag = `"${hex}"`;
-  return options?.weak ? `W/${tag}` : tag;
+  const hex = await computeEtagHex(serialized);
+  return formatEtag(hex, Boolean(options?.weak));
 }
 
 /**
@@ -166,23 +183,13 @@ export async function respondWithConditionalJson<T>({
       cachedEntry.serialized = JSON.stringify(payload);
     }
     serialized = cachedEntry.serialized;
-    if (weak) {
-      if (!cachedEntry.weakEtag) {
-        cachedEntry.weakEtag = computeEtag(serialized, { weak: true }).catch((error) => {
-          cachedEntry.weakEtag = undefined;
-          throw error;
-        });
-      }
-      etag = await cachedEntry.weakEtag;
-    } else {
-      if (!cachedEntry.strongEtag) {
-        cachedEntry.strongEtag = computeEtag(serialized, { weak: false }).catch((error) => {
-          cachedEntry.strongEtag = undefined;
-          throw error;
-        });
-      }
-      etag = await cachedEntry.strongEtag;
+    if (!cachedEntry.etagHex) {
+      cachedEntry.etagHex = computeEtagHex(serialized).catch((error) => {
+        cachedEntry.etagHex = undefined;
+        throw error;
+      });
     }
+    etag = formatEtag(await cachedEntry.etagHex, weak);
   } else {
     serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
     etag = await computeEtag(serialized, { weak });

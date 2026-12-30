@@ -6,6 +6,7 @@ import {
   isNwsSnapshotFresh,
   putTravelR2Text,
   readTravelR2Snapshot,
+  refreshNwsZoneAlertsSnapshot,
 } from "./travel-nws";
 import type { TravelProvider, TravelResult } from "./travel-status";
 import {
@@ -72,33 +73,29 @@ export const UDOT_NWS_SNAPSHOT = "travel/udot/nws-utz111-alerts.json";
 const BULLETIN_CACHE_MS = 60_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 
+async function refreshSingleUdotFeed(
+  env: Env,
+  feedUrl: string,
+  snapshotKey: string,
+  fetcher: FetcherLike,
+): Promise<unknown> {
+  const res = await fetchQualifiedFeaturesJson(fetcher, feedUrl);
+  if (!res) return null;
+  await putTravelR2Text(env, snapshotKey, res.rawText);
+  return res.payload;
+}
+
 export async function refreshUdotTravelSnapshots(
   env: Env,
   fetcher: FetcherLike = (input, init) => fetch(input, init),
 ): Promise<{ rtr: unknown; events: unknown; nws: unknown }> {
-  const [rtrRes, eventsRes, nwsRes] = await Promise.all([
-    fetchQualifiedFeaturesJson(fetcher, UDOT_RTR_FEED),
-    fetchQualifiedFeaturesJson(fetcher, UDOT_EVENTS_FEED),
-    fetchQualifiedFeaturesJson(fetcher, NWS_UTZ111_ALERTS_FEED),
+  const [rtr, events, nws] = await Promise.all([
+    refreshSingleUdotFeed(env, UDOT_RTR_FEED, UDOT_RTR_SNAPSHOT, fetcher),
+    refreshSingleUdotFeed(env, UDOT_EVENTS_FEED, UDOT_EVENTS_SNAPSHOT, fetcher),
+    refreshNwsZoneAlertsSnapshot(env, NWS_UTZ111_ALERTS_FEED, UDOT_NWS_SNAPSHOT, fetcher),
   ]);
 
-  await Promise.all([
-    rtrRes
-      ? putTravelR2Text(env, UDOT_RTR_SNAPSHOT, rtrRes.rawText)
-      : Promise.resolve(),
-    eventsRes
-      ? putTravelR2Text(env, UDOT_EVENTS_SNAPSHOT, eventsRes.rawText)
-      : Promise.resolve(),
-    nwsRes
-      ? putTravelR2Text(env, UDOT_NWS_SNAPSHOT, nwsRes.rawText)
-      : Promise.resolve(),
-  ]);
-
-  return {
-    rtr: rtrRes?.payload ?? null,
-    events: eventsRes?.payload ?? null,
-    nws: nwsRes?.payload ?? null,
-  };
+  return { rtr, events, nws };
 }
 
 export function createUdotProvider(
@@ -108,13 +105,14 @@ export function createUdotProvider(
   const readCachedBulletin = createScopedTtlCache<string | null>(
     BULLETIN_CACHE_MS,
   );
-  const readCachedR2Refresh = createScopedTtlCache<{
-    rtr: unknown;
-    events: unknown;
-    nws: unknown;
-  }>(BULLETIN_CACHE_MS, {
-    isEmpty: (value) =>
-      value.rtr === null && value.events === null && value.nws === null,
+  const readCachedRtrRefresh = createScopedTtlCache<unknown>(BULLETIN_CACHE_MS, {
+    isEmpty: (value) => value === null,
+  });
+  const readCachedEventsRefresh = createScopedTtlCache<unknown>(BULLETIN_CACHE_MS, {
+    isEmpty: (value) => value === null,
+  });
+  const readCachedNwsRefresh = createScopedTtlCache<unknown>(BULLETIN_CACHE_MS, {
+    isEmpty: (value) => value === null,
   });
 
   async function loadBulletin(): Promise<string | null> {
@@ -164,20 +162,42 @@ export function createUdotProvider(
           nwsSnap.uploadedMs,
           now,
         );
+        const needRtr = !initialRtr.hasFreshRows;
+        const needEvents = !eventsFresh;
+        const needNws = !nwsFresh;
         if (
-          (!initialRtr.hasFreshRows || !eventsFresh || !nwsFresh) &&
+          (needRtr || needEvents || needNws) &&
           typeof env.FORECAST_BUCKET.put === "function"
         ) {
-          const refreshed = await readCachedR2Refresh(now, () =>
-            refreshUdotTravelSnapshots(env, fetcher),
-          );
-          if (refreshed.rtr !== null) {
-            rtrPayload = refreshed.rtr;
+          const [refreshedRtr, refreshedEvents, refreshedNws] = await Promise.all([
+            needRtr
+              ? readCachedRtrRefresh(now, () =>
+                  refreshSingleUdotFeed(env, UDOT_RTR_FEED, UDOT_RTR_SNAPSHOT, fetcher),
+                )
+              : Promise.resolve(null),
+            needEvents
+              ? readCachedEventsRefresh(now, () =>
+                  refreshSingleUdotFeed(env, UDOT_EVENTS_FEED, UDOT_EVENTS_SNAPSHOT, fetcher),
+                )
+              : Promise.resolve(null),
+            needNws
+              ? readCachedNwsRefresh(now, () =>
+                  refreshNwsZoneAlertsSnapshot(
+                    env,
+                    NWS_UTZ111_ALERTS_FEED,
+                    UDOT_NWS_SNAPSHOT,
+                    fetcher,
+                  ),
+                )
+              : Promise.resolve(null),
+          ]);
+          if (refreshedRtr !== null) {
+            rtrPayload = refreshedRtr;
           } else {
             cachedRtr = initialRtr;
           }
-          if (refreshed.events !== null) eventsPayload = refreshed.events;
-          if (refreshed.nws !== null) nwsPayload = refreshed.nws;
+          if (refreshedEvents !== null) eventsPayload = refreshedEvents;
+          if (refreshedNws !== null) nwsPayload = refreshedNws;
         } else {
           // Warm cache hit: reuse initialRtr directly instead of re-parsing the same payload twice.
           cachedRtr = initialRtr;

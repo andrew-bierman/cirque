@@ -1,12 +1,16 @@
 import { getResortBySlug, type Resort } from "@cirque/contracts";
-import { computePinballCrpsCm, hasSnotelStation } from "@cirque/weather-core";
+import {
+  computePinballCrpsCm,
+  despikeSnowDepthSeries,
+  hasSnotelStation,
+  type SnotelTimestampedValue,
+} from "@cirque/weather-core";
 import { and, desc, eq, gte, lte, notExists } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { roundTo } from "../pipeline/physics";
 import {
-  computeWindowDepthDeltaCm,
   fetchSnotelHourlySeries,
   findNearestSeriesValue,
 } from "../pipeline/snotel";
@@ -50,10 +54,89 @@ interface OpenMeteoHourlySnowfall {
 
 const EXPLICIT_UTC_ZONE_RE = /([zZ]|[+-]\d{2}:\d{2})$/;
 
-function parseUtcTimestampMs(raw: unknown): number {
+function parseAsciiInt(raw: string, start: number, len: number): number {
+  let out = 0;
+  for (let i = start; i < start + len; i++) {
+    const d = raw.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return -1;
+    out = out * 10 + d;
+  }
+  return out;
+}
+
+function daysInGregorianMonth(year: number, month: number): number {
+  switch (month) {
+    case 2:
+      return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
+/**
+ * Parses Open-Meteo UTC timestamps (`YYYY-MM-DDTHH:MM`, `YYYY-MM-DDTHH:MM:SS`, optional trailing `Z`)
+ * with an integer fast path and calendar validation before falling back to `Date.parse`.
+ */
+export function parseUtcTimestampMs(raw: unknown): number {
   if (typeof raw !== "string" || !raw) return Number.NaN;
+  const last = raw.charCodeAt(raw.length - 1);
+  const coreLen = last === 90 || last === 122 ? raw.length - 1 : raw.length;
+  if (
+    (coreLen === 16 || coreLen === 19) &&
+    raw.charCodeAt(4) === 45 &&
+    raw.charCodeAt(7) === 45 &&
+    raw.charCodeAt(10) === 84 &&
+    raw.charCodeAt(13) === 58 &&
+    (coreLen === 16 || raw.charCodeAt(16) === 58)
+  ) {
+    const year = parseAsciiInt(raw, 0, 4);
+    const month = parseAsciiInt(raw, 5, 2);
+    const day = parseAsciiInt(raw, 8, 2);
+    const hour = parseAsciiInt(raw, 11, 2);
+    const minute = parseAsciiInt(raw, 14, 2);
+    const second = coreLen === 19 ? parseAsciiInt(raw, 17, 2) : 0;
+    if (
+      year >= 1900 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      hour >= 0 &&
+      hour <= 23 &&
+      minute >= 0 &&
+      minute <= 59 &&
+      second >= 0 &&
+      second <= 59
+    ) {
+      if (day > daysInGregorianMonth(year, month)) {
+        return Number.NaN;
+      }
+      return Date.UTC(year, month - 1, day, hour, minute, second);
+    }
+    return Number.NaN;
+  }
   const normalized = EXPLICIT_UTC_ZONE_RE.test(raw) ? raw : `${raw}Z`;
   return Date.parse(normalized);
+}
+
+function computeDespikedWindowDepthDeltaCm(
+  cleanedSnwdCm: SnotelTimestampedValue[],
+  windowStartMs: number,
+  windowEndMs: number,
+): number | null {
+  if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs) || windowEndMs <= windowStartMs) {
+    return null;
+  }
+  const startPt = findNearestSeriesValue(cleanedSnwdCm, windowStartMs);
+  const endPt = findNearestSeriesValue(cleanedSnwdCm, windowEndMs);
+  if (!startPt || !endPt || endPt.timestampMs <= startPt.timestampMs) {
+    return null;
+  }
+  return roundTo(Math.max(0, endPt.value - startPt.value), 2);
 }
 
 async function fetchOpenMeteoPastSnowfall(
@@ -276,15 +359,22 @@ async function scoreResortRows(
   });
   if (!stationSeriesList) return [];
 
+  // Despike each station's snow-depth series once per resort instead of re-despiking on every ledger row.
+  const preparedStations = stationSeriesList.map((entry) => ({
+    station: entry.station,
+    cleanedSnwdCm: despikeSnowDepthSeries(entry.snwdCm),
+    wteqMm: entry.wteqMm,
+  }));
+
   // Cache station distance order per elevation band instead of re-sorting on every ledger row.
-  const stationsByBandElev = new Map<number, typeof stationSeriesList>();
+  const stationsByBandElev = new Map<number, typeof preparedStations>();
   const scored: ScoreRow[] = [];
   for (let i = 0; i < parsedRows.length; i++) {
     const { row, startMs, endMs } = parsedRows[i]!;
     const bandElevationM = resolveBandElevationM(resort, row.bandKey);
     let nearestFirst = stationsByBandElev.get(bandElevationM);
     if (!nearestFirst) {
-      nearestFirst = [...stationSeriesList].sort(
+      nearestFirst = [...preparedStations].sort(
         (a, b) =>
           Math.abs(a.station.elevationM - bandElevationM) -
           Math.abs(b.station.elevationM - bandElevationM),
@@ -292,8 +382,8 @@ async function scoreResortRows(
       stationsByBandElev.set(bandElevationM, nearestFirst);
     }
     for (let s = 0; s < nearestFirst.length; s++) {
-      const { snwdCm, wteqMm } = nearestFirst[s]!;
-      const depthChangeCm = computeWindowDepthDeltaCm(snwdCm, startMs, endMs);
+      const { cleanedSnwdCm, wteqMm } = nearestFirst[s]!;
+      const depthChangeCm = computeDespikedWindowDepthDeltaCm(cleanedSnwdCm, startMs, endMs);
       if (depthChangeCm === null) continue;
       const swe = findNearestSeriesValue(wteqMm, endMs);
       const sweMm = swe ? roundTo(Math.max(0, swe.value), 2) : null;
