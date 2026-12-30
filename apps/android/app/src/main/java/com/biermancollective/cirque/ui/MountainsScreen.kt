@@ -251,7 +251,6 @@ fun MountainsScreen(
                                 dashboard = dashboard,
                                 ageText = RankingStatus.ageText(dashboard.leaders, now),
                                 unitSystem = unitSystem,
-                                onSelectResort = onSelectResort,
                             )
                         }
                     }
@@ -276,6 +275,19 @@ fun MountainsScreen(
                                 onToggleSave = { onToggleSave(resort.slug) },
                                 onClick = { onSelectResort(resort.slug) },
                             )
+                        }
+                    }
+
+                    state.dashboard?.let { dashboard ->
+                        val topLeaders = topStormLeaders(dashboard.leaders, limit = 3)
+                        if (topLeaders.isNotEmpty()) {
+                            item(key = "mountains-storm-leaders") {
+                                TopStormLeadersRow(
+                                    leaders = topLeaders,
+                                    unitSystem = unitSystem,
+                                    onSelectResort = onSelectResort,
+                                )
+                            }
                         }
                     }
 
@@ -389,9 +401,7 @@ private fun DashboardSummaryCard(
     dashboard: DashboardResponse,
     ageText: String?,
     unitSystem: UnitSystem,
-    onSelectResort: (String) -> Unit,
 ) {
-    val topLeaders = remember(dashboard.leaders) { topStormLeaders(dashboard.leaders, limit = 3) }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -434,39 +444,45 @@ private fun DashboardSummaryCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (topLeaders.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "TOP 7D STORM LEADERS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        topLeaders.forEachIndexed { index, leader ->
-                            AssistChip(
-                                onClick = { onSelectResort(leader.slug) },
-                                label = {
-                                    Text(
-                                        text = "#${index + 1} ${leader.name} · ${
-                                            CirqueUnits.formatSnow(
-                                                leader.snow7d.p50Cm,
-                                                unitSystem,
-                                                decimals = 0,
-                                            )
-                                        }",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+        }
+    }
+}
+
+@Composable
+private fun TopStormLeadersRow(
+    leaders: List<CompareResortItem>,
+    unitSystem: UnitSystem,
+    onSelectResort: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "TOP 7D STORM LEADERS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            leaders.forEachIndexed { index, leader ->
+                AssistChip(
+                    onClick = { onSelectResort(leader.slug) },
+                    label = {
+                        Text(
+                            text = "#${index + 1} ${leader.name} · ${
+                                CirqueUnits.formatSnow(
+                                    leader.snow7d.p50Cm,
+                                    unitSystem,
+                                    decimals = 0,
+                                )
+                            }",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
             }
         }
     }
