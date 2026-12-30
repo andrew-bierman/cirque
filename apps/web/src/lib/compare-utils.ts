@@ -1,6 +1,6 @@
 import { type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { UnitSystem } from "@/lib/units";
-import { type CompareResortItem, getResortBySlug } from "@cirque/contracts";
+import { type CompareResortItem, type Resort, getResortBySlug } from "@cirque/contracts";
 
 export type RegionFilter = "all" | ContinentKey | "saved";
 export type PowderThreshold = "all" | "6in" | "12in";
@@ -18,6 +18,40 @@ export const POWDER_THRESHOLD_OPTIONS: ReadonlyArray<{
   { key: "6in", minSnow48hCm: 15, imperialLabel: '6"+', metricLabel: "15cm+" },
   { key: "12in", minSnow48hCm: 30, imperialLabel: '12"+', metricLabel: "30cm+" },
 ];
+
+const POWDER_THRESHOLD_MIN_CM: Record<PowderThreshold, number> = {
+  all: 0,
+  "6in": 15,
+  "12in": 30,
+};
+
+const continentBySlugCache = new Map<string, ContinentKey>();
+const searchHaystackCache = new WeakMap<object, string>();
+
+function getCachedContinent(slug: string, country: string): ContinentKey {
+  const key = `${slug}\0${country}`;
+  let continent = continentBySlugCache.get(key);
+  if (continent === undefined) {
+    const latitude = getResortBySlug(slug)?.latitude ?? 0;
+    continent = getContinentForResort({ country, latitude });
+    continentBySlugCache.set(key, continent);
+  }
+  return continent;
+}
+
+function getSearchHaystack(item: {
+  slug: string;
+  name: string;
+  region: string;
+  country: string;
+}): string {
+  let haystack = searchHaystackCache.get(item);
+  if (haystack === undefined) {
+    haystack = `${item.name}\0${item.region}\0${item.country}\0${item.slug}`.toLowerCase();
+    searchHaystackCache.set(item, haystack);
+  }
+  return haystack;
+}
 
 export const WIND_HOLD_FILTER_OPTIONS: ReadonlyArray<{
   key: WindHoldFilter;
@@ -42,8 +76,7 @@ export function matchesRegionFilter(
 ): boolean {
   if (regionFilter === "all") return true;
   if (regionFilter === "saved") return savedCuratedSlugs.has(slug);
-  const latitude = getResortBySlug(slug)?.latitude ?? 0;
-  return getContinentForResort({ country, latitude }) === regionFilter;
+  return getCachedContinent(slug, country) === regionFilter;
 }
 
 export function matchesWindHoldFilter(
@@ -55,18 +88,20 @@ export function matchesWindHoldFilter(
   return windHoldRisk !== "high";
 }
 
+function matchesNormalizedQuery(
+  item: { slug: string; name: string; region: string; country: string },
+  needle: string,
+): boolean {
+  if (!needle) return true;
+  return getSearchHaystack(item).includes(needle);
+}
+
 export function matchesCompareQuery(
   item: { slug: string; name: string; region: string; country: string },
   rawQuery: string,
 ): boolean {
   const needle = rawQuery.trim().toLowerCase();
-  if (!needle) return true;
-  return (
-    item.name.toLowerCase().includes(needle) ||
-    item.region.toLowerCase().includes(needle) ||
-    item.country.toLowerCase().includes(needle) ||
-    item.slug.toLowerCase().includes(needle)
-  );
+  return matchesNormalizedQuery(item, needle);
 }
 
 export interface CompareFilterOptions {
@@ -81,18 +116,57 @@ export function filterCompareItems(
   savedCuratedSlugs: ReadonlySet<string>,
   options?: CompareFilterOptions,
 ): CompareResortItem[] {
-  const minSnow48hCm =
-    POWDER_THRESHOLD_OPTIONS.find((opt) => opt.key === powderThreshold)?.minSnow48hCm ?? 0;
-  const query = options?.query ?? "";
+  const minSnow48hCm = POWDER_THRESHOLD_MIN_CM[powderThreshold] ?? 0;
+  const needle = (options?.query ?? "").trim().toLowerCase();
   const windFilter = options?.windFilter ?? "all";
 
-  return items.filter(
-    (item) =>
-      (minSnow48hCm === 0 || item.snow48h.p50Cm >= minSnow48hCm) &&
-      matchesRegionFilter(item, regionFilter, savedCuratedSlugs) &&
-      matchesWindHoldFilter(item.windHoldRisk, windFilter) &&
-      matchesCompareQuery(item, query),
-  );
+  if (
+    minSnow48hCm === 0 &&
+    regionFilter === "all" &&
+    windFilter === "all" &&
+    needle.length === 0
+  ) {
+    return items;
+  }
+
+  const out: CompareResortItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) continue;
+    if (!matchesWindHoldFilter(item.windHoldRisk, windFilter)) continue;
+    if (!matchesRegionFilter(item, regionFilter, savedCuratedSlugs)) continue;
+    if (!matchesNormalizedQuery(item, needle)) continue;
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Filters unavailable resorts (which lack live snowfall or wind telemetry) by region and query.
+ */
+export function filterUnavailableResorts(
+  unavailableResorts: readonly Resort[],
+  regionFilter: RegionFilter,
+  powderThreshold: PowderThreshold,
+  windFilter: WindHoldFilter,
+  savedCuratedSlugs: ReadonlySet<string>,
+  rawQuery: string,
+): Resort[] {
+  if (powderThreshold !== "all" || windFilter !== "all" || unavailableResorts.length === 0) {
+    return [];
+  }
+  const needle = rawQuery.trim().toLowerCase();
+  if (regionFilter === "all" && needle.length === 0) {
+    return [...unavailableResorts];
+  }
+  const out: Resort[] = [];
+  for (let i = 0; i < unavailableResorts.length; i++) {
+    const resort = unavailableResorts[i]!;
+    if (!matchesRegionFilter(resort, regionFilter, savedCuratedSlugs)) continue;
+    if (!matchesNormalizedQuery(resort, needle)) continue;
+    out.push(resort);
+  }
+  return out;
 }
 
 /**

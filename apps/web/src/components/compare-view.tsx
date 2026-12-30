@@ -1,4 +1,4 @@
-import { buildCompareColumns } from "@/components/compare-columns";
+import { COMPARE_COLUMNS, type CompareTableMeta } from "@/components/compare-columns";
 import { CompareControls, type QuickSortKey } from "@/components/compare-controls";
 import { CompareHeadToHead } from "@/components/compare-head-to-head";
 import { CompareDesktopTable, CompareMobileList } from "@/components/compare-table-views";
@@ -13,11 +13,11 @@ import {
   type RegionFilter,
   type WindHoldFilter,
   filterCompareItems,
-  matchesCompareQuery,
-  matchesRegionFilter,
+  filterUnavailableResorts,
   togglePinnedCompareSlug,
 } from "@/lib/compare-utils";
 import { formatRankingAge } from "@/lib/data-source";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { CONTINENT_OPTIONS } from "@/lib/regions";
 import type { SavedMountain } from "@/lib/store";
 import { type UnitSystem } from "@/lib/units";
@@ -109,6 +109,7 @@ export function CompareView({
     setPinnedSlugs([]);
   }, []);
 
+  const prefetchResort = usePrefetchResort();
   const isHydrated = useIsHydrated();
   const queryClient = useQueryClient();
   const collections = useMemo(() => getCirqueCollections(queryClient), [queryClient]);
@@ -119,6 +120,15 @@ export function CompareView({
     isHydrated && liveCompareQuery.data && liveCompareQuery.data.length > 0
       ? liveCompareQuery.data
       : items;
+
+  const sourceBySlug = useMemo(() => {
+    const map = new Map<string, CompareResortItem>();
+    for (let i = 0; i < sourceItems.length; i++) {
+      const item = sourceItems[i]!;
+      map.set(item.slug, item);
+    }
+    return map;
+  }, [sourceItems]);
 
   const filteredItems = useMemo(
     () =>
@@ -131,39 +141,54 @@ export function CompareView({
 
   const pinnedItems = useMemo(() => {
     if (pinnedSlugs.length === 0) return [];
-    const bySlug = new Map(sourceItems.map((item) => [item.slug, item]));
-    return pinnedSlugs
-      .map((slug) => bySlug.get(slug))
-      .filter((item): item is CompareResortItem => item !== undefined);
-  }, [pinnedSlugs, sourceItems]);
+    const out: CompareResortItem[] = [];
+    for (let i = 0; i < pinnedSlugs.length; i++) {
+      const item = sourceBySlug.get(pinnedSlugs[i]!);
+      if (item) out.push(item);
+    }
+    return out;
+  }, [pinnedSlugs, sourceBySlug]);
 
   // A snowfall or wind threshold cannot be checked without a forecast.
-  const filteredUnavailable =
-    powderThreshold === "all" && windFilter === "all"
-      ? unavailableResorts.filter(
-          (resort) =>
-            matchesRegionFilter(resort, regionFilter, savedCuratedSlugs) &&
-            matchesCompareQuery(resort, searchQuery),
-        )
-      : [];
+  const filteredUnavailable = useMemo(
+    () =>
+      filterUnavailableResorts(
+        unavailableResorts,
+        regionFilter,
+        powderThreshold,
+        windFilter,
+        savedCuratedSlugs,
+        searchQuery,
+      ),
+    [unavailableResorts, regionFilter, powderThreshold, windFilter, savedCuratedSlugs, searchQuery],
+  );
   const forecastAge = formatRankingAge(filteredItems, now);
 
-  const columns = useMemo(
-    () =>
-      buildCompareColumns({
-        savedCuratedSlugs,
-        pinnedSlugs: pinnedSlugSet,
-        unit,
-        onToggleSaveMountain,
-        onTogglePinCompare: handleTogglePinCompare,
-        now,
-      }),
-    [now, onToggleSaveMountain, handleTogglePinCompare, pinnedSlugSet, savedCuratedSlugs, unit],
+  const tableMeta: CompareTableMeta = useMemo(
+    () => ({
+      savedCuratedSlugs,
+      pinnedSlugs: pinnedSlugSet,
+      unit,
+      now,
+      onToggleSaveMountain,
+      onTogglePinCompare: handleTogglePinCompare,
+      onPrefetchResort: prefetchResort,
+    }),
+    [
+      savedCuratedSlugs,
+      pinnedSlugSet,
+      unit,
+      now,
+      onToggleSaveMountain,
+      handleTogglePinCompare,
+      prefetchResort,
+    ],
   );
 
   const table = useLegacyTable({
     data: filteredItems,
-    columns,
+    columns: COMPARE_COLUMNS,
+    meta: tableMeta,
     state: { sorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
@@ -177,12 +202,16 @@ export function CompareView({
     windFilter !== "all" ||
     searchQuery.trim().length > 0;
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
     setRegionFilter("all");
     setPowderThreshold("all");
     setWindFilter("all");
     setSearchQuery("");
-  };
+  }, []);
+
+  const handleSelectQuickSort = useCallback((key: QuickSortKey) => {
+    setSorting([{ id: key, desc: true }]);
+  }, []);
 
   if (isLoading) {
     return (
@@ -284,7 +313,7 @@ export function CompareView({
           windFilter={windFilter}
           onWindFilterChange={setWindFilter}
           activeQuickSort={activeQuickSort}
-          onSelectQuickSort={(key) => setSorting([{ id: key, desc: true }])}
+          onSelectQuickSort={handleSelectQuickSort}
           unit={unit}
           visibleCount={rows.length}
           totalCount={sourceItems.length}
@@ -311,12 +340,13 @@ export function CompareView({
                 onSelectResort={onSelectResort}
                 onToggleSaveMountain={onToggleSaveMountain}
                 onTogglePinCompare={handleTogglePinCompare}
+                onPrefetchResort={prefetchResort}
               />
 
               <CompareDesktopTable
                 table={table}
                 rows={rows}
-                columnCount={columns.length}
+                columnCount={COMPARE_COLUMNS.length}
                 rightAlignedColumns={RIGHT_ALIGNED_COLUMNS}
                 getColumnHeaderPadding={getColumnHeaderPadding}
                 getColumnCellPadding={getColumnCellPadding}

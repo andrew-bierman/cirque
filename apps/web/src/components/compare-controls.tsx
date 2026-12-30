@@ -9,6 +9,7 @@ import {
 import type { UnitSystem } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { ArrowDownUp, Columns3, Search, X } from "lucide-react";
+import { memo } from "react";
 
 export type QuickSortKey = "snow24h" | "snow48h" | "snow7d" | "powderScore";
 
@@ -30,7 +31,7 @@ export interface CompareControlsProps {
   onCompareTop: () => void;
 }
 
-export function CompareControls({
+export const CompareControls = memo(function CompareControls({
   searchQuery,
   onSearchQueryChange,
   powderThreshold,
@@ -189,4 +190,4 @@ export function CompareControls({
       </div>
     </div>
   );
-}
+});

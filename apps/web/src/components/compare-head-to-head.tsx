@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { deriveHeadToHeadSummary } from "@/lib/compare-utils";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { WIND_RISK_VARIANT } from "@/lib/resort-header-utils";
 import {
   type UnitSystem,
@@ -16,7 +17,7 @@ import { cn } from "@/lib/utils";
 import type { CompareResortItem, SnowRange } from "@cirque/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Columns3, Wind, X } from "lucide-react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 function SnowComparisonRow({
   label,
@@ -64,12 +65,13 @@ export interface CompareHeadToHeadProps {
   onClearAll: () => void;
 }
 
-export function CompareHeadToHead({
+export const CompareHeadToHead = memo(function CompareHeadToHead({
   items,
   unit,
   onRemoveSlug,
   onClearAll,
 }: CompareHeadToHeadProps) {
+  const prefetchResort = usePrefetchResort();
   const summary = useMemo(() => deriveHeadToHeadSummary(items), [items]);
 
   if (items.length === 0) {
@@ -134,6 +136,8 @@ export function CompareHeadToHead({
                     <Link
                       to="/forecast/$slug"
                       params={{ slug: item.slug }}
+                      onMouseEnter={() => prefetchResort(item.slug)}
+                      onFocus={() => prefetchResort(item.slug)}
                       className="inline-flex items-center gap-1 font-semibold text-ink hover:text-glacier hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glacier"
                     >
                       <span className="truncate">{item.name}</span>
@@ -201,4 +205,4 @@ export function CompareHeadToHead({
       </CardContent>
     </Card>
   );
-}
+});
