@@ -120,7 +120,7 @@ extension ResortStore {
         if let pointLocation = activePointLocation {
             alerts = []
             do {
-                let forecast = try await apiClient.fetchPointForecast(location: pointLocation)
+                let forecast = try await apiClient.fetchPointForecast(location: pointLocation, coalesce: false)
                 guard activePointLocation == pointLocation else { return }
                 activePointForecast = forecast
                 usingOfflineFallback = false
@@ -139,11 +139,12 @@ extension ResortStore {
         beginForecastLoad(for: slug)
 
         await withTaskGroup(of: FetchOutcome.self) { group in
-            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug) }) }
-            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug) }) }
-            group.addTask { .alerts(await Self.settle { try await client.fetchAlerts(slug: slug) }) }
-            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug)) }
-            group.addTask { .trackRecord(await Self.settle { try await client.fetchTrackRecord(slug: slug) }) }
+            // Explicit refreshes bypass in-flight coalescing so a retry never hangs behind or inherits an older failing request.
+            group.addTask { .forecast(await Self.settle { try await client.fetchForecast(slug: slug, coalesce: false) }) }
+            group.addTask { .observations(await Self.settle { try await client.fetchObservations(slug: slug, coalesce: false) }) }
+            group.addTask { .alerts(await Self.settle { try await client.fetchAlerts(slug: slug, coalesce: false) }) }
+            group.addTask { .travel(await Self.fetchTravelCorridor(client: client, forResort: slug, coalesce: false)) }
+            group.addTask { .trackRecord(await Self.settle { try await client.fetchTrackRecord(slug: slug, coalesce: false) }) }
 
             for await outcome in group {
                 if case .forecast(let result) = outcome {
@@ -195,7 +196,10 @@ extension ResortStore {
 
         let dashboardRevision = liveDashboardRevision
         do {
-            let liveDashboard = try await apiClient.fetchDashboard(limit: DashboardRequest.leaderLimit)
+            let liveDashboard = try await apiClient.fetchDashboard(
+                limit: DashboardRequest.leaderLimit,
+                coalesce: false
+            )
             self.usingOfflineFallback = false
             await applyLiveDashboard(liveDashboard)
         } catch {
@@ -300,7 +304,10 @@ extension ResortStore {
         let previous = trackRecords[slug]
         trackRecords[slug] = .loading
         let client = apiClient
-        applyTrackRecord(await Self.settle { try await client.fetchTrackRecord(slug: slug) }, for: slug)
+        applyTrackRecord(
+            await Self.settle { try await client.fetchTrackRecord(slug: slug, coalesce: false) },
+            for: slug
+        )
         if trackRecords[slug] == .loading {
             trackRecords[slug] = previous ?? .unavailable
         }
@@ -480,10 +487,11 @@ extension ResortStore {
 
     private nonisolated static func fetchTravelCorridor(
         client: CirqueAPIClient,
-        forResort slug: String
+        forResort slug: String,
+        coalesce: Bool = true
     ) async -> TravelOutcome? {
         guard let corridorId = TravelVisibility.corridorId(forResort: slug),
-              let response = try? await client.fetchTravelCorridor(id: corridorId) else {
+              let response = try? await client.fetchTravelCorridor(id: corridorId, coalesce: coalesce) else {
             return nil
         }
         return TravelOutcome(corridorId: corridorId, response: response)

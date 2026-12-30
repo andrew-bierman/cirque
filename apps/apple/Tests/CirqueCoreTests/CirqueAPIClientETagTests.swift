@@ -219,6 +219,67 @@ struct CirqueAPIClientETagTests {
         #expect(survived.updatedAt == "2026-12-29T15:00:00Z")
         #expect(state.snapshotIfNoneMatch().count == 1)
     }
+
+    @Test("Bypassing coalescing issues a fresh request instead of inheriting an in-flight failure")
+    func bypassingCoalescingSkipsInFlightFailure() async throws {
+        let host = "coalesce-bypass-\(UUID().uuidString.lowercased()).cirque.test"
+        let alertsBody = Data(
+            """
+            {"resortSlug":"alta","resortName":"Alta","updatedAt":"2026-12-29T16:00:00Z","status":"current","alerts":[]}
+            """.utf8
+        )
+        let state = ETagTestState()
+
+        ETagStubURLProtocol.register(host: host) { request in
+            let attempt = state.record(ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"))
+            if attempt == 1 {
+                Thread.sleep(forTimeInterval: 0.25)
+                let resp = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 503,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/plain"]
+                )!
+                return (resp, Data())
+            }
+            let resp = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (resp, alertsBody)
+        }
+        defer { ETagStubURLProtocol.unregister(host: host) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ETagStubURLProtocol.self]
+        let client = CirqueAPIClient(
+            baseURL: URL(string: "https://\(host)")!,
+            session: URLSession(configuration: config)
+        )
+
+        let slowFailure = Task { try await client.fetchAlerts(slug: "alta") }
+        for _ in 0..<50 where state.snapshotIfNoneMatch().isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let fresh = try await client.fetchAlerts(slug: "alta", coalesce: false)
+        #expect(fresh.updatedAt == "2026-12-29T16:00:00Z")
+
+        do {
+            _ = try await slowFailure.value
+            Issue.record("Expected slow in-flight request to fail with HTTP 503")
+        } catch let error as CirqueAPIError {
+            if case .httpStatus(let code, _) = error {
+                #expect(code == 503)
+            } else {
+                Issue.record("Expected HTTP 503 error, got \(error)")
+            }
+        }
+
+        #expect(state.snapshotIfNoneMatch().count == 2)
+    }
 }
 
 private final class ETagTestState: @unchecked Sendable {

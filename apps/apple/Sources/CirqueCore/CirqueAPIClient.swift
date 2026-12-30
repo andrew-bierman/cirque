@@ -75,14 +75,14 @@ public actor CirqueAPIClient {
         return try decoder.decode(Envelope.self, from: data).resorts
     }
 
-    public func fetchForecast(slug: String) async throws -> ForecastResponse {
+    public func fetchForecast(slug: String, coalesce: Bool = true) async throws -> ForecastResponse {
         let safeSlug = try Self.pathSegment(slug)
-        return try realForecast(from: try await getData(path: "v1/resorts/\(safeSlug)/forecast"))
+        return try realForecast(from: try await getData(path: "v1/resorts/\(safeSlug)/forecast", coalesce: coalesce))
     }
 
-    public func fetchObservations(slug: String) async throws -> ObservationsResponse {
+    public func fetchObservations(slug: String, coalesce: Bool = true) async throws -> ObservationsResponse {
         let safeSlug = try Self.pathSegment(slug)
-        let data = try await getData(path: "v1/resorts/\(safeSlug)/observations")
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/observations", coalesce: coalesce)
         return try decoder.decode(ObservationsResponse.self, from: data)
     }
 
@@ -125,7 +125,11 @@ public actor CirqueAPIClient {
         return try decoder.decode(LiveVerificationSummary.self, from: data)
     }
 
-    public func fetchDashboard(slugs: [String]? = nil, limit: Int? = nil) async throws -> DashboardResponse {
+    public func fetchDashboard(
+        slugs: [String]? = nil,
+        limit: Int? = nil,
+        coalesce: Bool = true
+    ) async throws -> DashboardResponse {
         var queryItems: [URLQueryItem] = []
         if let slugs, !slugs.isEmpty {
             queryItems.append(URLQueryItem(name: "slugs", value: slugs.joined(separator: ",")))
@@ -133,7 +137,7 @@ public actor CirqueAPIClient {
         if let limit {
             queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
         }
-        let data = try await getData(path: "v1/dashboard", queryItems: queryItems)
+        let data = try await getData(path: "v1/dashboard", queryItems: queryItems, coalesce: coalesce)
         return try decoder.decode(DashboardResponse.self, from: data)
     }
 
@@ -159,7 +163,10 @@ public actor CirqueAPIClient {
         return try decoder.decode(ItemsEnvelope.self, from: data).items
     }
 
-    public func fetchPointForecast(location: SearchLocationResult) async throws -> ForecastResponse {
+    public func fetchPointForecast(
+        location: SearchLocationResult,
+        coalesce: Bool = true
+    ) async throws -> ForecastResponse {
         // A finite but absurd elevation would trap in a plain `Int(_:)`.
         guard let elevationM = Int(exactly: location.elevationM.rounded()) else {
             throw CirqueAPIError.invalidURL("v1/forecast/point")
@@ -173,7 +180,9 @@ public actor CirqueAPIClient {
             URLQueryItem(name: "country", value: location.country),
             URLQueryItem(name: "timezone", value: location.timezone)
         ]
-        return try realForecast(from: try await getData(path: "v1/forecast/point", queryItems: queryItems))
+        return try realForecast(
+            from: try await getData(path: "v1/forecast/point", queryItems: queryItems, coalesce: coalesce)
+        )
     }
 
     /// Older API versions filled an outage with invented weather marked `fallback`. That is no forecast.
@@ -185,43 +194,52 @@ public actor CirqueAPIClient {
         return forecast
     }
 
-    public func fetchTrackRecord(slug: String) async throws -> TrackRecordResponse {
+    public func fetchTrackRecord(slug: String, coalesce: Bool = true) async throws -> TrackRecordResponse {
         let safeSlug = try Self.pathSegment(slug)
-        let data = try await getData(path: "v1/resorts/\(safeSlug)/track-record")
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/track-record", coalesce: coalesce)
         return try decoder.decode(TrackRecordResponse.self, from: data)
     }
 
-    public func fetchAlerts(slug: String) async throws -> AlertsResponse {
+    public func fetchAlerts(slug: String, coalesce: Bool = true) async throws -> AlertsResponse {
         let safeSlug = try Self.pathSegment(slug)
-        let data = try await getData(path: "v1/resorts/\(safeSlug)/alerts")
+        let data = try await getData(path: "v1/resorts/\(safeSlug)/alerts", coalesce: coalesce)
         return try decoder.decode(AlertsResponse.self, from: data)
     }
 
-    public func fetchTravelCorridor(id: String) async throws -> TravelCorridorResponse {
+    public func fetchTravelCorridor(id: String, coalesce: Bool = true) async throws -> TravelCorridorResponse {
         let safeId = try Self.pathSegment(id)
-        let data = try await getData(path: "v1/travel/corridors/\(safeId)")
+        let data = try await getData(path: "v1/travel/corridors/\(safeId)", coalesce: coalesce)
         return try decoder.decode(TravelCorridorResponse.self, from: data)
     }
+
+    private static let pathSegmentAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove("/")
+        return allowed
+    }()
 
     /// Encodes `raw` as exactly one path segment. `.urlPathAllowed` keeps "/", and an empty or dot segment
     /// would resolve to a different endpoint.
     private static func pathSegment(_ raw: String) throws -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove("/")
         guard !["", ".", ".."].contains(raw),
-              let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed) else {
+              let encoded = raw.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) else {
             throw CirqueAPIError.invalidURL(raw)
         }
         return encoded
     }
 
-    private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
-        try await getAnswer(path: path, queryItems: queryItems).0
+    private func getData(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        coalesce: Bool = true
+    ) async throws -> Data {
+        try await getAnswer(path: path, queryItems: queryItems, coalesce: coalesce).0
     }
 
     private func getAnswer(
         path: String,
-        queryItems: [URLQueryItem] = []
+        queryItems: [URLQueryItem] = [],
+        coalesce: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
         guard let base = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw CirqueAPIError.invalidURL(path)
@@ -240,6 +258,9 @@ public actor CirqueAPIClient {
             url = composed
         }
         try Task.checkCancellation()
+        guard coalesce else {
+            return try await performNetworkRequest(url: url)
+        }
         let waiterID = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
