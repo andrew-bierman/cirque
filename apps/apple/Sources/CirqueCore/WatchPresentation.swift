@@ -7,6 +7,7 @@ public struct WatchDashboardContent: Sendable, Equatable {
     public let topSnow: [CompareResortItem]
     public let favorites: [Resort]
     public let others: [Resort]
+    public let snow7dBySlug: [String: Double]
 
     public init(
         dashboard: DashboardResponse?,
@@ -15,8 +16,35 @@ public struct WatchDashboardContent: Sendable, Equatable {
         favoriteSlugs: Set<String>
     ) {
         topSnow = Self.topSnow(dashboard: dashboard, compareItems: compareItems)
-        favorites = resorts.filter { favoriteSlugs.contains($0.slug) }
-        others = resorts.filter { !favoriteSlugs.contains($0.slug) }
+
+        var favs: [Resort] = []
+        var rest: [Resort] = []
+        favs.reserveCapacity(favoriteSlugs.count)
+        rest.reserveCapacity(max(0, resorts.count - favoriteSlugs.count))
+        for resort in resorts {
+            if favoriteSlugs.contains(resort.slug) {
+                favs.append(resort)
+            } else {
+                rest.append(resort)
+            }
+        }
+        favorites = favs
+        others = rest
+
+        var totals: [String: Double] = Dictionary(minimumCapacity: compareItems.count)
+        for item in compareItems {
+            totals[item.slug] = item.snow7d.p50Cm
+        }
+        if let leaders = dashboard?.leaders {
+            for leader in leaders {
+                totals[leader.slug] = leader.snow7d.p50Cm
+            }
+        }
+        snow7dBySlug = totals
+    }
+
+    public func snow7dCm(for slug: String) -> Double? {
+        snow7dBySlug[slug]
     }
 
     public var isEmpty: Bool {
@@ -117,13 +145,15 @@ public struct WatchDetailLoad: Sendable, Equatable {
     }
 }
 
-/// Compact storm, wind-hold, and active weather alert summary for Apple Watch detail views.
+/// Compact storm, wind-hold, storm waves, and active weather alert summary for Apple Watch detail views.
 public struct WatchResortStormSummary: Sendable, Equatable {
     public let powderScoreText: String
     public let snowQualityText: String
     public let isPowderDayAlert: Bool
     public let windHoldRisk: WindHoldRisk
     public let activeAlerts: [WeatherAlert]
+    public let stormWaves: [StormWave]
+    public let modelAgreementPct: Int
     public let formattedHeadline: String
     public let formattedBestWindow: String?
 
@@ -139,6 +169,8 @@ public struct WatchResortStormSummary: Sendable, Equatable {
         isPowderDayAlert = forecast.briefing.powderDayAlert
         windHoldRisk = forecast.briefing.windHoldRisk
         self.activeAlerts = activeAlerts
+        stormWaves = StormWaveAnalyzer.detectWaves(in: bandForecast.hourly)
+        modelAgreementPct = Int(forecast.briefing.modelAgreementPct.rounded())
         formattedHeadline = CirqueUnits.formatText(forecast.briefing.headline, unit: unitSystem)
         let window = CirqueUnits.formatText(forecast.briefing.bestWindow, unit: unitSystem)
             .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -109,7 +109,18 @@ struct WatchDashboardView: View {
                 if !content.favorites.isEmpty {
                     Section("Favorites") {
                         ForEach(content.favorites) { resort in
-                            NavigationLink(resort.name, value: resort.slug)
+                            NavigationLink(value: resort.slug) {
+                                HStack {
+                                    Text(resort.name)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let snow7d = content.snow7dCm(for: resort.slug) {
+                                        Text(store.formatSnow(snow7d, decimals: 0))
+                                            .font(.footnote.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(.cyan)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -151,6 +162,7 @@ struct WatchDashboardView: View {
                     } label: {
                         LabeledContent("System", value: store.unitSystem.shortLabel)
                     }
+                    .sensoryFeedback(.selection, trigger: store.unitSystem)
                 }
             }
             .refreshable {

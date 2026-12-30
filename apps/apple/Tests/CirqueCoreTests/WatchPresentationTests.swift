@@ -108,6 +108,17 @@ struct WatchDashboardContentTests {
         #expect(!content(resorts: [resort]).isEmpty)
         #expect(!content(resorts: [resort], favorites: [resort.slug]).isEmpty)
     }
+
+    @Test("7-day snow lookup prefers dashboard leaders over compare items")
+    func snow7dLookupPrefersDashboardLeaders() {
+        let result = content(
+            dashboard: dashboard([item("alta", snow7d: 55)]),
+            compareItems: [item("alta", snow7d: 30), item("niseko", snow7d: 72)]
+        )
+        #expect(result.snow7dCm(for: "alta") == 55)
+        #expect(result.snow7dCm(for: "niseko") == 72)
+        #expect(result.snow7dCm(for: "unknown") == nil)
+    }
 }
 
 @MainActor
@@ -279,5 +290,7 @@ struct WatchResortStormSummaryTests {
         )
         #expect(!moderateSummary.hasSevereAlert)
         #expect(moderateSummary.formattedHeadline == forecast.briefing.headline)
+        #expect(moderateSummary.modelAgreementPct == Int(forecast.briefing.modelAgreementPct.rounded()))
+        #expect(moderateSummary.stormWaves == StormWaveAnalyzer.detectWaves(in: forecast.bands.mid.hourly))
     }
 }
