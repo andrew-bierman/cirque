@@ -18,13 +18,15 @@ extension ResortDetailView {
 
         return AtmosphericProfileChartCard(
             horizonLabel: screen.hourlyHorizon.rawValue,
-            mode: $screen.atmosphericChartMode,
+            mode: screen.atmosphericChartMode,
             points: points,
             dates: dates,
             bounds: bounds,
             waves: waves,
-            unitSystem: store.unitSystem
+            unitSystem: store.unitSystem,
+            onSelectMode: { screen.atmosphericChartMode = $0 }
         )
+        .equatable()
     }
 
     func elevationComparisonSection(forecast: ForecastResponse) -> some View {
@@ -53,6 +55,7 @@ extension ResortDetailView {
         let activeBand = forecast.bands[store.selectedBand]
         let slice = activeBand.hourly.prefix(screen.hourlyHorizon.hourLimit)
         let slrPoints = Self.makeAtmosphericPoints(from: slice, unitSystem: store.unitSystem)
+        let slrDates = slrPoints.map(\.date)
         let bounds = StormWaveAnalyzer.atmosphericBounds(
             for: slice,
             unitSystem: store.unitSystem,
@@ -68,6 +71,7 @@ extension ResortDetailView {
 
         return ElevationComparisonChartCard(
             unitLabel: unitLabel,
+            unitSystem: store.unitSystem,
             selectedBandTitle: store.selectedBand.title,
             horizonLabel: screen.hourlyHorizon.rawValue,
             is24hHorizon: screen.hourlyHorizon == .h24,
@@ -75,6 +79,7 @@ extension ResortDetailView {
             bandElevations: bandElevations,
             barPoints: barPoints,
             slrPoints: slrPoints,
+            slrDates: slrDates,
             bounds: bounds
         )
         .equatable()
@@ -254,16 +259,38 @@ private struct DailySnowfallChartCard: View, Equatable {
 
 // MARK: - Interactive Atmospheric Profile & Storm Wave Jump Chart
 
-private struct AtmosphericProfileChartCard: View {
+private struct AtmosphericProfileChartCard: View, Equatable {
     let horizonLabel: String
-    @Binding var mode: AtmosphericChartMode
+    let mode: AtmosphericChartMode
     let points: [AtmosphericChartPoint]
     let dates: [Date]
     let bounds: AtmosphericSeriesBounds
     let waves: [StormWave]
     let unitSystem: UnitSystem
+    let onSelectMode: @MainActor (AtmosphericChartMode) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDate: Date?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.horizonLabel == rhs.horizonLabel
+            && lhs.mode == rhs.mode
+            && lhs.points == rhs.points
+            && lhs.bounds == rhs.bounds
+            && lhs.waves == rhs.waves
+            && lhs.unitSystem == rhs.unitSystem
+    }
+
+    private var modeBinding: Binding<AtmosphericChartMode> {
+        Binding(
+            get: { mode },
+            set: { next in
+                if next != mode {
+                    onSelectMode(next)
+                }
+            }
+        )
+    }
 
     private var tempUnitLabel: String { unitSystem == .imperial ? "°F" : "°C" }
     private var windUnitLabel: String { unitSystem == .imperial ? "mph" : "km/h" }
@@ -290,13 +317,14 @@ private struct AtmosphericProfileChartCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            Picker("Atmospheric Metric", selection: $mode) {
+            Picker("Atmospheric Metric", selection: modeBinding) {
                 ForEach(AtmosphericChartMode.allCases) { option in
                     Text(option.rawValue).tag(option)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .sensoryFeedback(.selection, trigger: mode)
 
             if !waves.isEmpty {
                 stormWaveJumpBar
@@ -328,7 +356,7 @@ private struct AtmosphericProfileChartCard: View {
                     ForEach(waves) { wave in
                         let isSelected = wave.peakDate != nil && selectedPoint?.date == wave.peakDate
                         Button {
-                            withAnimation(.snappy) {
+                            withAnimation(reduceMotion ? nil : .snappy) {
                                 if isSelected {
                                     selectedDate = nil
                                 } else {
@@ -573,6 +601,7 @@ private struct AtmosphericProfileChartCard: View {
 
 private struct ElevationComparisonChartCard: View, Equatable {
     let unitLabel: String
+    let unitSystem: UnitSystem
     let selectedBandTitle: String
     let horizonLabel: String
     let is24hHorizon: Bool
@@ -580,7 +609,33 @@ private struct ElevationComparisonChartCard: View, Equatable {
     let bandElevations: [ElevationBandBadgeData]
     let barPoints: [ElevationSnowBarPoint]
     let slrPoints: [AtmosphericChartPoint]
+    let slrDates: [Date]
     let bounds: AtmosphericSeriesBounds
+
+    @State private var selectedSlrDate: Date?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.unitLabel == rhs.unitLabel
+            && lhs.unitSystem == rhs.unitSystem
+            && lhs.selectedBandTitle == rhs.selectedBandTitle
+            && lhs.horizonLabel == rhs.horizonLabel
+            && lhs.is24hHorizon == rhs.is24hHorizon
+            && lhs.avgSlr24h == rhs.avgSlr24h
+            && lhs.bandElevations == rhs.bandElevations
+            && lhs.barPoints == rhs.barPoints
+            && lhs.slrPoints == rhs.slrPoints
+            && lhs.bounds == rhs.bounds
+    }
+
+    private var selectedSlrPoint: AtmosphericChartPoint? {
+        guard let selectedSlrDate, !slrPoints.isEmpty,
+              let idx = StormWaveAnalyzer.nearestIndex(in: slrDates, to: selectedSlrDate) else {
+            return nil
+        }
+        return slrPoints[idx]
+    }
+
+    private var tempUnitLabel: String { unitSystem == .imperial ? "°F" : "°C" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -641,7 +696,31 @@ private struct ElevationComparisonChartCard: View, Equatable {
                 )
                 .font(.caption.weight(.medium).monospacedDigit())
                 .foregroundStyle(.cyan)
-                .contentTransition(.numericText())
+                .cirqueNumericTransition(value: bounds.avgSLR)
+            }
+
+            if let selected = selectedSlrPoint {
+                HStack(spacing: 10) {
+                    Text(selected.date.formatted(.dateTime.weekday(.abbreviated).hour()))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                    Text(String(format: "SLR %.1f:1", selected.slr))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.cyan)
+                    Text("\(Int(selected.temp.rounded()))\(tempUnitLabel)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("Clear", systemImage: "xmark.circle.fill") {
+                        selectedSlrDate = nil
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .cirqueGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if slrPoints.isEmpty {
@@ -649,6 +728,7 @@ private struct ElevationComparisonChartCard: View, Equatable {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
+                let selected = selectedSlrPoint
                 Chart {
                     ForEach(slrPoints) { point in
                         AreaMark(
@@ -681,11 +761,21 @@ private struct ElevationComparisonChartCard: View, Equatable {
                             .foregroundStyle(Color.cyan)
                         }
                     }
+
+                    if let selected {
+                        RuleMark(x: .value("Selected", selected.date))
+                            .foregroundStyle(Color.primary.opacity(0.35))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        PointMark(x: .value("Time", selected.date), y: .value("SLR", selected.slr))
+                            .foregroundStyle(Color.cyan)
+                    }
                 }
+                .chartXSelection(value: $selectedSlrDate)
                 .chartYScale(domain: bounds.slrYMin...bounds.slrYMax)
                 .chartXAxis(.hidden)
                 .chartYAxisLabel(":1")
                 .frame(height: 84)
+                .sensoryFeedback(.selection, trigger: selected?.id)
             }
         }
         .padding(16)
@@ -701,7 +791,7 @@ private struct ElevationComparisonChartCard: View, Equatable {
     }
 }
 
-private struct ChartLegendSwatch: View {
+private struct ChartLegendSwatch: View, Equatable {
     let label: String
     let color: Color
     let dashed: Bool

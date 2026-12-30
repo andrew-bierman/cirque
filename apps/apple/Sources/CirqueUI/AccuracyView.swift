@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct AccuracyView: View {
     @Bindable private var store: ResortStore
+    @State private var showMetricGlossary = false
 
     public init(store: ResortStore) {
         self.store = store
@@ -68,7 +69,11 @@ public struct AccuracyView: View {
             LabeledContent("Reference", value: scorecard.referenceStation)
             if scorecard.powderBenchCompatible {
                 Label("SNOTEL Verified", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.green)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .cirqueGlassSurface(in: Capsule(), tint: .green)
             }
         }
     }
@@ -193,7 +198,7 @@ public struct AccuracyView: View {
             )
             .equatable()
 
-            DisclosureGroup("Reading the metrics") {
+            DisclosureGroup("Reading the metrics", isExpanded: $showMetricGlossary) {
                 Group {
                     Text("CRPS & MAE: Range accuracy and average miss in \(unitLabel) (lower is better).")
                     Text("80% Cov: How often real snowfall lands inside our p10–p90 range (target 80%).")
@@ -210,6 +215,7 @@ public struct AccuracyView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             }
+            .sensoryFeedback(.selection, trigger: showMetricGlossary)
         }
     }
 
@@ -373,6 +379,13 @@ private struct HorizonMAEChartCard: View, Equatable {
                     Text("-\(selected.improvementPct)% vs Raw")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.green)
+                    Button("Clear", systemImage: "xmark.circle.fill") {
+                        selectedHorizon = nil
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
