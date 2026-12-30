@@ -189,6 +189,58 @@ class CirqueApiClientCoalescingTest {
     }
 
     @Test
+    fun reusesDecodedInstanceAcross304NotModifiedAndInvalidatesOnNew200() = runTest {
+        val calls = AtomicInteger(0)
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val attempt = calls.incrementAndGet()
+                val req = chain.request()
+                when (attempt) {
+                    1 -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("ETag", "\"alerts-v1\"")
+                        .body(alertsJson.toResponseBody("application/json".toMediaType()))
+                        .build()
+                    2 -> {
+                        assertEquals("\"alerts-v1\"", req.header("If-None-Match"))
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(304)
+                            .message("Not Modified")
+                            .header("ETag", "\"alerts-v1\"")
+                            .build()
+                    }
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("ETag", "\"alerts-v2\"")
+                        .body(
+                            alertsJson.replace("2026-12-29T12:00:00Z", "2026-12-29T13:00:00Z")
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                }
+            }
+            .build()
+
+        val client = CirqueApiClient(baseUrl = "https://api.cirque.test/v1", client = okHttp)
+        val first = client.fetchAlerts("alta")
+        val second = client.fetchAlerts("alta")
+        val third = client.fetchAlerts("alta")
+
+        assertTrue("Expected 304 Not Modified to reuse pre-decoded AlertsResponse instance", first === second)
+        assertEquals("2026-12-29T12:00:00Z", second.updatedAt)
+        assertFalse("Expected fresh 200 OK to decode a new AlertsResponse instance", second === third)
+        assertEquals("2026-12-29T13:00:00Z", third.updatedAt)
+    }
+
+    @Test
     fun mapStormHelpersFilterRegionsAndCountActiveStormsAndMergeNewestLeaders() {
         val alta = sampleResort("alta", "Alta Ski Area", "Utah Wasatch")
         val snowbird = sampleResort("snowbird", "Snowbird", "Utah Wasatch")

@@ -69,11 +69,19 @@ class CirqueApiClient(
             .build()
     }
 
+    private val parsedBaseUrl by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        baseUrl.trimEnd('/').toHttpUrl()
+    }
+
     /** The 503 body the API sends when it is up but a source it needs is not. */
     @Serializable
     private data class UnavailableBody(val error: String, val message: String)
 
-    private class Answer(val body: String, val unavailableSlugs: List<String>)
+    private class Answer(
+        val body: String,
+        val unavailableSlugs: List<String>,
+        @Volatile var decoded: Any? = null,
+    )
 
     private data class CachedConditionalAnswer(
         val etag: String,
@@ -111,8 +119,8 @@ class CirqueApiClient(
     private data class CompareItemsEnvelope(val items: List<CompareResortItem>)
 
     suspend fun fetchResorts(): List<Resort> {
-        val body = requireNonBlankBody(get(listOf("resorts")), "resorts")
-        return decodeJson("resorts") {
+        val answer = getAnswer(listOf("resorts"))
+        return decodeAnswer(answer, "resorts") { body ->
             when (firstNonWhitespaceChar(body)) {
                 '[' -> json.decodeFromString<List<Resort>>(body)
                 '{' -> json.decodeFromString<ResortsEnvelope>(body).resorts
@@ -126,11 +134,8 @@ class CirqueApiClient(
     suspend fun searchLocations(query: String): List<SearchLocationResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val body = requireNonBlankBody(
-            get(listOf("resorts", "search"), mapOf("q" to trimmed)),
-            "search",
-        )
-        return decodeJson("search") {
+        val answer = getAnswer(listOf("resorts", "search"), mapOf("q" to trimmed))
+        return decodeAnswer(answer, "search") { body ->
             when (firstNonWhitespaceChar(body)) {
                 '[' -> json.decodeFromString<List<SearchLocationResult>>(body)
                 '{' -> {
@@ -160,13 +165,13 @@ class CirqueApiClient(
                 put("slugs", slugs.joinToString(","))
             }
         }
-        val body = requireNonBlankBody(get(listOf("dashboard"), params), "dashboard")
-        return decodeJson("dashboard") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("dashboard"), params)
+        return decodeAnswer(answer, "dashboard") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchForecast(slug: String): ForecastResponse {
-        val body = requireNonBlankBody(get(listOf("resorts", slug, "forecast")), "forecast")
-        return decodeJson("forecast") { realForecast(body) }
+        val answer = getAnswer(listOf("resorts", slug, "forecast"))
+        return decodeAnswer(answer, "forecast") { body -> realForecast(body) }
     }
 
     private fun realForecast(body: String): ForecastResponse {
@@ -190,44 +195,38 @@ class CirqueApiClient(
             "country" to location.country,
             "timezone" to location.timezone,
         )
-        val body = requireNonBlankBody(get(listOf("forecast", "point"), params), "point forecast")
-        return decodeJson("point forecast") { realForecast(body) }
+        val answer = getAnswer(listOf("forecast", "point"), params)
+        return decodeAnswer(answer, "point forecast") { body -> realForecast(body) }
     }
 
     suspend fun fetchObservations(slug: String): ObservationsResponse {
-        val body = requireNonBlankBody(get(listOf("resorts", slug, "observations")), "observations")
-        return decodeJson("observations") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("resorts", slug, "observations"))
+        return decodeAnswer(answer, "observations") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchTravelCorridor(corridorId: String): TravelCorridorResponse {
-        val body = requireNonBlankBody(
-            get(listOf("travel", "corridors", corridorId)),
-            "travel corridor",
-        )
-        return decodeJson("travel corridor") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("travel", "corridors", corridorId))
+        return decodeAnswer(answer, "travel corridor") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchAccuracy(): AccuracyScorecard {
-        val body = requireNonBlankBody(get(listOf("accuracy")), "accuracy")
-        return decodeJson("accuracy") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("accuracy"))
+        return decodeAnswer(answer, "accuracy") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchLiveVerificationSummary(): LiveVerificationSummary {
-        val body = requireNonBlankBody(
-            get(listOf("accuracy", "live-summary")),
-            "live verification",
-        )
-        return decodeJson("live verification") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("accuracy", "live-summary"))
+        return decodeAnswer(answer, "live verification") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchAlerts(slug: String): AlertsResponse {
-        val body = requireNonBlankBody(get(listOf("resorts", slug, "alerts")), "alerts")
-        return decodeJson("alerts") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("resorts", slug, "alerts"))
+        return decodeAnswer(answer, "alerts") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchTrackRecord(slug: String): TrackRecordResponse {
-        val body = requireNonBlankBody(get(listOf("resorts", slug, "track-record")), "track record")
-        return decodeJson("track record") { json.decodeFromString(body) }
+        val answer = getAnswer(listOf("resorts", slug, "track-record"))
+        return decodeAnswer(answer, "track record") { body -> json.decodeFromString(body) }
     }
 
     suspend fun fetchCompare(slugs: List<String>? = null): CompareAnswer {
@@ -237,8 +236,7 @@ class CirqueApiClient(
             }
         }
         val answer = getAnswer(listOf("compare"), params)
-        val body = requireNonBlankBody(answer.body, "compare")
-        val items = decodeJson("compare") {
+        val items = decodeAnswer<List<CompareResortItem>>(answer, "compare") { body ->
             when (firstNonWhitespaceChar(body)) {
                 '[' -> json.decodeFromString<List<CompareResortItem>>(body)
                 '{' -> json.decodeFromString<CompareItemsEnvelope>(body).items
@@ -250,16 +248,25 @@ class CirqueApiClient(
         return CompareAnswer(items, answer.unavailableSlugs)
     }
 
-    private suspend fun get(
-        pathSegments: List<String>,
-        queryParams: Map<String, String> = emptyMap(),
-    ): String = getAnswer(pathSegments, queryParams).body
+    @Suppress("UNCHECKED_CAST")
+    private suspend inline fun <reified T : Any> decodeAnswer(
+        answer: Answer,
+        endpoint: String,
+        crossinline parser: (String) -> T,
+    ): T {
+        val cached = answer.decoded as? T
+        if (cached != null) return cached
+        val body = requireNonBlankBody(answer.body, endpoint)
+        val parsed = decodeJson(endpoint) { parser(body) }
+        answer.decoded = parsed
+        return parsed
+    }
 
     private suspend fun getAnswer(
         pathSegments: List<String>,
         queryParams: Map<String, String> = emptyMap(),
     ): Answer = withContext(Dispatchers.IO) {
-        val urlBuilder = baseUrl.trimEnd('/').toHttpUrl().newBuilder()
+        val urlBuilder = parsedBaseUrl.newBuilder()
         pathSegments.forEach { segment ->
             urlBuilder.addPathSegment(segment)
         }
@@ -349,14 +356,15 @@ class CirqueApiClient(
                                     response.use { res ->
                                         if (res.code == 304 && cached != null) {
                                             val refreshedSlugsHeader = res.header(UNAVAILABLE_SLUGS_HEADER)
-                                            val resolvedAnswer = Answer(
-                                                body = cached.answer.body,
-                                                unavailableSlugs = if (refreshedSlugsHeader != null) {
-                                                    parseUnavailableSlugs(refreshedSlugsHeader)
-                                                } else {
-                                                    cached.answer.unavailableSlugs
-                                                },
-                                            )
+                                            val resolvedAnswer = if (refreshedSlugsHeader == null) {
+                                                cached.answer
+                                            } else {
+                                                Answer(
+                                                    body = cached.answer.body,
+                                                    unavailableSlugs = parseUnavailableSlugs(refreshedSlugsHeader),
+                                                    decoded = cached.answer.decoded,
+                                                )
+                                            }
                                             val nextEtag = res.header("ETag")
                                                 ?.trim()
                                                 ?.takeIf { it.isNotEmpty() }
@@ -407,10 +415,10 @@ class CirqueApiClient(
         }
     }
 
-    private fun parseUnavailableSlugs(raw: String): List<String> = raw
-        .split(",")
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
+    private fun parseUnavailableSlugs(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() } }
+    }
 
     private fun failureFor(response: Response): CirqueApiException {
         // An error page from anything in between is not the API's answer, so its body stays unread.
