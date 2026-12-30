@@ -3,7 +3,9 @@ import { createApp } from "../../src/app";
 import { createDb } from "../../src/db/client";
 import { forecastLedger, verificationScores } from "../../src/db/schema";
 import type { FetcherLike } from "../../src/pipeline/fetch-types";
+import { clearTrackRecordCache } from "../../src/routes/track-record";
 import { CACHE_KINDS, buildCacheUrl, clearInMemoryCaches } from "../../src/storage/cache";
+import { clearLedgerMemoryCaches, invalidateLedgerCaches } from "../../src/storage/ledger";
 import type { Env } from "../../src/types";
 
 /**
@@ -45,6 +47,8 @@ const edgeCache = (caches as unknown as { default: Cache }).default;
 
 async function clearCaches(): Promise<void> {
   clearInMemoryCaches();
+  clearLedgerMemoryCaches();
+  clearTrackRecordCache();
   await Promise.all(
     CACHE_KINDS.flatMap((kind) =>
       RESORTS_CATALOG.map(({ slug }) =>
@@ -90,6 +94,7 @@ async function clearTrackRecords(env: E2eEnv): Promise<void> {
   const db = createDb(env.DB);
   await db.delete(verificationScores);
   await db.delete(forecastLedger);
+  invalidateLedgerCaches(env.DB);
 }
 
 /** Stores forecasts as if they had been archived and then scored. */
@@ -125,6 +130,7 @@ async function saveCheckedForecasts(
       rawModelErrorsJson: "{}",
     });
   }
+  invalidateLedgerCaches(env.DB);
 }
 
 export default {

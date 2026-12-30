@@ -6,6 +6,7 @@ import accuracyFixture from "../../../packages/contracts/fixtures/accuracy-score
 import forecastAltaFixture from "../../../packages/contracts/fixtures/forecast-alta.json";
 import { createApp } from "../src/app";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
+import { clearTrackRecordCache } from "../src/routes/track-record";
 import { DEFAULT_CIRQUE_EDGE_MODEL } from "../src/services/edge-ml";
 import { scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
 import {
@@ -101,7 +102,9 @@ function insertLedgerAndScore(
   resortSlug: string,
   observedSnowCm: number,
   scoredAt: string,
+  issuedAt = "2026-12-28T00:00:00.000Z",
 ): void {
+  const windowEnd = new Date(Date.parse(issuedAt) + 24 * 3600_000).toISOString();
   sqlite
     .query(
       `INSERT INTO forecast_ledger (
@@ -113,9 +116,9 @@ function insertLedgerAndScore(
     .run(
       id,
       resortSlug,
-      "2026-12-28T00:00:00.000Z",
-      "2026-12-28T00:00:00.000Z",
-      "2026-12-29T00:00:00.000Z",
+      issuedAt,
+      issuedAt,
+      windowEnd,
       24,
       "mid",
       8,
@@ -169,6 +172,18 @@ describe("D1 ledger caching, parallelization, and coalescing", () => {
     // 3 parallel D1 queries (ledger, scores, count) shared across all 3 concurrent callers.
     expect(getQueryCount()).toBe(3);
     expect(getMaxConcurrentQueries()).toBeGreaterThanOrEqual(2);
+
+    // Subsequent warm read hits the generation-coherent L1 cache without touching D1.
+    const warm = await getVerificationLedger(env, { resort: "alta", limit: 10 });
+    expect(warm).toEqual(first);
+    expect(getQueryCount()).toBe(3);
+
+    // Invalidation after a new ledger write refreshes immediately on the next read.
+    insertLedgerAndScore(sqlite, "alta:2", "alta", 16, "2026-12-29T09:00:00.000Z");
+    invalidateLedgerCaches(db);
+    const refreshed = await getVerificationLedger(env, { resort: "alta", limit: 10 });
+    expect(refreshed.entries).toHaveLength(2);
+    expect(getQueryCount()).toBe(6);
   });
 
   it("caches and coalesces getLiveVerificationSummary per D1 binding and invalidates on write", async () => {
@@ -339,13 +354,30 @@ describe("D1 ledger caching, parallelization, and coalescing", () => {
     expect(getQueryCount()).toBe(1);
   });
 
-  it("coalesces concurrent track-record D1 queries for the same resort", async () => {
+  it("coalesces concurrent track-record D1 queries, serves warm L1 hits, and invalidates on write", async () => {
+    clearLedgerMemoryCaches();
+    clearTrackRecordCache();
     const { db, sqlite, getQueryCount, resetCounts } = createCountingMockD1({ delayMs: 25 });
-    insertLedgerAndScore(sqlite, "alta:tr-1", "alta", 11, "2026-12-29T06:00:00.000Z");
-    resetCounts();
-
     const app = createApp({ now: () => Date.parse("2026-12-29T18:00:00.000Z") });
     const env: Env = { DB: db };
+
+    // Empty track record is never sticky-cached so freshly scored days appear immediately.
+    const emptyRes = await app.request("/v1/resorts/alta/track-record", {}, env);
+    expect(emptyRes.status).toBe(200);
+    const emptyPayload = (await emptyRes.json()) as { days: unknown[] };
+    expect(emptyPayload.days).toHaveLength(0);
+
+    // 13:00Z = 6:00 AM MST at Alta, inside the daily morning forecast window.
+    insertLedgerAndScore(
+      sqlite,
+      "alta:tr-1",
+      "alta",
+      11,
+      "2026-12-29T14:00:00.000Z",
+      "2026-12-28T13:00:00.000Z",
+    );
+    resetCounts();
+
     const [r1, r2, r3] = await Promise.all([
       app.request("/v1/resorts/alta/track-record", {}, env),
       app.request("/v1/resorts/alta/track-record", {}, env),
@@ -355,6 +387,18 @@ describe("D1 ledger caching, parallelization, and coalescing", () => {
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
     expect(r3.status).toBe(200);
+    expect(((await r1.json()) as { days: unknown[] }).days).toHaveLength(1);
     expect(getQueryCount()).toBe(1);
+
+    // Warm sequential request hits isolate-local L1 cache (0 extra D1 queries).
+    const r4 = await app.request("/v1/resorts/alta/track-record", {}, env);
+    expect(r4.status).toBe(200);
+    expect(getQueryCount()).toBe(1);
+
+    // Ledger write invalidation bumps the D1 cache generation and forces a fresh D1 read.
+    invalidateLedgerCaches(db);
+    const r5 = await app.request("/v1/resorts/alta/track-record", {}, env);
+    expect(r5.status).toBe(200);
+    expect(getQueryCount()).toBe(2);
   });
 });

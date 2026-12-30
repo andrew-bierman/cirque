@@ -13,6 +13,7 @@ import { and, eq, gte } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
+import { getLedgerCacheGeneration } from "../storage/ledger";
 import type { Env, RuntimeDeps } from "../types";
 import { errorResponse, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
@@ -20,8 +21,46 @@ import { getRequestRuntime } from "./runtime";
 export const TRACK_RECORD_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=600";
 const DAY_MS = 24 * 3600_000;
 const COALESCE_BUCKET_MS = 60_000;
+const TRACK_RECORD_CACHE_TTL_MS = 120_000;
+const MAX_TRACK_RECORD_CACHE_ENTRIES = 256;
 
-const inFlightTrackRecords = new WeakMap<D1Database, Map<string, Promise<TrackRecordResponse>>>();
+interface TrackRecordCacheEntry {
+  value: TrackRecordResponse;
+  expiresAt: number;
+  generation: number;
+}
+
+let trackRecordCache = new WeakMap<D1Database, Map<string, TrackRecordCacheEntry>>();
+let inFlightTrackRecords = new WeakMap<D1Database, Map<string, Promise<TrackRecordResponse>>>();
+
+/** Clears isolate-local track-record caches and coalesced flights (intended for tests/E2E resets). */
+export function clearTrackRecordCache(): void {
+  trackRecordCache = new WeakMap();
+  inFlightTrackRecords = new WeakMap();
+}
+
+function setBoundedTrackRecordEntry(
+  cache: Map<string, TrackRecordCacheEntry>,
+  key: string,
+  entry: TrackRecordCacheEntry,
+  now: number,
+  currentGen: number,
+): void {
+  cache.delete(key);
+  if (cache.size >= MAX_TRACK_RECORD_CACHE_ENTRIES) {
+    for (const [existingKey, existing] of cache) {
+      if (existing.expiresAt <= now || existing.generation !== currentGen) {
+        cache.delete(existingKey);
+      }
+    }
+    while (cache.size >= MAX_TRACK_RECORD_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
+}
 
 async function readTrackRecord(
   env: Env,
@@ -30,17 +69,31 @@ async function readTrackRecord(
 ): Promise<TrackRecordResponse> {
   if (!env.DB) throw new Error("No database is bound");
   const dbBinding = env.DB;
+  const coalesceKey = `${resort.slug}:${Math.floor(now / COALESCE_BUCKET_MS)}`;
+  const currentGen = getLedgerCacheGeneration(dbBinding);
+  const wallNow = Date.now();
+  let dbCache = trackRecordCache.get(dbBinding);
+  const cached = dbCache?.get(coalesceKey);
+  if (cached) {
+    if (cached.expiresAt > wallNow && cached.generation === currentGen) {
+      dbCache?.delete(coalesceKey);
+      dbCache?.set(coalesceKey, cached);
+      return cached.value;
+    }
+    dbCache?.delete(coalesceKey);
+  }
+
   let dbInFlight = inFlightTrackRecords.get(dbBinding);
   if (!dbInFlight) {
     dbInFlight = new Map();
     inFlightTrackRecords.set(dbBinding, dbInFlight);
   }
-  const coalesceKey = `${resort.slug}:${Math.floor(now / COALESCE_BUCKET_MS)}`;
   const existing = dbInFlight.get(coalesceKey);
   if (existing) {
     return existing;
   }
 
+  const startGen = currentGen;
   // A window takes a day to close, and the first and last local days may be partial
   const earliest = new Date(now - (TRACK_RECORD_MAX_DAYS + 3) * DAY_MS).toISOString();
   const loadPromise = (async () => {
@@ -65,7 +118,27 @@ async function readTrackRecord(
           ),
         ),
       );
-    return buildTrackRecord(resort, rows);
+    const trackRecord = buildTrackRecord(resort, rows);
+    // Never sticky-cache an empty track record so newly scored/seeded days appear immediately.
+    if (trackRecord.days.length > 0 && getLedgerCacheGeneration(dbBinding) === startGen) {
+      if (!dbCache) {
+        dbCache = new Map();
+        trackRecordCache.set(dbBinding, dbCache);
+      }
+      const completedAt = Date.now();
+      setBoundedTrackRecordEntry(
+        dbCache,
+        coalesceKey,
+        {
+          value: trackRecord,
+          expiresAt: completedAt + TRACK_RECORD_CACHE_TTL_MS,
+          generation: startGen,
+        },
+        completedAt,
+        startGen,
+      );
+    }
+    return trackRecord;
   })().finally(() => {
     if (dbInFlight?.get(coalesceKey) === loadPromise) {
       dbInFlight.delete(coalesceKey);
