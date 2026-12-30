@@ -434,9 +434,19 @@ internal fun SummerConditionsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val next24 = band.hourly.take(24)
-                val precipMm = next24.sumOf { it.precipMm }
-                val peakGust = next24.maxOfOrNull { it.windGustKph } ?: band.currentWindKph
+                val (precipMm, peakGust) = remember(band.hourly, band.currentWindKph) {
+                    var sumPrecip = 0.0
+                    var maxGust = band.currentWindKph
+                    val limit = minOf(24, band.hourly.size)
+                    for (i in 0 until limit) {
+                        val pt = band.hourly[i]
+                        sumPrecip += pt.precipMm
+                        if (i == 0 || pt.windGustKph > maxGust) {
+                            maxGust = pt.windGustKph
+                        }
+                    }
+                    sumPrecip to maxGust
+                }
                 Text(
                     text = "Alpine temp ${CirqueUnits.formatTemp(band.currentTempC, unitSystem)} · 24h precip ${CirqueUnits.formatPrecip(precipMm, unitSystem)} · Peak gust ${CirqueUnits.formatWind(peakGust, unitSystem)}",
                     style = MaterialTheme.typography.bodySmall,

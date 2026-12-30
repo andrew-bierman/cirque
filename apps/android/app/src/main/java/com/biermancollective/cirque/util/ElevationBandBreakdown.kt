@@ -66,10 +66,15 @@ object ElevationBandBreakdown {
 
     fun derive(forecast: ForecastResponse): List<ElevationBandBreakdownItem> {
         val snowLineM = activeSnowLineM(forecast)
-        val bands = ElevationBandKey.entries.map { key -> forecast.bands.forKey(key) }
-        val maxSnow24hCm = bands.maxOfOrNull { it.snow24h.p50Cm } ?: 0.0
+        val entries = ElevationBandKey.entries
+        var maxSnow24hCm = forecast.bands.forKey(entries[0]).snow24h.p50Cm
+        for (i in 1 until entries.size) {
+            val snow = forecast.bands.forKey(entries[i]).snow24h.p50Cm
+            if (snow > maxSnow24hCm) maxSnow24hCm = snow
+        }
 
-        return bands.map { bandForecast ->
+        return entries.map { key ->
+            val bandForecast = forecast.bands.forKey(key)
             val relativePct = if (maxSnow24hCm > MIN_SIGNIFICANT_SNOW_CM) {
                 val raw = ((bandForecast.snow24h.p50Cm / maxSnow24hCm) * 100.0).roundToInt()
                 min(100, max(MIN_BAR_PCT, raw))

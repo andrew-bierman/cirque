@@ -47,10 +47,20 @@ object ModelSpreadAndSnowpack {
 
     fun summarizeModelSpread(models: List<ModelBreakdown>): ModelSpreadSummary? {
         if (models.isEmpty()) return null
-        val min24 = models.minOf { it.snow24hCm }
-        val max24 = models.maxOf { it.snow24hCm }
-        val min7 = models.minOf { it.snow7dCm }
-        val max7 = models.maxOf { it.snow7dCm }
+        val first = models[0]
+        var min24 = first.snow24hCm
+        var max24 = first.snow24hCm
+        var min7 = first.snow7dCm
+        var max7 = first.snow7dCm
+        for (i in 1 until models.size) {
+            val model = models[i]
+            val s24 = model.snow24hCm
+            val s7 = model.snow7dCm
+            if (s24 < min24) min24 = s24
+            if (s24 > max24) max24 = s24
+            if (s7 < min7) min7 = s7
+            if (s7 > max7) max7 = s7
+        }
         val spread24 = max(0.0, max24 - min24)
         val level = when {
             spread24 <= 5.0 -> ConsensusSpreadLevel.TIGHT

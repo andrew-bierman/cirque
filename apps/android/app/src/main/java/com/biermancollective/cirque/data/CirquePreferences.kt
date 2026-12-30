@@ -15,6 +15,7 @@ import com.biermancollective.cirque.util.ThemePreference
 import com.biermancollective.cirque.util.UnitSystem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import java.io.IOException
@@ -45,23 +46,23 @@ class CirquePreferences internal constructor(
 
     val savedResortSlugs: Flow<Set<String>> = safeData.map { prefs ->
         prefs[SAVED_RESORTS] ?: DEFAULT_SAVED_RESORTS
-    }
+    }.distinctUntilChanged()
 
     val unitSystem: Flow<UnitSystem> = safeData.map { prefs ->
         UnitSystem.fromKey(prefs[UNIT_SYSTEM])
-    }
+    }.distinctUntilChanged()
 
     val themePreference: Flow<ThemePreference> = safeData.map { prefs ->
         ThemePreference.fromKey(prefs[THEME_PREFERENCE])
-    }
+    }.distinctUntilChanged()
 
     val seasonMode: Flow<SeasonMode> = safeData.map { prefs ->
         SeasonMode.fromKey(prefs[SEASON_MODE])
-    }
+    }.distinctUntilChanged()
 
     val powderAlertRules: Flow<List<PowderAlertRule>> = safeData.map { prefs ->
-        decodePowderAlertRules(prefs[POWDER_ALERT_RULES])
-    }
+        prefs[POWDER_ALERT_RULES]
+    }.distinctUntilChanged().map(::decodePowderAlertRules).distinctUntilChanged()
 
     suspend fun updatePowderAlertRules(
         transform: (List<PowderAlertRule>) -> List<PowderAlertRule>,

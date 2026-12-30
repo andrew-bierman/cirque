@@ -272,6 +272,31 @@ class CirquePreferencesTest {
     }
 
     @Test
+    fun unrelatedPreferenceUpdatesDoNotReEmitPowderAlertRules(): Unit = runBlocking {
+        val rawRules = """[{"id":"rule-1","resortSlug":"alta","minSnow24hCm":15.0,"minPowderScore":7.0,"isEnabled":true}]"""
+        val first = mutablePreferencesOf().apply {
+            this[stringPreferencesKey("unit_system")] = "imperial"
+            this[stringPreferencesKey("powder_alert_rules")] = rawRules
+        }
+        val second = mutablePreferencesOf().apply {
+            this[stringPreferencesKey("unit_system")] = "metric"
+            this[stringPreferencesKey("powder_alert_rules")] = rawRules
+        }
+        val preferences = CirquePreferences(
+            dataStoreReading(
+                flow<Preferences> {
+                    emit(first)
+                    emit(second)
+                },
+            ),
+        )
+
+        val emissions = preferences.powderAlertRules.toList()
+        assertEquals(1, emissions.size)
+        assertEquals(listOf("rule-1"), emissions.single().map { it.id })
+    }
+
+    @Test
     fun nonIOReadFailuresStillPropagate(): Unit = runBlocking {
         val preferences = CirquePreferences(
             dataStoreReading(flow<Preferences> { throw IllegalStateException("programming error") }),
