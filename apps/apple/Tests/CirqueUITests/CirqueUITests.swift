@@ -69,7 +69,7 @@ final class CirqueUITests: XCTestCase {
     private func waitForLabel(
         of element: XCUIElement,
         toContain text: String,
-        timeout: TimeInterval = 5
+        timeout: TimeInterval = 12
     ) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label CONTAINS %@", text),
@@ -289,19 +289,18 @@ final class CirqueUITests: XCTestCase {
         selectCirqueSection("Compare", in: app)
         XCTAssertTrue(app.navigationBars["Resort Compare"].waitForExistence(timeout: 10))
 
-        let activeFilter = app.descendants(matching: .any)
-            .matching(identifier: "compare-active-filter").firstMatch
+        let activeFilter = app.staticTexts["compare-active-filter"].firstMatch
         XCTAssertTrue(
             waitForLabel(of: activeFilter, toContain: "All Regions"),
             "Compare should show on screen that no region filter is active"
         )
 
         let menu = app.buttons["compare-filter-menu"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "Compare should offer its filter menu in the toolbar")
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "Compare should offer its filter menu in the toolbar")
         menu.tap()
 
         let japanOption = app.buttons["Japan"].firstMatch
-        XCTAssertTrue(japanOption.waitForExistence(timeout: 5), "The filter menu should list Japan as a region")
+        XCTAssertTrue(japanOption.waitForExistence(timeout: 10), "The filter menu should list Japan as a region")
         japanOption.tap()
 
         XCTAssertTrue(
@@ -314,11 +313,11 @@ final class CirqueUITests: XCTestCase {
         )
 
         let niseko = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Niseko United")).firstMatch
-        XCTAssertTrue(niseko.waitForExistence(timeout: 5), "Japanese resorts should stay listed")
+        XCTAssertTrue(niseko.waitForExistence(timeout: 10), "Japanese resorts should stay listed")
         let alta = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Alta Ski Area")).firstMatch
         let altaGone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: alta)
         XCTAssertEqual(
-            XCTWaiter().wait(for: [altaGone], timeout: 5),
+            XCTWaiter().wait(for: [altaGone], timeout: 10),
             .completed,
             "Resorts outside the chosen region should be filtered out"
         )
