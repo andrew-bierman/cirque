@@ -1,26 +1,40 @@
-import {
-  BadgePropsSchema,
-  type CirqueUiSpec,
-  KeyValueListPropsSchema,
-  MetricPropsSchema,
-  SectionPropsSchema,
-  TablePropsSchema,
-  TextPropsSchema,
-} from "./types";
+import type { CirqueUiSpec } from "./types";
+
+const PIPE_RE = /\|/g;
+const NEWLINE_RE = /\r?\n/g;
+const INLINE_NEWLINE_RE = /\s*\r?\n\s*/g;
+const BACKTICK_RUN_RE = /`+/g;
 
 function escapeTableCell(cell: string): string {
-  return cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+  let out = cell;
+  if (out.includes("|")) {
+    out = out.replace(PIPE_RE, "\\|");
+  }
+  if (out.includes("\n") || out.includes("\r")) {
+    out = out.replace(NEWLINE_RE, " ");
+  }
+  return out.trim();
 }
 
 /** Collapse line breaks so a value can never split a Markdown list item or heading. */
 function inline(text: string): string {
-  return text.replace(/\s*\r?\n\s*/g, " ").trim();
+  if (!text.includes("\n") && !text.includes("\r")) {
+    return text.trim();
+  }
+  return text.replace(INLINE_NEWLINE_RE, " ").trim();
 }
 
 function formatCodeFence(text: string): string {
   const body = text.trimEnd();
-  const runs = body.match(/`+/g);
-  const longestRun = runs ? Math.max(...runs.map((run) => run.length)) : 0;
+  if (!body.includes("`")) {
+    return `\`\`\`\n${body}\n\`\`\``;
+  }
+  let longestRun = 0;
+  for (const match of body.matchAll(BACKTICK_RUN_RE)) {
+    if (match[0].length > longestRun) {
+      longestRun = match[0].length;
+    }
+  }
   const fence = "`".repeat(Math.max(3, longestRun + 1));
   return `${fence}\n${body}\n${fence}`;
 }
@@ -41,7 +55,7 @@ function renderElement(
     case "Stack":
       break;
     case "Section": {
-      const props = SectionPropsSchema.parse(el.props);
+      const props = el.props;
       chunks.push(`## ${inline(props.title)}`);
       if (props.subtitle?.trim()) {
         chunks.push(props.subtitle.trim());
@@ -49,7 +63,7 @@ function renderElement(
       break;
     }
     case "Metric": {
-      const props = MetricPropsSchema.parse(el.props);
+      const props = el.props;
       chunks.push(
         props.detail?.trim()
           ? `- **${inline(props.label)}:** ${inline(props.value)} — ${inline(props.detail)}`
@@ -58,35 +72,44 @@ function renderElement(
       break;
     }
     case "Badge": {
-      const props = BadgePropsSchema.parse(el.props);
-      const label = inline(props.label);
+      const label = inline(el.props.label);
       if (label) chunks.push(`**${label}**`);
       break;
     }
     case "KeyValueList": {
-      const props = KeyValueListPropsSchema.parse(el.props);
-      if (props.items.length > 0) {
-        chunks.push(
-          props.items
-            .map(({ label, value }) => `- **${inline(label)}:** ${inline(value)}`)
-            .join("\n"),
-        );
+      const items = el.props.items;
+      if (items.length > 0) {
+        const lines = new Array<string>(items.length);
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!;
+          lines[i] = `- **${inline(item.label)}:** ${inline(item.value)}`;
+        }
+        chunks.push(lines.join("\n"));
       }
       break;
     }
     case "Table": {
-      const props = TablePropsSchema.parse(el.props);
-      const headerRow = `| ${props.headers.map(escapeTableCell).join(" | ")} |`;
-      const sepRow = `| ${props.headers.map(() => "---").join(" | ")} |`;
-      const bodyRows = props.rows.map((row) => {
-        const padded = props.headers.map((_, idx) => escapeTableCell(row[idx] ?? ""));
-        return `| ${padded.join(" | ")} |`;
-      });
-      chunks.push([headerRow, sepRow, ...bodyRows].join("\n"));
+      const { headers, rows } = el.props;
+      const colCount = headers.length;
+      if (colCount > 0) {
+        const outRows = new Array<string>(rows.length + 2);
+        outRows[0] = `| ${headers.map(escapeTableCell).join(" | ")} |`;
+        outRows[1] = `${"| --- ".repeat(colCount)}|`;
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r]!;
+          let line = "| ";
+          for (let c = 0; c < colCount; c++) {
+            if (c > 0) line += " | ";
+            line += escapeTableCell(row[c] ?? "");
+          }
+          outRows[r + 2] = `${line} |`;
+        }
+        chunks.push(outRows.join("\n"));
+      }
       break;
     }
     case "Text": {
-      const props = TextPropsSchema.parse(el.props);
+      const props = el.props;
       if (props.variant === "code") {
         chunks.push(formatCodeFence(props.text));
       } else {
