@@ -95,7 +95,7 @@ extension ResortDetailView {
     private func hourlyHighlightsStrip(
         _ highlights: HourlyHighlights,
         availableHourIds: Set<String>,
-        jumpToHour: @escaping (String) -> Void
+        jumpToHour: @escaping @MainActor (String) -> Void
     ) -> some View {
         if isCompactWidth {
             LazyVGrid(
@@ -131,7 +131,7 @@ extension ResortDetailView {
         _ highlights: HourlyHighlights,
         expandWidth: Bool,
         availableHourIds: Set<String>,
-        jumpToHour: @escaping (String) -> Void
+        jumpToHour: @escaping @MainActor (String) -> Void
     ) -> some View {
         if let peakSnow = highlights.peakSnowHour {
             let canJump = availableHourIds.contains(peakSnow.time)
@@ -181,7 +181,7 @@ extension ResortDetailView {
         value: String,
         detail: String,
         expandWidth: Bool = false,
-        action: (() -> Void)? = nil
+        action: (@MainActor () -> Void)? = nil
     ) -> some View {
         let card = VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
