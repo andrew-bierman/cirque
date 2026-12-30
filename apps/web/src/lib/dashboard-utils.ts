@@ -30,6 +30,27 @@ export function countActiveStormResorts(items: readonly CompareResortItem[]): nu
   return count;
 }
 
+const dashboardHaystackCache = new WeakMap<object, string>();
+const continentByCountryCache = new Map<string, ContinentKey>();
+
+function getCachedDashboardHaystack(item: CompareResortItem): string {
+  let hay = dashboardHaystackCache.get(item);
+  if (hay === undefined) {
+    hay = `${item.name} ${item.region} ${item.country} ${item.slug}`.toLowerCase();
+    dashboardHaystackCache.set(item, hay);
+  }
+  return hay;
+}
+
+function getCachedContinentByCountry(country: string): ContinentKey {
+  let continent = continentByCountryCache.get(country);
+  if (continent === undefined) {
+    continent = getContinentForResort({ country });
+    continentByCountryCache.set(country, continent);
+  }
+  return continent;
+}
+
 export function filterDashboardResorts(
   items: readonly CompareResortItem[],
   criteria: DashboardFilterCriteria,
@@ -39,30 +60,31 @@ export function filterDashboardResorts(
     return [...items];
   }
 
-  return items.filter((item) => {
+  const filtered: CompareResortItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (criteria.stormsOnly && item.snow48h.p50Cm < DASHBOARD_STORM_THRESHOLD_CM) {
-      return false;
+      continue;
     }
     if (
       criteria.continent !== "all" &&
-      getContinentForResort({ country: item.country }) !== criteria.continent
+      getCachedContinentByCountry(item.country) !== criteria.continent
     ) {
-      return false;
+      continue;
     }
-    if (needle) {
-      const hay = `${item.name} ${item.region} ${item.country} ${item.slug}`.toLowerCase();
-      if (!hay.includes(needle)) {
-        return false;
-      }
+    if (needle && !getCachedDashboardHaystack(item).includes(needle)) {
+      continue;
     }
-    return true;
-  });
+    filtered.push(item);
+  }
+  return filtered;
 }
 
 export function sortDashboardResorts(
   items: CompareResortItem[],
   sortBy: DashboardSortKey,
 ): CompareResortItem[] {
+  if (items.length <= 1) return [...items];
   return [...items].sort((a, b) => {
     if (sortBy === "snow24h") {
       return b.snow24h.p50Cm - a.snow24h.p50Cm || b.powderScore - a.powderScore;

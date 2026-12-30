@@ -16,21 +16,35 @@ import type {
   ForecastResponse,
 } from "@cirque/contracts";
 
+const CSV_NEEDS_QUOTE_RE = /[",\r\n]/;
+const CSV_DOUBLE_QUOTE_RE = /"/g;
+const FILENAME_NON_ALNUM_RE = /[^a-z0-9]+/g;
+const FILENAME_EDGE_DASH_RE = /^-+|-+$/g;
+
 function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  if (CSV_NEEDS_QUOTE_RE.test(value)) {
+    return `"${value.replace(CSV_DOUBLE_QUOTE_RE, '""')}"`;
   }
   return value;
+}
+
+function serializeCsvRow(cells: readonly (string | undefined)[]): string {
+  let line = "";
+  for (let i = 0; i < cells.length; i++) {
+    if (i > 0) line += ",";
+    line += escapeCsvCell(cells[i] ?? "");
+  }
+  return line;
 }
 
 /** Serializes a chart's tabular `ChartText` into RFC 4180 CSV text. */
 export function serializeChartTextToCsv(text: ChartText): string {
   const lines: string[] = [];
   if (text.columns.length > 0) {
-    lines.push(text.columns.map(escapeCsvCell).join(","));
+    lines.push(serializeCsvRow(text.columns));
   }
-  for (const row of text.rows) {
-    lines.push(row.map((cell) => escapeCsvCell(cell ?? "")).join(","));
+  for (let i = 0; i < text.rows.length; i++) {
+    lines.push(serializeCsvRow(text.rows[i]!));
   }
   return lines.join("\n");
 }
@@ -39,8 +53,8 @@ export function serializeChartTextToCsv(text: ChartText): string {
 export function buildChartCsvFilename(title: string): string {
   const slug = title
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(FILENAME_NON_ALNUM_RE, "-")
+    .replace(FILENAME_EDGE_DASH_RE, "");
   return `cirque-${slug || "chart-data"}.csv`;
 }
 

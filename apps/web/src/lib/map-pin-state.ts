@@ -28,18 +28,7 @@ export interface PinState {
 
 /** Fields that change what the pin looks like. Click handlers are excluded on purpose. */
 export function pinFingerprint(state: PinState): string {
-  return [
-    state.name,
-    state.latitude,
-    state.longitude,
-    state.snowCm,
-    state.powderScore,
-    state.hasNoForecast ? "1" : "0",
-    state.snowWindow,
-    state.unit,
-    state.isSelected ? "1" : "0",
-    state.isCustomPoint ? "1" : "0",
-  ].join("|");
+  return `${state.name}|${state.latitude}|${state.longitude}|${state.snowCm ?? ""}|${state.powderScore ?? ""}|${state.hasNoForecast ? "1" : "0"}|${state.snowWindow}|${state.unit}|${state.isSelected ? "1" : "0"}|${state.isCustomPoint ? "1" : "0"}`;
 }
 
 export interface PinDiff {

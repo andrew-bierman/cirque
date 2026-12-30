@@ -331,4 +331,25 @@ describe("radar frame stepping and summary helpers", () => {
       percent: 100,
     });
   });
+
+  test("rankMapStormLeaders top-K matches sortFallbackPinsByStorm order and tiebreakers", () => {
+    const base = getFixtureCompare()[0] as CompareResortItem;
+    const samplePins = Array.from({ length: 20 }, (_, i) => ({
+      item: {
+        ...base,
+        slug: `resort-${i}`,
+        name: `Resort ${String(20 - i).padStart(2, "0")}`,
+        country: i % 2 === 0 ? "US" : "FR",
+        snow48h: { p10Cm: 0, p50Cm: (i % 5) * 10, p90Cm: 60 },
+        powderScore: 5 + (i % 4),
+      },
+      latitude: 45,
+      longitude: -110,
+    }));
+
+    const full = sortFallbackPinsByStorm(samplePins, "north-america", "48h").slice(0, 5);
+    const topK = rankMapStormLeaders(samplePins, "north-america", "48h", 5);
+    expect(topK.map((l) => l.slug)).toEqual(full.map((p) => p.item.slug));
+    expect(rankMapStormLeaders(samplePins, "all", "48h", 0)).toEqual([]);
+  });
 });

@@ -242,4 +242,17 @@ describe("legacy ?resort=&tab=&band= params", () => {
     expect(validateResortContextSearch({ resort: 7 })).toEqual({});
     expect(validateResortContextSearch({})).toEqual({});
   });
+
+  test("memoizes repeated valid and invalid point timezones consistently", () => {
+    const base = { lat: 40.588, lon: -111.638 };
+    expect(validateForecastSearch({ ...base, timezone: "America/Denver" }).timezone).toBe(
+      "America/Denver",
+    );
+    expect(validateForecastSearch({ ...base, timezone: "America/Denver" }).timezone).toBe(
+      "America/Denver",
+    );
+    expect(validateForecastSearch({ ...base, timezone: "Invalid/Zone" }).timezone).toBeUndefined();
+    expect(validateForecastSearch({ ...base, timezone: "Invalid/Zone" }).timezone).toBeUndefined();
+    expect(validateForecastSearch({ ...base, timezone: "auto" }).timezone).toBe("auto");
+  });
 });

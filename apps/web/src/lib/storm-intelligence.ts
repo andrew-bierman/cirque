@@ -76,6 +76,8 @@ function resolveRequiredHorizon(endIndex: number): ForecastHorizon {
   return "7d";
 }
 
+const TOP_OF_HOUR_RE = /:00\b/;
+
 function formatWaveWindowLabel(
   startTime: string,
   endTime: string,
@@ -88,7 +90,7 @@ function formatWaveWindowLabel(
   const startLabel =
     firstDateKey && startDate === firstDateKey
       ? `Today ${formatHourShort(startTime, timezone)}`
-      : formatHourWithDay(startTime, timezone).replace(/:00\b/, "");
+      : formatHourWithDay(startTime, timezone).replace(TOP_OF_HOUR_RE, "");
 
   if (startTime === endTime) {
     return startLabel;
@@ -97,7 +99,7 @@ function formatWaveWindowLabel(
   const endLabel =
     endDate === startDate
       ? formatHourShort(endTime, timezone)
-      : formatHourWithDay(endTime, timezone).replace(/:00\b/, "");
+      : formatHourWithDay(endTime, timezone).replace(TOP_OF_HOUR_RE, "");
 
   return `${startLabel} – ${endLabel}`;
 }
@@ -116,46 +118,20 @@ export function extractStormWaves(
   }
 
   const firstDateKey = hourly[0] ? getLocalDateKey(hourly[0].time, timezone) : null;
-  const rawSegments: Array<{ start: number; end: number }> = [];
-
-  let segStart = -1;
-  let lastSnowIdx = -1;
-
-  for (let i = 0; i < hourly.length; i++) {
-    const pt = hourly[i];
-    if (!pt) continue;
-    const isSnowing = pt.snowfallCm >= ACTIVE_SNOW_THRESHOLD_CM_HR;
-
-    if (isSnowing) {
-      if (segStart === -1) {
-        segStart = i;
-      }
-      lastSnowIdx = i;
-    } else if (segStart !== -1 && i - lastSnowIdx > MAX_BRIDGE_GAP_HOURS) {
-      rawSegments.push({ start: segStart, end: lastSnowIdx });
-      segStart = -1;
-      lastSnowIdx = -1;
-    }
-  }
-
-  if (segStart !== -1 && lastSnowIdx !== -1) {
-    rawSegments.push({ start: segStart, end: lastSnowIdx });
-  }
-
   const waves: StormWave[] = [];
 
-  for (const seg of rawSegments) {
+  const finalizeSegment = (start: number, end: number): void => {
     let totalSnowCm = 0;
     let totalP10Cm = 0;
     let totalP90Cm = 0;
-    let peakIndex = seg.start;
+    let peakIndex = start;
     let peakRateCmHr = -1;
     let weightedSlrSum = 0;
     let maxGustKph = 0;
     let minSnowLineM = Number.POSITIVE_INFINITY;
     let maxSnowLineM = Number.NEGATIVE_INFINITY;
 
-    for (let i = seg.start; i <= seg.end; i++) {
+    for (let i = start; i <= end; i++) {
       const pt = hourly[i];
       if (!pt) continue;
       totalSnowCm += pt.snowfallCm;
@@ -178,24 +154,24 @@ export function extractStormWaves(
     }
 
     if (totalSnowCm < MIN_WAVE_TOTAL_CM) {
-      continue;
+      return;
     }
 
-    const startPt = hourly[seg.start]!;
-    const endPt = hourly[seg.end]!;
+    const startPt = hourly[start]!;
+    const endPt = hourly[end]!;
     const peakPt = hourly[peakIndex] ?? startPt;
     const avgSlr = totalSnowCm > 0 && weightedSlrSum > 0 ? weightedSlrSum / totalSnowCm : peakPt.slr;
 
     waves.push({
       id: `${startPt.time}_${endPt.time}`,
       index: waves.length + 1,
-      startIndex: seg.start,
-      endIndex: seg.end,
+      startIndex: start,
+      endIndex: end,
       peakIndex,
       startTime: startPt.time,
       endTime: endPt.time,
       peakTime: peakPt.time,
-      durationHours: seg.end - seg.start + 1,
+      durationHours: end - start + 1,
       totalSnowCm: round1(totalSnowCm),
       totalP10Cm: round1(totalP10Cm),
       totalP90Cm: round1(totalP90Cm),
@@ -204,13 +180,36 @@ export function extractStormWaves(
       maxGustKph: round1(maxGustKph),
       minSnowLineM: Number.isFinite(minSnowLineM) ? Math.round(minSnowLineM) : 0,
       maxSnowLineM: Number.isFinite(maxSnowLineM) ? Math.round(maxSnowLineM) : 0,
-      requiredHorizon: resolveRequiredHorizon(Math.max(peakIndex, seg.end)),
+      requiredHorizon: resolveRequiredHorizon(Math.max(peakIndex, end)),
       windowLabel: formatWaveWindowLabel(startPt.time, endPt.time, timezone, firstDateKey),
     });
+  };
 
-    if (waves.length >= maxWaves) {
-      break;
+  let segStart = -1;
+  let lastSnowIdx = -1;
+
+  for (let i = 0; i < hourly.length; i++) {
+    const pt = hourly[i];
+    if (!pt) continue;
+    const isSnowing = pt.snowfallCm >= ACTIVE_SNOW_THRESHOLD_CM_HR;
+
+    if (isSnowing) {
+      if (segStart === -1) {
+        segStart = i;
+      }
+      lastSnowIdx = i;
+    } else if (segStart !== -1 && i - lastSnowIdx > MAX_BRIDGE_GAP_HOURS) {
+      finalizeSegment(segStart, lastSnowIdx);
+      segStart = -1;
+      lastSnowIdx = -1;
+      if (waves.length >= maxWaves) {
+        return waves;
+      }
     }
+  }
+
+  if (segStart !== -1 && lastSnowIdx !== -1 && waves.length < maxWaves) {
+    finalizeSegment(segStart, lastSnowIdx);
   }
 
   return waves;
@@ -244,7 +243,9 @@ export function deriveElevationBandBreakdown(
 ): ElevationBandBreakdownItem[] {
   const maxSnow24hCm = Math.max(
     0,
-    ...BAND_ORDER.map((bandKey) => forecast.bands[bandKey].snow24h.p50Cm),
+    forecast.bands.base.snow24h.p50Cm,
+    forecast.bands.mid.snow24h.p50Cm,
+    forecast.bands.summit.snow24h.p50Cm,
   );
 
   return BAND_ORDER.map((bandKey) => {
