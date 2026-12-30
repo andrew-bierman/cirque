@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { trapTabKey } from "@/lib/a11y";
 import { searchLocations } from "@/lib/api";
 import { OPEN_SEARCH_EVENT } from "@/lib/keyboard-shortcuts";
+import { usePrefetchResort } from "@/lib/prefetch-resort";
 import { mergeSearchResults, searchCuratedLocal } from "@/lib/spotlight-match";
 import { type SavedMountain, getSavedMountainId } from "@/lib/store";
 import { type UnitSystem, formatElevation } from "@/lib/units";
@@ -10,7 +11,17 @@ import type { SearchLocationResult } from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bookmark, Loader2, MapPin, RefreshCw, Search, X } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 export interface SpotlightSearchProps {
   onSelectLocation: (loc: SearchLocationResult) => void;
@@ -41,6 +52,19 @@ function getSpotlightStatusMessage({
   return `${resultCount} ${resultCount === 1 ? "peak" : "peaks"} found`;
 }
 
+function nextSpotlightHighlightIndex(
+  currentIndex: number,
+  key: string,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  if (key === "ArrowDown") return (currentIndex + 1) % count;
+  if (key === "ArrowUp") return currentIndex <= 0 ? count - 1 : currentIndex - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
 function resolveEnterSelection(
   results: SearchLocationResult[],
   highlightIndex: number,
@@ -68,7 +92,7 @@ function SpotlightRetryRow({ message, onRetry }: { message: string; onRetry: () 
   );
 }
 
-function SpotlightResultsBody({
+const SpotlightResultsBody = memo(function SpotlightResultsBody({
   listboxId,
   optionIdPrefix,
   hasSearchQuery,
@@ -84,6 +108,7 @@ function SpotlightResultsBody({
   virtualizer,
   onSelectSaved,
   onChooseResult,
+  onPrefetchResort,
   onRetry,
 }: {
   listboxId: string;
@@ -101,6 +126,7 @@ function SpotlightResultsBody({
   virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
   onSelectSaved: (m: SavedMountain) => void;
   onChooseResult: (loc: SearchLocationResult) => void;
+  onPrefetchResort: (slug: string) => void;
   onRetry: () => void;
 }) {
   if (!hasSearchQuery) {
@@ -123,6 +149,12 @@ function SpotlightResultsBody({
                 key={getSavedMountainId(m)}
                 type="button"
                 onClick={() => onSelectSaved(m)}
+                onMouseEnter={() => {
+                  if (m.kind === "curated") onPrefetchResort(m.slug);
+                }}
+                onFocus={() => {
+                  if (m.kind === "curated") onPrefetchResort(m.slug);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-glacier/50 hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier dark:border-border dark:hover:border-glacier/55 dark:hover:bg-surface-elevated"
               >
                 <Bookmark className="h-3 w-3 text-glacier" aria-hidden="true" />
@@ -193,6 +225,9 @@ function SpotlightResultsBody({
               data-index={idx}
               type="button"
               onClick={() => onChooseResult(loc)}
+              onMouseEnter={() => {
+                if (loc.isCurated && loc.slug) onPrefetchResort(loc.slug);
+              }}
               style={{
                 position: "absolute",
                 top: 0,
@@ -238,6 +273,97 @@ function SpotlightResultsBody({
       )}
     </div>
   );
+});
+
+function SpotlightSearchTrigger({
+  triggerRef,
+  isOpen,
+  onToggle,
+}: {
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      ref={triggerRef}
+      type="button"
+      onClick={onToggle}
+      aria-expanded={isOpen}
+      aria-haspopup="dialog"
+      className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier md:h-9 md:w-auto md:px-3 dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
+    >
+      <Search className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+      <span aria-hidden="true" className="hidden md:inline">
+        Search
+      </span>
+      <span className="sr-only">Search mountains worldwide</span>
+      <kbd
+        aria-hidden="true"
+        className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
+      >
+        ⌘K
+      </kbd>
+    </button>
+  );
+}
+
+function SpotlightSearchInputRow({
+  inputRef,
+  searchInput,
+  hasVisibleResultsList,
+  listboxId,
+  activeOptionId,
+  onChange,
+  onKeyDown,
+  onClear,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  searchInput: string;
+  hasVisibleResultsList: boolean;
+  listboxId: string;
+  activeOptionId: string | undefined;
+  onChange: (value: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="relative flex items-center border-b border-border px-3">
+      <Search className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
+      <input
+        ref={inputRef}
+        type="search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={hasVisibleResultsList}
+        aria-controls={hasVisibleResultsList ? listboxId : undefined}
+        aria-activedescendant={activeOptionId}
+        aria-label="Search mountains worldwide"
+        placeholder="Search any peak (Zermatt, Alta...)"
+        value={searchInput}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        className="h-11 w-full bg-transparent px-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+      />
+      {searchInput ? (
+        <button
+          type="button"
+          aria-label="Clear mountain search"
+          onClick={onClear}
+          className="rounded-full p-1 text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      ) : (
+        <kbd
+          aria-hidden="true"
+          className="shrink-0 rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted dark:bg-surface-elevated dark:text-ink-secondary"
+        >
+          Esc
+        </kbd>
+      )}
+    </div>
+  );
 }
 
 export function SpotlightSearch({
@@ -249,6 +375,7 @@ export function SpotlightSearch({
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
   const optionIdPrefix = `${baseId}-option`;
+  const prefetchResort = usePrefetchResort();
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -311,28 +438,24 @@ export function SpotlightSearch({
   }, [isSearchOpen]);
 
   useEffect(() => {
-    const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setIsSearchOpen(true);
-        window.requestAnimationFrame(() => {
-          searchInputRef.current?.focus();
-          searchInputRef.current?.select();
-        });
-      }
-    };
-    const handleOpenEvent = () => {
+    const openAndFocus = () => {
       setIsSearchOpen(true);
       window.requestAnimationFrame(() => {
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       });
     };
+    const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openAndFocus();
+      }
+    };
     window.addEventListener("keydown", handleGlobalKeyDown);
-    window.addEventListener(OPEN_SEARCH_EVENT, handleOpenEvent);
+    window.addEventListener(OPEN_SEARCH_EVENT, openAndFocus);
     return () => {
       window.removeEventListener("keydown", handleGlobalKeyDown);
-      window.removeEventListener(OPEN_SEARCH_EVENT, handleOpenEvent);
+      window.removeEventListener(OPEN_SEARCH_EVENT, openAndFocus);
     };
   }, []);
 
@@ -383,68 +506,97 @@ export function SpotlightSearch({
   });
 
   useEffect(() => {
-    if (highlightIndex >= 0 && highlightIndex < searchResults.length) {
-      searchVirtualizer.scrollToIndex(highlightIndex, { align: "auto" });
+    if (highlightIndex < 0 || highlightIndex >= searchResults.length) return;
+    searchVirtualizer.scrollToIndex(highlightIndex, { align: "auto" });
+    const highlighted = searchResults[highlightIndex];
+    if (highlighted?.isCurated && highlighted.slug) {
+      prefetchResort(highlighted.slug);
     }
-  }, [highlightIndex, searchResults.length, searchVirtualizer]);
+  }, [highlightIndex, searchResults, searchVirtualizer, prefetchResort]);
 
-  const closeSpotlight = (restoreFocus = false) => {
+  const closeSpotlight = useCallback((restoreFocus = false) => {
     setIsSearchOpen(false);
     setHighlightIndex(-1);
     if (restoreFocus) {
       searchTriggerRef.current?.focus();
     }
-  };
+  }, []);
 
-  const handleChooseResult = (loc: SearchLocationResult) => {
-    onSelectLocation(loc);
+  const handleChooseResult = useCallback(
+    (loc: SearchLocationResult) => {
+      onSelectLocation(loc);
+      setSearchInput("");
+      setDebouncedQuery("");
+      closeSpotlight(false);
+    },
+    [onSelectLocation, closeSpotlight],
+  );
+
+  const handleSelectSaved = useCallback(
+    (m: SavedMountain) => {
+      onSelectSavedMountain(m);
+      setSearchInput("");
+      setDebouncedQuery("");
+      closeSpotlight(false);
+    },
+    [onSelectSavedMountain, closeSpotlight],
+  );
+
+  const handleRetry = useCallback(() => {
+    void searchQuery.refetch();
+    // The Retry button unmounts while the request is in flight; keep focus in
+    // the combobox so keyboard users are not dropped to <body>.
+    searchInputRef.current?.focus();
+  }, [searchQuery]);
+
+  const handleSearchKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSpotlight(true);
+        return;
+      }
+      if (!hasVisibleResultsList) return;
+      const nextIndex = nextSpotlightHighlightIndex(highlightIndex, event.key, searchResults.length);
+      if (nextIndex !== null) {
+        event.preventDefault();
+        setHighlightIndex(nextIndex);
+        return;
+      }
+      if (event.key === "Enter") {
+        const selected = resolveEnterSelection(searchResults, highlightIndex);
+        if (selected) {
+          event.preventDefault();
+          handleChooseResult(selected);
+        }
+      }
+    },
+    [closeSpotlight, hasVisibleResultsList, highlightIndex, searchResults, handleChooseResult],
+  );
+
+  const handleInputChange = useCallback((value: string) => {
+    setSearchInput(value);
+    setHighlightIndex(-1);
+  }, []);
+
+  const handleClearInput = useCallback(() => {
     setSearchInput("");
     setDebouncedQuery("");
-    closeSpotlight(false);
-  };
+    setHighlightIndex(-1);
+    searchInputRef.current?.focus();
+  }, []);
 
-  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeSpotlight(true);
-      return;
-    }
-    if (!hasVisibleResultsList) return;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setHighlightIndex((prev) => (prev + 1) % searchResults.length);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setHighlightIndex((prev) => (prev <= 0 ? searchResults.length - 1 : prev - 1));
-    } else if (event.key === "Enter") {
-      const selected = resolveEnterSelection(searchResults, highlightIndex);
-      if (selected) {
-        event.preventDefault();
-        handleChooseResult(selected);
-      }
-    }
-  };
+  const handleToggleOpen = useCallback(() => {
+    setIsSearchOpen((prev) => !prev);
+  }, []);
 
   return (
     <div ref={searchContainerRef} className="relative">
-      <button
-        ref={searchTriggerRef}
-        type="button"
-        onClick={() => setIsSearchOpen((prev) => !prev)}
-        aria-expanded={isSearchOpen}
-        aria-haspopup="dialog"
-        className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-border-strong/75 bg-surface-subtle/80 text-xs font-medium text-ink-secondary shadow-2xs transition-colors duration-150 hover:bg-surface hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier md:h-9 md:w-auto md:px-3 dark:border-border dark:bg-surface-subtle/85 dark:hover:border-glacier/40 dark:hover:bg-surface-elevated"
-      >
-        <Search className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
-        <span aria-hidden="true" className="hidden md:inline">Search</span>
-        <span className="sr-only">Search mountains worldwide</span>
-        <kbd
-          aria-hidden="true"
-          className="hidden items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium text-ink-muted xl:inline-flex dark:border-border-strong dark:bg-surface-elevated/90 dark:text-ink-secondary"
-        >
-          ⌘K
-        </kbd>
-      </button>
+      <SpotlightSearchTrigger
+        triggerRef={searchTriggerRef}
+        isOpen={isSearchOpen}
+        onToggle={handleToggleOpen}
+      />
 
       {isSearchOpen && (
         <dialog
@@ -453,49 +605,16 @@ export function SpotlightSearch({
           aria-label="Mountain Spotlight Search"
           className="fixed inset-x-3 top-16 z-50 mx-auto my-0 w-[min(23rem,calc(100vw-1.5rem))] max-w-none overflow-hidden rounded-2xl border border-border-strong bg-surface-elevated/98 p-0 text-ink shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] dark:border-border-strong dark:bg-[#0c1a30]/98 dark:shadow-[0_20px_50px_-12px_rgba(2,6,23,0.92)]"
         >
-          <div className="relative flex items-center border-b border-border px-3">
-            <Search className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={hasVisibleResultsList}
-              aria-controls={hasVisibleResultsList ? listboxId : undefined}
-              aria-activedescendant={activeOptionId}
-              aria-label="Search mountains worldwide"
-              placeholder="Search any peak (Zermatt, Alta...)"
-              value={searchInput}
-              onChange={(e) => {
-                setSearchInput(e.target.value);
-                setHighlightIndex(-1);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              className="h-11 w-full bg-transparent px-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                aria-label="Clear mountain search"
-                onClick={() => {
-                  setSearchInput("");
-                  setDebouncedQuery("");
-                  setHighlightIndex(-1);
-                  searchInputRef.current?.focus();
-                }}
-                className="rounded-full p-1 text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glacier"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden="true"
-                className="shrink-0 rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted dark:bg-surface-elevated dark:text-ink-secondary"
-              >
-                Esc
-              </kbd>
-            )}
-          </div>
+          <SpotlightSearchInputRow
+            inputRef={searchInputRef}
+            searchInput={searchInput}
+            hasVisibleResultsList={hasVisibleResultsList}
+            listboxId={listboxId}
+            activeOptionId={activeOptionId}
+            onChange={handleInputChange}
+            onKeyDown={handleSearchKeyDown}
+            onClear={handleClearInput}
+          />
 
           <div role="status" aria-live="polite" className="sr-only">
             {liveStatusMessage}
@@ -515,20 +634,19 @@ export function SpotlightSearch({
             unit={unit}
             scrollRef={searchResultsScrollRef}
             virtualizer={searchVirtualizer}
-            onSelectSaved={(m) => {
-              onSelectSavedMountain(m);
-              setSearchInput("");
-              setDebouncedQuery("");
-              closeSpotlight(false);
-            }}
+            onSelectSaved={handleSelectSaved}
             onChooseResult={handleChooseResult}
-            onRetry={() => {
-              void searchQuery.refetch();
-              // The Retry button unmounts while the request is in flight; keep focus in
-              // the combobox so keyboard users are not dropped to <body>.
-              searchInputRef.current?.focus();
-            }}
+            onPrefetchResort={prefetchResort}
+            onRetry={handleRetry}
           />
+          {hasVisibleResultsList && (
+            <div className="flex items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-3 py-1.5 text-[11px] text-ink-muted tabular-nums">
+              <span>
+                {searchResults.length} {searchResults.length === 1 ? "peak" : "peaks"}
+              </span>
+              <span className="hidden sm:inline">↑↓ navigate · ↵ open · Esc close</span>
+            </div>
+          )}
         </dialog>
       )}
     </div>

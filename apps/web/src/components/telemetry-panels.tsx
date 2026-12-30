@@ -13,6 +13,11 @@ import {
   getStormSlabAdvisory,
 } from "@/lib/resort-header-utils";
 import {
+  countSevereAlerts,
+  describeSnowLineRelation,
+  summarizeExtendedOutlook,
+} from "@/lib/telemetry-panel-metrics";
+import {
   type UnitSystem,
   formatElevation,
   formatSlr,
@@ -39,8 +44,9 @@ import {
   ShieldAlert,
   Wind,
 } from "lucide-react";
+import { memo, useMemo } from "react";
 
-export function SnowpackTelemetryPanel({
+export const SnowpackTelemetryPanel = memo(function SnowpackTelemetryPanel({
   forecast,
   band,
   unit,
@@ -61,11 +67,9 @@ export function SnowpackTelemetryPanel({
   now: number | null;
   totalSwe48hMm: number;
 }) {
-  const extendedDays = band.daily.slice(2, 7);
-  const extendedSnowCm = extendedDays.reduce((sum, d) => sum + d.snow.p50Cm, 0);
-  const bestExtendedDay = extendedDays.reduce(
-    (best, d) => (d.snow.p50Cm > (best?.snow.p50Cm ?? -1) ? d : best),
-    extendedDays[0],
+  const { extendedSnowCm, bestExtendedDay } = useMemo(
+    () => summarizeExtendedOutlook(band.daily),
+    [band.daily],
   );
 
   return (
@@ -134,9 +138,9 @@ export function SnowpackTelemetryPanel({
       </div>
     </div>
   );
-}
+});
 
-function EmptyAdvisoriesNotice({
+const EmptyAdvisoriesNotice = memo(function EmptyAdvisoriesNotice({
   lastChecked,
   onRetryAlerts,
   state,
@@ -207,9 +211,9 @@ function EmptyAdvisoriesNotice({
       <span>No active NWS winter weather advisories for this forecast zone.</span>
     </div>
   );
-}
+});
 
-function ActiveAdvisoriesList({
+const ActiveAdvisoriesList = memo(function ActiveAdvisoriesList({
   alerts,
   lastChecked,
 }: {
@@ -258,9 +262,9 @@ function ActiveAdvisoriesList({
       })}
     </div>
   );
-}
+});
 
-export function WindTelemetryPanel({
+export const WindTelemetryPanel = memo(function WindTelemetryPanel({
   forecast,
   band,
   unit,
@@ -277,10 +281,10 @@ export function WindTelemetryPanel({
   onRetryAlerts?: () => void;
   peakGust48hKph: number;
 }) {
-  const slabAdvisory = getStormSlabAdvisory(band);
+  const slabAdvisory = useMemo(() => getStormSlabAdvisory(band), [band]);
   const { alerts, state } = source;
   const lastChecked = formatLastChecked(source, forecast.timezone, now);
-  const hasSevereAlert = alerts.some((alert) => isSevereAlertSeverity(alert.severity));
+  const { hasSevere: hasSevereAlert } = useMemo(() => countSevereAlerts(alerts), [alerts]);
 
   return (
     <div className="space-y-8">
@@ -357,9 +361,9 @@ export function WindTelemetryPanel({
       </div>
     </div>
   );
-}
+});
 
-export function PhysicsTelemetryPanel({
+export const PhysicsTelemetryPanel = memo(function PhysicsTelemetryPanel({
   forecast,
   band,
   selectedBand,
@@ -378,15 +382,7 @@ export function PhysicsTelemetryPanel({
   const snowLineM =
     currentHour?.snowLineM ?? band.daily[0]?.snowLineMinM ?? forecast.bands.base.elevationM;
   const freezingLevelM = currentHour?.freezingLevelM ?? minFreezeM;
-
-  const snowLineRelation =
-    snowLineM <= forecast.bands.base.elevationM
-      ? "All-mountain snow down to base"
-      : snowLineM <= forecast.bands.mid.elevationM
-        ? "Rain/snow mix near base; snow above mid"
-        : snowLineM <= forecast.bands.summit.elevationM
-          ? "Snow confined to upper mountain"
-          : "Snow line above summit elevation";
+  const snowLineRelation = describeSnowLineRelation(snowLineM, forecast.bands);
 
   return (
     <div className="space-y-8">
@@ -447,4 +443,4 @@ export function PhysicsTelemetryPanel({
       </dl>
     </div>
   );
-}
+});
