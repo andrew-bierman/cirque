@@ -44,7 +44,7 @@ wheels = [
 
 [[package]]
 name = "cirque-engine"
-version = "1.5.48"
+version = "1.39.2"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
