@@ -15,6 +15,18 @@ export const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  */
 export const CALENDAR_DATE_MIN_YEAR = 1583;
 
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function parseAsciiInt(value: string, start: number, len: number): number {
+  let out = 0;
+  for (let i = start; i < start + len; i++) {
+    const d = value.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return -1;
+    out = out * 10 + d;
+  }
+  return out;
+}
+
 /**
  * True when `value` is a day that really exists on the Gregorian calendar.
  * `2026-02-30` and `2026-13-45` have the right shape but are not days, and
@@ -22,24 +34,30 @@ export const CALENDAR_DATE_MIN_YEAR = 1583;
  * reads back as March 2) rather than refusing them.
  */
 export function isCalendarDate(value: string): boolean {
-  if (!CALENDAR_DATE_PATTERN.test(value)) {
+  if (
+    value.length !== 10 ||
+    value.charCodeAt(4) !== 45 ||
+    value.charCodeAt(7) !== 45
+  ) {
     return false;
   }
-  const year = Number(value.slice(0, 4));
-  const month = Number(value.slice(5, 7));
-  const day = Number(value.slice(8, 10));
-  if (year < CALENDAR_DATE_MIN_YEAR || month < 1 || month > 12 || day < 1 || day > 31) {
+  const year = parseAsciiInt(value, 0, 4);
+  if (year < CALENDAR_DATE_MIN_YEAR) {
     return false;
   }
-  // `setUTCFullYear` takes the year as-is, so the year is not read as 1900.
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(0, 0, 0, 0);
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
+  const month = parseAsciiInt(value, 5, 2);
+  if (month < 1 || month > 12) {
+    return false;
+  }
+  const day = parseAsciiInt(value, 8, 2);
+  if (day < 1) {
+    return false;
+  }
+  let maxDay: number = DAYS_IN_MONTH[month]!;
+  if (month === 2 && year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) {
+    maxDay = 29;
+  }
+  return day <= maxDay;
 }
 
 /**

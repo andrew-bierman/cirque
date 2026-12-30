@@ -5,6 +5,7 @@ import {
   RESORTS_CATALOG,
   evaluatePowderAlerts,
   getResortBySlug,
+  isCalendarDate,
 } from "../src";
 
 function sampleItem(slug: string, snow24hCm: number, powderScore: number): CompareResortItem {
@@ -55,5 +56,24 @@ describe("contracts O(1) lookup and indexed powder alerts", () => {
     expect(matches.map((m) => m.slug)).toEqual(["alta", "snowbird", "brighton", "jackson-hole"]);
     expect(evaluatePowderAlerts(items, [rules[0]!])).toEqual([]);
     expect(evaluatePowderAlerts([], rules)).toEqual([]);
+  });
+
+  test("isCalendarDate handles Gregorian leap years, century rules, and invalid boundaries", () => {
+    expect(isCalendarDate("1583-01-01")).toBe(true);
+    expect(isCalendarDate("2000-02-29")).toBe(true);
+    expect(isCalendarDate("2024-02-29")).toBe(true);
+    expect(isCalendarDate("2026-12-31")).toBe(true);
+
+    expect(isCalendarDate("1582-12-31")).toBe(false);
+    expect(isCalendarDate("1900-02-29")).toBe(false);
+    expect(isCalendarDate("2100-02-29")).toBe(false);
+    expect(isCalendarDate("2026-02-29")).toBe(false);
+    expect(isCalendarDate("2026-02-30")).toBe(false);
+    expect(isCalendarDate("2026-04-31")).toBe(false);
+    expect(isCalendarDate("2026-13-01")).toBe(false);
+    expect(isCalendarDate("2026-00-10")).toBe(false);
+    expect(isCalendarDate("2026-01-00")).toBe(false);
+    expect(isCalendarDate("2026-1-01")).toBe(false);
+    expect(isCalendarDate("202a-01-01")).toBe(false);
   });
 });
