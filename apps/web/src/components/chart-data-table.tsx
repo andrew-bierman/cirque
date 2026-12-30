@@ -7,12 +7,12 @@ import {
   serializeChartTextToCsv,
 } from "@/lib/forecast-export";
 import { Check, Copy, Download, TableProperties, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 
 type CsvCopyState = "idle" | "copied" | "failed";
 
 /** The numbers behind a chart, for people who cannot see it or want exact values. */
-export function ChartDataTable({ title, text }: { title: string; text: ChartText }) {
+export const ChartDataTable = memo(function ChartDataTable({ title, text }: { title: string; text: ChartText }) {
   const [isOpen, setIsOpen] = useState(false);
   const [csvCopyState, setCsvCopyState] = useState<CsvCopyState>("idle");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,4 +151,4 @@ export function ChartDataTable({ title, text }: { title: string; text: ChartText
       )}
     </div>
   );
-}
+});

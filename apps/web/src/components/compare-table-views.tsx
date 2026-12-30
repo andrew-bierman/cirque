@@ -234,7 +234,7 @@ export const CompareMobileList = memo(function CompareMobileList({
   );
 });
 
-export function CompareDesktopTable({
+export const CompareDesktopTable = memo(function CompareDesktopTable({
   table,
   rows,
   columnCount,
@@ -326,4 +326,4 @@ export function CompareDesktopTable({
       </table>
     </div>
   );
-}
+});

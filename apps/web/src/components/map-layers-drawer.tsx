@@ -15,7 +15,7 @@ import {
   Snowflake,
   X,
 } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, memo, useEffect, useRef } from "react";
 
 interface LayerToggleItem {
   key: string;
@@ -188,7 +188,7 @@ function buildMapLayerSections({
   ];
 }
 
-function MapLayerPresetsStrip({
+const MapLayerPresetsStrip = memo(function MapLayerPresetsStrip({
   activeLayerPreset,
   onApplyLayerPreset,
 }: {
@@ -227,9 +227,9 @@ function MapLayerPresetsStrip({
       </div>
     </div>
   );
-}
+});
 
-function MapLayersDrawer({
+const MapLayersDrawer = memo(function MapLayersDrawer({
   drawerRef,
   closeButtonRef,
   basemap,
@@ -360,9 +360,9 @@ function MapLayersDrawer({
       ))}
     </dialog>
   );
-}
+});
 
-export function MapFloatingControls(props: MapFloatingControlsProps) {
+export const MapFloatingControls = memo(function MapFloatingControls(props: MapFloatingControlsProps) {
   const {
     layersOverlayRef,
     basemap,
@@ -379,7 +379,7 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
     onApplyLayerPreset,
     onClearAllOverlays,
   } = props;
-  const layerSections = buildMapLayerSections(props);
+  const layerSections = layersOpen ? buildMapLayerSections(props) : null;
   const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerRef = useRef<HTMLDialogElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -483,7 +483,7 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
         </Button>
       </div>
 
-      {layersOpen && (
+      {layersOpen && layerSections && (
         <MapLayersDrawer
           drawerRef={drawerRef}
           closeButtonRef={closeButtonRef}
@@ -499,5 +499,5 @@ export function MapFloatingControls(props: MapFloatingControlsProps) {
       )}
     </div>
   );
-}
+});
 
