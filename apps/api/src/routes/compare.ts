@@ -89,21 +89,24 @@ export function resolveResortsFromSlugs(
   const trimmed = slugsParam?.trim();
   if (!trimmed) return null;
 
-  const requested = Array.from(
-    new Set(
-      trimmed
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  );
-  const matched = requested
-    .map((slug) => getResortBySlug(slug))
-    .filter((r): r is Resort => Boolean(r));
-  const matchedSlugs = new Set(matched.map(({ slug }) => slug));
-  // A requested slug that matches no tracked resort is dropped from the fan-out; callers must
-  // still name it, or a 200 looks like a complete answer for everything that was asked for.
-  const unknown = requested.filter((slug) => !matchedSlugs.has(slug));
+  const seen = new Set<string>();
+  const requested: string[] = [];
+  const matched: Resort[] = [];
+  const unknown: string[] = [];
+
+  for (const part of trimmed.split(",")) {
+    const slug = part.trim();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    requested.push(slug);
+    const resort = getResortBySlug(slug);
+    if (resort) {
+      matched.push(resort);
+    } else {
+      unknown.push(slug);
+    }
+  }
+
   return { requested, matched, unknown };
 }
 
@@ -181,14 +184,57 @@ export async function fetchCompareForecasts(
     }
   }
 
-  const failures = results.filter((r) => r instanceof ForecastUnavailableError);
-  const items = results.filter((r): r is CompareResortItem => !(r instanceof ForecastUnavailableError));
-  if (items.length === 0 && failures[0]) throw failures[0];
+  const items: CompareResortItem[] = [];
+  const unavailableSlugs: string[] = [];
+  let firstFailure: ForecastUnavailableError | undefined;
+  let allFresh = true;
+
+  for (let i = 0; i < results.length; i += 1) {
+    const entry = results[i]!;
+    if (entry instanceof ForecastUnavailableError) {
+      if (!firstFailure) firstFailure = entry;
+      unavailableSlugs.push(entry.resortSlug);
+    } else {
+      items.push(entry);
+      if (entry.stale) allFresh = false;
+    }
+  }
+
+  if (items.length === 0 && firstFailure) throw firstFailure;
   return {
     items,
-    unavailableSlugs: failures.map((failure) => failure.resortSlug),
-    complete: failures.length === 0 && items.every((item) => !item.stale),
+    unavailableSlugs,
+    complete: unavailableSlugs.length === 0 && allFresh,
   };
+}
+
+function reorderCompareItems(
+  items: readonly CompareResortItem[],
+  requestedResorts: readonly Resort[],
+): CompareResortItem[] {
+  if (items.length <= 1) return [...items];
+  let inOrder = items.length === requestedResorts.length;
+  if (inOrder) {
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i]!.slug !== requestedResorts[i]!.slug) {
+        inOrder = false;
+        break;
+      }
+    }
+  }
+  if (inOrder) return [...items];
+
+  const bySlug = new Map<string, CompareResortItem>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    bySlug.set(item.slug, item);
+  }
+  const ordered: CompareResortItem[] = [];
+  for (let i = 0; i < requestedResorts.length; i += 1) {
+    const hit = bySlug.get(requestedResorts[i]!.slug);
+    if (hit) ordered.push(hit);
+  }
+  return ordered;
 }
 
 export function createCompareRouter(deps?: RuntimeDeps) {
@@ -214,7 +260,14 @@ export function createCompareRouter(deps?: RuntimeDeps) {
         resorts = DEFAULT_FEATURED_RESORTS;
       }
 
-      const canonicalSlugsKey = resolved ? resorts.map((r) => r.slug).join(",") : "*";
+      // Canonical sorted slug key lets concurrent requests for the same resort set in different
+      // orderings coalesce into one fan-out while preserving each caller's requested item order.
+      const canonicalSlugsKey = resolved
+        ? resorts
+            .map((r) => r.slug)
+            .sort()
+            .join(",")
+        : "*";
       const fetchScope = deps?.fetchFn ?? fetch;
       const envScope = env.FORECAST_BUCKET ?? env.DB ?? DEFAULT_COMPARE_ENV_SCOPE;
       const flightMap = getCompareFlightMap(fetchScope, envScope);
@@ -235,12 +288,18 @@ export function createCompareRouter(deps?: RuntimeDeps) {
       }
 
       const {
-        items,
+        items: rawItems,
         unavailableSlugs: failedSlugs,
         complete: forecastsComplete,
       } = await flight;
+      const items = resolved ? reorderCompareItems(rawItems, resorts) : rawItems;
       const unknownSlugs = resolved?.unknown ?? [];
-      const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+      const unavailableSlugs =
+        unknownSlugs.length === 0
+          ? failedSlugs
+          : failedSlugs.length === 0
+            ? unknownSlugs
+            : [...new Set([...unknownSlugs, ...failedSlugs])];
       // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
       const complete = forecastsComplete && unknownSlugs.length === 0;
       if (unavailableSlugs.length > 0) {

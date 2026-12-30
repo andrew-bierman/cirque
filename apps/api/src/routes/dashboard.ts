@@ -1,7 +1,6 @@
 import {
   type CompareResortItem,
   type DashboardResponse,
-  DashboardResponseSchema,
   RESORTS_CATALOG,
   type Resort,
 } from "@cirque/contracts";
@@ -123,15 +122,28 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
             fetchFn: deps?.fetchFn,
             waitUntil: getWaitUntil(),
           });
-          const unavailableSlugs = [...new Set([...unknownSlugs, ...failedSlugs])];
+          const unavailableSlugs =
+            unknownSlugs.length === 0
+              ? failedSlugs
+              : failedSlugs.length === 0
+                ? unknownSlugs
+                : [...new Set([...unknownSlugs, ...failedSlugs])];
           // A requested slug that names no tracked resort makes the answer incomplete, so it is never cached.
           const complete = forecastsComplete && unknownSlugs.length === 0;
-          const generatedAt = items.reduce(
-            (latest, { generatedAt: made }) => (made && made > latest ? made : latest),
-            items[0]?.generatedAt ?? new Date().toISOString(),
-          );
 
-          const sorted = [...items].sort((a, b) => {
+          let generatedAt = items[0]?.generatedAt ?? new Date().toISOString();
+          let activeStormCount = 0;
+          for (let i = 0; i < items.length; i += 1) {
+            const item = items[i]!;
+            if (item.generatedAt && item.generatedAt > generatedAt) {
+              generatedAt = item.generatedAt;
+            }
+            if (item.snow7d.p50Cm >= ACTIVE_STORM_THRESHOLD_CM) {
+              activeStormCount += 1;
+            }
+          }
+
+          items.sort((a, b) => {
             const snowDiff = b.snow7d.p50Cm - a.snow7d.p50Cm;
             if (snowDiff !== 0) return snowDiff;
             const scoreDiff = b.powderScore - a.powderScore;
@@ -139,14 +151,11 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
             return a.name.localeCompare(b.name);
           });
 
-          const topResort = sorted[0];
-          const activeStormCount = sorted.filter(
-            (item) => item.snow7d.p50Cm >= ACTIVE_STORM_THRESHOLD_CM,
-          ).length;
+          const topResort = items[0];
           const maxSnow7dCm = topResort ? roundTo(topResort.snow7d.p50Cm, 1) : 0;
 
           return {
-            sorted,
+            sorted: items,
             unavailableSlugs,
             complete,
             generatedAt,
@@ -167,7 +176,9 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
       const topResort = ranked.sorted[0];
       const totalResortsTracked = ranked.sorted.length;
 
-      const payload: DashboardResponse = DashboardResponseSchema.parse({
+      // Every leader item is built deterministically by forecastToCompareItem from validated
+      // forecasts, so skip per-request Zod re-parsing over 70+ nested resort objects.
+      const payload: DashboardResponse = {
         generatedAt: ranked.generatedAt,
         engineVersion: resolveEngineVersion(env),
         mlModelVersion: env.ML_MODEL_VERSION ?? SLR_MODEL_WEIGHTS.version,
@@ -183,7 +194,7 @@ export function createDashboardRouter(deps?: RuntimeDeps) {
           topResort,
         }),
         ...(ranked.unavailableSlugs.length > 0 ? { unavailableSlugs: ranked.unavailableSlugs } : {}),
-      });
+      };
 
       return respondWithConditionalJson({
         request,
