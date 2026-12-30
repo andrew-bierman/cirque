@@ -128,6 +128,97 @@ struct CirqueAPIClientETagTests {
         #expect(first.unavailableSlugs == ["chamonix", "niseko"])
         #expect(second.unavailableSlugs == ["chamonix", "niseko"])
     }
+
+    @Test("Coalesces identical in-flight GET requests into a single network call")
+    func coalescesConcurrentIdenticalRequests() async throws {
+        let host = "coalesce-\(UUID().uuidString.lowercased()).cirque.test"
+        let alertsBody = Data(
+            """
+            {"resortSlug":"alta","resortName":"Alta","updatedAt":"2026-12-29T14:00:00Z","status":"current","alerts":[]}
+            """.utf8
+        )
+        let state = ETagTestState()
+
+        ETagStubURLProtocol.register(host: host) { request in
+            _ = state.record(ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"))
+            Thread.sleep(forTimeInterval: 0.12)
+            let resp = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json", "ETag": "\"coal-1\""]
+            )!
+            return (resp, alertsBody)
+        }
+        defer { ETagStubURLProtocol.unregister(host: host) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ETagStubURLProtocol.self]
+        let client = CirqueAPIClient(
+            baseURL: URL(string: "https://\(host)")!,
+            session: URLSession(configuration: config)
+        )
+
+        async let a = client.fetchAlerts(slug: "alta")
+        async let b = client.fetchAlerts(slug: "alta")
+        async let c = client.fetchAlerts(slug: "alta")
+        let results = try await [a, b, c]
+
+        #expect(results.count == 3)
+        #expect(results.allSatisfy { $0.updatedAt == "2026-12-29T14:00:00Z" })
+        #expect(state.snapshotIfNoneMatch().count == 1)
+    }
+
+    @Test("Cancelling one coalesced waiter keeps the shared request alive for remaining waiters")
+    func cancellingOneWaiterDoesNotCancelPeer() async throws {
+        let host = "coalesce-cancel-\(UUID().uuidString.lowercased()).cirque.test"
+        let alertsBody = Data(
+            """
+            {"resortSlug":"alta","resortName":"Alta","updatedAt":"2026-12-29T15:00:00Z","status":"current","alerts":[]}
+            """.utf8
+        )
+        let state = ETagTestState()
+
+        ETagStubURLProtocol.register(host: host) { request in
+            _ = state.record(ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"))
+            Thread.sleep(forTimeInterval: 0.30)
+            let resp = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (resp, alertsBody)
+        }
+        defer { ETagStubURLProtocol.unregister(host: host) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ETagStubURLProtocol.self]
+        let client = CirqueAPIClient(
+            baseURL: URL(string: "https://\(host)")!,
+            session: URLSession(configuration: config)
+        )
+
+        let survivingTask = Task { try await client.fetchAlerts(slug: "alta") }
+        let cancelledTask = Task { try await client.fetchAlerts(slug: "alta") }
+
+        for _ in 0..<50 where state.snapshotIfNoneMatch().isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        cancelledTask.cancel()
+
+        do {
+            _ = try await cancelledTask.value
+            Issue.record("Expected cancelled waiter to throw CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        let survived = try await survivingTask.value
+        #expect(survived.updatedAt == "2026-12-29T15:00:00Z")
+        #expect(state.snapshotIfNoneMatch().count == 1)
+    }
 }
 
 private final class ETagTestState: @unchecked Sendable {

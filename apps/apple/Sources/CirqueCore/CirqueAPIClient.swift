@@ -48,8 +48,15 @@ public actor CirqueAPIClient {
         var lastUsedOrder: UInt64
     }
 
+    private struct InFlightRequest {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: AsyncThrowingStream<(Data, HTTPURLResponse), Error>.Continuation]
+    }
+
     private var etagCache: [URL: CachedConditionalResponse] = [:]
     private var etagCacheOrder: UInt64 = 0
+    private var inFlightRequests: [URL: InFlightRequest] = [:]
 
     public init(baseURL: URL = CirqueAPIClient.defaultBaseURL, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -232,6 +239,89 @@ public actor CirqueAPIClient {
             }
             url = composed
         }
+        try Task.checkCancellation()
+        let waiterID = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            let (stream, continuation) = AsyncThrowingStream<(Data, HTTPURLResponse), Error>.makeStream()
+            enqueueWaiter(url: url, waiterID: waiterID, continuation: continuation)
+            for try await value in stream {
+                return value
+            }
+            throw CancellationError()
+        } onCancel: {
+            Task { [weak self] in
+                await self?.cancelWaiter(url: url, waiterID: waiterID)
+            }
+        }
+    }
+
+    private func enqueueWaiter(
+        url: URL,
+        waiterID: UUID,
+        continuation: AsyncThrowingStream<(Data, HTTPURLResponse), Error>.Continuation
+    ) {
+        if var existing = inFlightRequests[url] {
+            existing.waiters[waiterID] = continuation
+            inFlightRequests[url] = existing
+            return
+        }
+        let requestID = UUID()
+        let task = Task {
+            await self.runInFlightRequest(url: url, requestID: requestID)
+        }
+        inFlightRequests[url] = InFlightRequest(
+            id: requestID,
+            task: task,
+            waiters: [waiterID: continuation]
+        )
+    }
+
+    private func runInFlightRequest(url: URL, requestID: UUID) async {
+        let result: Result<(Data, HTTPURLResponse), Error>
+        do {
+            result = .success(try await performNetworkRequest(url: url))
+        } catch {
+            result = .failure(error)
+        }
+        completeInFlightRequest(url: url, requestID: requestID, result: result)
+    }
+
+    private func completeInFlightRequest(
+        url: URL,
+        requestID: UUID,
+        result: Result<(Data, HTTPURLResponse), Error>
+    ) {
+        guard inFlightRequests[url]?.id == requestID,
+              let entry = inFlightRequests.removeValue(forKey: url) else {
+            return
+        }
+        for continuation in entry.waiters.values {
+            switch result {
+            case .success(let value):
+                continuation.yield(value)
+                continuation.finish()
+            case .failure(let error):
+                continuation.finish(throwing: error)
+            }
+        }
+    }
+
+    private func cancelWaiter(url: URL, waiterID: UUID) {
+        guard var entry = inFlightRequests[url],
+              let continuation = entry.waiters.removeValue(forKey: waiterID) else {
+            return
+        }
+        continuation.finish(throwing: CancellationError())
+        if entry.waiters.isEmpty {
+            inFlightRequests.removeValue(forKey: url)
+            entry.task.cancel()
+        } else {
+            inFlightRequests[url] = entry
+        }
+    }
+
+    private func performNetworkRequest(url: URL) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
