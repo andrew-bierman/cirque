@@ -11,6 +11,7 @@ import com.biermancollective.cirque.model.Resort
 import com.biermancollective.cirque.model.SearchLocationResult
 import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TravelCorridorResponse
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -26,7 +27,6 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 class CirqueApiException(
@@ -79,6 +79,14 @@ class CirqueApiClient(
         val etag: String,
         val answer: Answer,
     )
+
+    private class InFlightRequest(
+        val call: Call,
+        val waiters: MutableList<CancellableContinuation<Answer>> = mutableListOf(),
+        var settled: Boolean = false,
+    )
+
+    private val inFlightRequests = mutableMapOf<String, InFlightRequest>()
 
     private val etagCache = object : LinkedHashMap<String, CachedConditionalAnswer>(
         MAX_ETAG_CACHE_ENTRIES + 1,
@@ -261,82 +269,141 @@ class CirqueApiClient(
         val url = urlBuilder.build()
         val cacheKey = url.toString()
         val cached = synchronized(etagCache) { etagCache[cacheKey] }
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-        if (cached != null) {
-            requestBuilder.header("If-None-Match", cached.etag)
-        }
-        val request = requestBuilder.build()
 
-        val call = client.newCall(request)
         suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation {
-                call.cancel()
+            var callToEnqueue: Call? = null
+            val tracked = synchronized(inFlightRequests) {
+                val existing = inFlightRequests[cacheKey]
+                if (existing != null && !existing.settled && !existing.call.isCanceled()) {
+                    existing.waiters.add(continuation)
+                    existing
+                } else {
+                    val requestBuilder = Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json")
+                        .get()
+                    if (cached != null) {
+                        requestBuilder.header("If-None-Match", cached.etag)
+                    }
+                    val call = client.newCall(requestBuilder.build())
+                    val created = InFlightRequest(call = call)
+                    created.waiters.add(continuation)
+                    inFlightRequests[cacheKey] = created
+                    callToEnqueue = call
+                    created
+                }
             }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(e)
+
+            // Cancelling the final waiter synchronously cancels the shared OkHttp call before
+            // coroutine cancellation returns, preserving immediate in-flight call abort semantics.
+            continuation.invokeOnCancellation {
+                var shouldCancel = false
+                synchronized(inFlightRequests) {
+                    tracked.waiters.remove(continuation)
+                    if (!tracked.settled && tracked.waiters.isEmpty()) {
+                        if (inFlightRequests[cacheKey] === tracked) {
+                            inFlightRequests.remove(cacheKey)
+                        }
+                        shouldCancel = true
+                    }
+                }
+                if (shouldCancel) {
+                    tracked.call.cancel()
+                }
+            }
+
+            val call = callToEnqueue
+            if (call != null && !call.isCanceled()) {
+                fun settle(outcome: Result<Answer>) {
+                    val toResume = synchronized(inFlightRequests) {
+                        if (tracked.settled) {
+                            emptyList()
+                        } else {
+                            tracked.settled = true
+                            if (inFlightRequests[cacheKey] === tracked) {
+                                inFlightRequests.remove(cacheKey)
+                            }
+                            val snapshot = tracked.waiters.toList()
+                            tracked.waiters.clear()
+                            snapshot
                         }
                     }
+                    toResume.forEach { waiter ->
+                        if (waiter.isActive) {
+                            waiter.resumeWith(outcome)
+                        }
+                    }
+                }
 
-                    override fun onResponse(call: Call, response: Response) {
-                        // Settle the outcome inside `use`, but resume only after the
-                        // response is closed so callers never observe an open body.
-                        val outcome: Result<Answer> = try {
-                            response.use { res ->
-                                if (res.code == 304 && cached != null) {
-                                    val refreshedSlugsHeader = res.header(UNAVAILABLE_SLUGS_HEADER)
-                                    val resolvedAnswer = Answer(
-                                        body = cached.answer.body,
-                                        unavailableSlugs = if (refreshedSlugsHeader != null) {
-                                            parseUnavailableSlugs(refreshedSlugsHeader)
+                try {
+                    call.enqueue(
+                        object : Callback {
+                            override fun onFailure(call: Call, e: IOException) {
+                                settle(Result.failure(e))
+                            }
+
+                            override fun onResponse(call: Call, response: Response) {
+                                // Settle the outcome inside `use`, but resume waiters only after
+                                // the response is closed so callers never observe an open body.
+                                val outcome: Result<Answer> = try {
+                                    response.use { res ->
+                                        if (res.code == 304 && cached != null) {
+                                            val refreshedSlugsHeader = res.header(UNAVAILABLE_SLUGS_HEADER)
+                                            val resolvedAnswer = Answer(
+                                                body = cached.answer.body,
+                                                unavailableSlugs = if (refreshedSlugsHeader != null) {
+                                                    parseUnavailableSlugs(refreshedSlugsHeader)
+                                                } else {
+                                                    cached.answer.unavailableSlugs
+                                                },
+                                            )
+                                            val nextEtag = res.header("ETag")
+                                                ?.trim()
+                                                ?.takeIf { it.isNotEmpty() }
+                                                ?: cached.etag
+                                            synchronized(etagCache) {
+                                                etagCache[cacheKey] = CachedConditionalAnswer(nextEtag, resolvedAnswer)
+                                            }
+                                            Result.success(resolvedAnswer)
+                                        } else if (!res.isSuccessful) {
+                                            Result.failure(failureFor(res))
                                         } else {
-                                            cached.answer.unavailableSlugs
-                                        },
-                                    )
-                                    val nextEtag = res.header("ETag")
-                                        ?.trim()
-                                        ?.takeIf { it.isNotEmpty() }
-                                        ?: cached.etag
-                                    synchronized(etagCache) {
-                                        etagCache[cacheKey] = CachedConditionalAnswer(nextEtag, resolvedAnswer)
-                                    }
-                                    Result.success(resolvedAnswer)
-                                } else if (!res.isSuccessful) {
-                                    Result.failure(failureFor(res))
-                                } else {
-                                    val answer = Answer(
-                                        body = res.body?.string().orEmpty(),
-                                        unavailableSlugs = parseUnavailableSlugs(
-                                            res.header(UNAVAILABLE_SLUGS_HEADER).orEmpty(),
-                                        ),
-                                    )
-                                    val etag = res.header("ETag")
-                                        ?.trim()
-                                        ?.takeIf { it.isNotEmpty() }
-                                    synchronized(etagCache) {
-                                        if (etag != null && answer.body.isNotBlank()) {
-                                            etagCache[cacheKey] = CachedConditionalAnswer(etag, answer)
-                                        } else {
-                                            etagCache.remove(cacheKey)
+                                            val answer = Answer(
+                                                body = res.body?.string().orEmpty(),
+                                                unavailableSlugs = parseUnavailableSlugs(
+                                                    res.header(UNAVAILABLE_SLUGS_HEADER).orEmpty(),
+                                                ),
+                                            )
+                                            val isNoStore = res.header("Cache-Control")
+                                                ?.contains("no-store", ignoreCase = true) == true
+                                            val etag = if (isNoStore) {
+                                                null
+                                            } else {
+                                                res.header("ETag")
+                                                    ?.trim()
+                                                    ?.takeIf { it.isNotEmpty() }
+                                            }
+                                            synchronized(etagCache) {
+                                                if (etag != null && answer.body.isNotBlank()) {
+                                                    etagCache[cacheKey] = CachedConditionalAnswer(etag, answer)
+                                                } else {
+                                                    etagCache.remove(cacheKey)
+                                                }
+                                            }
+                                            Result.success(answer)
                                         }
                                     }
-                                    Result.success(answer)
+                                } catch (t: Throwable) {
+                                    Result.failure(t)
                                 }
+                                settle(outcome)
                             }
-                        } catch (t: Throwable) {
-                            Result.failure(t)
-                        }
-                        if (continuation.isActive) {
-                            continuation.resumeWith(outcome)
-                        }
-                    }
-                },
-            )
+                        },
+                    )
+                } catch (t: Throwable) {
+                    settle(Result.failure(t))
+                }
+            }
         }
     }
 
