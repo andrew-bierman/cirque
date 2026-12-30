@@ -3,21 +3,23 @@ import { ChartScrub, type ScrubPoint } from "@/components/chart-scrub";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  type AtmosphericDatum,
+  type AtmosphericStats,
+  buildAtmosphericSeries,
+} from "@/lib/chart-metrics";
 import { describeAtmosphere } from "@/lib/chart-text";
-import { formatResortTime } from "@/lib/hourly";
 import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
-  cToF,
   formatElevation,
   formatTemp,
   formatWind,
-  kphToMph,
   tempUnitLabel,
   windUnitLabel,
 } from "@/lib/units";
 import type { BandForecast } from "@cirque/contracts";
-import { Suspense, use, useMemo, useRef, useState } from "react";
+import { Suspense, memo, use, useMemo, useRef, useState } from "react";
 
 export interface AtmosphericChartProps {
   band: BandForecast;
@@ -29,20 +31,6 @@ export interface AtmosphericChartProps {
 
 type AtmosphericMode = "temp" | "wind";
 
-interface AtmosphericDatum {
-  label: string;
-  temp: number;
-  apparentTemp: number;
-  wind: number;
-  windGust: number;
-  rawTempC: number;
-  rawApparentTempC: number;
-  rawWindKph: number;
-  rawWindGustKph: number;
-  freezingLevelM: number;
-  snowLineM: number;
-}
-
 interface TooltipPayloadItem {
   payload?: AtmosphericDatum;
 }
@@ -53,19 +41,6 @@ interface AtmosphericTooltipProps {
   label?: string;
   mode: AtmosphericMode;
   unit: UnitSystem;
-}
-
-function roundMetric(n: number, decimals = 1): number {
-  const factor = 10 ** decimals;
-  return Math.round(n * factor) / factor;
-}
-
-function formatHourAxisLabel(isoTime: string, timezone: string, index: number): string {
-  try {
-    return formatResortTime(isoTime, timezone, { weekday: "short", hour: "numeric" });
-  } catch {
-    return `${index}h`;
-  }
 }
 
 function formatElevationSpan(minM: number, maxM: number, unit: UnitSystem): string {
@@ -134,7 +109,7 @@ function AtmosphericTooltip({ active, payload, label, mode, unit }: AtmosphericT
   );
 }
 
-function AtmosphericChartCanvas({
+const AtmosphericChartCanvas = memo(function AtmosphericChartCanvas({
   data,
   mode,
   unit,
@@ -142,6 +117,8 @@ function AtmosphericChartCanvas({
   windUnit,
   freezingThreshold,
   windHoldThreshold,
+  tempDomain,
+  windDomain,
   summary,
 }: {
   data: AtmosphericDatum[];
@@ -151,6 +128,8 @@ function AtmosphericChartCanvas({
   windUnit: string;
   freezingThreshold: number;
   windHoldThreshold: number;
+  tempDomain: [number, number];
+  windDomain: [number, number];
   summary: string;
 }) {
   const {
@@ -209,20 +188,7 @@ function AtmosphericChartCanvas({
             axisLine={false}
             tickLine={false}
             width={48}
-            domain={[
-              Math.floor(
-                Math.min(
-                  ...data.map((d) => Math.min(d.temp, d.apparentTemp)),
-                  freezingThreshold,
-                ) - 4,
-              ),
-              Math.ceil(
-                Math.max(
-                  ...data.map((d) => Math.max(d.temp, d.apparentTemp)),
-                  freezingThreshold,
-                ) + 4,
-              ),
-            ]}
+            domain={tempDomain}
             tickFormatter={(v: number) => `${Math.round(v)}${tempUnit}`}
           />
         ) : (
@@ -232,13 +198,7 @@ function AtmosphericChartCanvas({
             axisLine={false}
             tickLine={false}
             width={56}
-            domain={[
-              0,
-              Math.max(
-                Math.ceil(Math.max(0, ...data.map((d) => d.windGust)) + 5),
-                windHoldThreshold + 6,
-              ),
-            ]}
+            domain={windDomain}
             tickFormatter={(v: number) => `${Math.round(v)} ${windUnit}`}
           />
         )}
@@ -335,6 +295,68 @@ function AtmosphericChartCanvas({
       )}
     </ChartScrub>
   );
+});
+
+function AtmosphericChartLegend({
+  mode,
+  unit,
+  tempUnit,
+  windUnit,
+  stats,
+}: {
+  mode: AtmosphericMode;
+  unit: UnitSystem;
+  tempUnit: string;
+  windUnit: string;
+  stats: AtmosphericStats;
+}) {
+  if (mode === "temp") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
+        <div className="flex flex-wrap items-center gap-5">
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
+            Air temperature ({tempUnit})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-powder" />
+            Wind chill ({tempUnit})
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-0.5 w-4 border-t border-dashed border-rose" />
+            Freezing ({unit === "imperial" ? "32°F" : "0°C"})
+          </span>
+        </div>
+        <span className="font-medium text-ink-secondary tabular-nums">
+          48h range: {formatTemp(stats.minTempC, unit)} to {formatTemp(stats.maxTempC, unit)}
+          {stats.snowLineCrossesBand && " • Snow line crosses elevation"}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
+      <div className="flex flex-wrap items-center gap-5">
+        <span className="inline-flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
+          Sustained wind ({windUnit})
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <span className="h-0.5 w-4 bg-amber" />
+          Ridge gusts ({windUnit})
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <span className="h-0.5 w-4 border-t border-dashed border-rose" />
+          Wind hold threshold ({unit === "imperial" ? "35 mph" : "56 kph"})
+        </span>
+      </div>
+      <span className="font-medium text-ink-secondary tabular-nums">
+        Peak 48h gust: {formatWind(stats.peakGustKph, unit)}
+        {stats.windHoldHours > 0 && ` • ${stats.windHoldHours}h above hold`}
+      </span>
+    </div>
+  );
 }
 
 export function AtmosphericChart({
@@ -353,50 +375,10 @@ export function AtmosphericChart({
   const freezingThreshold = unit === "imperial" ? 32 : 0;
   const windHoldThreshold = unit === "imperial" ? 35 : 56;
 
-  const { data, stats } = useMemo(() => {
-    const slice = band.hourly.slice(0, 48);
-    const points: AtmosphericDatum[] = slice.map((h, idx) => ({
-      label: formatHourAxisLabel(h.time, timezone, idx),
-      temp: roundMetric(unit === "imperial" ? cToF(h.tempC) : h.tempC, 1),
-      apparentTemp: roundMetric(unit === "imperial" ? cToF(h.apparentTempC) : h.apparentTempC, 1),
-      wind: roundMetric(unit === "imperial" ? kphToMph(h.windKph) : h.windKph, 1),
-      windGust: roundMetric(unit === "imperial" ? kphToMph(h.windGustKph) : h.windGustKph, 1),
-      rawTempC: h.tempC,
-      rawApparentTempC: h.apparentTempC,
-      rawWindKph: h.windKph,
-      rawWindGustKph: h.windGustKph,
-      freezingLevelM: h.freezingLevelM,
-      snowLineM: h.snowLineM,
-    }));
-
-    if (slice.length === 0) {
-      return {
-        data: points,
-        stats: {
-          minTempC: 0,
-          maxTempC: 0,
-          peakGustKph: 0,
-          minFreezeM: band.elevationM,
-          maxFreezeM: band.elevationM,
-          minSnowLineM: band.elevationM,
-          maxSnowLineM: band.elevationM,
-        },
-      };
-    }
-
-    return {
-      data: points,
-      stats: {
-        minTempC: Math.min(...slice.map((h) => h.tempC)),
-        maxTempC: Math.max(...slice.map((h) => h.tempC)),
-        peakGustKph: Math.max(...slice.map((h) => h.windGustKph)),
-        minFreezeM: Math.min(...slice.map((h) => h.freezingLevelM)),
-        maxFreezeM: Math.max(...slice.map((h) => h.freezingLevelM)),
-        minSnowLineM: Math.min(...slice.map((h) => h.snowLineM)),
-        maxSnowLineM: Math.max(...slice.map((h) => h.snowLineM)),
-      },
-    };
-  }, [band.elevationM, band.hourly, timezone, unit]);
+  const { data, stats, tempDomain, windDomain } = useMemo(
+    () => buildAtmosphericSeries(band.hourly, band.elevationM, timezone, unit),
+    [band.elevationM, band.hourly, timezone, unit],
+  );
 
   const text = useMemo(() => describeAtmosphere(data, mode, unit), [data, mode, unit]);
 
@@ -443,6 +425,8 @@ export function AtmosphericChart({
               windUnit={windUnit}
               freezingThreshold={freezingThreshold}
               windHoldThreshold={windHoldThreshold}
+              tempDomain={tempDomain}
+              windDomain={windDomain}
               summary={text.summary}
             />
           </Suspense>
@@ -451,49 +435,13 @@ export function AtmosphericChart({
         )}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-ink-muted">
-        {mode === "temp" ? (
-          <>
-            <div className="flex flex-wrap items-center gap-5">
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-glacier" />
-                Air temperature ({tempUnit})
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-0.5 w-4 border-t-2 border-dashed border-powder" />
-                Wind chill ({tempUnit})
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-0.5 w-4 border-t border-dashed border-rose" />
-                Freezing ({unit === "imperial" ? "32°F" : "0°C"})
-              </span>
-            </div>
-            <span className="font-medium text-ink-secondary tabular-nums">
-              48h range: {formatTemp(stats.minTempC, unit)} to {formatTemp(stats.maxTempC, unit)}
-            </span>
-          </>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-5">
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-xs bg-alpine" />
-                Sustained wind ({windUnit})
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-0.5 w-4 bg-amber" />
-                Ridge gusts ({windUnit})
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="h-0.5 w-4 border-t border-dashed border-rose" />
-                Wind hold threshold ({unit === "imperial" ? "35 mph" : "56 kph"})
-              </span>
-            </div>
-            <span className="font-medium text-ink-secondary tabular-nums">
-              Peak 48h gust: {formatWind(stats.peakGustKph, unit)}
-            </span>
-          </>
-        )}
-      </div>
+      <AtmosphericChartLegend
+        mode={mode}
+        unit={unit}
+        tempUnit={tempUnit}
+        windUnit={windUnit}
+        stats={stats}
+      />
 
       <ChartDataTable
         title={mode === "temp" ? "Temperature and wind chill" : "Wind and ridge gusts"}
