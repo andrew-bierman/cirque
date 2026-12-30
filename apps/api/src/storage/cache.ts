@@ -45,9 +45,10 @@ function extractR2Etag(
 function cancelUnusedR2Body(
   obj: { body?: { cancel?: () => Promise<unknown> } | null } | null | undefined,
 ): void {
-  const cancel = obj?.body?.cancel;
-  if (typeof cancel === "function") {
-    void Promise.resolve(cancel.call(obj.body)).catch(() => undefined);
+  const body = obj?.body;
+  const cancel = body?.cancel;
+  if (body && typeof cancel === "function") {
+    void Promise.resolve(cancel.call(body)).catch(() => undefined);
   }
 }
 
