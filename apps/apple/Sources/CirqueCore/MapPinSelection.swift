@@ -41,4 +41,26 @@ public enum MapPinSelection {
     ) -> Bool {
         !candidates.contains { $0.slug != selectedSlug && $0.snowCm != nil }
     }
+
+    /// Returns up to `limit` slugs with positive finite snowfall, ranked descending by snowfall
+    /// with deterministic slug tie-breaking.
+    public static func topStormSlugs(
+        candidates: [MapPinCandidate],
+        limit: Int = 3
+    ) -> [String] {
+        guard limit > 0 else { return [] }
+        let snowing = candidates.compactMap { candidate -> (slug: String, snowCm: Double)? in
+            guard let snowCm = candidate.snowCm, snowCm.isFinite, snowCm > 0 else { return nil }
+            return (candidate.slug, snowCm)
+        }
+        return snowing
+            .sorted { lhs, rhs in
+                if lhs.snowCm != rhs.snowCm {
+                    return lhs.snowCm > rhs.snowCm
+                }
+                return lhs.slug < rhs.slug
+            }
+            .prefix(limit)
+            .map(\.slug)
+    }
 }

@@ -59,4 +59,21 @@ struct MapPinSelectionTests {
         #expect(!MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: "alta"))
         #expect(!MapPinSelection.isSnowDataUnavailable(candidates: candidates, selectedSlug: nil))
     }
+
+    @Test("Top storm slugs rank positive finite snowfall descending with deterministic tie-breaking")
+    func topStormSlugsRanking() {
+        let mixed = [
+            MapPinCandidate(slug: "zero", snowCm: 0),
+            MapPinCandidate(slug: "nil-resort", snowCm: nil),
+            MapPinCandidate(slug: "nan-resort", snowCm: .nan),
+            MapPinCandidate(slug: "tie-b", snowCm: 35),
+            MapPinCandidate(slug: "tie-a", snowCm: 35),
+            MapPinCandidate(slug: "deepest", snowCm: 52),
+            MapPinCandidate(slug: "fourth", snowCm: 12)
+        ]
+
+        #expect(MapPinSelection.topStormSlugs(candidates: mixed, limit: 3) == ["deepest", "tie-a", "tie-b"])
+        #expect(MapPinSelection.topStormSlugs(candidates: mixed, limit: 0).isEmpty)
+        #expect(MapPinSelection.topStormSlugs(candidates: [MapPinCandidate(slug: "dry", snowCm: 0)]).isEmpty)
+    }
 }
