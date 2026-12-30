@@ -3,6 +3,7 @@ import type { SnowQuality, SnowRange } from "@cirque/contracts";
 export type UnitSystem = "imperial" | "metric";
 
 const UNIT_STORAGE_KEY = "cirque.unit-system";
+const ELEVATION_INTL_FORMAT = new Intl.NumberFormat("en-US");
 
 export function cmToIn(cm: number): number {
   return cm / 2.54;
@@ -146,12 +147,14 @@ export function formatWind(kph: number, unit: UnitSystem): string {
 export function formatElevation(m: number, unit: UnitSystem, exactFt?: number): string {
   if (unit === "imperial") {
     const ft = isMissingNumber(exactFt) ? (isMissingNumber(m) ? null : mToFt(m)) : exactFt;
-    return ft == null ? MISSING_VALUE_LABEL : `${Math.round(ft).toLocaleString("en-US")} ft`;
+    return ft == null
+      ? MISSING_VALUE_LABEL
+      : `${ELEVATION_INTL_FORMAT.format(Math.round(ft) || 0)} ft`;
   }
   if (isMissingNumber(m)) {
     return MISSING_VALUE_LABEL;
   }
-  return `${Math.round(m).toLocaleString("en-US")} m`;
+  return `${ELEVATION_INTL_FORMAT.format(Math.round(m) || 0)} m`;
 }
 
 export function formatSwe(mm: number, unit: UnitSystem): string {
