@@ -20,6 +20,10 @@ const CORRIDOR_MATCHERS: Record<string, RegExp> = {
 };
 
 const CSV_TOKEN_RE = /("(?:[^"]|"")*"|[^,]*)(,|$)/g;
+const LINE_SPLIT_RE = /\r?\n/;
+const TRAILING_COMMA_RE = /,$/;
+const OUTER_QUOTES_RE = /^"|"$/g;
+const ESCAPED_QUOTE_RE = /""/g;
 const ARCGIS_DATETIME_RE = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})\s+(AM|PM)$/i;
 const BOTH_DIRECTIONS_RE = /^(both|all|both directions)$/;
 const DIRECTIONAL_RE =
@@ -52,31 +56,46 @@ const asObject = (v: unknown): Row | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : undefined;
 
 function parseCsvLine(line: string): string[] {
+  // Fast path when no quoted fields exist (avoids regex + 3 string replacements per cell).
+  if (!line.includes('"')) {
+    return line.split(",");
+  }
   // The published bulletin includes quoted comma-separated county names.
   return (line.match(CSV_TOKEN_RE) ?? []).map((part) =>
-    part.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"'),
+    part
+      .replace(TRAILING_COMMA_RE, "")
+      .replace(OUTER_QUOTES_RE, "")
+      .replace(ESCAPED_QUOTE_RE, '"'),
   );
 }
 
 export function getUdotBulletinOrder(csv: string, corridor: Corridor): PublishedOrder | null {
-  const rows = csv.split(/\r?\n/).map(parseCsvLine);
-  const hasHeader = rows.some((row) =>
-    BULLETIN_HEADER_COLS.every((col, i) => normalize(row[col]) === BULLETIN_HEADER_NAMES[i]),
-  );
-  if (!hasHeader) {
-    return null;
-  }
-
+  const lines = csv.split(LINE_SPLIT_RE);
   const targetName = normalize(corridor.name);
   const targetRoadway = normalize(corridor.roadway);
+  let hasHeader = false;
   let matchedRow: string[] | undefined;
   let matchCount = 0;
-  for (const row of rows) {
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx]!;
+    if (!line) continue;
+    const row = parseCsvLine(line);
+    if (
+      !hasHeader &&
+      BULLETIN_HEADER_COLS.every((col, i) => normalize(row[col]) === BULLETIN_HEADER_NAMES[i])
+    ) {
+      hasHeader = true;
+      continue;
+    }
     if (normalize(row[1]) === targetName && normalize(row[2]) === targetRoadway) {
       matchCount++;
       if (matchCount > 1) return null;
       matchedRow = row;
     }
+  }
+  if (!hasHeader) {
+    return null;
   }
   const requires = normalize(matchedRow?.[6]);
   const type = matchedRow?.[7]?.trim();

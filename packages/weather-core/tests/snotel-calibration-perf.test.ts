@@ -72,4 +72,47 @@ describe("snotel & calibration hot-path invariants", () => {
     expect(profile.horizons.extended.active).toBe(true);
     expect(profile.horizons.extended.modelSkillMultipliers.noaa_nbm).toBeGreaterThan(1.0);
   });
+
+  test("withRecentReadingsOnly returns original reference when all stations are recent and filters stale ones", async () => {
+    const { withRecentReadingsOnly } = await import("../src/snotel");
+    const nowMs = Date.parse("2026-12-29T18:00:00Z");
+    const freshObs = {
+      resortSlug: "alta",
+      resortName: "Alta",
+      updatedAt: "2026-12-29T18:00:00Z",
+      stations: [
+        {
+          stationId: "766:UT:SNTL",
+          stationName: "Snowbird",
+          network: "SNOTEL" as const,
+          elevationM: 2938,
+          observedAt: "2026-12-29T17:00:00Z",
+          snowDepthCm: 140,
+          sweMm: 350,
+          snow24hCm: 15,
+          snow72hCm: 28,
+          tempC: -5,
+        },
+      ],
+    };
+    expect(withRecentReadingsOnly(freshObs, nowMs)).toBe(freshObs);
+
+    const mixedObs = {
+      ...freshObs,
+      stations: [
+        ...freshObs.stations,
+        {
+          ...freshObs.stations[0]!,
+          stationId: "999:UT:SNTL",
+          stationName: "Silent Station",
+          observedAt: "2026-12-27T10:00:00Z",
+        },
+      ],
+    };
+    const filtered = withRecentReadingsOnly(mixedObs, nowMs);
+    expect(filtered.stations).toHaveLength(1);
+    expect(filtered.unavailableStations).toEqual([
+      { stationId: "999:UT:SNTL", stationName: "Silent Station" },
+    ]);
+  });
 });

@@ -77,4 +77,31 @@ describe("travel-udot modular parsers", () => {
     expect(result.closures).toEqual([]);
     expect(result.alerts).toEqual([]);
   });
+
+  test("parses quoted and unquoted UDOT bulletin rows accurately via single-pass CSV fast path", async () => {
+    const { getUdotBulletinOrder } = await import("../src/services/travel-udot-parsers");
+    const csv = [
+      "County,Location Reference,Roadway,MP Start,MP End,Direction,Traction Devices Required,Restriction Type",
+      "\"Salt Lake, Summit\",Little Cottonwood Canyon,SR-210,0,14,Up/Down,Yes,4WD or Chains",
+      "Salt Lake,Big Cottonwood Canyon,SR-190,0,15,Both,No,None",
+    ].join("\n");
+
+    expect(getUdotBulletinOrder(csv, LCC)).toEqual({
+      devicesRequired: true,
+      type: "4WD or Chains",
+      direction: "Up/Down",
+    });
+    expect(
+      getUdotBulletinOrder(csv, {
+        id: "big-cottonwood-canyon",
+        name: "Big Cottonwood Canyon",
+        provider: "udot",
+        roadway: "SR-190",
+      }),
+    ).toEqual({
+      devicesRequired: false,
+      type: "None",
+      direction: "Both",
+    });
+  });
 });
