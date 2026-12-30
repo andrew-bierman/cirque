@@ -1,6 +1,8 @@
 package com.biermancollective.cirque.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,6 +42,10 @@ import com.biermancollective.cirque.model.TrackRecordResponse
 import com.biermancollective.cirque.model.TrackRecordTruth
 import com.biermancollective.cirque.util.CalendarDay
 import com.biermancollective.cirque.util.CirqueUnits
+import com.biermancollective.cirque.util.TrackRecordDayAnalysis
+import com.biermancollective.cirque.util.TrackRecordOutcome
+import com.biermancollective.cirque.util.TrackRecordStats
+import com.biermancollective.cirque.util.TrackRecordSummary
 import com.biermancollective.cirque.util.UnitSystem
 
 /** Keeps a trace of snow from filling the whole width in a dry spell. */
@@ -96,11 +109,20 @@ private fun Note(text: String) {
 
 @Composable
 private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSystem) {
+    val summary = remember(record.days) { TrackRecordStats.summarize(record.days) }
+    var selectedDate by rememberSaveable(record.resortSlug) { mutableStateOf<String?>(null) }
+    val inspected = remember(summary, selectedDate) {
+        if (selectedDate == null) null else summary?.days?.firstOrNull { it.day.date == selectedDate }
+    }
+
     Text(
         text = record.headline,
         style = MaterialTheme.typography.bodyMedium,
         fontWeight = FontWeight.Medium,
     )
+    if (summary != null) {
+        TrackRecordSummaryRow(summary = summary, unitSystem = unitSystem)
+    }
     if (record.days.isNotEmpty()) {
         val rangeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         val expectedColor = MaterialTheme.colorScheme.primary
@@ -113,41 +135,175 @@ private fun TrackRecordContent(record: TrackRecordResponse, unitSystem: UnitSyst
             LegendItem(record.truth.observedLabel) { drawDiamond(observedColor, center.x) }
         }
         record.days.forEach { day ->
-            val summary = trackRecordDaySummary(day, record.truth, unitSystem)
-            Row(
+            val isSelected = day.date == inspected?.day?.date
+            val daySummary = trackRecordDaySummary(day, record.truth, unitSystem)
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clearAndSetSemantics { contentDescription = summary },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .clickable { selectedDate = if (isSelected) null else day.date }
+                    .clearAndSetSemantics {
+                        contentDescription = daySummary
+                        selected = isSelected
+                    },
+                shape = MaterialTheme.shapes.small,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    Color.Transparent
+                },
             ) {
-                Text(
-                    text = CalendarDay.label(day.date),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.widthIn(min = 80.dp),
-                )
-                Canvas(
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(12.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    fun x(cm: Double) = (cm / scaleCm).toFloat() * size.width
-                    drawRange(rangeColor, x(day.p10Cm), x(day.p90Cm))
-                    drawCircle(expectedColor, 3.dp.toPx(), Offset(x(day.p50Cm), center.y))
-                    drawDiamond(observedColor, x(day.observedCm))
+                    Text(
+                        text = CalendarDay.label(day.date),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.widthIn(min = 80.dp),
+                    )
+                    Canvas(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(12.dp),
+                    ) {
+                        fun x(cm: Double) = (cm / scaleCm).toFloat() * size.width
+                        drawRange(rangeColor, x(day.p10Cm), x(day.p90Cm))
+                        drawCircle(expectedColor, 3.dp.toPx(), Offset(x(day.p50Cm), center.y))
+                        drawDiamond(observedColor, x(day.observedCm))
+                    }
+                    Text(
+                        text = CirqueUnits.formatSnow(day.observedCm, unitSystem),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(min = 52.dp),
+                    )
                 }
-                Text(
-                    text = CirqueUnits.formatSnow(day.observedCm, unitSystem),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.widthIn(min = 52.dp),
-                )
             }
+        }
+        if (inspected != null) {
+            TrackRecordDayInspector(
+                analysis = inspected,
+                truth = record.truth,
+                unitSystem = unitSystem,
+            )
         }
     }
     Note(record.truthNote)
+}
+
+@Composable
+private fun TrackRecordSummaryRow(
+    summary: TrackRecordSummary,
+    unitSystem: UnitSystem,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("track_record_summary_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SummaryStatChip(
+            label = "In Range",
+            value = "${summary.hitRatePct}% (${summary.inRangeDays}/${summary.totalDays})",
+            modifier = Modifier.weight(1f),
+        )
+        SummaryStatChip(
+            label = "Avg Miss",
+            value = CirqueUnits.formatSnow(summary.maeCm, unitSystem),
+            modifier = Modifier.weight(1f),
+        )
+        SummaryStatChip(
+            label = "Bias",
+            value = summary.bias.label,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun SummaryStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackRecordDayInspector(
+    analysis: TrackRecordDayAnalysis,
+    truth: TrackRecordTruth,
+    unitSystem: UnitSystem,
+) {
+    val day = analysis.day
+    val outcomeColor = when (analysis.outcome) {
+        TrackRecordOutcome.IN_RANGE -> MaterialTheme.colorScheme.primary
+        TrackRecordOutcome.ABOVE_RANGE -> MaterialTheme.colorScheme.tertiary
+        TrackRecordOutcome.BELOW_RANGE -> MaterialTheme.colorScheme.error
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("track_record_day_inspector"),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = CalendarDay.label(day.date),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = analysis.outcome.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = outcomeColor,
+                )
+            }
+            Text(
+                text = "Forecast ${CirqueUnits.formatSnow(day.p10Cm, unitSystem)}–${CirqueUnits.formatSnow(day.p90Cm, unitSystem)} (p50 ${CirqueUnits.formatSnow(day.p50Cm, unitSystem)})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${truth.observedLabel}: ${CirqueUnits.formatSnow(day.observedCm, unitSystem)} (${TrackRecordStats.formatSignedDelta(analysis.deltaCm, unitSystem)} vs p50)",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
 }
 
 @Composable
