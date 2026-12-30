@@ -294,6 +294,15 @@ const memoryLastForecasts = new Map<string, MemoryEntry<ForecastResponse>>();
 const memoryForecastFailures = new Map<string, MemoryEntry<true>>();
 const memoryObservationsCache = new Map<string, MemoryEntry<ObservationsResponse>>();
 const memoryAlertsCache = new Map<string, MemoryEntry<AlertsResponse>>();
+let forecastCacheGeneration = 0;
+
+/**
+ * Returns a monotonic counter incremented whenever forecast cache entries are written
+ * or cleared so derived multi-resort caches (compare/dashboard) stay coherent with L1.
+ */
+export function getForecastCacheGeneration(): number {
+  return forecastCacheGeneration;
+}
 
 export function warnStorageFailure(
   operation: string,
@@ -330,6 +339,7 @@ export function buildCacheUrl(kind: (typeof CACHE_KINDS)[number], slug: string):
 }
 
 export function clearInMemoryCaches(): void {
+  forecastCacheGeneration += 1;
   memoryForecastCache.clear();
   memoryLastForecasts.clear();
   memoryForecastFailures.clear();
@@ -389,6 +399,9 @@ export async function getCachedForecast(
                   : undefined;
               const r2Etag = parseHeaderR2Etag(match);
               markImmutableJsonPayload(hitValue, serialized);
+              if (!mem || mem.value !== hitValue) {
+                forecastCacheGeneration += 1;
+              }
               setBoundedMemoryEntry(
                 memoryForecastCache,
                 slug,
@@ -450,6 +463,7 @@ export async function getCachedForecast(
           const hitValue = withCacheStatus(stored.forecast, "hit");
           const serialized = JSON.stringify(hitValue);
           markImmutableJsonPayload(hitValue, serialized);
+          forecastCacheGeneration += 1;
           setBoundedMemoryEntry(
             memoryForecastCache,
             slug,
@@ -634,6 +648,7 @@ export async function putCachedForecast(
     l1ExpiresAt: writeR2 ? Math.min(expiresAt, now + MEMORY_L1_TTL_MS) : expiresAt,
     serialized: serializedHit,
   };
+  forecastCacheGeneration += 1;
   setBoundedMemoryEntry(memoryForecastCache, slug, memEntry, now, MAX_MEMORY_FORECAST_ENTRIES);
 
   const serializedForR2 =

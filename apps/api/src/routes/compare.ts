@@ -1,5 +1,6 @@
 import {
   type CompareResortItem,
+  type ForecastResponse,
   RESORTS_CATALOG,
   type Resort,
   UNAVAILABLE_SLUGS_HEADER,
@@ -10,9 +11,13 @@ import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { forecastToCompareItem } from "../pipeline/forecast";
 import { getOrFetchForecast } from "../pipeline/service";
-import { getCachedForecast } from "../storage/cache";
+import { getCachedForecast, getForecastCacheGeneration } from "../storage/cache";
 import type { Env, RuntimeDeps } from "../types";
-import { errorResponse, respondWithConditionalJson } from "./http-cache";
+import {
+  errorResponse,
+  markImmutableJsonPayload,
+  respondWithConditionalJson,
+} from "./http-cache";
 import { getRequestRuntime, getWaitUntil } from "./runtime";
 
 export const MAX_COMPARE_SLUGS = 15;
@@ -28,10 +33,36 @@ const DEFAULT_FEATURED_RESORTS: Resort[] = RESORTS_CATALOG.filter((r) => r.featu
 );
 
 const DEFAULT_COMPARE_ENV_SCOPE = {};
+const COMPARE_L1_CACHE_TTL_MS = 30_000;
+const MAX_COMPARE_L1_CACHE_ENTRIES = 64;
+const MAX_COMPARE_ORDERINGS_PER_ENTRY = 8;
+
+interface CompareCacheEntry {
+  value: CompareForecasts;
+  expiresAt: number;
+  generation: number;
+  orderedPayloads: Map<string, CompareResortItem[]>;
+}
+
+const compareItemByForecast = new WeakMap<ForecastResponse, CompareResortItem>();
 const inFlightCompareRequests = new WeakMap<
   object,
   WeakMap<object, Map<string, Promise<CompareForecasts>>>
 >();
+const compareResponseCache = new WeakMap<
+  object,
+  WeakMap<object, Map<string, CompareCacheEntry>>
+>();
+
+function toCachedCompareItem(forecast: ForecastResponse, resort: Resort): CompareResortItem {
+  const cached = compareItemByForecast.get(forecast);
+  if (cached && cached.slug === resort.slug) {
+    return cached;
+  }
+  const item = forecastToCompareItem(forecast, resort);
+  compareItemByForecast.set(forecast, item);
+  return item;
+}
 
 function getCompareFlightMap(
   fetchScope: object,
@@ -48,6 +79,70 @@ function getCompareFlightMap(
     byEnv.set(envScope, byKey);
   }
   return byKey;
+}
+
+function getCompareCacheMap(
+  fetchScope: object,
+  envScope: object,
+): Map<string, CompareCacheEntry> {
+  let byEnv = compareResponseCache.get(fetchScope);
+  if (!byEnv) {
+    byEnv = new WeakMap();
+    compareResponseCache.set(fetchScope, byEnv);
+  }
+  let byKey = byEnv.get(envScope);
+  if (!byKey) {
+    byKey = new Map();
+    byEnv.set(envScope, byKey);
+  }
+  return byKey;
+}
+
+function setBoundedCompareCacheEntry(
+  cache: Map<string, CompareCacheEntry>,
+  key: string,
+  entry: CompareCacheEntry,
+  now: number,
+  currentGen: number,
+): void {
+  cache.delete(key);
+  if (cache.size >= MAX_COMPARE_L1_CACHE_ENTRIES) {
+    for (const [k, existing] of cache) {
+      if (existing.expiresAt <= now || existing.generation !== currentGen) {
+        cache.delete(k);
+      }
+    }
+    while (cache.size >= MAX_COMPARE_L1_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
+}
+
+function getOrBuildOrderedPayload(
+  entry: CompareCacheEntry,
+  orderedKey: string,
+  resorts: readonly Resort[],
+  preserveOrder: boolean,
+): CompareResortItem[] {
+  const existing = entry.orderedPayloads.get(orderedKey);
+  if (existing) {
+    return existing;
+  }
+  const ordered = preserveOrder
+    ? reorderCompareItems(entry.value.items, resorts)
+    : entry.value.items;
+  markImmutableJsonPayload(ordered);
+  if (entry.orderedPayloads.size >= MAX_COMPARE_ORDERINGS_PER_ENTRY) {
+    const oldestKey = entry.orderedPayloads.keys().next().value;
+    if (oldestKey !== undefined) {
+      entry.orderedPayloads.delete(oldestKey);
+    }
+  }
+  entry.orderedPayloads.set(orderedKey, ordered);
+  return ordered;
 }
 
 async function mapWithConcurrency<T, R>(
@@ -145,7 +240,7 @@ export async function fetchCompareForecasts(
         waitUntil: options?.waitUntil,
         edgeModelsByCountry,
       });
-      return forecastToCompareItem(forecast, resort);
+      return toCachedCompareItem(forecast, resort);
     } catch (error) {
       if (error instanceof ForecastUnavailableError) return error;
       throw error;
@@ -170,7 +265,7 @@ export async function fetchCompareForecasts(
         waitUntil: options?.waitUntil,
       });
       if (cached) {
-        results[index] = forecastToCompareItem(cached, resort);
+        results[index] = toCachedCompareItem(cached, resort);
       } else {
         misses.push({ resort, index });
       }
@@ -262,6 +357,7 @@ export function createCompareRouter(deps?: RuntimeDeps) {
 
       // Canonical sorted slug key lets concurrent requests for the same resort set in different
       // orderings coalesce into one fan-out while preserving each caller's requested item order.
+      const orderedSlugsKey = resolved ? resorts.map((r) => r.slug).join(",") : "*";
       const canonicalSlugsKey = resolved
         ? resorts
             .map((r) => r.slug)
@@ -270,29 +366,73 @@ export function createCompareRouter(deps?: RuntimeDeps) {
         : "*";
       const fetchScope = deps?.fetchFn ?? fetch;
       const envScope = env.FORECAST_BUCKET ?? env.DB ?? DEFAULT_COMPARE_ENV_SCOPE;
-      const flightMap = getCompareFlightMap(fetchScope, envScope);
-      let flight = flightMap.get(canonicalSlugsKey);
-      if (!flight) {
-        // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
-        const computePromise = fetchCompareForecasts(resorts, env, {
-          refresh: false,
-          fetchFn: deps?.fetchFn,
-          waitUntil: getWaitUntil(),
-        }).finally(() => {
-          if (flightMap.get(canonicalSlugsKey) === computePromise) {
-            flightMap.delete(canonicalSlugsKey);
-          }
-        });
-        flightMap.set(canonicalSlugsKey, computePromise);
-        flight = computePromise;
+      const cacheMap = getCompareCacheMap(fetchScope, envScope);
+      const currentGen = getForecastCacheGeneration();
+      const now = Date.now();
+      const cachedEntry = cacheMap.get(canonicalSlugsKey);
+      let resolvedEntry: CompareCacheEntry | undefined;
+      let compareResult: CompareForecasts;
+
+      if (cachedEntry) {
+        if (cachedEntry.expiresAt > now && cachedEntry.generation === currentGen) {
+          cacheMap.delete(canonicalSlugsKey);
+          cacheMap.set(canonicalSlugsKey, cachedEntry);
+          resolvedEntry = cachedEntry;
+          compareResult = cachedEntry.value;
+        } else {
+          cacheMap.delete(canonicalSlugsKey);
+        }
+      }
+
+      if (!resolvedEntry) {
+        const flightMap = getCompareFlightMap(fetchScope, envScope);
+        let flight = flightMap.get(canonicalSlugsKey);
+        if (!flight) {
+          // Multi-resort fan-out routes always read through cache to prevent unauthenticated ?refresh=true DoS amplification.
+          const computePromise = fetchCompareForecasts(resorts, env, {
+            refresh: false,
+            fetchFn: deps?.fetchFn,
+            waitUntil: getWaitUntil(),
+          }).finally(() => {
+            if (flightMap.get(canonicalSlugsKey) === computePromise) {
+              flightMap.delete(canonicalSlugsKey);
+            }
+          });
+          flightMap.set(canonicalSlugsKey, computePromise);
+          flight = computePromise;
+        }
+
+        compareResult = await flight;
+        const postGen = getForecastCacheGeneration();
+        if (compareResult.complete) {
+          const completedAt = Date.now();
+          const freshEntry: CompareCacheEntry = {
+            value: compareResult,
+            expiresAt: completedAt + COMPARE_L1_CACHE_TTL_MS,
+            generation: postGen,
+            orderedPayloads: new Map(),
+          };
+          setBoundedCompareCacheEntry(
+            cacheMap,
+            canonicalSlugsKey,
+            freshEntry,
+            completedAt,
+            postGen,
+          );
+          resolvedEntry = freshEntry;
+        }
       }
 
       const {
         items: rawItems,
         unavailableSlugs: failedSlugs,
         complete: forecastsComplete,
-      } = await flight;
-      const items = resolved ? reorderCompareItems(rawItems, resorts) : rawItems;
+      } = compareResult!;
+      const items = resolvedEntry
+        ? getOrBuildOrderedPayload(resolvedEntry, orderedSlugsKey, resorts, Boolean(resolved))
+        : resolved
+          ? reorderCompareItems(rawItems, resorts)
+          : rawItems;
       const unknownSlugs = resolved?.unknown ?? [];
       const unavailableSlugs =
         unknownSlugs.length === 0
