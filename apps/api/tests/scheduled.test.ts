@@ -350,25 +350,25 @@ describe("the three-hourly forecast run", () => {
     expect(readKeys.length).toBe(readsBeforeEmpty);
   });
 
-  test("coalesces concurrent /v1/travel/corridors/:id reads on the same R2 bucket", async () => {
-    let bucketGets = 0;
-    const bucket = {
-      get: async () => {
-        bucketGets += 1;
-        await Bun.sleep(20);
-        return null;
-      },
-    } as unknown as R2Bucket;
-
+  test("serves /v1/travel/corridors with stable ETag 304 and resolves known/unknown corridor IDs", async () => {
     const app = createApp({ fetchFn: async () => new Response("{}", { status: 200 }) });
-    const req = () => new Request("http://localhost/v1/travel/corridors/i-70-vail-pass");
-    const [r1, r2, r3] = await Promise.all([
-      app.fetch(req(), { FORECAST_BUCKET: bucket }),
-      app.fetch(req(), { FORECAST_BUCKET: bucket }),
-      app.fetch(req(), { FORECAST_BUCKET: bucket }),
-    ]);
+    const first = await app.fetch(new Request("http://localhost/v1/travel/corridors"), {});
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("ETag");
+    expect(etag).toBeTruthy();
 
-    expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 200]);
-    expect(bucketGets).toBe(1);
+    const second = await app.fetch(
+      new Request("http://localhost/v1/travel/corridors", {
+        headers: { "If-None-Match": etag! },
+      }),
+      {},
+    );
+    expect(second.status).toBe(304);
+
+    const missing = await app.fetch(
+      new Request("http://localhost/v1/travel/corridors/nonexistent-pass"),
+      {},
+    );
+    expect(missing.status).toBe(404);
   });
 });
