@@ -68,12 +68,14 @@ function awdbUtcOffset(stationId: string): string {
   return stationId.split(":")[1]?.toUpperCase() === "AK" ? "-09:00" : "-08:00";
 }
 
+const AWDB_ZONE_SUFFIX_RE = /[+-]\d{2}:?\d{2}$/;
+
 function parseAwdbTimestampMs(rawDate: unknown, utcOffset: string): number {
   if (typeof rawDate !== "string" || !rawDate) return Number.NaN;
   let normalized = rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T");
   if (!normalized.includes("T")) normalized = `${normalized}T00:00`;
   const withZone =
-    normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)
+    normalized.endsWith("Z") || AWDB_ZONE_SUFFIX_RE.test(normalized)
       ? normalized
       : `${normalized}${utcOffset}`;
   return Date.parse(withZone);
@@ -118,6 +120,8 @@ function extractValidSeries(
   if (!series?.values?.length) return [];
   const unit = series.stationElement?.storedUnitCode ?? series.stationElement?.originalUnitCode;
   const out: SnotelTimestampedValue[] = [];
+  let prevTimestampMs = Number.NEGATIVE_INFINITY;
+  let isSorted = true;
   for (const pt of series.values) {
     if (!pt || pt.value === null || !Number.isFinite(pt.value) || pt.value <= -99) continue;
     const timestampMs = parseAwdbTimestampMs(pt.date, utcOffset);
@@ -125,30 +129,66 @@ function extractValidSeries(
     const converted = converter(pt.value, unit);
     if (!Number.isFinite(converted) || Math.abs(converted) > MAX_READING_MAGNITUDE) continue;
     if (converted < minValidValue) continue;
+    if (timestampMs < prevTimestampMs) {
+      isSorted = false;
+    }
+    prevTimestampMs = timestampMs;
     out.push({ timestampMs, value: converted });
   }
-  out.sort((a, b) => a.timestampMs - b.timestampMs);
+  if (!isSorted) {
+    out.sort((a, b) => a.timestampMs - b.timestampMs);
+  }
   return out;
 }
 
 /**
- * Finds the point in a timestamp-sorted series closest to `targetMs` within `maxOffsetMs`.
+ * Finds the point in a timestamp-sorted series closest to `targetMs` within `maxOffsetMs`
+ * using O(log N) binary search while preserving first-match tie-breaking.
  */
 export function findNearestSeriesValue(
   series: SnotelTimestampedValue[],
   targetMs: number,
   maxOffsetMs = DEFAULT_BOUNDARY_TOLERANCE_MS,
 ): SnotelTimestampedValue | null {
-  if (series.length === 0 || !Number.isFinite(targetMs)) return null;
-  let best: SnotelTimestampedValue | null = null;
-  let bestDiff = Number.POSITIVE_INFINITY;
-  for (const pt of series) {
-    const diff = Math.abs(pt.timestampMs - targetMs);
-    if (diff <= maxOffsetMs && diff < bestDiff) {
-      best = pt;
-      bestDiff = diff;
+  const n = series.length;
+  if (n === 0 || !Number.isFinite(targetMs) || maxOffsetMs < 0) return null;
+
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (series[mid]!.timestampMs < targetMs) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
   }
+
+  let best: SnotelTimestampedValue | null = null;
+  let bestDiff = Number.POSITIVE_INFINITY;
+
+  if (lo > 0) {
+    let leftIdx = lo - 1;
+    const leftTs = series[leftIdx]!.timestampMs;
+    while (leftIdx > 0 && series[leftIdx - 1]!.timestampMs === leftTs) {
+      leftIdx--;
+    }
+    const leftPt = series[leftIdx]!;
+    const leftDiff = targetMs - leftPt.timestampMs;
+    if (leftDiff <= maxOffsetMs) {
+      best = leftPt;
+      bestDiff = leftDiff;
+    }
+  }
+
+  if (lo < n) {
+    const rightPt = series[lo]!;
+    const rightDiff = rightPt.timestampMs - targetMs;
+    if (rightDiff <= maxOffsetMs && rightDiff < bestDiff) {
+      best = rightPt;
+    }
+  }
+
   return best;
 }
 
@@ -293,6 +333,34 @@ export function withRecentReadingsOnly(
   };
 }
 
+function indexStationElements(
+  data: Array<AwdbElementSeries | null> | undefined,
+): Map<string, AwdbElementSeries> {
+  const byCode = new Map<string, AwdbElementSeries>();
+  if (!data) return byCode;
+  for (const entry of data) {
+    const code = entry?.stationElement?.elementCode?.toUpperCase();
+    if (code && !byCode.has(code)) {
+      byCode.set(code, entry!);
+    }
+  }
+  return byCode;
+}
+
+function indexAwdbStations(
+  raw: Array<AwdbStationPayload | null> | null,
+): Map<string, AwdbStationPayload> {
+  const byTriplet = new Map<string, AwdbStationPayload>();
+  if (!raw) return byTriplet;
+  for (const item of raw) {
+    const triplet = item?.stationTriplet?.toUpperCase();
+    if (triplet && !byTriplet.has(triplet)) {
+      byTriplet.set(triplet, item!);
+    }
+  }
+  return byTriplet;
+}
+
 function parseStationPayload(
   station: StationRef,
   payload: AwdbStationPayload | undefined,
@@ -300,15 +368,13 @@ function parseStationPayload(
 ): SnotelObservation | null {
   if (!payload?.data?.length) return null;
 
-  const findSeries = (code: string): AwdbElementSeries | undefined =>
-    payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ?? undefined;
-
+  const elements = indexStationElements(payload.data);
   const offset = awdbUtcOffset(station.stationId);
   const snwd = despikeSnowDepthSeries(
-    extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset),
+    extractValidSeries(elements.get("SNWD"), convertSnowDepthToCm, 0, offset),
   );
-  const wteq = extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset);
-  const tobs = extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset);
+  const wteq = extractValidSeries(elements.get("WTEQ"), convertSweToMm, 0, offset);
+  const tobs = extractValidSeries(elements.get("TOBS"), convertTempToC, -60, offset);
 
   const latestDepth = snwd[snwd.length - 1];
   if (!latestDepth || nowMs - latestDepth.timestampMs > MAX_READING_AGE_MS) return null;
@@ -409,23 +475,19 @@ export async function fetchSnotelHourlySeries(
   const fetchFn: FetcherLike = options.fetchFn ?? fetch;
   try {
     const raw = await fetchAwdbPayload(snotelStations, options.beginDate, options.endDate, fetchFn);
+    const stationsByTriplet = indexAwdbStations(raw);
     const out: SnotelStationHourlySeries[] = [];
     for (const station of snotelStations) {
-      const payload = raw.find(
-        (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
-      );
+      const payload = stationsByTriplet.get(station.stationId.toUpperCase());
       if (!payload?.data?.length) continue;
 
-      const findSeries = (code: string): AwdbElementSeries | undefined =>
-        payload.data?.find((d) => d?.stationElement?.elementCode?.toUpperCase() === code) ??
-        undefined;
-
+      const elements = indexStationElements(payload.data);
       const offset = awdbUtcOffset(station.stationId);
       out.push({
         station,
-        snwdCm: extractValidSeries(findSeries("SNWD"), convertSnowDepthToCm, 0, offset),
-        wteqMm: extractValidSeries(findSeries("WTEQ"), convertSweToMm, 0, offset),
-        tobsC: extractValidSeries(findSeries("TOBS"), convertTempToC, -60, offset),
+        snwdCm: extractValidSeries(elements.get("SNWD"), convertSnowDepthToCm, 0, offset),
+        wteqMm: extractValidSeries(elements.get("WTEQ"), convertSweToMm, 0, offset),
+        tobsC: extractValidSeries(elements.get("TOBS"), convertTempToC, -60, offset),
       });
     }
     return out;
@@ -457,13 +519,12 @@ export async function fetchResortObservations(
     }
   }
 
+  const stationsByTriplet = indexAwdbStations(raw);
   const stations: SnotelObservation[] = [];
   const unavailableStations: UnavailableStation[] = [];
   for (const station of snotelStations) {
-    const payload = raw?.find(
-      (item) => item?.stationTriplet?.toUpperCase() === station.stationId.toUpperCase(),
-    );
-    const parsed = parseStationPayload(station, payload ?? undefined, now.getTime());
+    const payload = stationsByTriplet.get(station.stationId.toUpperCase());
+    const parsed = parseStationPayload(station, payload, now.getTime());
     if (parsed) {
       stations.push(parsed);
     } else {
