@@ -23,7 +23,8 @@ export interface TrackRecordStats {
 }
 
 function round1(value: number): number {
-  return Math.round(value * 10) / 10;
+  const scaled = Math.round(Math.abs(value) * 10) / 10;
+  return value < 0 && scaled > 0 ? -scaled : scaled;
 }
 
 export function classifyTrackRecordDay(day: TrackRecordDay): TrackRecordIntervalStatus {
