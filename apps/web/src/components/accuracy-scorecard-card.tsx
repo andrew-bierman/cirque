@@ -7,8 +7,9 @@ import { cn } from "@/lib/utils";
 import type { ModelMetric } from "@cirque/contracts";
 import { flexRender } from "@tanstack/react-table";
 import type { LegacyRow, LegacyTable } from "@tanstack/react-table/legacy";
+import { memo } from "react";
 
-export function AccuracyScorecardCard({
+export const AccuracyScorecardCard = memo(function AccuracyScorecardCard({
   table,
   rows,
   unit,
@@ -138,4 +139,4 @@ export function AccuracyScorecardCard({
       </CardContent>
     </Card>
   );
-}
+});

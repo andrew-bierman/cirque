@@ -58,6 +58,7 @@ const SORT_OPTIONS: ReadonlyArray<{ key: DashboardSortKey; label: string }> = [
   { key: "snow7d", label: "7d" },
   { key: "powderScore", label: "Score" },
 ];
+const EMPTY_UNAVAILABLE_RESORTS: Resort[] = [];
 
 function DashboardRankingsErrorCard({
   errorMessage,
@@ -345,9 +346,13 @@ export function DashboardView({
 
   const effectiveDefaultToDashboard = isHydrated ? defaultToDashboard : false;
 
-  const handleToggleDefaultToDashboard = () => {
-    setDefaultToDashboard(!effectiveDefaultToDashboard);
-  };
+  const handleToggleDefaultToDashboard = useCallback(() => {
+    setDefaultToDashboard((prev) => !prev);
+  }, [setDefaultToDashboard]);
+
+  const handleToggleStormsOnly = useCallback(() => {
+    setStormsOnly((prev) => !prev);
+  }, []);
 
   const featuredSlugs = useMemo(() => {
     return new Set(resorts.filter((r) => r.featured).map((r) => r.slug));
@@ -407,6 +412,10 @@ export function DashboardView({
     () => sortDashboardResorts(filterDashboardResorts(scopedItems, filterCriteria), sortBy),
     [filterCriteria, scopedItems, sortBy],
   );
+  const scopedUnavailableResorts = useMemo(
+    () => (activeFilters ? EMPTY_UNAVAILABLE_RESORTS : unavailableResorts.filter(isInScope)),
+    [activeFilters, isInScope, unavailableResorts],
+  );
 
   const handleResetFilters = useCallback(() => {
     setFilterQuery("");
@@ -450,7 +459,7 @@ export function DashboardView({
             continentFilter={continentFilter}
             onContinentFilterChange={setContinentFilter}
             stormsOnly={stormsOnly}
-            onToggleStormsOnly={() => setStormsOnly((prev) => !prev)}
+            onToggleStormsOnly={handleToggleStormsOnly}
             activeStormCount={activeStormCount}
             scopedTotalCount={scopedItems.length}
             hasActiveFilters={activeFilters}
@@ -459,7 +468,7 @@ export function DashboardView({
             allCount={effectiveCompareItems.length + unavailableResorts.length}
             savedCount={savedCuratedSlugs.size}
             rankedItems={rankedItems}
-            unavailableResorts={activeFilters ? [] : unavailableResorts.filter(isInScope)}
+            unavailableResorts={scopedUnavailableResorts}
             now={now}
             savedCuratedSlugs={savedCuratedSlugs}
             selectedSlug={selectedSlug}

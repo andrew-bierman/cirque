@@ -3,6 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import {
+  buildResortNameBySlug,
+  findUncheckedUnavailableNames,
+} from "@/lib/accuracy-chart-metrics";
+import {
   POWDER_ALERT_PRESETS,
   findMatchingPowderPreset,
   previewPowderAlertMatches,
@@ -24,7 +28,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useAtom } from "jotai";
 import { BellRing, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, memo, useMemo, useState } from "react";
 
 const LIMIT_MESSAGE_ID = "powder-alerts-limit";
 const NO_RULES: PowderAlertRule[] = [];
@@ -166,7 +170,7 @@ function AddPowderAlertForm({
   );
 }
 
-export function PowderAlertsCard({
+export const PowderAlertsCard = memo(function PowderAlertsCard({
   resorts,
   items,
   unavailableResorts,
@@ -184,13 +188,11 @@ export function PowderAlertsCard({
   const rules = useIsHydrated() ? storedRules : NO_RULES;
   const isAtLimit = rules.length >= MAX_POWDER_ALERT_RULES;
   const matches = useMemo(() => evaluatePowderAlerts(items, rules), [items, rules]);
-
-  const enabledRules = rules.filter(({ isEnabled }) => isEnabled);
-  const uncheckedNames = unavailableResorts
-    .filter(({ slug }) =>
-      enabledRules.some(({ resortSlug }) => resortSlug === null || resortSlug === slug),
-    )
-    .map(({ name }) => name);
+  const resortNameBySlug = useMemo(() => buildResortNameBySlug(resorts), [resorts]);
+  const uncheckedNames = useMemo(
+    () => findUncheckedUnavailableNames(unavailableResorts, rules),
+    [rules, unavailableResorts],
+  );
 
   return (
     <Card data-testid="powder-alerts-card">
@@ -291,8 +293,7 @@ export function PowderAlertsCard({
                 const name =
                   rule.resortSlug === null
                     ? "Any tracked resort"
-                    : (resorts.find((resort) => resort.slug === rule.resortSlug)?.name ??
-                      rule.resortSlug);
+                    : (resortNameBySlug.get(rule.resortSlug) ?? rule.resortSlug);
                 const thresholds = `≥ ${formatSnow(rule.minSnow24hCm, unit)} / 24h · score ≥ ${rule.minPowderScore.toFixed(1)}`;
                 return (
                   <li key={rule.id} className="flex items-center justify-between gap-3">
@@ -338,4 +339,4 @@ export function PowderAlertsCard({
       </CardContent>
     </Card>
   );
-}
+});

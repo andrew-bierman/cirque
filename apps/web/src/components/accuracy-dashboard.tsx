@@ -1,13 +1,20 @@
 import { AccuracyScorecardCard } from "@/components/accuracy-scorecard-card";
+import { ChartDataTable } from "@/components/chart-data-table";
+import { ChartScrub } from "@/components/chart-scrub";
 import { HistoricalStormReplayCard } from "@/components/historical-storm-replay";
 import { MlHoldoutLeaderboard } from "@/components/ml-holdout-leaderboard";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadRecharts } from "@/lib/recharts-loader";
+import {
+  type HorizonMaeDatum,
+  buildHorizonMaeScrubPoints,
+  buildHorizonMaeSeries,
+  describeHorizonMae,
+} from "@/lib/accuracy-chart-metrics";
+import { loadRecharts, useDeferredRecharts } from "@/lib/recharts-loader";
 import {
   type UnitSystem,
-  cmToIn,
   formatBiasCm,
   formatErrorCm,
   formatSignedPercent,
@@ -24,7 +31,7 @@ import {
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
-import { Suspense, use, useMemo, useState } from "react";
+import { Suspense, memo, use, useMemo, useRef, useState } from "react";
 
 export interface AccuracyDashboardProps {
   scorecard?: AccuracyScorecard;
@@ -32,7 +39,96 @@ export interface AccuracyDashboardProps {
   unit: UnitSystem;
 }
 
+interface AccuracyTableMeta {
+  unit: UnitSystem;
+}
+
 const columnHelper = legacyCreateColumnHelper<ModelMetric>();
+const EMPTY_MODELS: ModelMetric[] = [];
+const EMPTY_HORIZONS: AccuracyScorecard["horizons"] = [];
+
+function getTableUnit(meta: unknown): UnitSystem {
+  return (meta as AccuracyTableMeta | undefined)?.unit ?? "imperial";
+}
+
+// Static column definitions read `unit` via table.options.meta so toggling units never rebuilds columns.
+const ACCURACY_COLUMNS = [
+  columnHelper.accessor("displayName", {
+    id: "displayName",
+    header: "Model",
+    cell: ({ row }) => {
+      const m = row.original;
+      const isCirque = m.category === "cirque_ml";
+      return (
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-ink">{m.displayName}</span>
+          {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
+        </div>
+      );
+    },
+  }),
+  columnHelper.accessor("maeCm", {
+    id: "maeCm",
+    header: "MAE",
+    cell: ({ row, table }) => (
+      <span className="font-semibold text-ink">
+        {formatErrorCm(row.original.maeCm, getTableUnit(table.options.meta))}
+      </span>
+    ),
+  }),
+  columnHelper.accessor("rmseCm", {
+    id: "rmseCm",
+    header: "RMSE",
+    cell: ({ row, table }) => (
+      <span className="text-ink">
+        {formatErrorCm(row.original.rmseCm, getTableUnit(table.options.meta))}
+      </span>
+    ),
+  }),
+  columnHelper.accessor("biasCm", {
+    id: "biasCm",
+    header: "Bias",
+    cell: ({ row, table }) => (
+      <span className="text-ink">
+        {formatBiasCm(row.original.biasCm, getTableUnit(table.options.meta))}
+      </span>
+    ),
+  }),
+  columnHelper.accessor("slrMae", {
+    id: "slrMae",
+    header: "SLR MAE",
+    cell: ({ row }) => (
+      <span className="text-ink-secondary">{row.original.slrMae.toFixed(1)}:1</span>
+    ),
+  }),
+  columnHelper.accessor("brierScore15cm", {
+    id: "brierScore15cm",
+    header: "Brier (15 cm)",
+    cell: ({ row }) => (
+      <span className="text-ink-secondary">
+        {row.original.brierScore15cm.toFixed(3)}
+      </span>
+    ),
+  }),
+  columnHelper.accessor("skillScoreVsRaw", {
+    id: "skillScoreVsRaw",
+    header: "Skill vs Raw",
+    sortDescFirst: true,
+    cell: ({ row }) => {
+      const skill = row.original.skillScoreVsRaw;
+      return (
+        <span
+          className={cn(
+            "font-semibold",
+            skill > 0.3 ? "text-alpine" : "text-ink-secondary",
+          )}
+        >
+          {skill > 0 ? `+${Math.round(skill * 100)}%` : "Baseline"}
+        </span>
+      );
+    },
+  }),
+] as LegacyColumnDef<ModelMetric>[];
 
 const RIGHT_ALIGNED_COLUMNS = new Set([
   "maeCm",
@@ -57,186 +153,129 @@ function getColumnCellPadding(columnId: string): string {
   return "px-3 py-3.5";
 }
 
-function HorizonMaeChartCanvas({
+const HorizonMaeChartCanvas = memo(function HorizonMaeChartCanvas({
   horizonData,
   unit,
   unitLbl,
+  summary,
 }: {
-  horizonData: Array<{ horizon: string; cirque: number; nws: number; rawNwp: number }>;
+  horizonData: readonly HorizonMaeDatum[];
   unit: UnitSystem;
   unitLbl: string;
+  summary: string;
 }) {
   const {
     Bar,
     BarChart,
     CartesianGrid,
     Legend,
+    ReferenceLine,
     ResponsiveContainer,
     Tooltip,
     XAxis,
     YAxis,
   } = use(loadRecharts());
 
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={horizonData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-        <CartesianGrid
-          stroke="var(--cirque-border)"
-          strokeDasharray="3 3"
-          vertical={false}
-        />
-        <XAxis
-          dataKey="horizon"
-          tick={{ fontSize: 12, fill: "var(--cirque-ink-muted)" }}
-          axisLine={false}
-          tickLine={false}
-        />
-        <YAxis
-          tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
-          axisLine={false}
-          tickLine={false}
-          unit={unit === "imperial" ? '"' : " cm"}
-        />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "var(--cirque-surface-elevated)",
-            border: "1px solid var(--cirque-border-strong)",
-            borderRadius: "12px",
-            fontSize: "12px",
-            color: "var(--cirque-ink)",
-          }}
-        />
-        <Legend wrapperStyle={{ fontSize: "12px" }} />
-        <Bar
-          dataKey="cirque"
-          name={`Cirque Consensus ML (${unitLbl})`}
-          fill="var(--cirque-glacier)"
-          radius={[4, 4, 0, 0]}
-        />
-        <Bar
-          dataKey="nws"
-          name={`NWS NBM (${unitLbl})`}
-          fill="var(--cirque-alpine)"
-          radius={[4, 4, 0, 0]}
-        />
-        <Bar
-          dataKey="rawNwp"
-          name={`Raw Global NWP (${unitLbl})`}
-          fill="var(--cirque-ink-muted)"
-          fillOpacity={0.45}
-          radius={[4, 4, 0, 0]}
-        />
-      </BarChart>
-    </ResponsiveContainer>
+  const points = useMemo(
+    () => buildHorizonMaeScrubPoints(horizonData, unit),
+    [horizonData, unit],
   );
-}
+
+  return (
+    <ChartScrub summary={summary} points={points}>
+      {(activeLabel) => (
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={[...horizonData]} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+            <CartesianGrid
+              stroke="var(--cirque-border)"
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="horizon"
+              tick={{ fontSize: 12, fill: "var(--cirque-ink-muted)" }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: "var(--cirque-ink-muted)" }}
+              axisLine={false}
+              tickLine={false}
+              unit={unit === "imperial" ? '"' : " cm"}
+            />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: "var(--cirque-surface-elevated)",
+                border: "1px solid var(--cirque-border-strong)",
+                borderRadius: "12px",
+                fontSize: "12px",
+                color: "var(--cirque-ink)",
+              }}
+            />
+            <Legend wrapperStyle={{ fontSize: "12px" }} />
+            <Bar
+              dataKey="cirque"
+              name={`Cirque Consensus ML (${unitLbl})`}
+              fill="var(--cirque-glacier)"
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
+            />
+            <Bar
+              dataKey="nws"
+              name={`NWS NBM (${unitLbl})`}
+              fill="var(--cirque-alpine)"
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
+            />
+            <Bar
+              dataKey="rawNwp"
+              name={`Raw Global NWP (${unitLbl})`}
+              fill="var(--cirque-ink-muted)"
+              fillOpacity={0.45}
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
+            />
+            {activeLabel !== null && (
+              <ReferenceLine x={activeLabel} stroke="var(--cirque-ink)" strokeOpacity={0.6} />
+            )}
+          </BarChart>
+        </ResponsiveContainer>
+      )}
+    </ChartScrub>
+  );
+});
 
 export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashboardProps) {
   const [sorting, setSorting] = useState<SortingState>([
     { id: "maeCm", desc: false },
   ]);
-  const [expandedStormIds, setExpandedStormIds] = useState<Set<string>>(() => new Set());
+  const horizonChartRef = useRef<HTMLDivElement>(null);
+  const horizonChartReady = useDeferredRecharts(horizonChartRef);
 
-  const toggleStorm = (stormId: string) => {
-    setExpandedStormIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(stormId)) {
-        next.delete(stormId);
-      } else {
-        next.add(stormId);
-      }
-      return next;
-    });
-  };
-
-  const models = scorecard?.models ?? [];
-
-  const columns = useMemo(
-    () =>
-      [
-        columnHelper.accessor("displayName", {
-        id: "displayName",
-        header: "Model",
-        cell: ({ row }) => {
-          const m = row.original;
-          const isCirque = m.category === "cirque_ml";
-          return (
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-ink">{m.displayName}</span>
-              {isCirque && <Badge variant="glacier">ML Ensemble</Badge>}
-            </div>
-          );
-        },
-      }),
-      columnHelper.accessor("maeCm", {
-        id: "maeCm",
-        header: "MAE",
-        cell: ({ row }) => (
-          <span className="font-semibold text-ink">
-            {formatErrorCm(row.original.maeCm, unit)}
-          </span>
-        ),
-      }),
-      columnHelper.accessor("rmseCm", {
-        id: "rmseCm",
-        header: "RMSE",
-        cell: ({ row }) => (
-          <span className="text-ink">{formatErrorCm(row.original.rmseCm, unit)}</span>
-        ),
-      }),
-      columnHelper.accessor("biasCm", {
-        id: "biasCm",
-        header: "Bias",
-        cell: ({ row }) => (
-          <span className="text-ink">{formatBiasCm(row.original.biasCm, unit)}</span>
-        ),
-      }),
-      columnHelper.accessor("slrMae", {
-        id: "slrMae",
-        header: "SLR MAE",
-        cell: ({ row }) => (
-          <span className="text-ink-secondary">{row.original.slrMae.toFixed(1)}:1</span>
-        ),
-      }),
-      columnHelper.accessor("brierScore15cm", {
-        id: "brierScore15cm",
-        header: "Brier (15 cm)",
-        cell: ({ row }) => (
-          <span className="text-ink-secondary">
-            {row.original.brierScore15cm.toFixed(3)}
-          </span>
-        ),
-      }),
-      columnHelper.accessor("skillScoreVsRaw", {
-        id: "skillScoreVsRaw",
-        header: "Skill vs Raw",
-        sortDescFirst: true,
-        cell: ({ row }) => {
-          const skill = row.original.skillScoreVsRaw;
-          return (
-            <span
-              className={cn(
-                "font-semibold",
-                skill > 0.3 ? "text-alpine" : "text-ink-secondary",
-              )}
-            >
-              {skill > 0 ? `+${Math.round(skill * 100)}%` : "Baseline"}
-            </span>
-          );
-        },
-      }),
-    ] as LegacyColumnDef<ModelMetric>[],
-    [unit],
-  );
+  const models = scorecard?.models ?? EMPTY_MODELS;
+  const horizons = scorecard?.horizons ?? EMPTY_HORIZONS;
+  const tableMeta = useMemo<AccuracyTableMeta>(() => ({ unit }), [unit]);
 
   const table = useLegacyTable({
     data: models,
-    columns,
+    columns: ACCURACY_COLUMNS,
+    meta: tableMeta,
     state: { sorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+
+  const cirqueModel = useMemo(
+    () => models.find((m) => m.category === "cirque_ml") ?? models[0],
+    [models],
+  );
+  const h24 = useMemo(
+    () => horizons.find((h) => h.horizonHours === 24) ?? horizons[0],
+    [horizons],
+  );
+  const horizonData = useMemo(() => buildHorizonMaeSeries(horizons, unit), [horizons, unit]);
+  const horizonText = useMemo(() => describeHorizonMae(horizonData, unit), [horizonData, unit]);
 
   if (isLoading || !scorecard) {
     return (
@@ -248,19 +287,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
     );
   }
 
-  const cirqueModel =
-    scorecard.models.find((m) => m.category === "cirque_ml") ?? scorecard.models[0];
-  const h24 = scorecard.horizons.find((h) => h.horizonHours === 24) ?? scorecard.horizons[0];
   const unitLbl = snowUnitLabel(unit);
-
-  const horizonData = scorecard.horizons.map((h) => ({
-    horizon: `${h.horizonHours}h`,
-    cirque: Number((unit === "imperial" ? cmToIn(h.cirqueMaeCm) : h.cirqueMaeCm).toFixed(2)),
-    nws: Number((unit === "imperial" ? cmToIn(h.nwsMaeCm) : h.nwsMaeCm).toFixed(2)),
-    rawNwp: Number((unit === "imperial" ? cmToIn(h.rawNwpMaeCm) : h.rawNwpMaeCm).toFixed(2)),
-    improvementPct: h.improvementPct,
-  }));
-
   const rows = table.getRowModel().rows;
 
   return (
@@ -329,11 +356,21 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[280px] w-full">
-            <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
-              <HorizonMaeChartCanvas horizonData={horizonData} unit={unit} unitLbl={unitLbl} />
-            </Suspense>
+          <div ref={horizonChartRef} className="h-[280px] w-full">
+            {horizonChartReady ? (
+              <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+                <HorizonMaeChartCanvas
+                  horizonData={horizonData}
+                  unit={unit}
+                  unitLbl={unitLbl}
+                  summary={horizonText.summary}
+                />
+              </Suspense>
+            ) : (
+              <Skeleton className="h-full w-full rounded-xl" />
+            )}
           </div>
+          <ChartDataTable title="MAE by forecast horizon" text={horizonText} />
         </CardContent>
       </Card>
 
@@ -348,12 +385,7 @@ export function AccuracyDashboard({ scorecard, isLoading, unit }: AccuracyDashbo
       />
 
       {/* Historical Storm Time Machine */}
-      <HistoricalStormReplayCard
-        unit={unit}
-        expandedStormIds={expandedStormIds}
-        onToggleStorm={toggleStorm}
-        onSetExpandedStormIds={setExpandedStormIds}
-      />
+      <HistoricalStormReplayCard unit={unit} />
 
       {scorecard.notes.length > 0 && (
         <Card>
