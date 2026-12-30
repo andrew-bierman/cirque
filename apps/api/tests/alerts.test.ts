@@ -138,4 +138,27 @@ describe("GET /v1/resorts/:slug/alerts says what it knows", () => {
     expect(answer).toMatchObject({ status: "not_covered", ids: [] });
     expect(calls).toBe(0);
   });
+
+  it("reuses unexpired cached current alerts and produces stable ETag across 304 checks", async () => {
+    const env = createEnv();
+    const cached: AlertsResponse = {
+      ...savedAnswer(8),
+      status: "current",
+    };
+    await putCachedAlerts(env, "alta", cached);
+    const app = createApp({ fetchFn: async () => new Response("unused", { status: 500 }) });
+
+    const first = await app.request("/v1/resorts/alta/alerts", undefined, env);
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("ETag");
+    expect(etag).toBeTruthy();
+
+    const second = await app.request(
+      "/v1/resorts/alta/alerts",
+      { headers: { "If-None-Match": etag! } },
+      env,
+    );
+    expect(second.status).toBe(304);
+    expect(second.headers.get("ETag")).toBe(etag);
+  });
 });
