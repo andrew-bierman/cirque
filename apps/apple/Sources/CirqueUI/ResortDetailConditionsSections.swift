@@ -4,38 +4,21 @@ import SwiftUI
 
 extension ResortDetailView {
     func modelComparisonSection(models: [ModelBreakdown]) -> some View {
-        let maxSnow = max(models.map(\.snow48hCm).max() ?? 1.0, 1.0)
-        return VStack(alignment: .leading, spacing: 12) {
-            Label("Multi-Model Ensemble (48h)", systemImage: "square.stack.3d.up.fill")
-                .font(.headline)
-
-            ForEach(models) { model in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(model.displayName)
-                            .font(.subheadline.weight(.semibold))
-                        Text("(\(String(format: "%.1f", model.resolutionKm)) km)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("Wt \(Int((model.weight * 100).rounded()))%")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(store.formatSnow(model.snow48hCm))
-                            .font(.subheadline.weight(.bold))
-                    }
-
-                    Gauge(value: min(maxSnow, max(0.0, model.snow48hCm)), in: 0.0...maxSnow) {
-                        EmptyView()
-                    }
-                    .gaugeStyle(.linearCapacity)
-                    .tint(.indigo)
-                    .accessibilityHidden(true)
-                }
-            }
+        var maxSnow = 1.0
+        for model in models where model.snow48hCm > maxSnow {
+            maxSnow = model.snow48hCm
         }
-        .padding(16)
-        .cirqueGlassCard(cornerRadius: 18)
+        let rows = models.map { model in
+            ModelComparisonRowData(
+                id: model.id,
+                displayName: model.displayName,
+                resolutionText: "(\(String(format: "%.1f", model.resolutionKm)) km)",
+                weightText: "Wt \(Int((model.weight * 100).rounded()))%",
+                snowText: store.formatSnow(model.snow48hCm),
+                snow48hCm: model.snow48hCm
+            )
+        }
+        return ModelComparisonCard(rows: rows, maxSnow: maxSnow).equatable()
     }
 
     func snotelObservationsSection(observations: ObservationsResponse?) -> some View {
@@ -186,5 +169,52 @@ extension ResortDetailView {
     func formattedBriefingText(_ text: String) -> String {
         CirqueUnits.formatText(text, unit: store.unitSystem)
     }
+}
 
+private struct ModelComparisonRowData: Identifiable, Equatable, Sendable {
+    let id: String
+    let displayName: String
+    let resolutionText: String
+    let weightText: String
+    let snowText: String
+    let snow48hCm: Double
+}
+
+private struct ModelComparisonCard: View, Equatable {
+    let rows: [ModelComparisonRowData]
+    let maxSnow: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Multi-Model Ensemble (48h)", systemImage: "square.stack.3d.up.fill")
+                .font(.headline)
+
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(row.displayName)
+                            .font(.subheadline.weight(.semibold))
+                        Text(row.resolutionText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(row.weightText)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(row.snowText)
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                    }
+
+                    Gauge(value: min(maxSnow, max(0.0, row.snow48hCm)), in: 0.0...maxSnow) {
+                        EmptyView()
+                    }
+                    .gaugeStyle(.linearCapacity)
+                    .tint(.indigo)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(16)
+        .cirqueGlassCard(cornerRadius: 18)
+    }
 }

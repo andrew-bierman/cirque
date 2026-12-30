@@ -25,11 +25,11 @@ extension ResortDetailView {
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Color.cyan.opacity(0.2), in: Capsule())
+                            .cirqueGlassSurface(in: Capsule(), tint: .cyan)
                             .foregroundStyle(.cyan)
                     }
                     Text(String(format: "Score %.1f/10", band.powderScore))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
@@ -51,6 +51,11 @@ extension ResortDetailView {
                 range: band.snow24h,
                 modelAgreementPct: forecast.briefing.modelAgreementPct
             )
+
+            let stormWaves = StormWaveAnalyzer.detectWaves(in: band.hourly)
+            if !stormWaves.isEmpty {
+                stormWavesStrip(stormWaves)
+            }
 
             HStack(spacing: 16) {
                 HStack(spacing: 4) {
@@ -140,12 +145,12 @@ extension ResortDetailView {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(store.formatSnow(range.p50Cm))
-                .font(.system(.title2, design: .rounded, weight: .bold))
+                .font(.system(.title2, design: .rounded, weight: .bold).monospacedDigit())
                 .foregroundStyle(highlight ? Color.cyan : Color.primary)
                 .contentTransition(.numericText())
                 .animation(.snappy, value: store.selectedBand)
             Text("p10–p90: \(store.formatSnowRange(range))")
-                .font(.caption2)
+                .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .contentTransition(.numericText())
                 .animation(.snappy, value: store.selectedBand)
@@ -153,6 +158,36 @@ extension ResortDetailView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(Color.primary.opacity(highlight ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func stormWavesStrip(_ waves: [StormWave]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            CirqueGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(waves) { wave in
+                        HStack(spacing: 6) {
+                            Image(systemName: wave.isMajor ? "cloud.snow.fill" : "snowflake")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.cyan)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Wave \(wave.index) · \(store.formatSnow(wave.totalSnowCm, decimals: 0))")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                Text("Peak \(store.formatSnow(wave.peakRateCmPerHour))/h • \(wave.durationHours)h")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .cirqueGlassSurface(
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                            tint: wave.isMajor ? .cyan : nil
+                        )
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
     }
 
     func bentoMetricsGrid(forecast: ForecastResponse, band: BandForecast) -> some View {
@@ -269,6 +304,7 @@ extension ResortDetailView {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .sensoryFeedback(.selection, trigger: store.selectedBand)
 
             let bandMeta = resort?.bands[store.selectedBand]
             let bandLabel = bandMeta?.label ?? store.selectedBand.title
