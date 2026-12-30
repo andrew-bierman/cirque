@@ -28,42 +28,19 @@ extension ResortDetailView {
 
             if let observations, !observations.stations.isEmpty {
                 ForEach(observations.stations) { station in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(station.stationName)
-                                .font(.subheadline.weight(.semibold))
-                            Text(station.network)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.16), in: Capsule())
-                            Spacer()
-                            Text(store.formatElevation(station.elevationM))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        HStack(spacing: 16) {
-                            Label("Depth \(store.formatSnow(station.snowDepthCm, decimals: 0))", systemImage: "ruler")
-                            Label("24h \(snow24hText(station))", systemImage: "snowflake")
-                                .accessibilityLabel(
-                                    "24h snow \(station.spokenText(.snow24hCm) { store.formatSnow($0) })"
-                                )
-                            Label("SWE \(sweText(station))", systemImage: "drop.fill")
-                                .accessibilityLabel(
-                                    "Snow water \(station.spokenText(.sweMm) { "\(Int($0.rounded())) mm" })"
-                                )
-                            Spacer()
-                            Text(station.text(.tempC) { store.formatTemp($0) })
-                                .accessibilityLabel(
-                                    "Temperature \(station.spokenText(.tempC) { store.formatTemp($0) })"
-                                )
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    .padding(12)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    SnotelStationCard(
+                        stationName: station.stationName,
+                        network: station.network,
+                        elevationText: store.formatElevation(station.elevationM),
+                        depthText: store.formatSnow(station.snowDepthCm, decimals: 0),
+                        snow24hText: snow24hText(station),
+                        snow24hSpoken: station.spokenText(.snow24hCm) { store.formatSnow($0) },
+                        sweText: sweText(station),
+                        sweSpoken: station.spokenText(.sweMm) { "\(Int($0.rounded())) mm" },
+                        tempText: station.text(.tempC) { store.formatTemp($0) },
+                        tempSpoken: station.spokenText(.tempC) { store.formatTemp($0) }
+                    )
+                    .equatable()
                 }
             } else if observations?.silentStationsText == nil {
                 Text(noStationsText)
@@ -127,8 +104,11 @@ extension ResortDetailView {
                     .font(.headline)
                 Spacer()
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% Consensus")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .cirqueGlassSurface(in: Capsule())
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -168,6 +148,53 @@ extension ResortDetailView {
 
     func formattedBriefingText(_ text: String) -> String {
         CirqueUnits.formatText(text, unit: store.unitSystem)
+    }
+}
+
+private struct SnotelStationCard: View, Equatable {
+    let stationName: String
+    let network: String
+    let elevationText: String
+    let depthText: String
+    let snow24hText: String
+    let snow24hSpoken: String
+    let sweText: String
+    let sweSpoken: String
+    let tempText: String
+    let tempSpoken: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(stationName)
+                    .font(.subheadline.weight(.semibold))
+                Text(network)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .cirqueGlassSurface(in: Capsule(), tint: .green)
+                Spacer()
+                Text(elevationText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 16) {
+                Label("Depth \(depthText)", systemImage: "ruler")
+                Label("24h \(snow24hText)", systemImage: "snowflake")
+                    .accessibilityLabel("24h snow \(snow24hSpoken)")
+                Label("SWE \(sweText)", systemImage: "drop.fill")
+                    .accessibilityLabel("Snow water \(sweSpoken)")
+                Spacer()
+                Text(tempText)
+                    .accessibilityLabel("Temperature \(tempSpoken)")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

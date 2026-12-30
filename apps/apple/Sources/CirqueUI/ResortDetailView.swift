@@ -75,6 +75,7 @@ public struct ResortDetailView: View {
                             .column(.trailing)
                         if let travelCorridor = store.currentTravelCorridor {
                             TravelCorridorCard(data: travelCorridor)
+                                .equatable()
                                 .column(.trailing)
                         } else if store.hasTravelCheckFailed {
                             Text("Road status could not be checked.")
@@ -120,6 +121,7 @@ public struct ResortDetailView: View {
                             Button("Retry") {
                                 Task { await store.refreshCurrentResort() }
                             }
+                            .cirqueGlassButtonStyle()
                         }
                         .padding(.top, 48)
                     }
@@ -207,7 +209,28 @@ public struct ResortDetailView: View {
 
                 let alerts = store.activeAlerts(now: context.date)
                 if !alerts.isEmpty {
-                    weatherAlertsBanner(alerts: alerts)
+                    let rows = alerts.map { alert in
+                        WeatherAlertRowData(
+                            id: alert.id,
+                            event: alert.event,
+                            severityName: alert.severity.displayName,
+                            tint: alertColor(alert.severity),
+                            headline: alert.headline,
+                            description: alert.description,
+                            source: alert.source,
+                            expiresLabel: formattedAlertExpiry(alert.expiresAt)
+                        )
+                    }
+                    WeatherAlertsBannerCard(
+                        alerts: rows,
+                        isExpanded: screen.alertsExpanded,
+                        onToggle: {
+                            withAnimation(.snappy) {
+                                screen.alertsExpanded.toggle()
+                            }
+                        }
+                    )
+                    .equatable()
                 }
                 if let message = store.currentAlertsState(now: context.date).message(
                     hasAlerts: !alerts.isEmpty, timezone: timezone, now: context.date
@@ -235,6 +258,7 @@ public struct ResortDetailView: View {
                     Task { await store.refreshCurrentResort() }
                 }
                 .font(.caption.weight(.semibold))
+                .cirqueGlassButtonStyle()
                 .accessibilityLabel("Retry loading the forecast")
             }
         }
@@ -243,70 +267,9 @@ public struct ResortDetailView: View {
         .cirqueGlassCard(cornerRadius: 12)
     }
 
-    private func weatherAlertsBanner(alerts: [WeatherAlert]) -> some View {
-        let primary = alerts[0]
-        let tint = alertColor(primary.severity)
-
-        return DisclosureGroup(isExpanded: $screen.alertsExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(alerts) { alert in
-                    Divider()
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(alert.event)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(alertColor(alert.severity))
-                            Spacer()
-                            Text(alert.source)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        if !alert.description.isEmpty {
-                            Text(alert.description)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(tint)
-                    .padding(.top, 2)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(primary.event)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                        Text(primary.severity.displayName)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(tint.opacity(0.2), in: Capsule())
-                            .foregroundStyle(tint)
-                        if alerts.count > 1 {
-                            Text("+\(alerts.count - 1) more")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-
-                    Text(primary.headline)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(screen.alertsExpanded ? nil : 2)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func formattedAlertExpiry(_ iso: String) -> String? {
+        guard let date = CirqueTime.date(from: iso) else { return nil }
+        return "Until \(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 
     private func alertColor(_ severity: AlertSeverity) -> Color {
@@ -317,4 +280,109 @@ public struct ResortDetailView: View {
         }
     }
 
+}
+
+struct WeatherAlertRowData: Identifiable, Equatable, Sendable {
+    let id: String
+    let event: String
+    let severityName: String
+    let tint: Color
+    let headline: String
+    let description: String
+    let source: String
+    let expiresLabel: String?
+}
+
+struct WeatherAlertsBannerCard: View, Equatable {
+    let alerts: [WeatherAlertRowData]
+    let isExpanded: Bool
+    let onToggle: @MainActor () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.alerts == rhs.alerts && lhs.isExpanded == rhs.isExpanded
+    }
+
+    var body: some View {
+        if let primary = alerts.first {
+            let tint = primary.tint
+            DisclosureGroup(
+                isExpanded: Binding(
+                    get: { isExpanded },
+                    set: { next in
+                        if next != isExpanded {
+                            onToggle()
+                        }
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(alerts) { alert in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(alert.event)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(alert.tint)
+                                Spacer()
+                                if let expiresLabel = alert.expiresLabel {
+                                    Text(expiresLabel)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(alert.source)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !alert.description.isEmpty {
+                                Text(alert.description)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(tint)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(primary.event)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.primary)
+                            Text(primary.severityName)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .cirqueGlassSurface(in: Capsule(), tint: tint)
+                                .foregroundStyle(tint)
+                            if alerts.count > 1 {
+                                Text("+\(alerts.count - 1) more")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+
+                        Text(primary.headline)
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(isExpanded ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .cirqueGlassSurface(
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                tint: tint
+            )
+            .sensoryFeedback(.selection, trigger: isExpanded)
+        }
+    }
 }
