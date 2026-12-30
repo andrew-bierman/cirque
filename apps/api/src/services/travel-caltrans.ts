@@ -3,6 +3,7 @@ import { createScopedTtlCache } from "../routes/runtime";
 import type { Env } from "../types";
 import {
   isNwsSnapshotFresh,
+  isOversizedContentLength,
   parseNwsZoneAlerts,
   putTravelR2Text,
   readTravelR2Snapshot,
@@ -59,9 +60,11 @@ function resolvePtWallTimeMs(date: string, time: string): number | null {
   let matchCount = 0;
   for (let i = 0; i < PT_ZONES.length; i += 1) {
     const ms = Date.parse(`${date}T${time}${PT_ZONES[i]}`);
+    if (!Number.isFinite(ms)) continue;
+    const formatted = pt.format(new Date(ms));
     if (
-      Number.isFinite(ms) &&
-      pt.format(new Date(ms)).replace(COMMA_NBSP_RE, " ").replace(MULTI_SPACE_RE, " ") === wallTime
+      formatted === wallTime ||
+      formatted.replace(COMMA_NBSP_RE, " ").replace(MULTI_SPACE_RE, " ") === wallTime
     ) {
       matchedMs = ms;
       matchCount += 1;
@@ -139,7 +142,10 @@ async function fetchQualifiedCaltransPayload(
       headers: { "User-Agent": "CirqueWeather/1.0 (+https://cirque.ski)" },
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) return null;
+    if (!response.ok || isOversizedContentLength(response, MAX_RESPONSE_BYTES)) {
+      await response.body?.cancel?.().catch(() => {});
+      return null;
+    }
     const rawText = await response.text();
     if (rawText.length > MAX_RESPONSE_BYTES) return null;
     const payload = JSON.parse(rawText) as unknown;

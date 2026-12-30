@@ -29,8 +29,9 @@ export function parseNwsZoneAlerts(
   const features = asObject(payload)?.features;
   if (!Array.isArray(features)) return { items: [], latestUpdatedAt: null };
 
-  const items: AlertItem[] = [];
+  const entries: Array<{ item: AlertItem; sentMs: number }> = [];
   let latestMs: number | null = null;
+  let latestIso: string | null = null;
   for (const feature of features) {
     const props = asObject(asObject(feature)?.properties);
     if (!props) continue;
@@ -55,23 +56,33 @@ export function parseNwsZoneAlerts(
       "";
     if (!headline) continue;
     const rawId = typeof props.id === "string" ? props.id : headline;
-    items.push({
-      id: hashAlertId(rawId),
-      message: headline,
-      updatedAt: iso(sentMs),
+    const updatedAt = iso(sentMs);
+    entries.push({
+      sentMs,
+      item: {
+        id: hashAlertId(rawId),
+        message: headline,
+        updatedAt,
+      },
     });
-    if (latestMs === null || sentMs > latestMs) latestMs = sentMs;
+    if (latestMs === null || sentMs > latestMs) {
+      latestMs = sentMs;
+      latestIso = updatedAt;
+    }
   }
 
-  if (items.length > 1) {
-    items.sort((a, b) =>
-      a.updatedAt > b.updatedAt ? -1 : a.updatedAt < b.updatedAt ? 1 : 0,
-    );
+  if (entries.length > 1) {
+    entries.sort((a, b) => b.sentMs - a.sentMs);
+  }
+
+  const items = new Array<AlertItem>(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    items[i] = entries[i]!.item;
   }
 
   return {
     items,
-    latestUpdatedAt: latestMs === null ? null : iso(latestMs),
+    latestUpdatedAt: latestIso,
   };
 }
 
@@ -93,6 +104,16 @@ export function isNwsSnapshotFresh(
   return uploadedMs !== null;
 }
 
+export function isOversizedContentLength(
+  response: Response,
+  maxBytes: number,
+): boolean {
+  const header = response.headers.get("content-length");
+  if (!header) return false;
+  const parsed = Number(header);
+  return Number.isFinite(parsed) && parsed > maxBytes;
+}
+
 export async function fetchQualifiedFeaturesJson(
   fetcher: FetcherLike,
   url: string,
@@ -104,7 +125,10 @@ export async function fetchQualifiedFeaturesJson(
       headers: { "User-Agent": TRAVEL_USER_AGENT, Accept: "application/json" },
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) return null;
+    if (!response.ok || isOversizedContentLength(response, TRAVEL_MAX_RESPONSE_BYTES)) {
+      await response.body?.cancel?.().catch(() => {});
+      return null;
+    }
     const rawText = await response.text();
     if (rawText.length > TRAVEL_MAX_RESPONSE_BYTES) return null;
     const payload = JSON.parse(rawText) as unknown;

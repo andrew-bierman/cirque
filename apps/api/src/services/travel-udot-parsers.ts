@@ -20,11 +20,9 @@ const CORRIDOR_MATCHERS: Record<string, RegExp> = {
 };
 
 const CSV_TOKEN_RE = /("(?:[^"]|"")*"|[^,]*)(,|$)/g;
-const LINE_SPLIT_RE = /\r?\n/;
 const TRAILING_COMMA_RE = /,$/;
 const OUTER_QUOTES_RE = /^"|"$/g;
 const ESCAPED_QUOTE_RE = /""/g;
-const ARCGIS_DATETIME_RE = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})\s+(AM|PM)$/i;
 const BOTH_DIRECTIONS_RE = /^(both|all|both directions)$/;
 const DIRECTIONAL_RE =
   /^(eb|wb|nb|sb|up|down|uphill|downhill|east|west|north|south|eastbound|westbound|northbound|southbound)$/;
@@ -70,29 +68,35 @@ function parseCsvLine(line: string): string[] {
 }
 
 export function getUdotBulletinOrder(csv: string, corridor: Corridor): PublishedOrder | null {
-  const lines = csv.split(LINE_SPLIT_RE);
   const targetName = normalize(corridor.name);
   const targetRoadway = normalize(corridor.roadway);
   let hasHeader = false;
   let matchedRow: string[] | undefined;
   let matchCount = 0;
 
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx]!;
-    if (!line) continue;
-    const row = parseCsvLine(line);
-    if (
-      !hasHeader &&
-      BULLETIN_HEADER_COLS.every((col, i) => normalize(row[col]) === BULLETIN_HEADER_NAMES[i])
-    ) {
-      hasHeader = true;
-      continue;
+  let lineStart = 0;
+  const csvLen = csv.length;
+  while (lineStart <= csvLen) {
+    const newlineIdx = csv.indexOf("\n", lineStart);
+    const rawEnd = newlineIdx === -1 ? csvLen : newlineIdx;
+    const lineEnd =
+      rawEnd > lineStart && csv.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    if (lineEnd > lineStart) {
+      const line = csv.slice(lineStart, lineEnd);
+      const row = parseCsvLine(line);
+      if (
+        !hasHeader &&
+        BULLETIN_HEADER_COLS.every((col, i) => normalize(row[col]) === BULLETIN_HEADER_NAMES[i])
+      ) {
+        hasHeader = true;
+      } else if (normalize(row[1]) === targetName && normalize(row[2]) === targetRoadway) {
+        matchCount++;
+        if (matchCount > 1) return null;
+        matchedRow = row;
+      }
     }
-    if (normalize(row[1]) === targetName && normalize(row[2]) === targetRoadway) {
-      matchCount++;
-      if (matchCount > 1) return null;
-      matchedRow = row;
-    }
+    if (newlineIdx === -1) break;
+    lineStart = newlineIdx + 1;
   }
   if (!hasHeader) {
     return null;
@@ -113,39 +117,84 @@ export function getUdotBulletinOrder(csv: string, corridor: Corridor): Published
   };
 }
 
-function parseArcGisUtcDateTime(value: unknown): number | null {
+function parseAsciiDigits(raw: string, start: number, len: number): number {
+  let out = 0;
+  for (let i = start; i < start + len; i++) {
+    const d = raw.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return -1;
+    out = out * 10 + d;
+  }
+  return out;
+}
+
+function daysInGregorianMonth(year: number, month: number): number {
+  switch (month) {
+    case 2:
+      return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+/**
+ * Parses ArcGIS UTC timestamps in `MM/DD/YYYY HH:MM AM|PM` format without regex or
+ * calendar-verification `Date` allocations.
+ */
+export function parseArcGisUtcDateTime(value: unknown): number | null {
   if (typeof value !== "string") return null;
-  const match = value.trim().match(ARCGIS_DATETIME_RE);
-  if (!match) return null;
-  const month = Number(match[1]);
-  const day = Number(match[2]);
-  const year = Number(match[3]);
-  let hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const ampm = match[6]!.toUpperCase();
-  if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour < 1 ||
-    hour > 12 ||
-    minute > 59
-  ) {
+  let start = 0;
+  let end = value.length;
+  while (start < end && isAsciiWhitespace(value.charCodeAt(start))) start++;
+  while (end > start && isAsciiWhitespace(value.charCodeAt(end - 1))) end--;
+  // Minimum valid length: "MM/DD/YYYY HH:MM AM" = 19 chars
+  if (end - start < 19) return null;
+
+  if (value.charCodeAt(start + 2) !== 47 || value.charCodeAt(start + 5) !== 47) return null;
+  const month = parseAsciiDigits(value, start, 2);
+  const day = parseAsciiDigits(value, start + 3, 2);
+  const year = parseAsciiDigits(value, start + 6, 4);
+  if (month < 1 || month > 12 || year < 100 || day < 1 || day > daysInGregorianMonth(year, month)) {
     return null;
   }
-  if (ampm === "AM" && hour === 12) hour = 0;
-  if (ampm === "PM" && hour !== 12) hour += 12;
-  const ms = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const check = new Date(ms);
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== month - 1 ||
-    check.getUTCDate() !== day
-  ) {
+
+  let pos = start + 10;
+  const wsAfterDateStart = pos;
+  while (pos < end && isAsciiWhitespace(value.charCodeAt(pos))) pos++;
+  if (pos === wsAfterDateStart || pos + 5 >= end) return null;
+
+  if (value.charCodeAt(pos + 2) !== 58) return null;
+  let hour = parseAsciiDigits(value, pos, 2);
+  const minute = parseAsciiDigits(value, pos + 3, 2);
+  if (hour < 1 || hour > 12 || minute < 0 || minute > 59) return null;
+
+  pos += 5;
+  const wsAfterTimeStart = pos;
+  while (pos < end && isAsciiWhitespace(value.charCodeAt(pos))) pos++;
+  if (pos === wsAfterTimeStart || end - pos !== 2) return null;
+
+  const c0 = value.charCodeAt(pos) | 32; // ASCII lowercase
+  const c1 = value.charCodeAt(pos + 1) | 32;
+  if (c1 !== 109) return null; // 'm'
+  if (c0 === 97) {
+    // 'am'
+    if (hour === 12) hour = 0;
+  } else if (c0 === 112) {
+    // 'pm'
+    if (hour !== 12) hour += 12;
+  } else {
     return null;
   }
-  return ms;
+
+  return Date.UTC(year, month - 1, day, hour, minute, 0);
 }
 
 export interface ParsedUdotTravelTimes {
@@ -172,7 +221,13 @@ export function parseUdotTravelTimes(
   }
 
   const seenIds = new Set<number>();
-  const matching: Row[] = [];
+  const parsed: Array<{
+    orderKey: number;
+    directionRank: number;
+    obs: Observation;
+  }> = [];
+  let latestMs: number | null = null;
+
   for (const feature of features) {
     const attrs = asObject(asObject(feature)?.attributes);
     if (!attrs || attrs.CANYON !== canyon) continue;
@@ -188,19 +243,7 @@ export function parseUdotTravelTimes(
       };
     }
     seenIds.add(id);
-    matching.push(attrs);
-  }
 
-  const parsed: Array<{
-    orderKey: number;
-    directionRank: number;
-    obs: Observation;
-    recordedMs: number;
-  }> = [];
-  let latestMs: number | null = null;
-
-  for (const attrs of matching) {
-    const id = attrs.OBJECTID_1 as number;
     const routeName =
       typeof attrs.Route_Name === "string" ? attrs.Route_Name.trim() : "";
     const direction =
@@ -243,7 +286,6 @@ export function parseUdotTravelTimes(
     parsed.push({
       orderKey: id,
       directionRank: direction === "Up" ? 0 : 1,
-      recordedMs: recorded,
       obs: {
         segment: `${direction}: ${routeName}`,
         condition,
@@ -254,12 +296,19 @@ export function parseUdotTravelTimes(
     });
   }
 
-  parsed.sort(
-    (a, b) => a.directionRank - b.directionRank || a.orderKey - b.orderKey,
-  );
+  if (parsed.length > 1) {
+    parsed.sort(
+      (a, b) => a.directionRank - b.directionRank || a.orderKey - b.orderKey,
+    );
+  }
+
+  const observations = new Array<Observation>(parsed.length);
+  for (let i = 0; i < parsed.length; i++) {
+    observations[i] = parsed[i]!.obs;
+  }
 
   return {
-    observations: parsed.map((item) => item.obs),
+    observations,
     latestUpdatedAt: latestMs === null ? null : iso(latestMs),
     hasPayload: true,
     hasFreshRows: parsed.length > 0,
@@ -305,14 +354,21 @@ export function parseUdotTrafficEvents(
   }
 
   const seenIds = new Set<number>();
-  const matching: Row[] = [];
+  const closures: ClosureEvent[] = [];
+  const alerts: AlertItem[] = [];
+  let latestClosureMs: number | null = null;
+  let latestAlertMs: number | null = null;
+  let tractionOrder: PublishedOrder | null = null;
+  let tractionMs: number | null = null;
+
   for (const feature of features) {
     const attrs = asObject(asObject(feature)?.attributes);
     if (!attrs) continue;
-    const text = [attrs.RoadwayName, attrs.Location, attrs.Description]
-      .filter((v): v is string => typeof v === "string")
-      .join(" ");
-    if (!matcher.test(text)) continue;
+    const matches =
+      (typeof attrs.RoadwayName === "string" && matcher.test(attrs.RoadwayName)) ||
+      (typeof attrs.Location === "string" && matcher.test(attrs.Location)) ||
+      (typeof attrs.Description === "string" && matcher.test(attrs.Description));
+    if (!matches) continue;
     const id = attrs.OBJECTID;
     if (typeof id !== "number" || !Number.isInteger(id)) continue;
     if (seenIds.has(id)) {
@@ -327,18 +383,7 @@ export function parseUdotTrafficEvents(
       };
     }
     seenIds.add(id);
-    matching.push(attrs);
-  }
 
-  const closures: ClosureEvent[] = [];
-  const alerts: AlertItem[] = [];
-  let latestClosureMs: number | null = null;
-  let latestAlertMs: number | null = null;
-  let tractionOrder: PublishedOrder | null = null;
-  let tractionMs: number | null = null;
-
-  for (const attrs of matching) {
-    const id = attrs.OBJECTID as number;
     const updatedMs = parseArcGisUtcDateTime(attrs.LastUpdated);
     if (updatedMs === null || updatedMs > now + FUTURE_SKEW_MS) continue;
 
@@ -365,6 +410,7 @@ export function parseUdotTrafficEvents(
     const hasStarted = startMs === null || startMs <= now;
     // A closed shoulder, ramp or single lane does not close the road
     const roadText = combined.replace(PARTIAL_CLOSURE_RE, "");
+    const updatedIso = iso(updatedMs);
 
     const isClosure =
       hasStarted &&
@@ -373,7 +419,7 @@ export function parseUdotTrafficEvents(
 
     if (isClosure) {
       const scope = classifyClosureScope(direction, isFullClosure);
-      closures.push({ id, scope, direction, updatedAt: iso(updatedMs) });
+      closures.push({ id, scope, direction, updatedAt: updatedIso });
       if (latestClosureMs === null || updatedMs > latestClosureMs) {
         latestClosureMs = updatedMs;
       }
@@ -398,7 +444,7 @@ export function parseUdotTrafficEvents(
       description ||
       [subType || category, location].filter(Boolean).join(" — ");
     if (summary) {
-      alerts.push({ id, message: summary, updatedAt: iso(updatedMs) });
+      alerts.push({ id, message: summary, updatedAt: updatedIso });
       if (latestAlertMs === null || updatedMs > latestAlertMs) {
         latestAlertMs = updatedMs;
       }
