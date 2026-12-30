@@ -90,6 +90,8 @@ describe("daily-outlook", () => {
     expect(summary.peakDayName).toBe("Mon");
     expect(summary.peakDaySnowCm).toBe(22);
     expect(summary.maxGustKph).toBe(84);
+    expect(summary.maxGustDayDate).toBe("2026-12-22");
+    expect(summary.maxGustDayName).toBe("Tue");
     expect(summary.windyDayCount).toBe(2);
     expect(summary.minTempC).toBe(-13);
     expect(summary.maxTempC).toBe(1);
@@ -117,6 +119,8 @@ describe("model-spread", () => {
     expect(s24.maxCm).toBe(24);
     expect(s24.spreadCm).toBe(13);
     expect(s24.tightness).toBe("moderate");
+    expect(s24.bullishModelId).toBe("hrrr");
+    expect(s24.conservativeModelId).toBe("gfs");
     expect(s24.bullishModel).toEqual({
       displayName: "NOAA HRRR",
       shortName: "HRRR",
@@ -131,6 +135,8 @@ describe("model-spread", () => {
     });
 
     const s7d = summarizeModelSpread(models, "7d");
+    expect(s7d.bullishModelId).toBe("ecmwf");
+    expect(s7d.conservativeModelId).toBe("gfs");
     expect(s7d.bullishModel?.shortName).toBe("ECMWF IFS");
     expect(s7d.conservativeModel?.shortName).toBe("GFS");
   });

@@ -25,7 +25,7 @@ import {
 } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { ModelBreakdown } from "@cirque/contracts";
-import { Suspense, use, useMemo, useRef, useState } from "react";
+import { Suspense, memo, use, useCallback, useMemo, useRef, useState } from "react";
 
 export interface ModelComparisonProps {
   models: ModelBreakdown[];
@@ -115,7 +115,7 @@ function ModelSpreadTooltip({ active, payload, unit }: ModelTooltipProps) {
   );
 }
 
-function ModelSpreadChartCanvas({
+const ModelSpreadChartCanvas = memo(function ModelSpreadChartCanvas({
   chartData,
   horizon,
   unit,
@@ -185,49 +185,87 @@ function ModelSpreadChartCanvas({
       </ResponsiveContainer>
     </div>
   );
-}
+});
 
-function ModelSpreadSummaryBar({
+const ModelSpreadSummaryBar = memo(function ModelSpreadSummaryBar({
   spread,
   sortOrder,
+  focusedModelId,
   onSelectSortOrder,
+  onToggleFocusModel,
   unit,
 }: {
   spread: ModelSpreadSummaryData;
   sortOrder: ModelSortOrder;
+  focusedModelId: string | null;
   onSelectSortOrder: (next: ModelSortOrder) => void;
+  onToggleFocusModel: (modelId: string) => void;
   unit: UnitSystem;
 }) {
   const tightness = TIGHTNESS_META[spread.tightness];
+  const isBullishFocused = Boolean(
+    spread.bullishModelId && focusedModelId === spread.bullishModelId,
+  );
+  const isConservativeFocused = Boolean(
+    spread.conservativeModelId && focusedModelId === spread.conservativeModelId,
+  );
 
   return (
     <div
       data-testid="model-spread-summary"
       className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/70 bg-surface-subtle/40 px-3.5 py-2 text-xs tabular-nums"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Badge variant={tightness.variant}>{tightness.label}</Badge>
         <span className="text-ink-secondary">
           Spread{" "}
           <strong className="font-semibold text-ink">{formatSnow(spread.spreadCm, unit)}</strong>
         </span>
-        {spread.bullishModel && (
-          <span className="text-ink-secondary">
-            High:{" "}
-            <strong className="font-medium text-ink">{spread.bullishModel.shortName}</strong>{" "}
-            <span className="text-alpine">
-              ({formatSignedSnowDelta(spread.bullishModel.deltaCm, unit)})
+        {spread.bullishModel && spread.bullishModelId && (
+          <button
+            type="button"
+            data-testid="model-focus-bullish"
+            aria-pressed={isBullishFocused}
+            onClick={() => onToggleFocusModel(spread.bullishModelId!)}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-ink-secondary transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+              isBullishFocused
+                ? "border-alpine/50 bg-alpine/12 text-ink"
+                : "border-transparent hover:border-alpine/35 hover:bg-alpine/8",
+            )}
+          >
+            <span>
+              High:{" "}
+              <strong className="font-medium text-ink">{spread.bullishModel.shortName}</strong>{" "}
+              <span className="text-alpine">
+                ({formatSignedSnowDelta(spread.bullishModel.deltaCm, unit)})
+              </span>
             </span>
-          </span>
+          </button>
         )}
-        {spread.conservativeModel && (
-          <span className="text-ink-secondary">
-            Low:{" "}
-            <strong className="font-medium text-ink">{spread.conservativeModel.shortName}</strong>{" "}
-            <span className="text-amber-ink">
-              ({formatSignedSnowDelta(spread.conservativeModel.deltaCm, unit)})
+        {spread.conservativeModel && spread.conservativeModelId && (
+          <button
+            type="button"
+            data-testid="model-focus-conservative"
+            aria-pressed={isConservativeFocused}
+            onClick={() => onToggleFocusModel(spread.conservativeModelId!)}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-ink-secondary transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+              isConservativeFocused
+                ? "border-amber/50 bg-amber/12 text-ink"
+                : "border-transparent hover:border-amber/35 hover:bg-amber/8",
+            )}
+          >
+            <span>
+              Low:{" "}
+              <strong className="font-medium text-ink">
+                {spread.conservativeModel.shortName}
+              </strong>{" "}
+              <span className="text-amber-ink">
+                ({formatSignedSnowDelta(spread.conservativeModel.deltaCm, unit)})
+              </span>
             </span>
-          </span>
+          </button>
         )}
       </div>
 
@@ -264,20 +302,24 @@ function ModelSpreadSummaryBar({
       </div>
     </div>
   );
-}
+});
 
-function ModelBreakdownRow({
+const ModelBreakdownRow = memo(function ModelBreakdownRow({
   model,
   horizon,
   maxVal,
   consensusModel,
+  isFocused,
   unit,
+  onToggleFocus,
 }: {
   model: ModelBreakdown;
   horizon: ModelHorizonKey;
   maxVal: number;
   consensusModel: ModelBreakdown | undefined;
+  isFocused: boolean;
   unit: UnitSystem;
+  onToggleFocus: (modelId: string) => void;
 }) {
   const isConsensus = isConsensusModel(model);
   const valCm = getModelHorizonCm(model, horizon);
@@ -287,7 +329,19 @@ function ModelBreakdownRow({
     valCm - (consensusModel ? getModelHorizonCm(consensusModel, horizon) : valCm);
 
   return (
-    <div className={cn("py-3", isConsensus && "-mx-3 rounded-xl bg-glacier-soft/45 px-3")}>
+    <button
+      type="button"
+      aria-pressed={isFocused}
+      onClick={() => onToggleFocus(model.modelId)}
+      className={cn(
+        "block w-full cursor-pointer py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-glacier",
+        isConsensus && "-mx-3 w-[calc(100%+1.5rem)] rounded-xl bg-glacier-soft/45 px-3",
+        isFocused &&
+          !isConsensus &&
+          "-mx-3 w-[calc(100%+1.5rem)] rounded-xl bg-surface-subtle/80 px-3 ring-1 ring-inset ring-glacier/40",
+        isFocused && isConsensus && "ring-1 ring-inset ring-glacier/50",
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-ink">{model.displayName}</span>
@@ -340,18 +394,22 @@ function ModelBreakdownRow({
           </span>
         </div>
       </div>
-    </div>
+    </button>
   );
-}
+});
 
 export function ModelComparison({ models, unit, embedded = false }: ModelComparisonProps) {
   const [horizon, setHorizon] = useState<ModelHorizonKey>("24h");
   const [sortOrder, setSortOrder] = useState<ModelSortOrder>("default");
+  const [focusedModelId, setFocusedModelId] = useState<string | null>(null);
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartReady = useDeferredRecharts(chartContainerRef);
 
   const snowLabel = snowUnitLabel(unit);
-  const consensusModel = models.find(isConsensusModel) ?? models[0];
+  const consensusModel = useMemo(
+    () => models.find(isConsensusModel) ?? models[0],
+    [models],
+  );
   const spread = useMemo(() => summarizeModelSpread(models, horizon), [models, horizon]);
   const sortedModels = useMemo(
     () => sortModelBreakdown(models, horizon, sortOrder),
@@ -359,11 +417,15 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
   );
   const maxVal = Math.max(1, spread.maxCm);
 
+  const handleToggleFocusModel = useCallback((modelId: string) => {
+    setFocusedModelId((prev) => (prev === modelId ? null : modelId));
+  }, []);
+
   const chartData: ModelChartDatum[] = useMemo(() => {
     const convertSnow = (cm: number) =>
       roundMetric(unit === "imperial" ? cmToIn(cm) : cm, unit === "imperial" ? 1 : 0);
 
-    return models.map((model) => ({
+    return sortedModels.map((model) => ({
       shortName: shortenModelName(model),
       displayName: model.displayName,
       provider: model.provider,
@@ -374,7 +436,7 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
       raw48hCm: model.snow48hCm,
       raw7dCm: model.snow7dCm,
     }));
-  }, [models, unit]);
+  }, [sortedModels, unit]);
 
   const text = useMemo(() => describeModels(chartData, unit), [chartData, unit]);
 
@@ -406,7 +468,9 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
         <ModelSpreadSummaryBar
           spread={spread}
           sortOrder={sortOrder}
+          focusedModelId={focusedModelId}
           onSelectSortOrder={setSortOrder}
+          onToggleFocusModel={handleToggleFocusModel}
           unit={unit}
         />
       )}
@@ -470,7 +534,9 @@ export function ModelComparison({ models, unit, embedded = false }: ModelCompari
             horizon={horizon}
             maxVal={maxVal}
             consensusModel={consensusModel}
+            isFocused={focusedModelId === model.modelId}
             unit={unit}
+            onToggleFocus={handleToggleFocusModel}
           />
         ))}
       </div>

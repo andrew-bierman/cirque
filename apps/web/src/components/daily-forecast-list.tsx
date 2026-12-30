@@ -18,7 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { DailySummary } from "@cirque/contracts";
 import { CloudSnow, Moon, Wind } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, memo, useMemo, useState } from "react";
 
 export interface DailyForecastListProps {
   daily: DailySummary[];
@@ -30,14 +30,78 @@ export interface DailyForecastListProps {
 
 type HorizonWindow = "7d" | "all";
 
-function DailyOutlookSummaryStrip({
+function DailySummaryJumpChip({
+  testId,
+  date,
+  selectedDate,
+  canSelect,
+  tone,
+  onSelectDay,
+  children,
+}: {
+  testId: string;
+  date: string | null;
+  selectedDate: string | null;
+  canSelect: boolean;
+  tone: "glacier" | "amber";
+  onSelectDay?: (date: string | null) => void;
+  children: ReactNode;
+}) {
+  if (!canSelect || !date || !onSelectDay) {
+    return (
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5",
+          tone === "amber" && "text-amber-ink",
+        )}
+      >
+        {children}
+      </span>
+    );
+  }
+
+  const isSelected = selectedDate === date;
+  const activeTone =
+    tone === "glacier"
+      ? "border-glacier/50 bg-glacier-soft text-ink"
+      : "border-amber/50 bg-amber/15 text-amber-ink";
+  const idleTone =
+    tone === "glacier"
+      ? "border-border/60 bg-surface/70 hover:border-glacier/40 hover:bg-glacier-soft/50 hover:text-ink"
+      : "border-border/60 bg-surface/70 text-amber-ink hover:border-amber/40 hover:bg-amber/10";
+
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-pressed={isSelected}
+      onClick={() => onSelectDay(isSelected ? null : date)}
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-glacier",
+        isSelected ? activeTone : idleTone,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const DailyOutlookSummaryStrip = memo(function DailyOutlookSummaryStrip({
   summary,
   dayCount,
   unit,
+  selectedDate,
+  canSelectPeakDay,
+  canSelectGustDay,
+  onSelectDay,
 }: {
   summary: DailyOutlookSummary;
   dayCount: number;
   unit: UnitSystem;
+  selectedDate: string | null;
+  canSelectPeakDay: boolean;
+  canSelectGustDay: boolean;
+  onSelectDay?: (date: string | null) => void;
 }) {
   if (!summary.peakDayName && summary.windyDayCount === 0 && summary.totalOvernightSnowCm < 1) {
     return null;
@@ -46,10 +110,17 @@ function DailyOutlookSummaryStrip({
   return (
     <div
       data-testid="daily-outlook-summary"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/60 bg-surface-subtle/35 px-5 py-2 text-[11px] text-ink-secondary tabular-nums sm:px-6"
+      className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t border-border/60 bg-surface-subtle/35 px-5 py-2 text-[11px] text-ink-secondary tabular-nums sm:px-6"
     >
       {summary.peakDayName && (
-        <span className="inline-flex items-center gap-1.5">
+        <DailySummaryJumpChip
+          testId="daily-jump-peak-day"
+          date={summary.peakDayDate}
+          selectedDate={selectedDate}
+          canSelect={canSelectPeakDay}
+          tone="glacier"
+          onSelectDay={onSelectDay}
+        >
           <CloudSnow className="h-3.5 w-3.5 text-glacier" aria-hidden="true" />
           <span>
             Peak day:{" "}
@@ -57,7 +128,7 @@ function DailyOutlookSummaryStrip({
               {summary.peakDayName} ({formatSnow(summary.peakDaySnowCm, unit)})
             </strong>
           </span>
-        </span>
+        </DailySummaryJumpChip>
       )}
       {summary.stormDayCount > 0 && (
         <span>
@@ -79,17 +150,24 @@ function DailyOutlookSummaryStrip({
         </span>
       )}
       {summary.windyDayCount > 0 && (
-        <span className="inline-flex items-center gap-1 text-amber-ink">
+        <DailySummaryJumpChip
+          testId="daily-jump-gust-day"
+          date={summary.maxGustDayDate}
+          selectedDate={selectedDate}
+          canSelect={canSelectGustDay}
+          tone="amber"
+          onSelectDay={onSelectDay}
+        >
           <Wind className="h-3 w-3 text-amber" aria-hidden="true" />
           <span>
             Max gust <strong className="font-semibold">{formatWind(summary.maxGustKph, unit)}</strong>{" "}
             ({summary.windyDayCount} windy {summary.windyDayCount === 1 ? "day" : "days"})
           </span>
-        </span>
+        </DailySummaryJumpChip>
       )}
     </div>
   );
-}
+});
 
 function DailyStormDetailsLine({
   day,
@@ -146,7 +224,8 @@ function DailyStormDetailsLine({
   );
 }
 
-function DailyRowItem({
+// Memoized so toggling a selected day only re-renders the two rows whose `isSelected` changes.
+const DailyRowItem = memo(function DailyRowItem({
   day,
   idx,
   summary,
@@ -294,7 +373,7 @@ function DailyRowItem({
   }
 
   return <div className={rowClassName}>{rowContent}</div>;
-}
+});
 
 export function DailyForecastList({
   daily,
@@ -359,6 +438,18 @@ export function DailyForecastList({
           summary={summary}
           dayCount={visibleDays.length}
           unit={unit}
+          selectedDate={selectedDate}
+          canSelectPeakDay={Boolean(
+            onSelectDay &&
+              summary.peakDayDate &&
+              (!availableHourlyDates || availableHourlyDates.has(summary.peakDayDate)),
+          )}
+          canSelectGustDay={Boolean(
+            onSelectDay &&
+              summary.maxGustDayDate &&
+              (!availableHourlyDates || availableHourlyDates.has(summary.maxGustDayDate)),
+          )}
+          onSelectDay={onSelectDay}
         />
         <div className="divide-y divide-border/60 border-t border-border/60">
           {visibleDays.map((day, idx) => {
