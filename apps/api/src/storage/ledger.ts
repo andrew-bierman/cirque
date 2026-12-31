@@ -430,7 +430,7 @@ export async function getVerificationLedger(
   const rawLimit = options?.limit;
   const limit =
     typeof rawLimit === "number" && Number.isFinite(rawLimit)
-      ? Math.min(100, Math.max(1, Math.floor(rawLimit)))
+      ? Math.min(500, Math.max(1, Math.floor(rawLimit)))
       : 50;
 
   if (!env.DB) {

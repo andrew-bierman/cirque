@@ -13,7 +13,9 @@
     "build": "bun check",
     "typecheck": "bun check",
     "test": "bun test",
-    "eval:powder-days": "bun evals/powder-days/run.ts"
+    "eval:powder-days": "bun evals/powder-days/run.ts",
+    "gate:promotion": "bun evals/promotion/run.ts",
+    "monitor:live": "bun evals/live-monitor/run.ts"
   },
   "dependencies": {
     "@cirque/contracts": "workspace:*",

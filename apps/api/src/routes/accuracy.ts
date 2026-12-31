@@ -16,7 +16,7 @@ import { parseDecimalNumber } from "./query-number";
 import { getRequestRuntime } from "./runtime";
 
 const MIN_LEDGER_LIMIT = 1;
-const MAX_LEDGER_LIMIT = 100;
+const MAX_LEDGER_LIMIT = 500;
 const MIN_ARCHIVE_LIMIT = 1;
 const MAX_ARCHIVE_LIMIT = 200;
 const ARCHIVE_CACHE_TTL_MS = 60_000;

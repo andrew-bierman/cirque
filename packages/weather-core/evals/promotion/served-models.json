@@ -1,0 +1,5 @@
+{
+  "models/cirque-3.0-conus.json": { "promotion": "grandfathered" },
+  "models/cirque-3.1-conus-mh.json": { "promotion": "grandfathered" },
+  "models/cirque-3.2-global-residual.json": { "promotion": "grandfathered" }
+}

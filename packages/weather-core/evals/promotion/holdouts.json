@@ -1,0 +1,17 @@
+[
+  {
+    "id": "conus-2025-27",
+    "ranges": [
+      ["2025-11-15", "2026-04-10"],
+      ["2026-11-15", "2026-12-31"]
+    ],
+    "status": "spent",
+    "note": "Reserved for the one-time cirque-4.0-conus grading on 2026-12-31; part of it is also in cases.json.gz, which development uses"
+  },
+  {
+    "id": "conus-2027-h1",
+    "ranges": [["2027-01-01", "2027-04-10"]],
+    "status": "sealed",
+    "note": "Not to be fetched or looked at before a final grading"
+  }
+]
