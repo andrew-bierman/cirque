@@ -297,9 +297,10 @@ describe("@cirque/weather-core pipeline", () => {
           elevation: 2800,
           hourly: {
             time: times,
-            temperature_2m: fill(-7),
+            // Dense snow keeps the storm lift toward physics below the fake model medians.
+            temperature_2m: fill(0),
             relative_humidity_2m: fill(85),
-            precipitation: fill(0.6),
+            precipitation: fill(0.45),
             wind_speed_10m: fill(18),
             wind_gusts_10m: fill(28),
             wind_direction_10m: fill(290),

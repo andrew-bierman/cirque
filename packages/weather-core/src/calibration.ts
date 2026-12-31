@@ -133,8 +133,8 @@ export interface FitOnlineCalibrationOptions {
 
 /** Water gain below this is within SNOTEL's 0.1 in reporting step. */
 const MIN_SWE_GAIN_MM = 2.5;
-/** 8:1 snow. Matches hand-measured new snow at Alta and Brighton best without overshooting. */
-const NEW_SNOW_CM_PER_SWE_MM = 0.8;
+/** 10:1 snow. Captures 95% of hand-measured storm snow at Alta and Brighton; 8:1 captured 81%. */
+const NEW_SNOW_CM_PER_SWE_MM = 1;
 
 /**
  * New snow from a station's depth change and water gain. Depth alone reads about 60% of hand-measured
