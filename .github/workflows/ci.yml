@@ -55,6 +55,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Keep the holdout use log append-only
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          log=packages/weather-core/evals/promotion/holdout-log.jsonl
+          removed=$(git diff "$BASE...HEAD" -- "$log" | grep -c '^-[^-]' || true)
+          test "$removed" = 0 || { echo "::error::$log lost $removed line(s)"; exit 1; }
 
       - name: Validate Apple AppIcon catalog, ExportOptions, and ASC script
         run: |

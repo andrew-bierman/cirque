@@ -22,6 +22,7 @@ export interface PowderDayResult {
   date: string;
   observedCm: number;
   forecastCm: number;
+  p10Cm: number;
   p90Cm: number;
   score: number;
 }
@@ -81,6 +82,7 @@ export async function runPowderDayCase(
     date: day.date,
     observedCm: day.observedCm,
     forecastCm: snow24h.p50Cm,
+    p10Cm: snow24h.p10Cm,
     p90Cm: snow24h.p90Cm,
     score: powderScore,
   };

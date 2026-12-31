@@ -7,7 +7,7 @@ import type { PowderDayCase } from "./eval";
  * `observedHour` is the usual local reading time. Stations that do not publish one use the hour that
  * lines up best with day-ahead precipitation, so timing is slightly generous to the forecast.
  */
-const STATIONS = [
+export const STATIONS = [
   { resort: "alta", sid: "420072", observedHour: 17 },
   { resort: "park-city", sid: "427846", observedHour: 8 },
   { resort: "jackson-hole", sid: "US1WYTT0013", observedHour: 7 },
@@ -49,6 +49,36 @@ async function fetchJson<T>(url: string | URL, init?: RequestInit): Promise<T> {
   }
 }
 
+/** Hand-measured snowfall for every station day in the range, parsed once for all callers. */
+export async function fetchStationSnowfall(sid: string, startDate: string, endDate: string) {
+  const station = await fetchJson<{
+    meta?: { name: string; ll: [number, number]; elev: number };
+    data?: Array<[string, string]>;
+  }>("https://data.rcc-acis.org/StnData", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sid,
+      sdate: startDate,
+      edate: endDate,
+      elems: [{ name: "snow", interval: "dly", duration: "dly" }],
+      meta: "name,ll,elev",
+    }),
+  });
+  if (!station.meta || !station.data) return null;
+  const [longitude, latitude] = station.meta.ll;
+  const elevationM = Math.round(station.meta.elev * 0.3048);
+  const days: Array<{ date: string; observedCm: number }> = [];
+  for (const [date, value] of station.data) {
+    // "M" is missing, "S"/"A" is part of a multi-day total, "T" is a trace.
+    if (value === "" || value === "M" || value === "S" || value === "A") continue;
+    const observedIn = value === "T" ? 0 : Number(value);
+    if (!Number.isFinite(observedIn)) continue;
+    days.push({ date, observedCm: Math.round(observedIn * 25.4) / 10 });
+  }
+  return { name: station.meta.name, latitude, longitude, elevationM, days };
+}
+
 /** Hand-measured snowfall for every station day in the range, with its day-ahead forecasts. */
 export async function collectPowderDays(
   startDate: string,
@@ -57,23 +87,9 @@ export async function collectPowderDays(
   const cases: PowderDayCase[] = [];
   for (const { resort: slug, sid, observedHour } of STATIONS) {
     const resort = getResortBySlug(slug)!;
-    const station = await fetchJson<{
-      meta?: { name: string; ll: [number, number]; elev: number };
-      data?: Array<[string, string]>;
-    }>("https://data.rcc-acis.org/StnData", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        sid,
-        sdate: startDate,
-        edate: endDate,
-        elems: [{ name: "snow", interval: "dly", duration: "dly" }],
-        meta: "name,ll,elev",
-      }),
-    });
-    if (!station.meta || !station.data) continue;
-    const [longitude, latitude] = station.meta.ll;
-    const elevationM = Math.round(station.meta.elev * 0.3048);
+    const station = await fetchStationSnowfall(sid, startDate, endDate);
+    if (!station) continue;
+    const { name, latitude, longitude, elevationM } = station;
 
     // Capture the exact request production makes, then point it at the archives.
     let liveUrl = "";
@@ -118,10 +134,7 @@ export async function collectPowderDays(
         : values;
     }
 
-    for (const [date, value] of station.data) {
-      // "M" is missing, "S"/"A" is part of a multi-day total, "T" is a trace.
-      const observedIn = value === "T" ? 0 : Number(value);
-      if (value === "" || !Number.isFinite(observedIn)) continue;
+    for (const { date, observedCm } of station.days) {
       const end = times.indexOf(`${date}T${String(observedHour).padStart(2, "0")}:00`);
       const start = end - 24;
       if (start < 0) continue;
@@ -132,12 +145,12 @@ export async function collectPowderDays(
         key.startsWith("precipitation_") && values.some((entry) => entry !== null))) continue;
       cases.push({
         resort: slug,
-        station: station.meta.name,
+        station: name,
         latitude,
         longitude,
         elevationM,
         date,
-        observedCm: Math.round(observedIn * 25.4) / 10,
+        observedCm,
         startUtc: new Date(
           Date.parse(`${times[start]}Z`) - archive.utc_offset_seconds * 1000,
         ).toISOString(),

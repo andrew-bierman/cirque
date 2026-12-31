@@ -1342,7 +1342,7 @@ describe("@cirque/api routes", () => {
     expect(compareItems.map((item) => item.slug)).toEqual(twentySlugs.slice(0, 15));
     expect(mock.openMeteoCalls()).toBe(15);
 
-    // 2. GET /v1/accuracy/ledger clamps ?limit= strictly to [1, 100]
+    // 2. GET /v1/accuracy/ledger clamps ?limit= strictly to [1, 500]
     const { db: mockDb, sqlite } = createMockD1Database();
     const insertLedger = sqlite.query(
       `INSERT INTO forecast_ledger (
@@ -1376,8 +1376,8 @@ describe("@cirque/api routes", () => {
     expect(highLimitRes.status).toBe(200);
     const highLimitBody = VerificationLedgerResponseSchema.parse(await highLimitRes.json());
     expect(highLimitBody.totalArchived).toBe(120);
-    expect(highLimitBody.entries.length).toBeLessThanOrEqual(100);
-    expect(highLimitBody.entries.length).toBe(100);
+    expect(highLimitBody.entries.length).toBeLessThanOrEqual(500);
+    expect(highLimitBody.entries.length).toBe(120);
 
     const lowLimitRes = await app.request("/v1/accuracy/ledger?limit=0", {}, ledgerEnv);
     expect(lowLimitRes.status).toBe(200);
