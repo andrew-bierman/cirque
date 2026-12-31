@@ -1,6 +1,6 @@
 {
   "name": "@cirque/weather-core",
-  "version": "1.52.4",
+  "version": "1.52.7",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
@@ -12,7 +12,8 @@
   "scripts": {
     "build": "bun check",
     "typecheck": "bun check",
-    "test": "bun test"
+    "test": "bun test",
+    "eval:powder-days": "bun evals/powder-days/run.ts"
   },
   "dependencies": {
     "@cirque/contracts": "workspace:*",

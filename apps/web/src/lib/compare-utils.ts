@@ -1,6 +1,10 @@
 import { type ContinentKey, getContinentForResort } from "@/lib/regions";
 import type { UnitSystem } from "@/lib/units";
-import { type CompareResortItem, type Resort, getResortBySlug } from "@cirque/contracts";
+import {
+  type CompareResortItem,
+  type Resort,
+  getResortBySlug,
+} from "@cirque/contracts";
 
 export type RegionFilter = "all" | ContinentKey | "saved";
 export type PowderThreshold = "all" | "6in" | "12in";
@@ -16,7 +20,12 @@ export const POWDER_THRESHOLD_OPTIONS: ReadonlyArray<{
 }> = [
   { key: "all", minSnow48hCm: 0, imperialLabel: "All", metricLabel: "All" },
   { key: "6in", minSnow48hCm: 15, imperialLabel: '6"+', metricLabel: "15cm+" },
-  { key: "12in", minSnow48hCm: 30, imperialLabel: '12"+', metricLabel: "30cm+" },
+  {
+    key: "12in",
+    minSnow48hCm: 30,
+    imperialLabel: '12"+',
+    metricLabel: "30cm+",
+  },
 ];
 
 const POWDER_THRESHOLD_MIN_CM: Record<PowderThreshold, number> = {
@@ -47,7 +56,8 @@ function getSearchHaystack(item: {
 }): string {
   let haystack = searchHaystackCache.get(item);
   if (haystack === undefined) {
-    haystack = `${item.name}\0${item.region}\0${item.country}\0${item.slug}`.toLowerCase();
+    haystack =
+      `${item.name}\0${item.region}\0${item.country}\0${item.slug}`.toLowerCase();
     searchHaystackCache.set(item, haystack);
   }
   return haystack;
@@ -132,7 +142,13 @@ export function filterCompareItems(
   const out: CompareResortItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) continue;
+    if (
+      minSnow48hCm > 0 &&
+      (!Number.isFinite(item.snow48h.p50Cm) ||
+        item.snow48h.p50Cm < minSnow48hCm)
+    ) {
+      continue;
+    }
     if (!matchesWindHoldFilter(item.windHoldRisk, windFilter)) continue;
     if (!matchesRegionFilter(item, regionFilter, savedCuratedSlugs)) continue;
     if (!matchesNormalizedQuery(item, needle)) continue;
@@ -152,7 +168,11 @@ export function filterUnavailableResorts(
   savedCuratedSlugs: ReadonlySet<string>,
   rawQuery: string,
 ): Resort[] {
-  if (powderThreshold !== "all" || windFilter !== "all" || unavailableResorts.length === 0) {
+  if (
+    powderThreshold !== "all" ||
+    windFilter !== "all" ||
+    unavailableResorts.length === 0
+  ) {
     return [];
   }
   const needle = rawQuery.trim().toLowerCase();
@@ -206,7 +226,13 @@ export interface HeadToHeadSummary {
 }
 
 function barPct(value: number, max: number): number {
-  if (max <= 0.1 || value <= 0) return 0;
+  if (
+    !Number.isFinite(value) ||
+    !Number.isFinite(max) ||
+    max <= 0.1 ||
+    value <= 0
+  )
+    return 0;
   return Math.min(100, Math.max(8, Math.round((value / max) * 100)));
 }
 

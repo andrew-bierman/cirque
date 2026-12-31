@@ -37,6 +37,7 @@ import { computeModelAgreementPct, buildBriefing } from "./forecast-summaries";
 export {
   SNOWFALL_PHYSICS_BLEND_START_MM,
   SNOWFALL_PHYSICS_BLEND_END_MM,
+  liftStormSnowRange,
   snowfallMlBlendWeight,
 } from "./forecast-band";
 export {
