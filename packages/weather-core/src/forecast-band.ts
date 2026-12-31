@@ -281,13 +281,13 @@ export function computeModelHourForBand(
 /** At or below this window precipitation, the headline uses the hourly physics total. */
 export const SNOWFALL_PHYSICS_BLEND_START_MM = 2;
 
-/** At or above this window precipitation, the headline uses the ML median unchanged. */
+/** At or above this window precipitation, the headline uses the (storm-lifted) ML median. */
 export const SNOWFALL_PHYSICS_BLEND_END_MM = 10;
 
 /**
  * Weight of the ML median against the hourly physics total for a forecast window.
  * Dry and trace windows (< 2 mm) stay on hourly physics so the model cannot invent
- * snowfall when none is forecast; windows >= 10 mm keep the ML median unchanged.
+ * snowfall when none is forecast; windows >= 10 mm use the ML median.
  */
 export function snowfallMlBlendWeight(precipMm: number): number {
   if (!Number.isFinite(precipMm) || precipMm <= SNOWFALL_PHYSICS_BLEND_START_MM)
@@ -297,6 +297,29 @@ export function snowfallMlBlendWeight(precipMm: number): number {
     (precipMm - SNOWFALL_PHYSICS_BLEND_START_MM) /
     (SNOWFALL_PHYSICS_BLEND_END_MM - SNOWFALL_PHYSICS_BLEND_START_MM)
   );
+}
+
+const STORM_PHYSICS_START_CM = 5;
+const STORM_PHYSICS_FULL_CM = 15;
+
+/**
+ * Lifts a trained snow range toward the physics total as storms grow. The US models were trained on
+ * snow-depth change, which misses settling, so their median flattens near 14-18 cm however big the
+ * storm. Against hand-measured snowfall the physics total is close to unbiased at every size. Only
+ * lifts, never lowers, and scales the whole range so its relative width is kept.
+ */
+export function liftStormSnowRange(
+  ml: { p10Cm: number; p50Cm: number; p90Cm: number },
+  physicsCm: number,
+): { p10Cm: number; p50Cm: number; p90Cm: number } {
+  if (!(physicsCm > ml.p50Cm) || !(ml.p50Cm > 0)) return ml;
+  const weight = clamp(
+    (physicsCm - STORM_PHYSICS_START_CM) / (STORM_PHYSICS_FULL_CM - STORM_PHYSICS_START_CM),
+    0,
+    1,
+  );
+  const scale = 1 + weight * (physicsCm / ml.p50Cm - 1);
+  return { p10Cm: ml.p10Cm * scale, p50Cm: ml.p50Cm * scale, p90Cm: ml.p90Cm * scale };
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -528,6 +551,11 @@ function evaluateMlWindow(params: {
     weights,
   );
 
+  const mlRange = { p10Cm: mlOut.snowP10Cm, p50Cm: mlOut.snowP50Cm, p90Cm: mlOut.snowP90Cm };
+  const ml = weights.version.includes("conus")
+    ? liftStormSnowRange(mlRange, physicsP50Cm)
+    : mlRange;
+
   const mlWeight = snowfallMlBlendWeight(precipMm);
   if (mlWeight <= 0) {
     return {
@@ -539,20 +567,20 @@ function evaluateMlWindow(params: {
   }
   if (mlWeight >= 1) {
     return {
-      p10Cm: roundTo(mlOut.snowP10Cm, 1),
-      p50Cm: roundTo(mlOut.snowP50Cm, 1),
-      p90Cm: roundTo(mlOut.snowP90Cm, 1),
+      p10Cm: roundTo(ml.p10Cm, 1),
+      p50Cm: roundTo(ml.p50Cm, 1),
+      p90Cm: roundTo(ml.p90Cm, 1),
       slrP50: mlOut.slrP50,
     };
   }
 
   const lerpSnow = (physicsCm: number, mlCm: number) =>
     roundTo(physicsCm + (mlCm - physicsCm) * mlWeight, 1);
-  const p50Cm = lerpSnow(physicsP50Cm, mlOut.snowP50Cm);
+  const p50Cm = lerpSnow(physicsP50Cm, ml.p50Cm);
   return {
-    p10Cm: roundTo(Math.min(p50Cm, lerpSnow(physicsP10Cm, mlOut.snowP10Cm)), 1),
+    p10Cm: roundTo(Math.min(p50Cm, lerpSnow(physicsP10Cm, ml.p10Cm)), 1),
     p50Cm,
-    p90Cm: roundTo(Math.max(p50Cm, lerpSnow(physicsP90Cm, mlOut.snowP90Cm)), 1),
+    p90Cm: roundTo(Math.max(p50Cm, lerpSnow(physicsP90Cm, ml.p90Cm)), 1),
     slrP50: mlOut.slrP50,
   };
 }
