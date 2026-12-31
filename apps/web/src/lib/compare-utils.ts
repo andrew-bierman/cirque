@@ -132,7 +132,12 @@ export function filterCompareItems(
   const out: CompareResortItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    if (minSnow48hCm > 0 && item.snow48h.p50Cm < minSnow48hCm) continue;
+    if (
+      minSnow48hCm > 0 &&
+      (!Number.isFinite(item.snow48h.p50Cm) || item.snow48h.p50Cm < minSnow48hCm)
+    ) {
+      continue;
+    }
     if (!matchesWindHoldFilter(item.windHoldRisk, windFilter)) continue;
     if (!matchesRegionFilter(item, regionFilter, savedCuratedSlugs)) continue;
     if (!matchesNormalizedQuery(item, needle)) continue;
@@ -206,7 +211,7 @@ export interface HeadToHeadSummary {
 }
 
 function barPct(value: number, max: number): number {
-  if (max <= 0.1 || value <= 0) return 0;
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0.1 || value <= 0) return 0;
   return Math.min(100, Math.max(8, Math.round((value / max) * 100)));
 }
 

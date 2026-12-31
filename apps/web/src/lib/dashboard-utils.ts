@@ -67,7 +67,10 @@ export function filterDashboardResorts(
   const filtered: CompareResortItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    if (criteria.stormsOnly && item.snow48h.p50Cm < DASHBOARD_STORM_THRESHOLD_CM) {
+    if (
+      criteria.stormsOnly &&
+      (!Number.isFinite(item.snow48h.p50Cm) || item.snow48h.p50Cm < DASHBOARD_STORM_THRESHOLD_CM)
+    ) {
       continue;
     }
     if (
