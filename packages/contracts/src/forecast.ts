@@ -155,6 +155,23 @@ export const HourlyHighlightsSchema = z.object({
 });
 export type HourlyHighlights = z.infer<typeof HourlyHighlightsSchema>;
 
+export const PowderScoreFactorSchema = z.object({
+  key: z.enum(["snowfall", "overnight", "density", "quality", "wind"]),
+  label: z.string(),
+  /** Points this factor adds, or takes away when negative. */
+  points: z.number().finite(),
+  /** Most points this factor can add. 0 for factors that only take points away. */
+  maxPoints: z.number().finite().min(0),
+});
+export type PowderScoreFactor = z.infer<typeof PowderScoreFactorSchema>;
+
+/** Why a powder score is what it is. `summary` has no units, so clients can show it as is. */
+export const PowderScoreBreakdownSchema = z.object({
+  summary: z.string(),
+  factors: z.array(PowderScoreFactorSchema),
+});
+export type PowderScoreBreakdown = z.infer<typeof PowderScoreBreakdownSchema>;
+
 export const BandForecastSchema = z.object({
   band: ElevationBandKeySchema,
   elevationM: z.number().finite(),
@@ -168,6 +185,8 @@ export const BandForecastSchema = z.object({
   avgSlr24h: z.number().finite().min(0),
   snowQuality: SnowQualitySchema,
   powderScore: z.number().finite().min(0).max(10),
+  /** Absent from forecasts made by older API versions. */
+  powderScoreBreakdown: PowderScoreBreakdownSchema.optional(),
   hourly: z.array(HourlyPointSchema),
   daily: z.array(DailySummarySchema),
   hourlyHighlights: HourlyHighlightsSchema.optional(),
