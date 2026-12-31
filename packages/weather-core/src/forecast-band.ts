@@ -303,23 +303,39 @@ const STORM_PHYSICS_START_CM = 5;
 const STORM_PHYSICS_FULL_CM = 15;
 
 /**
- * Lifts a trained snow range toward the physics total as storms grow. The US models were trained on
- * snow-depth change, which misses settling, so their median flattens near 14-18 cm however big the
- * storm. Against hand-measured snowfall the physics total is close to unbiased at every size. Only
- * lifts, never lowers, and scales the whole range so its relative width is kept.
+ * Limits on a storm range, as shares of its middle value. Against hand-measured snowfall a day
+ * ahead, eight in ten storm days fell between about 0.4 and 2.2 times the physics total.
  */
-export function liftStormSnowRange(
-  ml: { p10Cm: number; p50Cm: number; p90Cm: number },
-  physicsCm: number,
-): { p10Cm: number; p50Cm: number; p90Cm: number } {
-  if (!(physicsCm > ml.p50Cm) || !(ml.p50Cm > 0)) return ml;
+const STORM_LOW_SHARE = { min: 0.3, max: 0.5 } as const;
+const STORM_HIGH_SHARE = { min: 1.8, max: 2 } as const;
+
+type SnowTriple = { p10Cm: number; p50Cm: number; p90Cm: number };
+
+/**
+ * Moves a trained snow range to the physics total as storms grow. Trained medians flatten near
+ * 14-18 cm however big the storm, and their ranges stop meaning anything there: all three values
+ * sit within a centimetre, or the low is zero. So the middle only rises, and the low and high take
+ * their shape from the hourly physics range (which carries the weather models' disagreement).
+ */
+export function liftStormSnowRange(ml: SnowTriple, physics: SnowTriple): SnowTriple {
   const weight = clamp(
-    (physicsCm - STORM_PHYSICS_START_CM) / (STORM_PHYSICS_FULL_CM - STORM_PHYSICS_START_CM),
+    (physics.p50Cm - STORM_PHYSICS_START_CM) / (STORM_PHYSICS_FULL_CM - STORM_PHYSICS_START_CM),
     0,
     1,
   );
-  const scale = 1 + weight * (physicsCm / ml.p50Cm - 1);
-  return { p10Cm: ml.p10Cm * scale, p50Cm: ml.p50Cm * scale, p90Cm: ml.p90Cm * scale };
+  if (!(weight > 0)) return ml;
+  const p50Cm = ml.p50Cm + weight * Math.max(0, physics.p50Cm - ml.p50Cm);
+  const share = (cm: number, limits: { min: number; max: number }) =>
+    clamp(cm / physics.p50Cm, limits.min, limits.max);
+  const low = share(physics.p10Cm, STORM_LOW_SHARE);
+  const high = share(physics.p90Cm, STORM_HIGH_SHARE);
+  const mlLow = ml.p50Cm > 0 ? ml.p10Cm / ml.p50Cm : low;
+  const mlHigh = ml.p50Cm > 0 ? ml.p90Cm / ml.p50Cm : high;
+  return {
+    p10Cm: p50Cm * (mlLow + weight * (low - mlLow)),
+    p50Cm,
+    p90Cm: p50Cm * (mlHigh + weight * (high - mlHigh)),
+  };
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -552,9 +568,11 @@ function evaluateMlWindow(params: {
   );
 
   const mlRange = { p10Cm: mlOut.snowP10Cm, p50Cm: mlOut.snowP50Cm, p90Cm: mlOut.snowP90Cm };
-  const ml = weights.version.includes("conus")
-    ? liftStormSnowRange(mlRange, physicsP50Cm)
-    : mlRange;
+  const ml = liftStormSnowRange(mlRange, {
+    p10Cm: physicsP10Cm,
+    p50Cm: physicsP50Cm,
+    p90Cm: physicsP90Cm,
+  });
 
   const mlWeight = snowfallMlBlendWeight(precipMm);
   if (mlWeight <= 0) {

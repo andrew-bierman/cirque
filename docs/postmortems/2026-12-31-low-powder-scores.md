@@ -49,7 +49,22 @@ On the code before this change the new eval fails: days of 15 cm or more were fo
 
 - **Big days are still forecast low.** Picking days by what fell makes any forecast look low, but Jackson Hole, Aspen and Jay Peak are clearly weak: their stations averaged under half of what fell.
 - **The model needs retraining** on hand-measured snowfall, or on water gain. The storm lift is a correction, not a cure.
-- **Tested one day ahead only, in the US.** The same lift applies to US forecasts further out, where it is untested. Models outside the US are unchanged.
+- **Tested one day ahead only, in the US.** The same lift applies to forecasts further out, where it is untested.
 - **`noaa_gfs` is HRRR for the first two days** in the US (`gfs_seamless`), so HRRR counts twice. Using real GFS made no measurable difference in this backtest.
 - **The score looks forward only.** It ignores snow already on the ground, so it can be low on a morning after a big storm.
 - **The eval does not cover** the live correction or wind-blown summit snow. The correction has its own tests.
+
+## Follow-up the same day: outside the US and storm ranges
+
+The lift only ran for US weights, so elsewhere the headline was about half of its own hourly rows (#927). Storm ranges were also broken (#928): the lift multiplied the trained low, middle and high by one factor, turning 0 / 15 / 36 cm into 0 / 60 / 143.
+
+The lift now applies to every model, and as it takes over, the range takes its shape from the hourly physics range, held between 0.3 and 0.5 times the middle below and 1.8 and 2 times above. The limits were set from US days, then checked on 1,876 station days of measured new snow in Japan, Switzerland and Austria (day-ahead, 2023-24 and 2024-25):
+
+| Outside the US | Before | After |
+|---|---:|---:|
+| Snow forecast for days forecast at 15 cm or more, as a share of what fell | 58% | 79% |
+| Snow forecast for days of 15 cm or more, as a share of what fell | 51% | 63% |
+| Mean error on days with 10 cm or more of physics snow | 9.0 cm | 8.0 cm |
+| Range holds what fell, same days | 76% | 83% |
+
+On US 2024-25 days the change was neutral. Canada, Scandinavia and the southern hemisphere were not checked. `tests/storm-consistency.test.ts` fails if a headline falls below its hourly rows or a storm range is flat or starts at zero.

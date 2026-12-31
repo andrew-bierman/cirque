@@ -55,10 +55,17 @@ export async function readGzipJson<T>(path: string | URL): Promise<T> {
 export const readServedWeights = () =>
   readGzipJson<CirqueEdgeModelWeights>(new URL("./cirque-3.0-conus.json.gz", import.meta.url));
 
+/** The trained weights production serves outside the US. */
+export const readServedGlobalWeights = () =>
+  readGzipJson<CirqueEdgeModelWeights>(
+    new URL("./cirque-3.2-global-residual.json.gz", import.meta.url),
+  );
+
 export async function runPowderDayCase(
   day: PowderDayCase,
   weights: CirqueEdgeModelWeights,
-): Promise<PowderDayResult> {
+  // hourlyCm is the same 24 hours added up from the hourly rows.
+): Promise<PowderDayResult & { hourlyCm: number }> {
   const resort = getResortBySlug(day.resort);
   if (!resort) throw new Error(`Unknown resort ${day.resort}`);
   const body = JSON.stringify(day.forecast);
@@ -76,7 +83,7 @@ export async function runPowderDayCase(
       edgeModels: { shortHorizon: weights, multiHorizon: weights },
     },
   );
-  const { snow24h, powderScore } = response.bands.mid;
+  const { snow24h, powderScore, hourly } = response.bands.mid;
   return {
     resort: day.resort,
     date: day.date,
@@ -85,6 +92,7 @@ export async function runPowderDayCase(
     p10Cm: snow24h.p10Cm,
     p90Cm: snow24h.p90Cm,
     score: powderScore,
+    hourlyCm: hourly.slice(0, 24).reduce((sum, hour) => sum + hour.snowfallCm, 0),
   };
 }
 

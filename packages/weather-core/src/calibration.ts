@@ -164,6 +164,7 @@ const MODEL_MSE_REGULARIZATION_CM2 = 4.0;
 /** New snow per day where a downward live correction starts and stops fading out. */
 const STORM_CUT_FADE_START_CM = 5;
 const STORM_CUT_FADE_END_CM = 15;
+const STORM_CALIBRATED_LOW_SHARE = 0.2;
 const MIN_BIAS_MULTIPLIER = 0.75;
 const MAX_BIAS_MULTIPLIER = 1.3;
 const MIN_SPREAD_SCALE = 0.75;
@@ -876,7 +877,9 @@ export function applyCalibratedSnowRange(
   const p50Cm = roundTo(Math.max(0, safeP50 * biasMult), 1);
   const lowerHalf = Math.max(0, safeP50 - safeP10) * biasMult * spreadScale;
   const upperHalf = Math.max(0, safeP90 - safeP50) * biasMult * spreadScale;
-  const p10Cm = roundTo(clamp(p50Cm - lowerHalf, 0, p50Cm), 1);
+  // Widening a storm range must not push its low back to zero.
+  const stormLow = storm * p50Cm * Math.min(STORM_CALIBRATED_LOW_SHARE, safeP10 / safeP50);
+  const p10Cm = roundTo(clamp(p50Cm - lowerHalf, stormLow, p50Cm), 1);
   const p90Cm = roundTo(Math.max(p50Cm, p50Cm + upperHalf), 1);
 
   return { p10Cm, p50Cm, p90Cm };
