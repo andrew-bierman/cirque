@@ -11,3 +11,4 @@ export * from "./resorts-catalog";
 export * from "./travel";
 export * from "./powder-alerts";
 export * from "./user-state";
+export * from "./storm-window";
