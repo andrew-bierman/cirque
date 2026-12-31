@@ -7,6 +7,7 @@ export interface Holdout {
   id: string;
   ranges: Array<[string, string]>;
   status: "sealed" | "spent";
+  onlyCandidateSha256?: string;
   note: string;
 }
 
@@ -88,6 +89,9 @@ export function checkHoldoutUse(
   if (dayString(today) <= end) {
     return `Holdout ${holdoutId} has not ended: last range ends ${end}`;
   }
+  if (holdout.onlyCandidateSha256 && holdout.onlyCandidateSha256 !== candidateSha) {
+    return `Holdout ${holdoutId} is reserved for candidate ${holdout.onlyCandidateSha256}`;
+  }
   const opened = log.filter(
     (entry) => entry.holdout === holdoutId && entry.event === "opened",
   );
@@ -99,6 +103,16 @@ export function checkHoldoutUse(
     return `Holdout ${holdoutId} already opened by ${distinct.size} candidates (max ${MAX_HOLDOUT_USES})`;
   }
   return null;
+}
+
+/** Committed copy of the weights behind a served key. */
+export function servedWeightsUrl(models: ServedModels, key: string): URL {
+  const entry = models[key];
+  if (!entry) throw new Error(`${key} is not in served-models.json`);
+  const name = `${key.split("/").at(-1)}.gz`;
+  return entry.promotion === "grandfathered"
+    ? new URL(`../powder-days/${name}`, import.meta.url)
+    : new URL(`./weights/${name}`, import.meta.url);
 }
 
 /** What is wrong with the served-model list, or nothing. */
@@ -124,7 +138,7 @@ export function checkServedModels(models: ServedModels, log: HoldoutLogEntry[]):
         entry.candidateSha256 === candidateSha256,
     );
     if (!passed) problems.push(`${key}: no passing result on ${holdout} for ${candidateSha256}`);
-    const weights = new URL(`./weights/${key.split("/").at(-1)}.gz`, import.meta.url);
+    const weights = servedWeightsUrl(models, key);
     if (!existsSync(weights) || weightsSha256(weights) !== candidateSha256) {
       problems.push(`${key}: committed weights are missing or are not the graded ones`);
     }

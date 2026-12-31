@@ -3,26 +3,23 @@
  *
  *   bun evals/promotion/run.ts --candidate <weights.json.gz> --holdout <id>
  */
-import type { CirqueEdgeModelWeights } from "../../src/index";
+import { existsSync } from "node:fs";
+import { type CirqueEdgeModelWeights, selectEdgeModelKey } from "../../src/index";
 import { collectPowderDays } from "../powder-days/collect";
-import {
-  type PowderDayResult,
-  readGzipJson,
-  readServedWeights,
-  runPowderDayCase,
-} from "../powder-days/eval";
+import { type PowderDayResult, readGzipJson, runPowderDayCase } from "../powder-days/eval";
 import { type Forecast, type GateRow, judgePromotion } from "./gate";
 import {
   type HoldoutLogEntry,
+  type ServedModels,
   appendLog,
   checkHoldoutUse,
   parseLog,
   readHoldouts,
+  servedWeightsUrl,
   weightsSha256,
 } from "./holdout";
 
 const LOG_URL = new URL("./holdout-log.jsonl", import.meta.url);
-const INCUMBENT_URL = new URL("../powder-days/cirque-3.0-conus.json.gz", import.meta.url);
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -36,13 +33,22 @@ if (!candidatePath || !holdoutId) {
   process.exit(1);
 }
 
+const servedModels = (await Bun.file(
+  new URL("./served-models.json", import.meta.url),
+).json()) as ServedModels;
+const incumbentUrl = servedWeightsUrl(servedModels, selectEdgeModelKey("US", 24));
+if (!existsSync(incumbentUrl)) {
+  console.error(`Missing incumbent weights: ${incumbentUrl.pathname}`);
+  process.exit(1);
+}
+
 const holdouts = await readHoldouts();
 const logText = (await Bun.file(LOG_URL).exists()) ? await Bun.file(LOG_URL).text() : "";
 const log = parseLog(logText);
 const candidate = await readGzipJson<CirqueEdgeModelWeights>(candidatePath);
-const incumbent = await readServedWeights();
+const incumbent = await readGzipJson<CirqueEdgeModelWeights>(incumbentUrl);
 const candidateSha256 = weightsSha256(candidatePath);
-const incumbentSha256 = weightsSha256(INCUMBENT_URL);
+const incumbentSha256 = weightsSha256(incumbentUrl);
 const today = new Date().toISOString().slice(0, 10);
 
 const refusal = checkHoldoutUse(holdouts, log, holdoutId!, candidateSha256, today);

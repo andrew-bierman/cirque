@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   BIG_DAY_CM,
   type Forecast,
@@ -16,6 +17,7 @@ import {
   checkHoldoutUse,
   checkServedModels,
   parseLog,
+  servedWeightsUrl,
 } from "../evals/promotion/holdout";
 
 const RESORTS = [
@@ -164,9 +166,28 @@ describe("holdout use", () => {
   });
 
   it("refuses a spent holdout", () => {
-    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", "sha-a", "2027-05-01")).toMatch(
-      /spent/i,
+    const local: Holdout[] = [
+      {
+        id: "local-spent",
+        ranges: [["2025-01-01", "2025-01-02"]],
+        status: "spent",
+        note: "spent",
+      },
+    ];
+    expect(checkHoldoutUse(local, [], "local-spent", "sha-a", "2027-05-01")).toMatch(/spent/i);
+  });
+
+  it("reserves the 2025-27 holdout for the frozen cirque-4.0 weights once", () => {
+    const pinned = "2546ec77ad8bdfc85253da9918d9f04cfb658c9f355c710f1e03a697a129bcb3";
+    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", "sha-a", "2027-01-01")).toMatch(
+      /reserved/i,
     );
+    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", pinned, "2027-01-01")).toBeNull();
+    const opened = [logEntry({ holdout: "conus-2025-27", candidateSha256: pinned })];
+    expect(checkHoldoutUse(holdouts, opened, "conus-2025-27", pinned, "2027-01-01")).toMatch(
+      /already opened/i,
+    );
+    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", pinned, "2026-12-31")).toMatch(/ended/i);
   });
 
   it("refuses a holdout whose last range has not ended", () => {
@@ -229,6 +250,19 @@ describe("served model enforcement", () => {
     ]);
     const fake: ServedModels = { ...servedModels, "models/new.json": { promotion: "grandfathered" } };
     expect(checkServedModels(fake, log).join()).toContain("cannot be grandfathered");
+  });
+
+  it("resolves the incumbent from the served model list", () => {
+    const incumbent = servedWeightsUrl(servedModels, "models/cirque-3.0-conus.json");
+    expect(incumbent.href.endsWith("/evals/powder-days/cirque-3.0-conus.json.gz")).toBe(true);
+    expect(existsSync(incumbent)).toBe(true);
+    const fake: ServedModels = {
+      ...servedModels,
+      "models/new.json": { promotion: { holdout: "h", candidateSha256: "x" } },
+    };
+    expect(servedWeightsUrl(fake, "models/new.json").href.endsWith("/evals/promotion/weights/new.json.gz"))
+      .toBe(true);
+    expect(() => servedWeightsUrl(servedModels, "models/nope.json")).toThrow();
   });
 
   it("rejects a model that never passed the gate", () => {

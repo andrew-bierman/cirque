@@ -5,13 +5,14 @@
       ["2025-11-15", "2026-04-10"],
       ["2026-11-15", "2026-12-31"]
     ],
-    "status": "spent",
-    "note": "Reserved for the one-time cirque-4.0-conus grading on 2026-12-31; part of it is also in cases.json.gz, which development uses"
+    "status": "sealed",
+    "onlyCandidateSha256": "2546ec77ad8bdfc85253da9918d9f04cfb658c9f355c710f1e03a697a129bcb3",
+    "note": "Reserved for one grading of the frozen cirque-4.0-conus weights, from 2027-01-01 UTC. Part of it is also in cases.json.gz, which development uses, so no other candidate may be graded on it"
   },
   {
     "id": "conus-2027-h1",
     "ranges": [["2027-01-01", "2027-04-10"]],
     "status": "sealed",
-    "note": "Not to be fetched or looked at before a final grading"
+    "note": "No candidate may be run on it before a final grading. The live monitor and weekly backtest watch the served model on these stations during it"
   }
 ]
