@@ -17,7 +17,8 @@ RICH_NAMES = ([f'psum_{m}' for m in MODELS] +
 
 def load_corpus():
     R = json.load(open(os.path.join(D, 'corpus.json')))
-    return [r for r in R if r['date'] < CUT]  # HARD RULE: drop sealed before anything else
+    # HARD RULE: drop sealed rows before anything else. The file holds them; none may be used.
+    return [r for r in R if r['date'] < CUT and r.get('set') != 'test']
 
 
 def load_cases():
