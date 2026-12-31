@@ -140,6 +140,50 @@ function SummerHeroColumns({
   );
 }
 
+function PowderScorePanel({
+  bandForecast,
+  powderTier,
+  modelAgreementPct,
+}: {
+  bandForecast: BandForecast;
+  powderTier: string;
+  modelAgreementPct: number;
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-ink-muted">Powder Score</span>
+        <span className="text-xs font-medium text-glacier">{powderTier}</span>
+      </div>
+
+      <div className="space-y-2.5">
+        <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
+          {bandForecast.powderScore.toFixed(1)}
+          <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
+        </p>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
+            style={{
+              width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%`,
+            }}
+          />
+        </div>
+      </div>
+
+      {bandForecast.powderScoreBreakdown && (
+        <p data-testid="powder-score-reason" className="text-xs text-ink-secondary">
+          {bandForecast.powderScoreBreakdown.summary}
+        </p>
+      )}
+
+      <p className="text-xs text-ink-muted tabular-nums">
+        {formatSlr(bandForecast.avgSlr24h)} snow-to-liquid ratio • {modelAgreementPct}% model agreement
+      </p>
+    </div>
+  );
+}
+
 export const ResortHeroCard = memo(function ResortHeroCard({
   resort,
   selectedBand,
@@ -308,38 +352,11 @@ export const ResortHeroCard = memo(function ResortHeroCard({
               </p>
             </div>
 
-            {/* Powder Score */}
-            <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 md:col-span-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-ink-muted">Powder Score</span>
-                <span className="text-xs font-medium text-glacier">{powderTier}</span>
-              </div>
-
-              <div className="space-y-2.5">
-                <p className="text-5xl font-light tracking-tight text-ink tabular-nums md:text-4xl lg:text-6xl">
-                  {bandForecast.powderScore.toFixed(1)}
-                  <span className="ml-1 text-base font-normal text-ink-muted">/ 10</span>
-                </p>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-glacier via-cyan-400 to-powder"
-                    style={{
-                      width: `${Math.min(100, Math.max(4, bandForecast.powderScore * 10))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              {bandForecast.powderScoreBreakdown && (
-                <p data-testid="powder-score-reason" className="text-xs text-ink-secondary">
-                  {bandForecast.powderScoreBreakdown.summary}
-                </p>
-              )}
-
-              <p className="text-xs text-ink-muted tabular-nums">
-                {formatSlr(bandForecast.avgSlr24h)} snow-to-liquid ratio • {forecast.briefing.modelAgreementPct}% model agreement
-              </p>
-            </div>
+            <PowderScorePanel
+              bandForecast={bandForecast}
+              powderTier={powderTier}
+              modelAgreementPct={forecast.briefing.modelAgreementPct}
+            />
           </>
         )}
       </div>
