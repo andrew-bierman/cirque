@@ -8,3 +8,5 @@ export * from "./forecast";
 export * from "./request-scope";
 export * from "./track-record";
 export * from "./uncertainty";
+export * from "./storm-window";
+export * from "./wind-loading";

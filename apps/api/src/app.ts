@@ -15,6 +15,7 @@ import { createPointForecastRouter } from "./routes/point-forecast";
 import { createResortsRouter } from "./routes/resorts";
 import { type ExecutionContextLike, runWithRequestRuntime } from "./routes/runtime";
 import { createSearchRouter } from "./routes/search";
+import { createStormRouter } from "./routes/storm";
 import { createTrackRecordRouter } from "./routes/track-record";
 import { createTravelRouter } from "./routes/travel";
 import { FORECAST_FAILURE_TTL_MS } from "./storage/cache";
@@ -36,6 +37,7 @@ const ROOT_INDEX_PAYLOAD = {
     "/v1/resorts",
     "/v1/resorts/search",
     "/v1/resorts/:slug/forecast",
+    "/v1/resorts/:slug/storm",
     "/v1/resorts/:slug/observations",
     "/v1/resorts/:slug/alerts",
     "/v1/resorts/:slug/track-record",
@@ -205,6 +207,7 @@ export function createElysiaApp(deps?: RuntimeDeps) {
       .use(createSearchRouter(deps))
       .use(createResortsRouter())
       .use(createForecastRouter(deps))
+      .use(createStormRouter(deps))
       .use(createObservationsRouter(deps))
       .use(createAlertsRouter(deps))
       .use(createTrackRecordRouter(deps))
