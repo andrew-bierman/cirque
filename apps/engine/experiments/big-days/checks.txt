@@ -1,0 +1,7 @@
+rows 7934; folds hold out 1/4 of stations and 1/4 of weeks; intervals resample whole weeks
+LIVE         mae 2.966  mae15 11.11  cap15 0.620  fc15 1.196 (n=393)
+B0           mae 2.867  mae15 10.31  cap15 0.597  fc15 1.006 (n=406)
+F2           mae 2.729  mae15 9.42  cap15 0.642  fc15 1.030 (n=427)  d_mae [-0.19,-0.09]  d_mae15 [-1.38,-0.39]
+F2 no-geo    mae 2.736  mae15 9.61  cap15 0.632  fc15 1.027 (n=424)  d_mae [-0.19,-0.08]  d_mae15 [-1.06,-0.37]
+W1 weighted  mae 3.087  mae15 8.90  cap15 0.696  fc15 1.148 (n=598)  d_mae [+0.16,+0.29]  d_mae15 [-1.69,-1.16]
+F2+W1        mae 2.899  mae15 8.22  cap15 0.732  fc15 1.133 (n=584)  d_mae [-0.06,+0.12]  d_mae15 [-2.74,-1.51]
