@@ -2,6 +2,7 @@ import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { ForecastResponseSchema, getResortBySlug } from "@cirque/contracts";
+import { estimateNewSnowCm } from "@cirque/weather-core";
 import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { getOrFetchForecast } from "../src/pipeline/service";
 import { DEFAULT_CIRQUE_EDGE_MODEL } from "../src/services/edge-ml";
@@ -343,5 +344,92 @@ describe("D1 rolling calibration and hindcast backtesting pipeline", () => {
     const cirque = summary.models.find((m) => m.modelId === "cirque");
     // At threshold === p10 (30.48 cm), P(Y >= p10) is 0.90 -> (0.90 - 1)^2 = 0.01 (not 0.0025 from 0.95)
     expect(cirque?.brier12in).toBe(0.01);
+  });
+});
+
+describe("calibration history", () => {
+  const HOUR = 3600_000;
+  const forecast = { ecmwf_ifs: 1, noaa_hrrr: 13, noaa_nbm: 10, noaa_gfs: 13 };
+
+  function insertChecked(
+    sqlite: Database,
+    endMs: number,
+    row: { p50: number; depthCm: number; sweTotalMm: number },
+  ) {
+    const start = new Date(endMs - 24 * HOUR).toISOString();
+    const id = `alta:${start}:24h:mid`;
+    sqlite
+      .query(
+        `INSERT INTO forecast_ledger (id, resort_slug, issued_at, target_window_start,
+          target_window_end, horizon_hours, band_key, cirque_p10_cm, cirque_p50_cm, cirque_p90_cm,
+          model_totals_json, edge_model_version)
+         VALUES (?, 'alta', ?, ?, ?, 24, 'mid', 0, ?, 40, '{}', 'test')`,
+      )
+      .run(id, start, start, new Date(endMs).toISOString(), row.p50);
+    const errors = Object.fromEntries(
+      Object.entries(forecast).map(([model, cm]) => [model, cm - row.depthCm]),
+    );
+    sqlite
+      .query(
+        `INSERT INTO verification_scores (id, ledger_id, resort_slug, observed_snow_cm,
+          observed_swe_mm, cirque_error_cm, crps_cm, within_p10_p90, raw_model_errors_json, scored_at)
+         VALUES (?, ?, 'alta', ?, ?, 0, 1, 1, ?, ?)`,
+      )
+      .run(
+        `score:${id}`,
+        id,
+        row.depthCm,
+        row.sweTotalMm,
+        JSON.stringify(errors),
+        new Date(endMs + HOUR).toISOString(),
+      );
+  }
+
+  /** Midnight UTC keeps each two-hourly batch inside one calendar day. */
+  const today = () => Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR;
+
+  it("one dry spell checked every two hours does not outvote earlier storms", async () => {
+    const { db, sqlite } = createMockD1();
+    for (let day = 20; day > 2; day--) {
+      for (let hour = 0; hour < 24; hour += 2) {
+        insertChecked(sqlite, today() - day * 24 * HOUR + hour * HOUR, {
+          p50: 12,
+          depthCm: 18,
+          sweTotalMm: 300,
+        });
+      }
+    }
+    for (let hour = 0; hour < 48; hour += 2) {
+      insertChecked(sqlite, today() - 48 * HOUR + hour * HOUR, {
+        p50: 6,
+        depthCm: 0,
+        sweTotalMm: 300,
+      });
+    }
+    const profile = (await loadResortCalibrationProfiles({ DB: db } as Env)).get("alta")!;
+    expect(profile.horizons.short.sampleCount).toBe(20);
+    expect(profile.horizons.short.biasMultiplier).toBeGreaterThan(1);
+  });
+
+  it("counts snow that settled as it fell, using the station's water gain", async () => {
+    const { db, sqlite } = createMockD1();
+    for (let day = 14; day > 0; day--) {
+      // 15 mm of new water a day, but the pack settles as fast as it builds.
+      insertChecked(sqlite, today() - day * 24 * HOUR, {
+        p50: 12,
+        depthCm: 0,
+        sweTotalMm: 300 + (14 - day) * 15,
+      });
+    }
+    const { short } = (await loadResortCalibrationProfiles({ DB: db } as Env)).get("alta")!.horizons;
+    expect(short.biasMultiplier).toBeGreaterThan(0.9);
+    expect(short.modelRmseCm.noaa_hrrr!).toBeLessThan(short.modelRmseCm.ecmwf_ifs!);
+  });
+
+  it("does not count rain soaking into the pack as new snow", () => {
+    expect(estimateNewSnowCm(0, 30, 0)).toBe(0);
+    expect(estimateNewSnowCm(0, 30, 5)).toBe(5);
+    expect(estimateNewSnowCm(20, 15, 5)).toBe(20);
+    expect(estimateNewSnowCm(4, null, 20)).toBe(4);
   });
 });
