@@ -12,7 +12,9 @@ export interface DashboardFilterCriteria {
   stormsOnly: boolean;
 }
 
-export function hasActiveDashboardFilters(criteria: DashboardFilterCriteria): boolean {
+export function hasActiveDashboardFilters(
+  criteria: DashboardFilterCriteria,
+): boolean {
   return (
     criteria.query.trim().length > 0 ||
     criteria.continent !== "all" ||
@@ -20,10 +22,15 @@ export function hasActiveDashboardFilters(criteria: DashboardFilterCriteria): bo
   );
 }
 
-export function countActiveStormResorts(items: readonly CompareResortItem[]): number {
+export function countActiveStormResorts(
+  items: readonly CompareResortItem[],
+): number {
   let count = 0;
   for (const item of items) {
-    if (Number.isFinite(item.snow48h.p50Cm) && item.snow48h.p50Cm >= DASHBOARD_STORM_THRESHOLD_CM) {
+    if (
+      Number.isFinite(item.snow48h.p50Cm) &&
+      item.snow48h.p50Cm >= DASHBOARD_STORM_THRESHOLD_CM
+    ) {
       count += 1;
     }
   }
@@ -36,7 +43,8 @@ const continentByCountryCache = new Map<string, ContinentKey>();
 function getCachedDashboardHaystack(item: CompareResortItem): string {
   let hay = dashboardHaystackCache.get(item);
   if (hay === undefined) {
-    hay = `${item.name} ${item.region} ${item.country} ${item.slug}`.toLowerCase();
+    hay =
+      `${item.name} ${item.region} ${item.country} ${item.slug}`.toLowerCase();
     dashboardHaystackCache.set(item, hay);
   }
   return hay;
@@ -51,7 +59,10 @@ function getCachedContinentByCountry(country: string): ContinentKey {
   return continent;
 }
 
-function matchesDashboardQuery(item: CompareResortItem, needle: string): boolean {
+function matchesDashboardQuery(
+  item: CompareResortItem,
+  needle: string,
+): boolean {
   return getCachedDashboardHaystack(item).indexOf(needle) !== -1;
 }
 
@@ -69,7 +80,8 @@ export function filterDashboardResorts(
     const item = items[i]!;
     if (
       criteria.stormsOnly &&
-      (!Number.isFinite(item.snow48h.p50Cm) || item.snow48h.p50Cm < DASHBOARD_STORM_THRESHOLD_CM)
+      (!Number.isFinite(item.snow48h.p50Cm) ||
+        item.snow48h.p50Cm < DASHBOARD_STORM_THRESHOLD_CM)
     ) {
       continue;
     }

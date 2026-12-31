@@ -1,6 +1,9 @@
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
 import { QueryClient } from "@tanstack/react-query";
-import type { Persister } from "@tanstack/react-query-persist-client";
+import type {
+  PersistedClient,
+  Persister,
+} from "@tanstack/react-query-persist-client";
 import { useSyncExternalStore } from "react";
 
 export const QUERY_CACHE_STORAGE_KEY = "cirque.query-cache.v1";
@@ -62,13 +65,67 @@ export function createSafeLocalStorage(
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates a restored persisted client before it is handed to `hydrate`.
+ * Storage is untrusted: a truncated write, a hand-edited entry, or a payload
+ * from an older schema must be dropped (fresh fetch) rather than crash
+ * hydration on a missing `clientState.queries` array.
+ */
+export function isValidPersistedClient(
+  value: unknown,
+): value is PersistedClient {
+  if (!isRecord(value)) return false;
+  if (!Number.isFinite(value.timestamp) || (value.timestamp as number) <= 0)
+    return false;
+  if (typeof value.buster !== "string") return false;
+  if (!isRecord(value.clientState)) return false;
+  const { clientState } = value;
+  if (
+    !Array.isArray(clientState.mutations) ||
+    !Array.isArray(clientState.queries)
+  ) {
+    return false;
+  }
+  for (const query of clientState.queries) {
+    if (!isRecord(query)) return false;
+    if (typeof query.queryHash !== "string" || !Array.isArray(query.queryKey))
+      return false;
+    if (!isRecord(query.state)) return false;
+    if (!Number.isFinite(query.dehydratedAt)) return false;
+  }
+  for (const mutation of clientState.mutations) {
+    if (!isRecord(mutation) || !isRecord(mutation.state)) return false;
+  }
+  return true;
+}
+
 /** Creates a throttled localStorage persister for TanStack Query. */
-export function createQueryPersister(overrideStorage?: SyncStorageLike | null): Persister {
-  return createSyncStoragePersister({
+export function createQueryPersister(
+  overrideStorage?: SyncStorageLike | null,
+): Persister {
+  const persister = createSyncStoragePersister({
     storage: createSafeLocalStorage(overrideStorage),
     key: QUERY_CACHE_STORAGE_KEY,
     throttleTime: QUERY_PERSIST_THROTTLE_MS,
   });
+  return {
+    ...persister,
+    restoreClient: async () => {
+      let restored: Awaited<ReturnType<Persister["restoreClient"]>>;
+      try {
+        restored = await persister.restoreClient();
+      } catch {
+        return undefined;
+      }
+      // Drop corrupt or wrong-schema payloads instead of letting `hydrate`
+      // trip over a missing `clientState.queries` array.
+      return isValidPersistedClient(restored) ? restored : undefined;
+    },
+  };
 }
 
 /** Creates the shared Cirque QueryClient configured for offline-first persistence. */
@@ -86,7 +143,10 @@ export function createCirqueQueryClient(): QueryClient {
 }
 
 /** Formats a concise cache age label like "Cached 2h ago" or "Cached 14m ago". */
-export function formatCachedAgeLabel(dataUpdatedAt: number, now = Date.now()): string {
+export function formatCachedAgeLabel(
+  dataUpdatedAt: number,
+  now = Date.now(),
+): string {
   if (!Number.isFinite(dataUpdatedAt) || dataUpdatedAt <= 0) {
     return "Cached";
   }

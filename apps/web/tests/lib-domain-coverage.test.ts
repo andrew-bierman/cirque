@@ -12,7 +12,9 @@ import {
   filterDashboardResorts,
 } from "../src/lib/dashboard-utils";
 
-function makeCompareItem(overrides: Partial<CompareResortItem>): CompareResortItem {
+function makeCompareItem(
+  overrides: Partial<CompareResortItem>,
+): CompareResortItem {
   return {
     slug: "alta",
     name: "Alta Ski Area",
@@ -37,9 +39,18 @@ function makeCompareItem(overrides: Partial<CompareResortItem>): CompareResortIt
 describe("dashboard storm filtering with non-finite snowfall", () => {
   test("stormsOnly excludes NaN 48h snowfall, matching countActiveStormResorts", () => {
     const items = [
-      makeCompareItem({ slug: "nan-resort", snow48h: { p10Cm: 0, p50Cm: Number.NaN, p90Cm: 0 } }),
-      makeCompareItem({ slug: "storm", snow48h: { p10Cm: 10, p50Cm: 15, p90Cm: 20 } }),
-      makeCompareItem({ slug: "dry", snow48h: { p10Cm: 0, p50Cm: 14.9, p90Cm: 20 } }),
+      makeCompareItem({
+        slug: "nan-resort",
+        snow48h: { p10Cm: 0, p50Cm: Number.NaN, p90Cm: 0 },
+      }),
+      makeCompareItem({
+        slug: "storm",
+        snow48h: { p10Cm: 10, p50Cm: 15, p90Cm: 20 },
+      }),
+      makeCompareItem({
+        slug: "dry",
+        snow48h: { p10Cm: 0, p50Cm: 14.9, p90Cm: 20 },
+      }),
     ];
     const filtered = filterDashboardResorts(items, {
       query: "",
@@ -52,10 +63,17 @@ describe("dashboard storm filtering with non-finite snowfall", () => {
 
   test("stormsOnly includes a resort at exactly the 15 cm threshold", () => {
     const items = [
-      makeCompareItem({ slug: "edge", snow48h: { p10Cm: 10, p50Cm: 15, p90Cm: 20 } }),
+      makeCompareItem({
+        slug: "edge",
+        snow48h: { p10Cm: 10, p50Cm: 15, p90Cm: 20 },
+      }),
     ];
     expect(
-      filterDashboardResorts(items, { query: "", continent: "all", stormsOnly: true }),
+      filterDashboardResorts(items, {
+        query: "",
+        continent: "all",
+        stormsOnly: true,
+      }),
     ).toHaveLength(1);
   });
 });
@@ -63,19 +81,31 @@ describe("dashboard storm filtering with non-finite snowfall", () => {
 describe("compare filtering with non-finite snowfall", () => {
   test("powder thresholds exclude NaN 48h snowfall but 'all' keeps it", () => {
     const items = [
-      makeCompareItem({ slug: "nan-resort", snow48h: { p10Cm: 0, p50Cm: Number.NaN, p90Cm: 0 } }),
-      makeCompareItem({ slug: "storm", snow48h: { p10Cm: 10, p50Cm: 20, p90Cm: 30 } }),
+      makeCompareItem({
+        slug: "nan-resort",
+        snow48h: { p10Cm: 0, p50Cm: Number.NaN, p90Cm: 0 },
+      }),
+      makeCompareItem({
+        slug: "storm",
+        snow48h: { p10Cm: 10, p50Cm: 20, p90Cm: 30 },
+      }),
     ];
     expect(
-      filterCompareItems(items, "all", "6in", new Set()).map((item) => item.slug),
+      filterCompareItems(items, "all", "6in", new Set()).map(
+        (item) => item.slug,
+      ),
     ).toEqual(["storm"]);
     expect(
-      filterCompareItems(items, "all", "all", new Set()).map((item) => item.slug),
+      filterCompareItems(items, "all", "all", new Set()).map(
+        (item) => item.slug,
+      ),
     ).toEqual(["nan-resort", "storm"]);
   });
 
   test("powder threshold labels switch between imperial and metric", () => {
-    const sixInch = POWDER_THRESHOLD_OPTIONS.find((option) => option.key === "6in")!;
+    const sixInch = POWDER_THRESHOLD_OPTIONS.find(
+      (option) => option.key === "6in",
+    )!;
     expect(getPowderThresholdLabel(sixInch, "imperial")).toBe('6"+');
     expect(getPowderThresholdLabel(sixInch, "metric")).toBe("15cm+");
   });
@@ -129,7 +159,9 @@ describe("head-to-head summary with non-finite values", () => {
   });
 
   test("a single resort never leads itself when all values tie", () => {
-    const summary = deriveHeadToHeadSummary([makeCompareItem({ slug: "solo" })]);
+    const summary = deriveHeadToHeadSummary([
+      makeCompareItem({ slug: "solo" }),
+    ]);
     expect(summary.metricsBySlug.get("solo")).toMatchObject({
       snow24hPct: 100,
       leads24h: false,

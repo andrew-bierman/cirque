@@ -9,9 +9,12 @@ import {
   createQueryPersister,
   createSafeLocalStorage,
   formatCachedAgeLabel,
+  isValidPersistedClient,
 } from "@/lib/query-persistence";
 
-function createMemoryStorage(options?: { throwOnSet?: boolean }): SyncStorageLike {
+function createMemoryStorage(options?: {
+  throwOnSet?: boolean;
+}): SyncStorageLike {
   const map = new Map<string, string>();
   return {
     getItem: (key) => map.get(key) ?? null,
@@ -31,7 +34,9 @@ describe("query-persistence", () => {
   test("createSafeLocalStorage returns undefined when null is passed and swallows quota errors", () => {
     expect(createSafeLocalStorage(null)).toBeUndefined();
 
-    const quotaStorage = createSafeLocalStorage(createMemoryStorage({ throwOnSet: true }));
+    const quotaStorage = createSafeLocalStorage(
+      createMemoryStorage({ throwOnSet: true }),
+    );
     expect(quotaStorage).toBeDefined();
     expect(() => quotaStorage?.setItem("k", "v")).not.toThrow();
     expect(quotaStorage?.getItem("k")).toBeNull();
@@ -80,7 +85,11 @@ describe("query-persistence", () => {
     const fail = () => {
       throw new Error("SecurityError: storage is disabled");
     };
-    const safe = createSafeLocalStorage({ getItem: fail, setItem: fail, removeItem: fail });
+    const safe = createSafeLocalStorage({
+      getItem: fail,
+      setItem: fail,
+      removeItem: fail,
+    });
     expect(safe).toBeDefined();
     expect(safe?.getItem("k")).toBeNull();
     expect(() => safe?.removeItem("k")).not.toThrow();
@@ -102,19 +111,121 @@ describe("query-persistence", () => {
     expect(createSafeLocalStorage()).toBeUndefined();
   });
 
+  test("isValidPersistedClient accepts a well-formed dehydrated client", () => {
+    expect(
+      isValidPersistedClient({
+        timestamp: 1_700_000_000_000,
+        buster: "real-data-only",
+        clientState: {
+          mutations: [],
+          queries: [
+            {
+              queryHash: '["resort","alta"]',
+              queryKey: ["resort", "alta"],
+              state: { status: "success", dataUpdatedAt: 1_700_000_000_000 },
+              dehydratedAt: 1_700_000_000_000,
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
+  });
+
+  test("isValidPersistedClient rejects malformed payloads", () => {
+    const valid = {
+      timestamp: 1_700_000_000_000,
+      buster: "real-data-only",
+      clientState: { mutations: [], queries: [] },
+    };
+    expect(isValidPersistedClient(null)).toBe(false);
+    expect(isValidPersistedClient("not an object")).toBe(false);
+    expect(isValidPersistedClient({ ...valid, timestamp: Number.NaN })).toBe(
+      false,
+    );
+    expect(isValidPersistedClient({ ...valid, timestamp: 0 })).toBe(false);
+    expect(isValidPersistedClient({ ...valid, buster: 42 })).toBe(false);
+    expect(isValidPersistedClient({ ...valid, clientState: null })).toBe(false);
+    expect(
+      isValidPersistedClient({
+        ...valid,
+        clientState: { mutations: [], queries: {} },
+      }),
+    ).toBe(false);
+    expect(
+      isValidPersistedClient({
+        ...valid,
+        clientState: {
+          mutations: [],
+          queries: [
+            { queryHash: "x", queryKey: ["a"], state: {}, dehydratedAt: 1 },
+          ],
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isValidPersistedClient({
+        ...valid,
+        clientState: {
+          mutations: [],
+          queries: [{ queryHash: "x", queryKey: ["a"], state: {} }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isValidPersistedClient({
+        ...valid,
+        clientState: { mutations: [{ state: null }], queries: [] },
+      }),
+    ).toBe(false);
+  });
+
+  test("createQueryPersister drops corrupt or wrong-schema stored payloads on restore", async () => {
+    const backing = createMemoryStorage();
+    const persister = createQueryPersister(backing);
+
+    backing.setItem(QUERY_CACHE_STORAGE_KEY, "{truncated");
+    expect(await persister.restoreClient()).toBeUndefined();
+
+    backing.setItem(
+      QUERY_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        timestamp: 1,
+        buster: "x",
+        clientState: { mutations: [], queries: "nope" },
+      }),
+    );
+    expect(await persister.restoreClient()).toBeUndefined();
+
+    backing.setItem(
+      QUERY_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        timestamp: 1_700_000_000_000,
+        buster: "real-data-only",
+        clientState: { mutations: [], queries: [] },
+      }),
+    );
+    expect((await persister.restoreClient())?.buster).toBe("real-data-only");
+  });
+
   test("formatCachedAgeLabel switches units exactly at the minute, hour, and day boundaries", () => {
     const now = 1_700_000_000_000;
     const SECOND = 1000;
     const MINUTE = 60 * SECOND;
     const HOUR = 60 * MINUTE;
     expect(formatCachedAgeLabel(now, now)).toBe("Cached just now");
-    expect(formatCachedAgeLabel(now - 59 * SECOND, now)).toBe("Cached just now");
+    expect(formatCachedAgeLabel(now - 59 * SECOND, now)).toBe(
+      "Cached just now",
+    );
     expect(formatCachedAgeLabel(now - 60 * SECOND, now)).toBe("Cached 1m ago");
     expect(formatCachedAgeLabel(now - 59 * MINUTE, now)).toBe("Cached 59m ago");
     expect(formatCachedAgeLabel(now - 60 * MINUTE, now)).toBe("Cached 1h ago");
-    expect(formatCachedAgeLabel(now - (60 * MINUTE - 1), now)).toBe("Cached 59m ago");
+    expect(formatCachedAgeLabel(now - (60 * MINUTE - 1), now)).toBe(
+      "Cached 59m ago",
+    );
     expect(formatCachedAgeLabel(now - 23 * HOUR, now)).toBe("Cached 23h ago");
-    expect(formatCachedAgeLabel(now - (24 * HOUR - 1), now)).toBe("Cached 23h ago");
+    expect(formatCachedAgeLabel(now - (24 * HOUR - 1), now)).toBe(
+      "Cached 23h ago",
+    );
     expect(formatCachedAgeLabel(now - 24 * HOUR, now)).toBe("Cached 1d ago");
   });
 
@@ -132,8 +243,12 @@ describe("query-persistence", () => {
     expect(formatCachedAgeLabel(0, now)).toBe("Cached");
     expect(formatCachedAgeLabel(now - 20_000, now)).toBe("Cached just now");
     expect(formatCachedAgeLabel(now - 14 * 60_000, now)).toBe("Cached 14m ago");
-    expect(formatCachedAgeLabel(now - 3 * 3_600_000, now)).toBe("Cached 3h ago");
-    expect(formatCachedAgeLabel(now - 2 * 24 * 3_600_000, now)).toBe("Cached 2d ago");
+    expect(formatCachedAgeLabel(now - 3 * 3_600_000, now)).toBe(
+      "Cached 3h ago",
+    );
+    expect(formatCachedAgeLabel(now - 2 * 24 * 3_600_000, now)).toBe(
+      "Cached 2d ago",
+    );
   });
 });
 

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { HourlyPoint, ModelBreakdown, SnowRange, TravelTractionCheckpoint } from "@cirque/contracts";
+import type {
+  HourlyPoint,
+  ModelBreakdown,
+  SnowRange,
+  TravelTractionCheckpoint,
+} from "@cirque/contracts";
 import {
   classifyBandPhase,
   extractStormWaves,
@@ -10,8 +15,13 @@ import {
 } from "../src/lib/travel-corridor";
 import { summarizeSnowUncertainty } from "../src/lib/uncertainty";
 
-function makeHour(index: number, overrides: Partial<HourlyPoint> = {}): HourlyPoint {
-  const iso = new Date(Date.UTC(2026, 11, 20, 6 + index, 0, 0)).toISOString().slice(0, 16);
+function makeHour(
+  index: number,
+  overrides: Partial<HourlyPoint> = {},
+): HourlyPoint {
+  const iso = new Date(Date.UTC(2026, 11, 20, 6 + index, 0, 0))
+    .toISOString()
+    .slice(0, 16);
   return {
     time: iso,
     tempC: -6,
@@ -105,7 +115,8 @@ describe("summarizeSnowUncertainty bounds", () => {
     expect(summarizeSnowUncertainty(range, 54).confidenceTier).toBe("low");
     // Spread just over 12 cm drops a high-agreement range out of "high".
     expect(
-      summarizeSnowUncertainty({ p10Cm: 10, p50Cm: 20, p90Cm: 22.1 }, 80).confidenceTier,
+      summarizeSnowUncertainty({ p10Cm: 10, p50Cm: 20, p90Cm: 22.1 }, 80)
+        .confidenceTier,
     ).toBe("moderate");
   });
 
@@ -142,9 +153,12 @@ describe("summarizeSnowUncertainty bounds", () => {
       ]).modelDivergenceNote,
     ).toBeNull();
     expect(
-      summarizeSnowUncertainty(range, 80, [makeModel("A", 28)]).modelDivergenceNote,
+      summarizeSnowUncertainty(range, 80, [makeModel("A", 28)])
+        .modelDivergenceNote,
     ).toBeNull();
-    expect(summarizeSnowUncertainty(range, 80, []).modelDivergenceNote).toBeNull();
+    expect(
+      summarizeSnowUncertainty(range, 80, []).modelDivergenceNote,
+    ).toBeNull();
     expect(summarizeSnowUncertainty(range, 80).modelDivergenceNote).toBeNull();
   });
 });
@@ -257,8 +271,14 @@ describe("travel-corridor checkpoint and order edge cases", () => {
         },
       }),
     );
-    expect(vm.checkpoints[0]).toMatchObject({ code: "R-1", isActiveRestriction: true });
-    expect(vm.checkpoints[1]).toMatchObject({ code: "", isActiveRestriction: false });
+    expect(vm.checkpoints[0]).toMatchObject({
+      code: "R-1",
+      isActiveRestriction: true,
+    });
+    expect(vm.checkpoints[1]).toMatchObject({
+      code: "",
+      isActiveRestriction: false,
+    });
   });
 
   test("humanizes published orders and hides sampled scope without a traction badge", () => {
@@ -266,7 +286,11 @@ describe("travel-corridor checkpoint and order edge cases", () => {
       makeCorridorPayload({
         traction: {
           status: "not_required",
-          publishedOrder: { devicesRequired: true, type: "4wd_and_chains", direction: "eastbound" },
+          publishedOrder: {
+            devicesRequired: true,
+            type: "4wd_and_chains",
+            direction: "eastbound",
+          },
           scope: "sampled_checkpoints_only",
           source: { url: "https://udottraffic.utah.gov", updatedAt: null },
         },
@@ -274,7 +298,10 @@ describe("travel-corridor checkpoint and order edge cases", () => {
     );
     expect(vm.publishedOrderSummary).toBe("4WD And Chains · eastbound");
     expect(vm.showSampledScope).toBe(true);
-    expect(vm.traction).toEqual({ label: "No Active Traction Order", variant: "glacier" });
+    expect(vm.traction).toEqual({
+      label: "No Active Traction Order",
+      variant: "glacier",
+    });
   });
 
   test("hides sampled scope when traction status is unknown", () => {
@@ -297,14 +324,28 @@ describe("travel-corridor checkpoint and order edge cases", () => {
       makeCorridorPayload({
         traction: {
           status: "required",
-          publishedOrder: { devicesRequired: false, type: "none", direction: null },
+          publishedOrder: {
+            devicesRequired: false,
+            type: "none",
+            direction: null,
+          },
           source: { url: "https://udottraffic.utah.gov", updatedAt: null },
         },
         closure: {
           status: "closed",
           events: [
-            { id: 1, scope: "both_directions", direction: null, updatedAt: null },
-            { id: 2, scope: "directional", direction: "eastbound", updatedAt: null },
+            {
+              id: 1,
+              scope: "both_directions",
+              direction: null,
+              updatedAt: null,
+            },
+            {
+              id: 2,
+              scope: "directional",
+              direction: "eastbound",
+              updatedAt: null,
+            },
             { id: 3, scope: "unknown", direction: null, updatedAt: null },
           ],
           source: { url: "https://udottraffic.utah.gov", updatedAt: null },
@@ -338,19 +379,34 @@ describe("travel-corridor checkpoint and order edge cases", () => {
 describe("storm-wave boundary cases", () => {
   test("includes a wave totalling exactly 2 cm and drops one at 1.9 cm", () => {
     expect(
-      extractStormWaves(hoursWithSnow(10, new Map([[3, 2.0]])), "America/Denver"),
+      extractStormWaves(
+        hoursWithSnow(10, new Map([[3, 2.0]])),
+        "America/Denver",
+      ),
     ).toHaveLength(1);
     expect(
-      extractStormWaves(hoursWithSnow(10, new Map([[3, 1.9]])), "America/Denver"),
+      extractStormWaves(
+        hoursWithSnow(10, new Map([[3, 1.9]])),
+        "America/Denver",
+      ),
     ).toEqual([]);
   });
 
   test("treats 0.4 cm/hr as active snow but still requires the 2 cm wave minimum", () => {
     expect(
-      extractStormWaves(hoursWithSnow(10, new Map([[3, 0.4]])), "America/Denver"),
+      extractStormWaves(
+        hoursWithSnow(10, new Map([[3, 0.4]])),
+        "America/Denver",
+      ),
     ).toEqual([]);
     const waves = extractStormWaves(
-      hoursWithSnow(10, new Map([[3, 1.0], [4, 1.0]])),
+      hoursWithSnow(
+        10,
+        new Map([
+          [3, 1.0],
+          [4, 1.0],
+        ]),
+      ),
       "America/Denver",
     );
     expect(waves).toHaveLength(1);
@@ -359,12 +415,24 @@ describe("storm-wave boundary cases", () => {
 
   test("bridges a 2-hour lull but splits on a 3-hour lull", () => {
     const bridged = extractStormWaves(
-      hoursWithSnow(20, new Map([[2, 2], [5, 2]])),
+      hoursWithSnow(
+        20,
+        new Map([
+          [2, 2],
+          [5, 2],
+        ]),
+      ),
       "America/Denver",
     );
     expect(bridged.map((w) => [w.startIndex, w.endIndex])).toEqual([[2, 5]]);
     const split = extractStormWaves(
-      hoursWithSnow(20, new Map([[2, 2], [6, 2]])),
+      hoursWithSnow(
+        20,
+        new Map([
+          [2, 2],
+          [6, 2],
+        ]),
+      ),
       "America/Denver",
     );
     expect(split.map((w) => [w.startIndex, w.endIndex])).toEqual([
@@ -388,25 +456,39 @@ describe("storm-wave boundary cases", () => {
   test("caps waves at maxWaves and keeps the first peak on ties", () => {
     const hourly = hoursWithSnow(
       40,
-      new Map([[2, 2], [10, 2], [20, 2], [30, 2]]),
+      new Map([
+        [2, 2],
+        [10, 2],
+        [20, 2],
+        [30, 2],
+      ]),
     );
     expect(extractStormWaves(hourly, "America/Denver", 1)).toHaveLength(1);
     expect(extractStormWaves(hourly, "America/Denver", 0)).toEqual([]);
     const tied = extractStormWaves(
-      hoursWithSnow(10, new Map([[2, 2], [4, 2]])),
+      hoursWithSnow(
+        10,
+        new Map([
+          [2, 2],
+          [4, 2],
+        ]),
+      ),
       "America/Denver",
     );
     expect(tied[0]!.peakIndex).toBe(2);
   });
 
   test("falls back to the peak hour's SLR when no snow-weighted SLR exists", () => {
+    // Only snow hour has slr -3: no positive SLR feeds the weighted average,
+    // so the fallback must return the peak hour's -3 (not 0 from a weighted
+    // average over zero positive contributions).
     const waves = extractStormWaves(
       hoursWithSnow(10, new Map([[3, 2]])).map((pt) =>
-        pt.snowfallCm > 0 ? { ...pt, slr: 0 } : pt,
+        pt.snowfallCm > 0 ? { ...pt, slr: -3 } : pt,
       ),
       "America/Denver",
     );
-    expect(waves[0]!.avgSlr).toBe(0);
+    expect(waves[0]!.avgSlr).toBe(-3);
   });
 
   test("classifyBandPhase switches exactly at the 150 m and temperature edges", () => {
