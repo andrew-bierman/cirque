@@ -47,6 +47,7 @@ Any new endpoint, contract field, or core product screen/feature **must** keep a
 
 ## 6. ML & Data Standards (`apps/engine`)
 
+- **Promotion gate**: a new served model needs a passing `bun run --cwd packages/weather-core gate:promotion` on a sealed holdout (hand-measured snowfall), an entry in `evals/promotion/served-models.json` and its weights in `evals/promotion/weights/`. Leaderboard CRPS alone promotes nothing. Commit every line the gate adds to `holdout-log.jsonl`, pass or fail. Never overwrite an existing `models/*.json` key in R2. The gate grades a candidate against the currently served US model, not a fixed baseline.
 - Train and verify on real meteorological ground truth only (USDA SNOTEL + ERA5 / NOAA HRRR 3 km Zarr); never ship synthetic-only weights.
 - Use bulk-friendly public archives for multi-year ML training (`hrrrzarr` / `noaa-nbm-grib2-pds` on AWS S3 for CONUS, `gs://gcp-public-data-arco-era5` on GCS for Global) instead of repeatedly hitting `archive-api.open-meteo.com`, and cache per-station downloads under `~/.cache/cirque/` so stations are never re-fetched across phases.
 - Store Parquets and compact (`< 300 KB`; e.g., `Cirque-3.2-Edge-Global` is `270 KB`) live weights in R2 (`cirque-forecasts`); commit lightweight dataset manifests (`experiments/datasets/`), experiment run records (`experiments/runs/`), and `experiments/leaderboard.md` in git.
