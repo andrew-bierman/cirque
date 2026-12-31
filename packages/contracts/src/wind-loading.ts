@@ -32,6 +32,8 @@ export const TripScoreSchema = z.object({
   isMultiDay: z.boolean(),
   totalSnowCm: z.number().finite().min(0),
   meanSlr: z.number().finite().min(0),
+  /** Mean `scoreSnowQuality` over the window's hours (0 when there is no window). */
+  snowQualityScore: z.number().finite().min(0).max(10),
   peakWindGustKph: z.number().finite().min(0),
   avalancheRisk: WindLoadingRiskSchema,
 });

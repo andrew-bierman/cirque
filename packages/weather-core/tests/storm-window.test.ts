@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { StormWindowSchema, type HourlyPoint } from "@cirque/contracts";
-import { bestStormWindow, findStormWindows } from "../src/index";
+import {
+  bestStormWindow,
+  deriveSlr,
+  effectiveSlr,
+  findStormWindows,
+  scoreSnowQuality,
+} from "../src/index";
 
 function hour(time: string, overrides: Partial<HourlyPoint> = {}): HourlyPoint {
   return {
@@ -129,6 +135,57 @@ describe("findStormWindows", () => {
       h < 3 || (h >= 6 && h < 9) ? { snowfallCm: 2, slr: 10 } : {},
     );
     expect(bestStormWindow(tied)?.startTime).toBe("2026-12-31T00:00");
+  });
+
+  it("bestStormWindow compares unrounded totals, not the rounded display value", () => {
+    // First window totals 10.03 cm, second 10.04 cm: both round to 10.0, so
+    // comparing rounded totals would keep the earliest (shallower) window.
+    const hours = series("2026-12-31T00:00", 12, (h) =>
+      h < 3
+        ? { snowfallCm: h === 2 ? 3.35 : 3.34, slr: 10 }
+        : h >= 6 && h < 9
+          ? { snowfallCm: h === 8 ? 3.34 : 3.35, slr: 10 }
+          : {},
+    );
+    expect(bestStormWindow(hours)?.startTime).toBe("2026-12-31T06:00");
+  });
+
+  it("derives SLR from snowfall and liquid precipitation", () => {
+    expect(deriveSlr(2, 1)).toBe(20);
+    expect(deriveSlr(1, 0.5)).toBe(20);
+    expect(deriveSlr(0, 1)).toBe(0);
+    expect(deriveSlr(2, 0)).toBe(0);
+    expect(deriveSlr(Number.NaN, 1)).toBe(0);
+    expect(deriveSlr(2, Number.NaN)).toBe(0);
+  });
+
+  it("prefers the snowfall/precip SLR over a stale precomputed slr", () => {
+    const hours = series("2026-12-31T00:00", 3, () => ({
+      snowfallCm: 2,
+      precipMm: 1,
+      slr: 99,
+    }));
+    const [window] = findStormWindows(hours);
+    expect(window!.meanSlr).toBe(20);
+    expect(effectiveSlr(hours[0]!)).toBe(20);
+  });
+
+  it("scores light, cold, calm snow highest and rain-only hours low", () => {
+    const powder = hour("2026-12-31T00:00", {
+      slr: 15,
+      tempC: -8,
+      windKph: 10,
+    });
+    const rain = hour("2026-12-31T01:00", {
+      slr: 6,
+      tempC: -1,
+      windKph: 10,
+      precipMm: 1,
+    });
+    const windy = hour("2026-12-31T02:00", { slr: 15, tempC: -8, windKph: 60 });
+    expect(scoreSnowQuality(powder)).toBe(6.6);
+    expect(scoreSnowQuality(rain)).toBe(0);
+    expect(scoreSnowQuality(windy)).toBeLessThan(scoreSnowQuality(powder));
   });
 
   it("honours custom thresholds", () => {

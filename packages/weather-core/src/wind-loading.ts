@@ -5,7 +5,11 @@ import type {
   WindLoadingRisk,
 } from "@cirque/contracts";
 import { finiteOr, roundTo } from "./physics";
-import { bestStormWindow } from "./storm-window";
+import {
+  bestStormWindow,
+  effectiveSlr,
+  scoreSnowQuality,
+} from "./storm-window";
 
 export interface WindLoadingOptions {
   /** Sustained wind (kph) at/above which falling snow counts as loading. Default 35. */
@@ -69,7 +73,7 @@ export function assessWindLoading(
           peakWindGustKph,
           finiteOr(point.windGustKph, 0),
         );
-        slrSum += finiteOr(point.slr, 0);
+        slrSum += effectiveSlr(point);
       }
       indicators.push({
         startTime: run[0]!.time,
@@ -107,11 +111,33 @@ const AVALANCHE_PENALTY: Record<WindLoadingRisk, number> = {
   high: 1.5,
 };
 
+function overlapsWindow(
+  indicator: WindLoadingIndicator,
+  windowStart: string,
+  windowEnd: string,
+): boolean {
+  const start = Date.parse(indicator.startTime);
+  const end = Date.parse(indicator.endTime);
+  const winStart = Date.parse(windowStart);
+  const winEnd = Date.parse(windowEnd);
+  if (
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    Number.isFinite(winStart) &&
+    Number.isFinite(winEnd)
+  ) {
+    return start <= winEnd && end >= winStart;
+  }
+  return indicator.startTime <= windowEnd && indicator.endTime >= windowStart;
+}
+
 /**
  * Score a trip over an hourly series (0–10) from its deepest storm window:
  * snowfall depth (up to 6 points), light SLR (up to 2.3), minus a peak-gust
- * penalty (above 40 kph) and a wind-loading/avalanche-risk penalty. No storm
- * window scores 0. The same inputs always give the same score.
+ * penalty (above 40 kph) and a wind-loading/avalanche-risk penalty. The
+ * avalanche risk is the worst loading indicator overlapping the window
+ * itself, not the whole series. No storm window scores 0. The same inputs
+ * always give the same score.
  */
 export function scoreTrip(hourly: readonly HourlyPoint[]): TripScore {
   const window = bestStormWindow(hourly);
@@ -123,6 +149,7 @@ export function scoreTrip(hourly: readonly HourlyPoint[]): TripScore {
       isMultiDay: false,
       totalSnowCm: 0,
       meanSlr: 0,
+      snowQualityScore: 0,
       peakWindGustKph: 0,
       avalancheRisk: "low",
     };
@@ -130,9 +157,24 @@ export function scoreTrip(hourly: readonly HourlyPoint[]): TripScore {
   const indicators = assessWindLoading(hourly);
   let avalancheRisk: WindLoadingRisk = "low";
   for (const indicator of indicators) {
-    if (RISK_RANK[indicator.risk] > RISK_RANK[avalancheRisk])
+    if (
+      overlapsWindow(indicator, window.startTime, window.endTime) &&
+      RISK_RANK[indicator.risk] > RISK_RANK[avalancheRisk]
+    ) {
       avalancheRisk = indicator.risk;
+    }
   }
+  const windowHours = hourly.filter(
+    (point) => point.time >= window.startTime && point.time <= window.endTime,
+  );
+  const snowQualityScore =
+    windowHours.length > 0
+      ? roundTo(
+          windowHours.reduce((sum, point) => sum + scoreSnowQuality(point), 0) /
+            windowHours.length,
+          1,
+        )
+      : 0;
   const snowfallPoints = Math.min(window.totalSnowCm / 25, 1) * 6;
   const slrPoints = Math.min(Math.max(window.meanSlr - 7, 0) / 8.5, 1) * 2.3;
   const gustPenalty =
@@ -159,6 +201,7 @@ export function scoreTrip(hourly: readonly HourlyPoint[]): TripScore {
     isMultiDay: window.isMultiDay,
     totalSnowCm: window.totalSnowCm,
     meanSlr: window.meanSlr,
+    snowQualityScore,
     peakWindGustKph: window.peakWindGustKph,
     avalancheRisk,
   };

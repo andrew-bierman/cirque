@@ -15,6 +15,7 @@ import {
   RESORTS_CATALOG,
   ResortSchema,
   SearchLocationResultSchema,
+  StormAnalysisSchema,
   getResortBySlug,
 } from "@cirque/contracts";
 import { buildFallbackForecast } from "@cirque/weather-core/testing";
@@ -496,6 +497,29 @@ describe("@cirque/api routes", () => {
     const forecast3 = ForecastResponseSchema.parse(await res3.json());
     expect(forecast3.provenance.cacheStatus).toBe("live");
     expect(mock.openMeteoCalls()).toBe(2);
+  });
+
+  it("GET /v1/resorts/:slug/storm returns storm windows, wind loading and trip score", async () => {
+    const mock = createMockFetcher();
+    const app = createApp({ fetchFn: mock.fetchFn });
+
+    const res = await app.request("/v1/resorts/alta/storm");
+    expect(res.status).toBe(200);
+    const analysis = StormAnalysisSchema.parse(await res.json());
+    expect(analysis.resortSlug).toBe("alta");
+    expect(analysis.band).toBe("mid");
+    expect(Array.isArray(analysis.stormWindows)).toBe(true);
+    expect(Array.isArray(analysis.windLoading)).toBe(true);
+    expect(analysis.tripScore.score).toBeGreaterThanOrEqual(0);
+    expect(analysis.tripScore.score).toBeLessThanOrEqual(10);
+    // The trip score, when it has a window, must name that window's bounds.
+    if (analysis.tripScore.windowStartTime !== null) {
+      expect(analysis.tripScore.windowEndTime).not.toBeNull();
+      expect(analysis.tripScore.windowEndTime! >= analysis.tripScore.windowStartTime).toBe(true);
+    }
+
+    const missingRes = await app.request("/v1/resorts/does-not-exist/storm");
+    expect(missingRes.status).toBe(404);
   });
 
   it("GET /v1/resorts/:slug/forecast handles non-US resorts, 404s, and upstream failure", async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TripScoreSchema, WindLoadingIndicatorSchema } from "./wind-loading";
 
 /**
  * A contiguous run of snowing hours long and deep enough to count as a storm.
@@ -20,3 +21,14 @@ export const StormWindowSchema = z.object({
   peakWindGustKph: z.number().finite().min(0),
 });
 export type StormWindow = z.infer<typeof StormWindowSchema>;
+
+export const StormAnalysisSchema = z.object({
+  resortSlug: z.string(),
+  resortName: z.string(),
+  /** Elevation band the analysis was computed from. */
+  band: z.literal("mid"),
+  stormWindows: z.array(StormWindowSchema),
+  windLoading: z.array(WindLoadingIndicatorSchema),
+  tripScore: TripScoreSchema,
+});
+export type StormAnalysis = z.infer<typeof StormAnalysisSchema>;

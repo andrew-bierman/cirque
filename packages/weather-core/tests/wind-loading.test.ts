@@ -115,6 +115,7 @@ describe("scoreTrip", () => {
       isMultiDay: false,
       totalSnowCm: 0,
       meanSlr: 0,
+      snowQualityScore: 0,
       peakWindGustKph: 0,
       avalancheRisk: "low",
     });
@@ -138,12 +139,29 @@ describe("scoreTrip", () => {
     expect(deepScore.score).toBeGreaterThan(shallowScore.score);
     expect(deepScore.totalSnowCm).toBe(30);
     expect(deepScore.meanSlr).toBe(15);
+    expect(deepScore.snowQualityScore).toBe(6.6);
     expect(deepScore.avalancheRisk).toBe("low");
     expect(TripScoreSchema.parse(deepScore)).toEqual(deepScore);
     // 30 cm -> 6.0 snowfall points, SLR 15 -> 2.17, no penalties.
     expect(deepScore.score).toBe(8.2);
     // 6 cm -> 1.44, SLR 8 -> 0.27, gust 80 -> -2.2, high loading -> -1.5.
     expect(shallowScore.score).toBe(0);
+  });
+
+  it("scopes avalanche risk to the best window, not the whole series", () => {
+    // Calm deep window first, then a separate high-risk loading run hours
+    // later. The global-max bug would report "high" for the calm window.
+    const hours = series("2026-12-31T00:00", 12, (h) =>
+      h < 6
+        ? { snowfallCm: 5, slr: 15, windKph: 10, windGustKph: 20 }
+        : h >= 8
+          ? { snowfallCm: 3, slr: 11, windKph: 50, windGustKph: 75 }
+          : {},
+    );
+    const result = scoreTrip(hours);
+    expect(result.windowStartTime).toBe("2026-12-31T00:00");
+    expect(result.avalancheRisk).toBe("low");
+    expect(result.totalSnowCm).toBe(30);
   });
 
   it("penalizes wind loading in the avalanche risk", () => {
