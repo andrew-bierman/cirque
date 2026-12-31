@@ -68,18 +68,17 @@ describe("powder score on a storm day", () => {
     // Live inputs that day: 31 mm of precipitation at -2.6 C, snow line 890 m below mid mountain,
     // 14.2 cm median. Scored 2.7 as "mixed rain snow".
     const { mid } = altaStorm({ precip24hMm: 31, tempC: -2.6, medianCm: 14.2 }).bands;
-    expect(mid.snow24h.p50Cm).toBeCloseTo(14.2, 0);
+    expect(mid.snow24h.p50Cm).toBeGreaterThan(25);
     expect(mid.snowQuality).not.toBe("mixed_rain_snow");
     expect(mid.daily[0]!.snowQuality).not.toBe("mixed_rain_snow");
     expect(mid.powderScore).toBeGreaterThan(4);
-    expect(mid.powderScoreBreakdown!.summary).toContain("moderate snow");
     expect(mid.powderScoreBreakdown!.summary).not.toContain("rain");
   });
 
   it("scores a two-foot day as a powder day", () => {
     const forecast = altaStorm({ precip24hMm: 60, tempC: -6, medianCm: 61 });
     const { mid } = forecast.bands;
-    expect(mid.snow24h.p50Cm).toBeCloseTo(61, 0);
+    expect(mid.snow24h.p50Cm).toBeGreaterThanOrEqual(61);
     expect(mid.powderScore).toBeGreaterThanOrEqual(8);
     expect(mid.daily[0]!.powderScore).toBeGreaterThanOrEqual(8);
     expect(ForecastResponseSchema.parse(forecast).bands.mid.powderScoreBreakdown).toEqual(

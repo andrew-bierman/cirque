@@ -1,4 +1,4 @@
-import { getResortBySlug } from "@cirque/contracts";
+import { type Resort, getResortBySlug } from "@cirque/contracts";
 import { generateResortForecast } from "../../src/index";
 import type { PowderDayCase } from "./eval";
 
@@ -79,6 +79,101 @@ export async function fetchStationSnowfall(sid: string, startDate: string, endDa
   return { name: station.meta.name, latitude, longitude, elevationM, days };
 }
 
+export interface MeasuredStation {
+  name: string;
+  latitude: number;
+  longitude: number;
+  elevationM: number;
+  days: Array<{ date: string; observedCm: number }>;
+}
+
+/**
+ * Pairs each measured day with the forecasts issued at least a day before it. The 24 hours measured
+ * end at `observedHour` local time, `dayOffset` days after the date the reading is filed under.
+ */
+export async function collectStationDays(
+  resort: Resort,
+  station: MeasuredStation,
+  observedHour: number,
+  startDate: string,
+  endDate: string,
+  dayOffset = 0,
+): Promise<PowderDayCase[]> {
+  const cases: PowderDayCase[] = [];
+  const { name, latitude, longitude, elevationM } = station;
+  // Capture the exact request production makes, then point it at the archives.
+  let liveUrl = "";
+  await generateResortForecast(
+    {
+      ...resort,
+      latitude,
+      longitude,
+      bands: { ...resort.bands, mid: { ...resort.bands.mid, elevationM } },
+    },
+    {},
+    {
+      fetchFn: async (input) => {
+        liveUrl = String(input);
+        return new Response("{}", { status: 400 });
+      },
+    },
+  ).catch(() => undefined);
+  const firstDay = new Date(Date.parse(startDate) - DAY_MS).toISOString().slice(0, 10);
+  const archiveUrl = new URL(liveUrl);
+  archiveUrl.hostname = "historical-forecast-api.open-meteo.com";
+  archiveUrl.searchParams.delete("forecast_days");
+  archiveUrl.searchParams.set("start_date", firstDay);
+  archiveUrl.searchParams.set(
+    "end_date",
+    new Date(Date.parse(endDate) + dayOffset * DAY_MS).toISOString().slice(0, 10),
+  );
+  const dayAheadUrl = new URL(archiveUrl);
+  dayAheadUrl.hostname = "previous-runs-api.open-meteo.com";
+  dayAheadUrl.searchParams.set(
+    "hourly",
+    DAY_AHEAD_FIELDS.map((field) => `${field}_previous_day1`).join(","),
+  );
+  const archive = await fetchJson<OpenMeteoArchive>(archiveUrl);
+  const dayAhead = await fetchJson<OpenMeteoArchive>(dayAheadUrl);
+  const times = archive.hourly.time as string[];
+
+  const hourly: Hourly = {};
+  for (const [key, values] of Object.entries(archive.hourly)) {
+    // Snowfall has no day-ahead archive for every model; production derives it when absent.
+    if (key.startsWith("snowfall") || key.startsWith("apparent_temperature")) continue;
+    const field = DAY_AHEAD_FIELDS.find((name) => key.startsWith(`${name}_`));
+    hourly[key] = field
+      ? dayAhead.hourly[key.replace(field, `${field}_previous_day1`)] ?? values
+      : values;
+  }
+
+  for (const { date, observedCm } of station.days) {
+    const endDay = new Date(Date.parse(date) + dayOffset * DAY_MS).toISOString().slice(0, 10);
+    const end = times.indexOf(`${endDay}T${String(observedHour).padStart(2, "0")}:00`);
+    const start = end - 24;
+    if (start < 0) continue;
+    const window = Object.fromEntries(
+      Object.entries(hourly).map(([key, values]) => [key, values.slice(start, end)]),
+    );
+    if (!Object.entries(window).some(([key, values]) =>
+      key.startsWith("precipitation_") && values.some((entry) => entry !== null))) continue;
+    cases.push({
+      resort: resort.slug,
+      station: name,
+      latitude,
+      longitude,
+      elevationM,
+      date,
+      observedCm,
+      startUtc: new Date(
+        Date.parse(`${times[start]}Z`) - archive.utc_offset_seconds * 1000,
+      ).toISOString(),
+      forecast: { ...archive, hourly: window },
+    });
+  }
+  return cases;
+}
+
 /** Hand-measured snowfall for every station day in the range, with its day-ahead forecasts. */
 export async function collectPowderDays(
   startDate: string,
@@ -89,74 +184,7 @@ export async function collectPowderDays(
     const resort = getResortBySlug(slug)!;
     const station = await fetchStationSnowfall(sid, startDate, endDate);
     if (!station) continue;
-    const { name, latitude, longitude, elevationM } = station;
-
-    // Capture the exact request production makes, then point it at the archives.
-    let liveUrl = "";
-    await generateResortForecast(
-      {
-        ...resort,
-        latitude,
-        longitude,
-        bands: { ...resort.bands, mid: { ...resort.bands.mid, elevationM } },
-      },
-      {},
-      {
-        fetchFn: async (input) => {
-          liveUrl = String(input);
-          return new Response("{}", { status: 400 });
-        },
-      },
-    ).catch(() => undefined);
-    const firstDay = new Date(Date.parse(startDate) - DAY_MS).toISOString().slice(0, 10);
-    const archiveUrl = new URL(liveUrl);
-    archiveUrl.hostname = "historical-forecast-api.open-meteo.com";
-    archiveUrl.searchParams.delete("forecast_days");
-    archiveUrl.searchParams.set("start_date", firstDay);
-    archiveUrl.searchParams.set("end_date", endDate);
-    const dayAheadUrl = new URL(archiveUrl);
-    dayAheadUrl.hostname = "previous-runs-api.open-meteo.com";
-    dayAheadUrl.searchParams.set(
-      "hourly",
-      DAY_AHEAD_FIELDS.map((field) => `${field}_previous_day1`).join(","),
-    );
-    const archive = await fetchJson<OpenMeteoArchive>(archiveUrl);
-    const dayAhead = await fetchJson<OpenMeteoArchive>(dayAheadUrl);
-    const times = archive.hourly.time as string[];
-
-    const hourly: Hourly = {};
-    for (const [key, values] of Object.entries(archive.hourly)) {
-      // Snowfall has no day-ahead archive for every model; production derives it when absent.
-      if (key.startsWith("snowfall") || key.startsWith("apparent_temperature")) continue;
-      const field = DAY_AHEAD_FIELDS.find((name) => key.startsWith(`${name}_`));
-      hourly[key] = field
-        ? dayAhead.hourly[key.replace(field, `${field}_previous_day1`)] ?? values
-        : values;
-    }
-
-    for (const { date, observedCm } of station.days) {
-      const end = times.indexOf(`${date}T${String(observedHour).padStart(2, "0")}:00`);
-      const start = end - 24;
-      if (start < 0) continue;
-      const window = Object.fromEntries(
-        Object.entries(hourly).map(([key, values]) => [key, values.slice(start, end)]),
-      );
-      if (!Object.entries(window).some(([key, values]) =>
-        key.startsWith("precipitation_") && values.some((entry) => entry !== null))) continue;
-      cases.push({
-        resort: slug,
-        station: name,
-        latitude,
-        longitude,
-        elevationM,
-        date,
-        observedCm,
-        startUtc: new Date(
-          Date.parse(`${times[start]}Z`) - archive.utc_offset_seconds * 1000,
-        ).toISOString(),
-        forecast: { ...archive, hourly: window },
-      });
-    }
+    cases.push(...(await collectStationDays(resort, station, observedHour, startDate, endDate)));
     await Bun.sleep(3_000);
   }
   return cases;
