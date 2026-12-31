@@ -10,7 +10,7 @@ export const StormWindowSchema = z.object({
   startTime: z.string(),
   endTime: z.string(),
   durationHours: z.number().int().min(1),
-  /** Distinct calendar dates (UTC date part of `time`) touched by the window. */
+  /** Distinct date parts (the part of `time` before `T`) touched by the window. */
   dayCount: z.number().int().min(1),
   isMultiDay: z.boolean(),
   totalSnowCm: z.number().finite().min(0),

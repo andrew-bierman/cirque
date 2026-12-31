@@ -147,6 +147,20 @@ describe("findStormWindows", () => {
     expect(findStormWindows(hours, { minSnowfallCmPerHour: 1.1 })).toEqual([]);
   });
 
+  it("compares the unrounded total against the minimum", () => {
+    // 3 x 1.65 cm = 4.95 cm: rounds to 5.0 but is below the 5 cm minimum.
+    const justUnder = series("2026-12-31T00:00", 3, () => ({
+      snowfallCm: 1.65,
+      slr: 10,
+    }));
+    expect(findStormWindows(justUnder)).toEqual([]);
+    const justOver = series("2026-12-31T00:00", 3, () => ({
+      snowfallCm: 1.67,
+      slr: 10,
+    }));
+    expect(findStormWindows(justOver)).toHaveLength(1);
+  });
+
   it("treats non-finite snowfall as dry", () => {
     const hours = series("2026-12-31T00:00", 4, () => ({
       snowfallCm: Number.NaN,

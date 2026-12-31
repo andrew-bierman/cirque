@@ -81,8 +81,13 @@ export function findStormWindows(
   let run: HourlyPoint[] = [];
   const flush = () => {
     if (run.length >= minDuration) {
-      const window = summarizeWindow(run);
-      if (window.totalSnowCm >= minTotal) windows.push(window);
+      // Compare the unrounded total: a run totalling 4.96 cm must not pass a
+      // 5 cm threshold just because it rounds to 5.0.
+      const total = run.reduce(
+        (sum, point) => sum + Math.max(0, finiteOr(point.snowfallCm, 0)),
+        0,
+      );
+      if (total >= minTotal) windows.push(summarizeWindow(run));
     }
     run = [];
   };

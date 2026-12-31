@@ -12,3 +12,4 @@ export * from "./travel";
 export * from "./powder-alerts";
 export * from "./user-state";
 export * from "./storm-window";
+export * from "./wind-loading";
