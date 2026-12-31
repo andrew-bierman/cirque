@@ -884,16 +884,7 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 29,
       },
     },
-    stations: [
-      {
-        network: "SNOTEL",
-        stationId: "909:WA:SNTL",
-        name: "Wells Creek",
-        elevationM: 1231,
-        latitude: 48.8661,
-        longitude: -121.7898,
-      },
-    ],
+    stations: [],
   },
   {
     slug: "banff-sunshine",
@@ -1566,24 +1557,7 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 34,
       },
     },
-    stations: [
-      {
-        network: "SNOTEL",
-        stationId: "909:WA:SNTL",
-        name: "Wells Creek",
-        elevationM: 1231,
-        latitude: 48.8661,
-        longitude: -121.7898,
-      },
-      {
-        network: "SNOTEL",
-        stationId: "998:WA:SNTL",
-        name: "Easy Pass",
-        elevationM: 1609,
-        latitude: 48.8593,
-        longitude: -121.439,
-      },
-    ],
+    stations: [],
   },
   {
     slug: "tuckerman-ravine",

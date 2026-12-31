@@ -882,16 +882,7 @@
         "slopeDeg": 29
       }
     },
-    "stations": [
-      {
-        "network": "SNOTEL",
-        "stationId": "909:WA:SNTL",
-        "name": "Wells Creek",
-        "elevationM": 1231,
-        "latitude": 48.8661,
-        "longitude": -121.7898
-      }
-    ]
+    "stations": []
   },
   {
     "slug": "banff-sunshine",

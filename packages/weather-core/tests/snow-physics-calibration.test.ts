@@ -659,6 +659,13 @@ describe("live correction during storms", () => {
     expect(apply(30, 168).p50Cm).toBe(24);
   });
 
+  it("judges one forecast day by that day's snow, however far ahead it is", () => {
+    const day = { p10Cm: 15, p50Cm: 30, p90Cm: 60 };
+    expect(applyCalibratedSnowRange(day, cutting(), 48, 24)).toEqual(day);
+    expect(applyCalibratedSnowRange(day, cutting(), 120, 24)).toEqual(day);
+    expect(applyCalibratedSnowRange({ p10Cm: 2, p50Cm: 4, p90Cm: 8 }, cutting(), 48, 24).p50Cm).toBe(3.2);
+  });
+
   it("still raises a storm forecast", () => {
     const profile = cutting();
     profile.horizons.short.biasMultiplier = 1.2;

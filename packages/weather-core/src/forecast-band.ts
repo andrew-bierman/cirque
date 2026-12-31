@@ -1181,7 +1181,7 @@ export function buildBandForecast(params: {
     const dayEndIdx = entry.startIdx + entry.pts.length;
     const mlDay = evaluateDayUntil(dayEndIdx);
     const calibratedMlDay = mlDay
-      ? applyCalibratedSnowRange(mlDay, calibration, dayHorizonHours)
+      ? applyCalibratedSnowRange(mlDay, calibration, dayHorizonHours, 24)
       : undefined;
     // Day one starts now, not at midnight, so 168 hours end partway through an eighth date
     if (dayEndIdx <= hours168) {
@@ -1189,7 +1189,7 @@ export function buildBandForecast(params: {
     } else if (entry.startIdx < hours168) {
       const partialDay = evaluateDayUntil(hours168);
       mlSnow7dCm += partialDay
-        ? applyCalibratedSnowRange(partialDay, calibration, dayHorizonHours)
+        ? applyCalibratedSnowRange(partialDay, calibration, dayHorizonHours, 24)
             .p50Cm
         : 0;
     }
@@ -1206,6 +1206,7 @@ export function buildBandForecast(params: {
         daySummary.snow,
         calibration,
         dayHorizonHours,
+        24,
       );
       const overnightSnowCm = computeOvernightSnowCm(
         entry.pts,

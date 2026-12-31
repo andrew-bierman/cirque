@@ -824,6 +824,8 @@ export function applyCalibratedSnowRange(
   range: SnowRange,
   calibration: OnlineCalibrationProfile | undefined,
   horizonHours: number,
+  /** Hours the amount covers. A single forecast day covers 24, however far ahead it is. */
+  windowHours: number = horizonHours,
 ): SnowRange {
   const safeP50 = Number.isFinite(range.p50Cm) ? Math.max(0, range.p50Cm) : 0;
   const safeP10 = Number.isFinite(range.p10Cm) ? clamp(range.p10Cm, 0, safeP50) : 0;
@@ -849,7 +851,7 @@ export function applyCalibratedSnowRange(
 
   // The correction is fitted mostly on small and dry days against a station that reads low, so it
   // fades out of any cut as the storm grows. Raising or widening still applies in full.
-  const cmPerDay = safeP50 / Math.max(1, horizonHours / 24);
+  const cmPerDay = safeP50 / Math.max(1, (Number.isFinite(windowHours) ? windowHours : 24) / 24);
   const storm = clamp(
     (cmPerDay - STORM_CUT_FADE_START_CM) / (STORM_CUT_FADE_END_CM - STORM_CUT_FADE_START_CM),
     0,
