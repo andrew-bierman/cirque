@@ -667,7 +667,16 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 36,
       },
     },
-    stations: [],
+    stations: [
+      {
+        network: "SNOTEL",
+        stationId: "590:MT:SNTL",
+        name: "Lone Mountain",
+        elevationM: 2688,
+        latitude: 45.2741,
+        longitude: -111.4269,
+      },
+    ],
   },
   {
     slug: "aspen-snowmass",
@@ -743,7 +752,16 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 34,
       },
     },
-    stations: [],
+    stations: [
+      {
+        network: "SNOTEL",
+        stationId: "1344:CO:SNTL",
+        name: "Alta Lakes",
+        elevationM: 3441,
+        latitude: 37.8893,
+        longitude: -107.8448,
+      },
+    ],
   },
   {
     slug: "mammoth-mountain",
@@ -819,7 +837,16 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 32,
       },
     },
-    stations: [],
+    stations: [
+      {
+        network: "SNOTEL",
+        stationId: "784:CA:SNTL",
+        name: "Palisades Tahoe",
+        elevationM: 2441,
+        latitude: 39.1899,
+        longitude: -120.2658,
+      },
+    ],
   },
   {
     slug: "mt-baker",
@@ -1445,7 +1472,16 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 34,
       },
     },
-    stations: [],
+    stations: [
+      {
+        network: "SNOTEL",
+        stationId: "335:CO:SNTL",
+        name: "Berthoud Summit",
+        elevationM: 3444,
+        latitude: 39.8036,
+        longitude: -105.7779,
+      },
+    ],
   },
   {
     slug: "rogers-pass",

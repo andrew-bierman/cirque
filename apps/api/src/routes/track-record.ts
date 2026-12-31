@@ -105,6 +105,7 @@ async function readTrackRecord(
         p50Cm: forecastLedger.cirqueP50Cm,
         p90Cm: forecastLedger.cirqueP90Cm,
         observedCm: verificationScores.observedSnowCm,
+        observedSweMm: verificationScores.observedSweMm,
       })
       .from(forecastLedger)
       .leftJoin(verificationScores, eq(verificationScores.ledgerId, forecastLedger.id))

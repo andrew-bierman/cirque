@@ -170,6 +170,15 @@ describe("D1 rolling calibration and hindcast backtesting pipeline", () => {
     expect(await getResortCalibrationProfile({ DB: other.db } as Env, "alta")).toBeUndefined();
   });
 
+  it("never treats a row scored before a resort had a station as measured snow", async () => {
+    const { db, sqlite } = createMockD1();
+    seedVerifiedStormHistory(sqlite, "palisades-tahoe", 16, { biasFactor: 0.78 });
+    sqlite.run("UPDATE verification_scores SET observed_swe_mm = NULL");
+
+    const profiles = await loadResortCalibrationProfiles({ DB: db } as Env);
+    expect(profiles.has("palisades-tahoe")).toBe(false);
+  });
+
   it("wires active D1 SNOTEL calibration into getOrFetchForecast for SNOTEL resorts", async () => {
     const { db, sqlite } = createMockD1();
     seedVerifiedStormHistory(sqlite, "alta", 16, { biasFactor: 0.78 });

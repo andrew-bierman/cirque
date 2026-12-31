@@ -30,6 +30,8 @@ export interface TrackRecordRow {
   p50Cm: number;
   p90Cm: number;
   observedCm: number | null;
+  /** Null when the row was scored against model analysis rather than a station. */
+  observedSweMm?: number | null;
 }
 
 const localClockFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -126,9 +128,12 @@ export function buildTrackRecord(
   rows: readonly TrackRecordRow[],
 ): TrackRecordResponse {
   const byDate = pickDailyForecasts(rows, resort.timezone);
+  const truth: TrackRecordTruth = hasSnotelStation(resort) ? "station" : "model_analysis";
   const allDays: TrackRecordDay[] = [];
   for (const [date, { row }] of byDate) {
     if (row.observedCm === null) continue;
+    // Days scored before a resort had a station are not station measurements
+    if (truth === "station" && row.observedSweMm === null) continue;
     const observedCm = row.observedCm;
     allDays.push({
       date,
@@ -158,7 +163,6 @@ export function buildTrackRecord(
       if (day.isInRange) inRange += 1;
     }
   }
-  const truth: TrackRecordTruth = hasSnotelStation(resort) ? "station" : "model_analysis";
   return {
     resortSlug: resort.slug,
     resortName: resort.name,
