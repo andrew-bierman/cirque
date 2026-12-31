@@ -161,6 +161,9 @@ const BIAS_SHRINKAGE_K = 10;
 const SPREAD_SHRINKAGE_K = 12;
 const MODEL_WEIGHT_SHRINKAGE_K = 12;
 const MODEL_MSE_REGULARIZATION_CM2 = 4.0;
+/** New snow per day where a downward live correction starts and stops fading out. */
+const STORM_CUT_FADE_START_CM = 5;
+const STORM_CUT_FADE_END_CM = 15;
 const MIN_BIAS_MULTIPLIER = 0.75;
 const MAX_BIAS_MULTIPLIER = 1.3;
 const MIN_SPREAD_SCALE = 0.75;
@@ -844,15 +847,28 @@ export function applyCalibratedSnowRange(
     };
   }
 
-  const biasMult = clamp(
-    Number.isFinite(adj.biasMultiplier) ? adj.biasMultiplier : 1,
-    MIN_BIAS_MULTIPLIER,
-    MAX_BIAS_MULTIPLIER,
+  // The correction is fitted mostly on small and dry days against a station that reads low, so it
+  // fades out of any cut as the storm grows. Raising or widening still applies in full.
+  const cmPerDay = safeP50 / Math.max(1, horizonHours / 24);
+  const storm = clamp(
+    (cmPerDay - STORM_CUT_FADE_START_CM) / (STORM_CUT_FADE_END_CM - STORM_CUT_FADE_START_CM),
+    0,
+    1,
   );
-  const spreadScale = clamp(
-    Number.isFinite(adj.spreadScale) ? adj.spreadScale : 1,
-    MIN_SPREAD_SCALE,
-    MAX_SPREAD_SCALE,
+  const fadeCut = (mult: number) => (mult < 1 ? mult + storm * (1 - mult) : mult);
+  const biasMult = fadeCut(
+    clamp(
+      Number.isFinite(adj.biasMultiplier) ? adj.biasMultiplier : 1,
+      MIN_BIAS_MULTIPLIER,
+      MAX_BIAS_MULTIPLIER,
+    ),
+  );
+  const spreadScale = fadeCut(
+    clamp(
+      Number.isFinite(adj.spreadScale) ? adj.spreadScale : 1,
+      MIN_SPREAD_SCALE,
+      MAX_SPREAD_SCALE,
+    ),
   );
 
   const p50Cm = roundTo(Math.max(0, safeP50 * biasMult), 1);

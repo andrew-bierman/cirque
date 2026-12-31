@@ -138,7 +138,9 @@ async function readVerificationRecordsForCalibration(
 
   const records: CalibrationObservationRecord[] = [];
   for (const row of rows) {
-    const isStation = stationSlugs.has(row.resortSlug);
+    // A station row stores its water reading. A row without one was scored against model analysis,
+    // possibly before the resort had a station, and must not count as measured snow.
+    const isStation = stationSlugs.has(row.resortSlug) && row.observedSweMm !== null;
     if (stationOnly && !isStation) continue;
     const depthChangeCm = Number(row.observedSnowCm);
     const rawModelErrors = parseNumericRecord(row.rawModelErrorsJson);

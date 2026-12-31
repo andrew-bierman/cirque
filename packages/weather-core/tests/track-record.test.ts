@@ -114,3 +114,15 @@ describe("buildTrackRecord", () => {
     expect(station.truthNote).toContain("Settling and wind can lower it.");
   });
 });
+
+describe("buildTrackRecord truth", () => {
+  test("leaves out days scored before a resort had a station", () => {
+    const days = [
+      { ...row(0, [1, 2, 3], 2), observedSweMm: null },
+      { ...row(24, [1, 2, 3], 2), observedSweMm: 120 },
+    ];
+    expect(buildTrackRecord(alta, days).days.map((day) => day.date)).toEqual(["2026-12-28"]);
+    const aspen = getResortBySlug("aspen-snowmass")!;
+    expect(buildTrackRecord(aspen, days).days).toHaveLength(2);
+  });
+});

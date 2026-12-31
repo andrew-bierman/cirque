@@ -630,3 +630,38 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     expect(badSummary.integrityIssues.length).toBe(3);
   });
 });
+
+describe("live correction during storms", () => {
+  const cutting = () => {
+    const profile = fitOnlineCalibrationProfile([], { asOf: "2026-12-31T00:00:00.000Z" });
+    for (const bucket of Object.values(profile.horizons)) {
+      bucket.active = true;
+      bucket.biasMultiplier = 0.8;
+      bucket.spreadScale = 0.8;
+    }
+    return profile;
+  };
+  const apply = (p50Cm: number, horizonHours = 24, profile = cutting()) =>
+    applyCalibratedSnowRange({ p10Cm: p50Cm / 2, p50Cm, p90Cm: p50Cm * 2 }, profile, horizonHours);
+
+  it("still cuts and narrows small snowfalls", () => {
+    expect(apply(4)).toEqual({ p10Cm: 1.9, p50Cm: 3.2, p90Cm: 5.8 });
+  });
+
+  it("fades the cut out as the storm grows", () => {
+    expect(apply(10).p50Cm).toBe(9);
+    for (const cm of [15, 40]) {
+      expect(apply(cm)).toEqual({ p10Cm: cm / 2, p50Cm: cm, p90Cm: cm * 2 });
+    }
+  });
+
+  it("judges a long window by its daily rate", () => {
+    expect(apply(30, 168).p50Cm).toBe(24);
+  });
+
+  it("still raises a storm forecast", () => {
+    const profile = cutting();
+    profile.horizons.short.biasMultiplier = 1.2;
+    expect(apply(30, 24, profile).p50Cm).toBe(36);
+  });
+});

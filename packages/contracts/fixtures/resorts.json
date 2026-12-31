@@ -665,7 +665,16 @@
         "slopeDeg": 36
       }
     },
-    "stations": []
+    "stations": [
+      {
+        "network": "SNOTEL",
+        "stationId": "590:MT:SNTL",
+        "name": "Lone Mountain",
+        "elevationM": 2688,
+        "latitude": 45.2741,
+        "longitude": -111.4269
+      }
+    ]
   },
   {
     "slug": "aspen-snowmass",
@@ -741,7 +750,16 @@
         "slopeDeg": 34
       }
     },
-    "stations": []
+    "stations": [
+      {
+        "network": "SNOTEL",
+        "stationId": "1344:CO:SNTL",
+        "name": "Alta Lakes",
+        "elevationM": 3441,
+        "latitude": 37.8893,
+        "longitude": -107.8448
+      }
+    ]
   },
   {
     "slug": "mammoth-mountain",
@@ -817,7 +835,16 @@
         "slopeDeg": 32
       }
     },
-    "stations": []
+    "stations": [
+      {
+        "network": "SNOTEL",
+        "stationId": "784:CA:SNTL",
+        "name": "Palisades Tahoe",
+        "elevationM": 2441,
+        "latitude": 39.1899,
+        "longitude": -120.2658
+      }
+    ]
   },
   {
     "slug": "mt-baker",
@@ -855,7 +882,16 @@
         "slopeDeg": 29
       }
     },
-    "stations": []
+    "stations": [
+      {
+        "network": "SNOTEL",
+        "stationId": "909:WA:SNTL",
+        "name": "Wells Creek",
+        "elevationM": 1231,
+        "latitude": 48.8661,
+        "longitude": -121.7898
+      }
+    ]
   },
   {
     "slug": "banff-sunshine",
