@@ -289,15 +289,21 @@ export const SNOWFALL_PHYSICS_BLEND_END_MM = 10;
  * Dry and trace windows (< 2 mm) stay on hourly physics so the model cannot invent
  * snowfall when none is forecast; windows >= 10 mm use the ML median.
  */
-export function snowfallMlBlendWeight(precipMm: number): number {
-  if (!Number.isFinite(precipMm) || precipMm <= SNOWFALL_PHYSICS_BLEND_START_MM)
-    return 0;
-  if (precipMm >= SNOWFALL_PHYSICS_BLEND_END_MM) return 1;
-  return (
-    (precipMm - SNOWFALL_PHYSICS_BLEND_START_MM) /
-    (SNOWFALL_PHYSICS_BLEND_END_MM - SNOWFALL_PHYSICS_BLEND_START_MM)
-  );
+export function snowfallMlBlendWeight(
+  precipMm: number,
+  startMm = SNOWFALL_PHYSICS_BLEND_START_MM,
+  endMm = SNOWFALL_PHYSICS_BLEND_END_MM,
+): number {
+  if (!Number.isFinite(precipMm) || precipMm <= startMm) return 0;
+  if (precipMm >= endMm) return 1;
+  return (precipMm - startMm) / (endMm - startMm);
 }
+
+/**
+ * True for US weights trained on hand-measured snowfall for every day, dry ones included. They need
+ * no storm lift, and can be trusted on light-snow days that storm-only weights never saw.
+ */
+const isTrainedOnMeasuredSnow = (version: string) => version === "cirque-4.0-conus";
 
 const STORM_PHYSICS_START_CM = 5;
 const STORM_PHYSICS_FULL_CM = 15;
@@ -552,11 +558,15 @@ function evaluateMlWindow(params: {
   );
 
   const mlRange = { p10Cm: mlOut.snowP10Cm, p50Cm: mlOut.snowP50Cm, p90Cm: mlOut.snowP90Cm };
-  const ml = weights.version.includes("conus")
-    ? liftStormSnowRange(mlRange, physicsP50Cm)
-    : mlRange;
+  const measuredSnow = isTrainedOnMeasuredSnow(weights.version);
+  const ml =
+    weights.version.includes("conus") && !measuredSnow
+      ? liftStormSnowRange(mlRange, physicsP50Cm)
+      : mlRange;
 
-  const mlWeight = snowfallMlBlendWeight(precipMm);
+  const mlWeight = measuredSnow
+    ? snowfallMlBlendWeight(precipMm, 0.5, 2)
+    : snowfallMlBlendWeight(precipMm);
   if (mlWeight <= 0) {
     return {
       p10Cm: roundTo(physicsP10Cm, 1),
