@@ -527,6 +527,20 @@ public struct SummerMetrics: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public struct PowderScoreFactor: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let key: String
+    public let label: String
+    public let points: Double
+    public let maxPoints: Double
+
+    public var id: String { key }
+}
+
+public struct PowderScoreBreakdown: Codable, Sendable, Equatable, Hashable {
+    public let summary: String
+    public let factors: [PowderScoreFactor]
+}
+
 public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let band: ElevationBandKey
     public let elevationM: Double
@@ -540,6 +554,8 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
     public let avgSlr24h: Double
     public let snowQuality: SnowQuality
     public let powderScore: Double
+    /// Why the score is what it is. Nil for forecasts from older API versions.
+    public let powderScoreBreakdown: PowderScoreBreakdown?
     public let hourly: [HourlyPoint]
     public let daily: [DailySummary]
     public let hourlyHighlights: HourlyHighlights?
@@ -563,7 +579,8 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         daily: [DailySummary],
         hourlyHighlights: HourlyHighlights? = nil,
         microclimateNote: String? = nil,
-        summerMetrics: SummerMetrics? = nil
+        summerMetrics: SummerMetrics? = nil,
+        powderScoreBreakdown: PowderScoreBreakdown? = nil
     ) {
         self.band = band
         self.elevationM = elevationM
@@ -577,6 +594,7 @@ public struct BandForecast: Codable, Sendable, Equatable, Hashable {
         self.avgSlr24h = avgSlr24h
         self.snowQuality = snowQuality
         self.powderScore = powderScore
+        self.powderScoreBreakdown = powderScoreBreakdown
         self.hourly = hourly
         self.daily = daily
         self.hourlyHighlights = hourlyHighlights

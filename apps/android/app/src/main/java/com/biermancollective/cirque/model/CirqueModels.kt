@@ -178,6 +178,20 @@ data class Provenance(
 )
 
 @Serializable
+data class PowderScoreFactor(
+    val key: String,
+    val label: String,
+    val points: Double,
+    val maxPoints: Double,
+)
+
+@Serializable
+data class PowderScoreBreakdown(
+    val summary: String,
+    val factors: List<PowderScoreFactor> = emptyList(),
+)
+
+@Serializable
 data class BandForecast(
     val band: ElevationBandKey,
     val elevationM: Double,
@@ -196,6 +210,7 @@ data class BandForecast(
     val hourlyHighlights: HourlyHighlights? = null,
     val microclimateNote: String? = null,
     val summerMetrics: SummerMetrics? = null,
+    val powderScoreBreakdown: PowderScoreBreakdown? = null,
 )
 
 @Serializable

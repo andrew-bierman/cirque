@@ -255,6 +255,13 @@ export function summarizeBands(bands: unknown): JsonObject | undefined {
       compact.powderScore = raw.powderScore;
       hasFields = true;
     }
+    if (
+      isPlainObject(raw.powderScoreBreakdown) &&
+      typeof raw.powderScoreBreakdown.summary === "string"
+    ) {
+      compact.powderScoreReason = raw.powderScoreBreakdown.summary;
+      hasFields = true;
+    }
     if (hasFields) {
       summary[bandKey] = compact;
       hasBands = true;

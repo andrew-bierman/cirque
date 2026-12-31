@@ -29,6 +29,7 @@ import {
   computeSnowLineM,
   computeSummerMetrics,
   computeWetBulbTempC,
+  explainPowderScore,
   roundTo,
 } from "./physics";
 import {
@@ -41,6 +42,7 @@ import {
   buildDailySummary,
   buildDailySummaryText,
   computeHourlyHighlights,
+  meanSnowFraction,
 } from "./forecast-summaries";
 
 // Reusable option scratch records for synchronous pure physics calls inside computeModelHourForBandInto.
@@ -601,6 +603,7 @@ export function buildBandForecast(params: {
   const snowLineBySourceHour = new Map<number, number>();
   const hourly: HourlyPoint[] = [];
   const hourlyRhPct: number[] = [];
+  const hourlyPhaseFracs: number[] = [];
   const hourlyTemp700mbC: Array<number | null> = [];
   const sourceHours: number[] = [];
 
@@ -869,6 +872,7 @@ export function buildBandForecast(params: {
       snowQuality,
     });
     hourlyRhPct.push(clamp(rhMean, 10, 100));
+    hourlyPhaseFracs.push(clamp(fracMean, 0, 1));
     hourlyTemp700mbC.push(temp700Mean);
     sourceHours.push(i);
     if (i < 24) hours24 += 1;
@@ -1086,19 +1090,21 @@ export function buildBandForecast(params: {
     slr: avgSlr24h || 10,
     snowCm: snow24h.p50Cm,
     precipMm: precip24h,
-    snowFraction:
-      precip24h > 0
-        ? clamp(snow24h.p50Cm / Math.max(0.5, precip24h * 0.9), 0, 1)
-        : 1,
+    snowFraction: meanSnowFraction(slice24, hourlyPhaseFracs),
   });
 
-  const powderScore = computePowderScore({
+  const powderScoreParams = {
     snow24hCm: snow24h.p50Cm,
     snowOvernightCm,
     slr: avgSlr24h || 10,
     windKph: maxWind24h,
     tempC: avgTemp24h,
     snowQuality,
+  };
+  const powderScore = computePowderScore(powderScoreParams);
+  const powderScoreBreakdown = explainPowderScore({
+    ...powderScoreParams,
+    snow24hP90Cm: snow24h.p90Cm,
   });
 
   // Group hourly points by calendar date for up to 15-day extended summary
@@ -1165,6 +1171,7 @@ export function buildBandForecast(params: {
       modelAgreementPct,
       dayIdx,
       calibratedMlDay,
+      meanSnowFraction(entry.pts, hourlyPhaseFracs, entry.startIdx),
     );
     if (!calibratedMlDay && calibration) {
       const calDaySnow = applyCalibratedSnowRange(
@@ -1241,6 +1248,7 @@ export function buildBandForecast(params: {
       avgSlr24h,
       snowQuality,
       powderScore,
+      powderScoreBreakdown,
       hourly,
       daily,
       hourlyHighlights: computeHourlyHighlights(hourly, {

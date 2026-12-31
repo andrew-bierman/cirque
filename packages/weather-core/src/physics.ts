@@ -1,6 +1,8 @@
 import type {
   HourlyPoint,
   LightningRisk,
+  PowderScoreBreakdown,
+  PowderScoreFactor,
   SnowQuality,
   SnowRange,
   SummerMetrics,
@@ -509,40 +511,127 @@ export function classifySnowQuality(params: {
   return "wet_heavy";
 }
 
-export function computePowderScore(params: {
+export interface PowderScoreParams {
   snow24hCm: number;
   snowOvernightCm: number;
   slr: number;
   windKph: number;
   tempC: number;
   snowQuality: SnowQuality;
-}): number {
+}
+
+const MAX_SNOWFALL_POINTS = 6.2;
+const MAX_OVERNIGHT_POINTS = 1.5;
+const MAX_DENSITY_POINTS = 2.3;
+const MAX_QUALITY_POINTS = 0.6;
+
+const QUALITY_POINTS: Record<SnowQuality, number> = {
+  blower: MAX_QUALITY_POINTS,
+  dry_powder: 0.3,
+  packed_powder: 0,
+  wind_affected: 0,
+  dry: 0,
+  wet_heavy: -0.8,
+  mixed_rain_snow: -1.8,
+};
+
+function powderScoreParts(params: PowderScoreParams) {
+  const snow24hCm = finiteOr(params.snow24hCm, 0);
+  const snowOvernightCm = Math.max(0, finiteOr(params.snowOvernightCm, 0));
+  const slr = finiteOr(params.slr, 7.0);
+  const windKph = Math.max(0, finiteOr(params.windKph, 0));
+  return {
+    snowfall: clamp((snow24hCm / 25) * 6.0, 0, MAX_SNOWFALL_POINTS),
+    overnight: clamp((snowOvernightCm / 15) * 1.4, 0, MAX_OVERNIGHT_POINTS),
+    density: clamp(((slr - 7.0) / 8.5) * 2.2, 0, MAX_DENSITY_POINTS),
+    quality: QUALITY_POINTS[params.snowQuality] ?? 0,
+    wind: windKph > 40 ? -clamp((windKph - 40) * 0.06, 0, 2.2) : 0,
+  };
+}
+
+export function computePowderScore(params: PowderScoreParams): number {
   const snow24hCm = finiteOr(params.snow24hCm, 0);
   if (snow24hCm < 1.0) {
     return roundTo(clamp(snow24hCm * 1.5, 0, 2.0), 1);
   }
-  const snowOvernightCm = Math.max(0, finiteOr(params.snowOvernightCm, 0));
-  const slr = finiteOr(params.slr, 7.0);
-  const windKph = Math.max(0, finiteOr(params.windKph, 0));
-  const depthComponent = clamp((snow24hCm / 25) * 6.0, 0, 6.2);
-  const overnightBonus = clamp((snowOvernightCm / 15) * 1.4, 0, 1.5);
-  const slrComponent = clamp(((slr - 7.0) / 8.5) * 2.2, 0, 2.3);
-  const windPenalty = windKph > 40 ? clamp((windKph - 40) * 0.06, 0, 2.2) : 0;
-  const qualityBonus =
-    params.snowQuality === "blower"
-      ? 0.6
-      : params.snowQuality === "dry_powder"
-        ? 0.3
-        : params.snowQuality === "mixed_rain_snow"
-          ? -1.8
-          : params.snowQuality === "wet_heavy"
-            ? -0.8
-            : 0;
-
+  const p = powderScoreParts(params);
   return roundTo(
-    clamp(depthComponent + overnightBonus + slrComponent + qualityBonus - windPenalty, 0, 10),
+    clamp(p.snowfall + p.overnight + p.density + p.quality + p.wind, 0, 10),
     1,
   );
+}
+
+/**
+ * Plain reason for a powder score. Uses the same parts as `computePowderScore`, so the reason can
+ * never disagree with the number.
+ */
+export function explainPowderScore(
+  params: PowderScoreParams & { snow24hP90Cm?: number },
+): PowderScoreBreakdown {
+  const snow24hCm = finiteOr(params.snow24hCm, 0);
+  const upside =
+    finiteOr(params.snow24hP90Cm ?? 0, 0) >= Math.max(15, snow24hCm * 2)
+      ? " Forecasts disagree, and much more snow is possible."
+      : "";
+  if (snow24hCm < 1.0) {
+    return {
+      summary: `Little or no new snow expected in the next 24 hours.${upside}`,
+      factors: [
+        {
+          key: "snowfall",
+          label: "New snow",
+          points: computePowderScore(params),
+          maxPoints: MAX_SNOWFALL_POINTS,
+        },
+      ],
+    };
+  }
+
+  const p = powderScoreParts(params);
+  const factor = (
+    key: PowderScoreFactor["key"],
+    label: string,
+    points: number,
+    maxPoints: number,
+  ): PowderScoreFactor => ({ key, label, points: roundTo(points, 1), maxPoints });
+  const factors = [
+    factor("snowfall", "New snow", p.snowfall, MAX_SNOWFALL_POINTS),
+    factor("overnight", "Overnight snow", p.overnight, MAX_OVERNIGHT_POINTS),
+    factor("density", "Light, dry snow", p.density, MAX_DENSITY_POINTS),
+    factor("quality", "Snow quality", p.quality, MAX_QUALITY_POINTS),
+    factor("wind", "Wind", p.wind, 0),
+  ];
+
+  const reasons: Array<{ lost: number; text: string }> = [];
+  const snowfallLost = MAX_SNOWFALL_POINTS - p.snowfall;
+  if (snowfallLost >= 1) {
+    const text =
+      snow24hCm < 5
+        ? "only light snow expected"
+        : snow24hCm < 15
+          ? "only moderate snow expected"
+          : "a solid but not huge snowfall expected";
+    reasons.push({ lost: snowfallLost, text });
+  }
+  if (params.snowQuality === "mixed_rain_snow") {
+    reasons.push({ lost: 1.8, text: "rain mixing in" });
+  } else if (p.density < 1.1) {
+    reasons.push({
+      lost: MAX_DENSITY_POINTS - p.density - Math.min(0, p.quality),
+      text: "dense, heavy snow",
+    });
+  }
+  if (p.wind <= -0.5) reasons.push({ lost: -p.wind, text: "strong wind" });
+  reasons.sort((a, b) => b.lost - a.lost);
+
+  const summary =
+    reasons.length === 0
+      ? "Plenty of new snow in the next 24 hours, with little holding it back."
+      : `Next 24 hours: held back by ${reasons
+          .slice(0, 2)
+          .map((r) => r.text)
+          .join(" and ")}.`;
+  return { summary: summary + upside, factors };
 }
 
 export function computeWindHoldRisk(

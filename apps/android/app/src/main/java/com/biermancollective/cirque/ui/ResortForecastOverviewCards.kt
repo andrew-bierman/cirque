@@ -147,6 +147,20 @@ internal fun HeroSnowfallCard(
                 )
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Powder score ${String.format(Locale.US, "%.1f", band.powderScore)} / 10",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                band.powderScoreBreakdown?.let {
+                    Text(
+                        text = it.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             HorizontalDivider()
 
             Text(

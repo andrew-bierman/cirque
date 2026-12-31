@@ -50,12 +50,33 @@ export function computeOvernightSnowCm(
   return roundTo(Math.min(mlTotalCm, overnightCm * (mlTotalCm / totalCm)), 1);
 }
 
+/**
+ * Share of a window's precipitation that falls as snow, from each hour's wet-bulb phase.
+ * Never infer this from the snow total: a cautious snow median over heavy precipitation then looks
+ * like rain, which marked cold storms as "mixed rain snow".
+ */
+export function meanSnowFraction(
+  points: readonly HourlyPoint[],
+  hourlyFractions: readonly number[],
+  startIdx = 0,
+): number {
+  let precipSum = 0;
+  let snowSum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const precipMm = points[i]!.precipMm;
+    precipSum += precipMm;
+    snowSum += precipMm * (hourlyFractions[startIdx + i] ?? 1);
+  }
+  return precipSum > 0 ? clamp(snowSum / precipSum, 0, 1) : 1;
+}
+
 export function buildDailySummary(
   date: string,
   points: HourlyPoint[],
   modelAgreementPct: number,
   dayIndex: number,
   mlRange?: { p10Cm: number; p50Cm: number; p90Cm: number },
+  snowFraction = 1,
 ): DailySummary {
   let snowRawSum = 0;
   let snowP10RawSum = 0;
@@ -123,21 +144,13 @@ export function buildDailySummary(
   const snowLineMinM = Math.round(snowLineMin);
   const snowLineMaxM = Math.round(snowLineMax);
   const avgTempC = tempSum / Math.max(1, points.length);
-  const avgSnowFrac =
-    precipMm > 0
-      ? clamp(
-          (snowTotal * 10) / Math.max(1, precipMm * Math.max(avgSlr, 8)),
-          0,
-          1,
-        )
-      : 1;
   const snowQuality = classifySnowQuality({
     tempC: avgTempC,
     windKph: windMaxKph,
     slr: avgSlr || 10,
     snowCm: snowTotal,
     precipMm,
-    snowFraction: avgSnowFrac,
+    snowFraction,
   });
 
   const confidencePct = Math.round(

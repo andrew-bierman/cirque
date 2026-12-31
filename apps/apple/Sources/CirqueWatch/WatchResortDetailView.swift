@@ -124,6 +124,11 @@ struct WatchResortDetailView: View {
                     LabeledContent("7d", value: store.formatSnowRange(band.snow7d))
                     LabeledContent("Overnight", value: store.formatSnow(band.snowOvernightCm, decimals: 0))
                     LabeledContent("Score", value: storm.powderScoreText)
+                    if let reason = band.powderScoreBreakdown?.summary {
+                        Text(reason)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Conditions") {

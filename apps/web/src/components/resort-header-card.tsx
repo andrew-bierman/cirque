@@ -330,6 +330,12 @@ export const ResortHeroCard = memo(function ResortHeroCard({
                 </div>
               </div>
 
+              {bandForecast.powderScoreBreakdown && (
+                <p data-testid="powder-score-reason" className="text-xs text-ink-secondary">
+                  {bandForecast.powderScoreBreakdown.summary}
+                </p>
+              )}
+
               <p className="text-xs text-ink-muted tabular-nums">
                 {formatSlr(bandForecast.avgSlr24h)} snow-to-liquid ratio • {forecast.briefing.modelAgreementPct}% model agreement
               </p>

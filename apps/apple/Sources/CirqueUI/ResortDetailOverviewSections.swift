@@ -258,6 +258,11 @@ extension ResortDetailView {
                 .gaugeStyle(.linearCapacity)
                 .tint(.cyan)
                 .accessibilityHidden(true)
+                if let reason = band.powderScoreBreakdown?.summary {
+                    Text(reason)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% model consensus")
                     .font(.caption2)
                     .foregroundStyle(.secondary)

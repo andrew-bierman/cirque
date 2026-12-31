@@ -434,6 +434,11 @@ function buildBandForecast(
         ),
       ).toFixed(1),
     ),
+    powderScoreBreakdown: {
+      summary:
+        "Next 24 hours: held back by only moderate snow expected and dense, heavy snow. Forecasts disagree, and much more snow is possible.",
+      factors: [],
+    },
     hourly: buildHourly(resort, bandKey, profile),
     daily: buildDaily(resort, bandKey, profile),
   };
