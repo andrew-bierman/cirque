@@ -1,4 +1,5 @@
 import { createApp } from "./app";
+import { runWithRequestRuntime } from "./routes/runtime";
 import { runScheduled } from "./scheduled";
 import type { Env } from "./types";
 
@@ -11,6 +12,7 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    ctx.waitUntil(runScheduled(controller, env));
+    // A cron run is its own I/O context, so it gets its own in-flight promises.
+    ctx.waitUntil(runWithRequestRuntime({ env }, () => runScheduled(controller, env)));
   },
 };

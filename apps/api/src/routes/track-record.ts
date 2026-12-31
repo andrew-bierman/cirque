@@ -8,6 +8,7 @@ import {
   TRACK_RECORD_MAX_DAYS,
   TRACK_RECORD_START,
   buildTrackRecord,
+  perRequest,
 } from "@cirque/weather-core";
 import { and, eq, gte } from "drizzle-orm";
 import { Elysia, t } from "elysia";
@@ -31,12 +32,12 @@ interface TrackRecordCacheEntry {
 }
 
 let trackRecordCache = new WeakMap<D1Database, Map<string, TrackRecordCacheEntry>>();
-let inFlightTrackRecords = new WeakMap<D1Database, Map<string, Promise<TrackRecordResponse>>>();
+let inFlightTrackRecords = perRequest(() => new WeakMap<D1Database, Map<string, Promise<TrackRecordResponse>>>());
 
 /** Clears isolate-local track-record caches and coalesced flights (intended for tests/E2E resets). */
 export function clearTrackRecordCache(): void {
   trackRecordCache = new WeakMap();
-  inFlightTrackRecords = new WeakMap();
+  inFlightTrackRecords = perRequest(() => new WeakMap());
 }
 
 function setBoundedTrackRecordEntry(
@@ -83,10 +84,10 @@ async function readTrackRecord(
     dbCache?.delete(coalesceKey);
   }
 
-  let dbInFlight = inFlightTrackRecords.get(dbBinding);
+  let dbInFlight = inFlightTrackRecords().get(dbBinding);
   if (!dbInFlight) {
     dbInFlight = new Map();
-    inFlightTrackRecords.set(dbBinding, dbInFlight);
+    inFlightTrackRecords().set(dbBinding, dbInFlight);
   }
   const existing = dbInFlight.get(coalesceKey);
   if (existing) {

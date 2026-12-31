@@ -59,7 +59,7 @@ function makeOpenMeteoPayload() {
 }
 
 describe("Compare fan-out and R2 historical archive coalescing", () => {
-  it("coalesces concurrent identical /v1/compare requests while preserving requested order", async () => {
+  it("answers concurrent identical /v1/compare requests without sharing in-flight work", async () => {
     clearInMemoryCaches();
     let openMeteoCalls = 0;
     const payload = makeOpenMeteoPayload();
@@ -88,8 +88,8 @@ describe("Compare fan-out and R2 historical archive coalescing", () => {
     const items2 = (await res2.json()) as Array<{ slug: string }>;
     expect(items1.map((i) => i.slug)).toEqual(["snowbird", "alta"]);
     expect(items2.map((i) => i.slug)).toEqual(["snowbird", "alta"]);
-    // 2 resorts fetched once each across all 3 concurrent /v1/compare requests.
-    expect(openMeteoCalls).toBe(2);
+    // Each request reads its own 2 resorts: Workers cannot share I/O between requests.
+    expect(openMeteoCalls).toBe(6);
   });
 
   it("coalesces concurrent identical listR2HistoricalArchive calls per R2 bucket", async () => {

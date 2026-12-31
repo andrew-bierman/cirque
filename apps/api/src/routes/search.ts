@@ -1,3 +1,4 @@
+import { perRequest } from "@cirque/weather-core";
 import {
   RESORTS_CATALOG,
   type SearchLocationResult,
@@ -72,12 +73,12 @@ type GeocodingFetchOutcome =
   | { degraded: true; entries: NormalizedSearchEntry[] };
 
 let geocodingMemoryCaches = new WeakMap<object, Map<string, GeocodingCacheEntry>>();
-let geocodingInFlight = new WeakMap<object, Map<string, Promise<GeocodingFetchOutcome>>>();
+let geocodingInFlight = perRequest(() => new WeakMap<object, Map<string, Promise<GeocodingFetchOutcome>>>());
 let searchResponseCaches = new WeakMap<object, Map<string, SearchResponseCacheEntry>>();
 
 export function clearSearchGeocodingCache(): void {
   geocodingMemoryCaches = new WeakMap();
-  geocodingInFlight = new WeakMap();
+  geocodingInFlight = perRequest(() => new WeakMap());
   searchResponseCaches = new WeakMap();
 }
 
@@ -226,7 +227,7 @@ async function fetchGeocodingLocations(params: {
     memCache.delete(queryLower);
   }
 
-  const inFlight = getScopedMap(geocodingInFlight, fetchFn);
+  const inFlight = getScopedMap(geocodingInFlight(), fetchFn);
   const existingFlight = inFlight.get(queryLower);
   if (existingFlight) {
     return existingFlight;

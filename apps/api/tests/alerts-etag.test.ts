@@ -39,7 +39,7 @@ describe("GET /v1/resorts/:slug/alerts ETag", () => {
     expect(res.headers.get("etag")).toBeNull();
   });
 
-  it("coalesces concurrent cache misses for the same resort", async () => {
+  it("never shares an in-flight cache miss between concurrent requests", async () => {
     let upstreamCalls = 0;
     const fetchFn = async () => {
       upstreamCalls += 1;
@@ -60,6 +60,6 @@ describe("GET /v1/resorts/:slug/alerts ETag", () => {
     expect(a.status).toBe(200);
     expect(b.status).toBe(200);
     expect(c.status).toBe(200);
-    expect(upstreamCalls).toBe(1);
+    expect(upstreamCalls).toBe(3);
   });
 });

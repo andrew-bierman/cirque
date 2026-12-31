@@ -8,6 +8,7 @@ import {
   fitOnlineCalibrationProfile,
   hasSnotelStation,
   runWalkForwardCalibrationBacktest,
+  perRequest,
 } from "@cirque/weather-core";
 import { desc, eq, gte } from "drizzle-orm";
 import { createDb } from "../db/client";
@@ -24,14 +25,14 @@ interface CalibrationCacheEntry {
 }
 
 let memoryCalibrationCache = new WeakMap<D1Database, CalibrationCacheEntry>();
-let inFlightCalibrationLoads = new WeakMap<
+let inFlightCalibrationLoads = perRequest(() => new WeakMap<
   D1Database,
   Promise<Map<string, OnlineCalibrationProfile>>
->();
+>());
 
 export function clearCalibrationMemoryCache(): void {
   memoryCalibrationCache = new WeakMap();
-  inFlightCalibrationLoads = new WeakMap();
+  inFlightCalibrationLoads = perRequest(() => new WeakMap());
 }
 
 const CALIBRATION_LOOKBACK_DAYS = 90;
@@ -129,7 +130,7 @@ export async function loadResortCalibrationProfiles(
   }
 
   const db = env.DB;
-  const activeLoads = inFlightCalibrationLoads;
+  const activeLoads = inFlightCalibrationLoads();
   if (!options?.bypassCache) {
     const existingLoad = activeLoads.get(db);
     if (existingLoad) {

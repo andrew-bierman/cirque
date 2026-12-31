@@ -1,3 +1,4 @@
+import { perRequest } from "@cirque/weather-core";
 import {
   type CompareResortItem,
   type DashboardResponse,
@@ -48,20 +49,20 @@ interface DashboardCacheEntry {
   payloadByVariant: Map<string, DashboardResponse>;
 }
 
-const inFlightDashboards = new WeakMap<
+const inFlightDashboards = perRequest(() => new WeakMap<
   object,
   WeakMap<object, Map<string, Promise<RankedDashboardData>>>
->();
+>());
 const dashboardResponseCache = new WeakMap<
   object,
   WeakMap<object, Map<string, DashboardCacheEntry>>
 >();
 
 function getDashboardFlightMap(fetchScope: object, envScope: object): Map<string, Promise<RankedDashboardData>> {
-  let byEnv = inFlightDashboards.get(fetchScope);
+  let byEnv = inFlightDashboards().get(fetchScope);
   if (!byEnv) {
     byEnv = new WeakMap();
-    inFlightDashboards.set(fetchScope, byEnv);
+    inFlightDashboards().set(fetchScope, byEnv);
   }
   let byKey = byEnv.get(envScope);
   if (!byKey) {

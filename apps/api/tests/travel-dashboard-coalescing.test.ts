@@ -72,7 +72,7 @@ function makeOpenMeteoHourlyPayload() {
 }
 
 describe("Dashboard, travel R2, and point-forecast hot-path coalescing", () => {
-  it("coalesces concurrent /v1/dashboard requests across limit values and slug ordering", async () => {
+  it("answers concurrent /v1/dashboard requests without sharing in-flight work", async () => {
     clearInMemoryCaches();
     let openMeteoCalls = 0;
     const payload = makeOpenMeteoHourlyPayload();
@@ -101,8 +101,8 @@ describe("Dashboard, travel R2, and point-forecast hot-path coalescing", () => {
     expect(bodyB.leaders).toHaveLength(2);
     expect(bodyA.totalResortsTracked).toBe(2);
     expect(bodyB.totalResortsTracked).toBe(2);
-    // Two distinct resorts fetched once each (coalesced across both concurrent dashboard requests).
-    expect(openMeteoCalls).toBe(2);
+    // Each request reads its own two resorts: Workers cannot share I/O between requests.
+    expect(openMeteoCalls).toBe(4);
   });
 
   it("coalesces concurrent R2 reads in readTravelR2Snapshot and reuses parsed JSON on matching ETag", async () => {

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setRequestScopeProvider } from "@cirque/weather-core";
 import type { Env } from "../types";
 
 export interface ExecutionContextLike {
@@ -11,6 +12,7 @@ export interface RequestRuntimeContext {
 }
 
 const requestContextStorage = new AsyncLocalStorage<RequestRuntimeContext>();
+setRequestScopeProvider(() => requestContextStorage.getStore());
 
 /**
  * Runs an async request handler with Cloudflare Worker env and executionCtx bound.
