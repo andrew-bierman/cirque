@@ -131,6 +131,28 @@ export interface FitOnlineCalibrationOptions {
   targetCoverage80pct?: number;
 }
 
+/** Water gain below this is within SNOTEL's 0.1 in reporting step. */
+const MIN_SWE_GAIN_MM = 2.5;
+/** 8:1 snow. Matches hand-measured new snow at Alta and Brighton best without overshooting. */
+const NEW_SNOW_CM_PER_SWE_MM = 0.8;
+
+/**
+ * New snow from a station's depth change and water gain. Depth alone reads about 60% of hand-measured
+ * storm snow, and often zero, because the pack settles while it snows. Rain also adds water, so the
+ * water estimate never exceeds `maxSnowCm`, the most snow any weather model expected.
+ */
+export function estimateNewSnowCm(
+  depthChangeCm: number,
+  sweGainMm: number | null,
+  maxSnowCm: number,
+): number {
+  if (sweGainMm === null || !(sweGainMm >= MIN_SWE_GAIN_MM) || !Number.isFinite(maxSnowCm)) {
+    return depthChangeCm;
+  }
+  const fromWaterCm = Math.min(sweGainMm * NEW_SNOW_CM_PER_SWE_MM, maxSnowCm);
+  return roundTo(Math.max(depthChangeCm, fromWaterCm), 2);
+}
+
 const DAY_MS = 24 * 3600_000;
 const SNOW_EVENT_THRESHOLD_CM = 1.5;
 const DRY_EVENT_WEIGHT = 0.2;
