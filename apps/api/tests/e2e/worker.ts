@@ -124,6 +124,7 @@ async function saveCheckedForecasts(
       ledgerId: id,
       resortSlug,
       observedSnowCm: observedCm,
+      observedSweMm: 250,
       cirqueErrorCm: p50Cm - observedCm,
       crpsCm: 0,
       withinP10P90: observedCm >= p10Cm && observedCm <= p90Cm ? 1 : 0,

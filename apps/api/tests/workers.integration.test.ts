@@ -366,6 +366,7 @@ describe("Cirque API — Cloudflare Workers Runtime Integration", () => {
           ledgerId: id,
           resortSlug: "jackson-hole",
           observedSnowCm: !isWanted ? 0 : day === 0 ? 40 : 12,
+          observedSweMm: 250,
           cirqueErrorCm: 0,
           crpsCm: 0,
           withinP10P90: 1,
