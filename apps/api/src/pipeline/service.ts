@@ -6,6 +6,7 @@ import {
   hasSnotelStation,
   loadEdgeModelsForCountry,
   withRecentReadingsOnly,
+  perRequest,
 } from "@cirque/weather-core";
 import {
   getCachedForecast,
@@ -61,11 +62,11 @@ function recentObservationsFast(
   if (nowMs <= getEarliestObservationExpiryMs(observations)) return observations;
   return withRecentReadingsOnly(observations, nowMs);
 }
-const inFlightForecasts = new WeakMap<object, Map<string, Promise<ForecastResponse>>>();
-const inFlightObservations = new WeakMap<
+const inFlightForecasts = perRequest(() => new WeakMap<object, Map<string, Promise<ForecastResponse>>>());
+const inFlightObservations = perRequest(() => new WeakMap<
   object,
   Map<string, Promise<{ observations: ObservationsResponse; live: boolean }>>
->();
+>());
 
 export function coalesceInFlight<T>(
   registry: WeakMap<object, Map<string, Promise<T>>>,
@@ -128,7 +129,7 @@ export async function getOrFetchForecast(
 
     // Coalesce concurrent cache misses for the same resort/fetcher so stampeding requests
     // don't fan out duplicate Open-Meteo / D1 / R2 work.
-    return coalesceInFlight(inFlightForecasts, options?.fetchFn, cacheKey, () =>
+    return coalesceInFlight(inFlightForecasts(), options?.fetchFn, cacheKey, () =>
       resolveForecastMiss(resort, env, cacheKey, isSyntheticPoint, shouldPersistToR2, options),
     );
   }
@@ -251,7 +252,7 @@ export async function getOrFetchObservationsWithStatus(
     if (cached) {
       return { observations: recentObservationsFast(cached, Date.now()), live: true };
     }
-    return coalesceInFlight(inFlightObservations, options?.fetchFn, resort.slug, () =>
+    return coalesceInFlight(inFlightObservations(), options?.fetchFn, resort.slug, () =>
       resolveObservationsMiss(resort, env, options?.fetchFn, options?.waitUntil),
     );
   }

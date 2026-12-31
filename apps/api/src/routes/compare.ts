@@ -6,7 +6,7 @@ import {
   UNAVAILABLE_SLUGS_HEADER,
   getResortBySlug,
 } from "@cirque/contracts";
-import { ForecastUnavailableError, type RegionalEdgeModels } from "@cirque/weather-core";
+import { ForecastUnavailableError, type RegionalEdgeModels, perRequest } from "@cirque/weather-core";
 import { Elysia, t } from "elysia";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import { forecastToCompareItem } from "../pipeline/forecast";
@@ -45,10 +45,10 @@ interface CompareCacheEntry {
 }
 
 const compareItemByForecast = new WeakMap<ForecastResponse, CompareResortItem>();
-const inFlightCompareRequests = new WeakMap<
+const inFlightCompareRequests = perRequest(() => new WeakMap<
   object,
   WeakMap<object, Map<string, Promise<CompareForecasts>>>
->();
+>());
 const compareResponseCache = new WeakMap<
   object,
   WeakMap<object, Map<string, CompareCacheEntry>>
@@ -68,10 +68,10 @@ function getCompareFlightMap(
   fetchScope: object,
   envScope: object,
 ): Map<string, Promise<CompareForecasts>> {
-  let byEnv = inFlightCompareRequests.get(fetchScope);
+  let byEnv = inFlightCompareRequests().get(fetchScope);
   if (!byEnv) {
     byEnv = new WeakMap();
-    inFlightCompareRequests.set(fetchScope, byEnv);
+    inFlightCompareRequests().set(fetchScope, byEnv);
   }
   let byKey = byEnv.get(envScope);
   if (!byKey) {

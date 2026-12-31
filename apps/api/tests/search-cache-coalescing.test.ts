@@ -4,7 +4,7 @@ import type { FetcherLike } from "../src/pipeline/fetch-types";
 import { clearSearchGeocodingCache } from "../src/routes/search";
 
 describe("GET /v1/resorts/search caching and coalescing", () => {
-  it("coalesces concurrent identical geocoding queries and serves repeat queries from cache", async () => {
+  it("keeps concurrent geocoding queries per request and serves repeat queries from cache", async () => {
     clearSearchGeocodingCache();
     let calls = 0;
     const fetchFn: FetcherLike = async () => {
@@ -35,7 +35,7 @@ describe("GET /v1/resorts/search caching and coalescing", () => {
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
     expect(r3.status).toBe(200);
-    expect(calls).toBe(1);
+    expect(calls).toBe(3);
 
     const body1 = (await r1.json()) as Array<{ name: string }>;
     const body2 = (await r2.json()) as Array<{ name: string }>;
@@ -45,7 +45,7 @@ describe("GET /v1/resorts/search caching and coalescing", () => {
     // Subsequent sequential query hits warm cache without calling Open-Meteo again.
     const r4 = await app.request("/v1/resorts/search?q=silverton");
     expect(r4.status).toBe(200);
-    expect(calls).toBe(1);
+    expect(calls).toBe(3);
     expect(r4.headers.get("etag")).toBeTruthy();
   });
 

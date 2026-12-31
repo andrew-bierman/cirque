@@ -193,7 +193,9 @@ export function createElysiaApp(deps?: RuntimeDeps) {
             code === "PARSE" ? "Malformed request payload" : "Invalid request parameters";
           return status(400, { error: message, path });
         }
-        console.error("Unhandled API error:", error);
+        // Workers Logs can print only the stack of an Error, so the message goes in by itself.
+        const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        console.error(`Unhandled API error on ${path}: ${reason}`, error);
         return status(500, { error: "Internal server error" });
       })
       .get("/", () => ROOT_INDEX_PAYLOAD)

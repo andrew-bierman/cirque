@@ -12,6 +12,7 @@ import {
   THRESHOLD_12IN_CM,
   crpsFromMeanPinballCm,
   estimateExceedanceProbability,
+  perRequest,
 } from "@cirque/weather-core";
 import { asc, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -93,14 +94,14 @@ interface GenerationTtlEntry<T> extends TtlEntry<T> {
 
 let ledgerCacheGenerations = new WeakMap<D1Database, number>();
 let scorecardCache = new WeakMap<D1Database, TtlEntry<AccuracyScorecard>>();
-let inFlightScorecards = new WeakMap<D1Database, Promise<AccuracyScorecard>>();
+let inFlightScorecards = perRequest(() => new WeakMap<D1Database, Promise<AccuracyScorecard>>());
 let liveSummaryCache = new WeakMap<D1Database, TtlEntry<LiveVerificationSummary>>();
-let inFlightLiveSummaries = new WeakMap<D1Database, Promise<LiveVerificationSummary>>();
+let inFlightLiveSummaries = perRequest(() => new WeakMap<D1Database, Promise<LiveVerificationSummary>>());
 let ledgerReadCache = new WeakMap<
   D1Database,
   Map<string, GenerationTtlEntry<VerificationLedgerResponse>>
 >();
-let inFlightLedgers = new WeakMap<D1Database, Map<string, Promise<VerificationLedgerResponse>>>();
+let inFlightLedgers = perRequest(() => new WeakMap<D1Database, Map<string, Promise<VerificationLedgerResponse>>>());
 
 /**
  * Returns the monotonic write generation for a D1 binding so external read caches
@@ -147,11 +148,11 @@ export function invalidateLedgerCaches(db?: D1Database): void {
 export function clearLedgerMemoryCaches(): void {
   ledgerCacheGenerations = new WeakMap();
   scorecardCache = new WeakMap();
-  inFlightScorecards = new WeakMap();
+  inFlightScorecards = perRequest(() => new WeakMap());
   liveSummaryCache = new WeakMap();
-  inFlightLiveSummaries = new WeakMap();
+  inFlightLiveSummaries = perRequest(() => new WeakMap());
   ledgerReadCache = new WeakMap();
-  inFlightLedgers = new WeakMap();
+  inFlightLedgers = perRequest(() => new WeakMap());
 }
 
 export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
@@ -166,7 +167,7 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
     return cached.value;
   }
 
-  const existing = inFlightScorecards.get(dbBinding);
+  const existing = inFlightScorecards().get(dbBinding);
   if (existing) {
     return existing;
   }
@@ -199,12 +200,12 @@ export async function getLatestScorecard(env: Env): Promise<AccuracyScorecard> {
     }
     return PARSED_ACCURACY_FIXTURE;
   })().finally(() => {
-    if (inFlightScorecards.get(dbBinding) === loadPromise) {
-      inFlightScorecards.delete(dbBinding);
+    if (inFlightScorecards().get(dbBinding) === loadPromise) {
+      inFlightScorecards().delete(dbBinding);
     }
   });
 
-  inFlightScorecards.set(dbBinding, loadPromise);
+  inFlightScorecards().set(dbBinding, loadPromise);
   return loadPromise;
 }
 
@@ -456,10 +457,10 @@ export async function getVerificationLedger(
     dbCache?.delete(flightKey);
   }
 
-  let dbFlights = inFlightLedgers.get(dbBinding);
+  let dbFlights = inFlightLedgers().get(dbBinding);
   if (!dbFlights) {
     dbFlights = new Map();
-    inFlightLedgers.set(dbBinding, dbFlights);
+    inFlightLedgers().set(dbBinding, dbFlights);
   }
   const existingFlight = dbFlights.get(flightKey);
   if (existingFlight) {
@@ -737,7 +738,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
     return cached.value;
   }
 
-  const existing = inFlightLiveSummaries.get(dbBinding);
+  const existing = inFlightLiveSummaries().get(dbBinding);
   if (existing) {
     return existing;
   }
@@ -892,12 +893,12 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       };
     }
   })().finally(() => {
-    if (inFlightLiveSummaries.get(dbBinding) === loadPromise) {
-      inFlightLiveSummaries.delete(dbBinding);
+    if (inFlightLiveSummaries().get(dbBinding) === loadPromise) {
+      inFlightLiveSummaries().delete(dbBinding);
     }
   });
 
-  inFlightLiveSummaries.set(dbBinding, loadPromise);
+  inFlightLiveSummaries().set(dbBinding, loadPromise);
   return loadPromise;
 }
 
@@ -915,10 +916,10 @@ export interface R2ArchiveIndexResponse {
   truncated: boolean;
 }
 
-const inFlightR2ArchiveListings = new WeakMap<
+const inFlightR2ArchiveListings = perRequest(() => new WeakMap<
   object,
   Map<string, Promise<R2ArchiveIndexResponse>>
->();
+>());
 
 /**
  * Lists archived NWP forecast runs or scored verification batches in R2 under
@@ -961,10 +962,10 @@ export async function listR2HistoricalArchive(
     return { kind, prefix, entries: [], truncated: false };
   }
 
-  let bucketFlights = inFlightR2ArchiveListings.get(bucket);
+  let bucketFlights = inFlightR2ArchiveListings().get(bucket);
   if (!bucketFlights) {
     bucketFlights = new Map();
-    inFlightR2ArchiveListings.set(bucket, bucketFlights);
+    inFlightR2ArchiveListings().set(bucket, bucketFlights);
   }
   const flightKey = `${prefix}:${limit}`;
   const existingFlight = bucketFlights.get(flightKey);

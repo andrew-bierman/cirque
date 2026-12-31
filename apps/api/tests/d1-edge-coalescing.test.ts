@@ -354,7 +354,7 @@ describe("D1 ledger caching, parallelization, and coalescing", () => {
     expect(getQueryCount()).toBe(1);
   });
 
-  it("coalesces concurrent track-record D1 queries, serves warm L1 hits, and invalidates on write", async () => {
+  it("keeps concurrent track-record D1 queries per request, serves warm L1 hits, and invalidates on write", async () => {
     clearLedgerMemoryCaches();
     clearTrackRecordCache();
     const { db, sqlite, getQueryCount, resetCounts } = createCountingMockD1({ delayMs: 25 });
@@ -388,17 +388,17 @@ describe("D1 ledger caching, parallelization, and coalescing", () => {
     expect(r2.status).toBe(200);
     expect(r3.status).toBe(200);
     expect(((await r1.json()) as { days: unknown[] }).days).toHaveLength(1);
-    expect(getQueryCount()).toBe(1);
+    expect(getQueryCount()).toBe(3);
 
     // Warm sequential request hits isolate-local L1 cache (0 extra D1 queries).
     const r4 = await app.request("/v1/resorts/alta/track-record", {}, env);
     expect(r4.status).toBe(200);
-    expect(getQueryCount()).toBe(1);
+    expect(getQueryCount()).toBe(3);
 
     // Ledger write invalidation bumps the D1 cache generation and forces a fresh D1 read.
     invalidateLedgerCaches(db);
     const r5 = await app.request("/v1/resorts/alta/track-record", {}, env);
     expect(r5.status).toBe(200);
-    expect(getQueryCount()).toBe(2);
+    expect(getQueryCount()).toBe(4);
   });
 });

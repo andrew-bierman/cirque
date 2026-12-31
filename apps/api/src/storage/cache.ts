@@ -1,3 +1,4 @@
+import { perRequest } from "@cirque/weather-core";
 import {
   type AlertsResponse,
   AlertsResponseSchema,
@@ -77,8 +78,8 @@ function cancelUnusedR2Body(
 }
 
 const DEFAULT_CACHE_COALESCE_SCOPE = {};
-let inFlightForecastReads = new WeakMap<object, Map<string, Promise<ForecastResponse | null>>>();
-let inFlightResourceReads = new WeakMap<object, Map<string, Promise<unknown>>>();
+let inFlightForecastReads = perRequest(() => new WeakMap<object, Map<string, Promise<ForecastResponse | null>>>());
+let inFlightResourceReads = perRequest(() => new WeakMap<object, Map<string, Promise<unknown>>>());
 
 function coalesceCacheRead<T>(
   registry: WeakMap<object, Map<string, Promise<T>>>,
@@ -345,8 +346,8 @@ export function clearInMemoryCaches(): void {
   memoryForecastFailures.clear();
   memoryObservationsCache.clear();
   memoryAlertsCache.clear();
-  inFlightForecastReads = new WeakMap();
-  inFlightResourceReads = new WeakMap();
+  inFlightForecastReads = perRequest(() => new WeakMap());
+  inFlightResourceReads = perRequest(() => new WeakMap());
   clearCalibrationMemoryCache();
 }
 
@@ -374,7 +375,7 @@ export async function getCachedForecast(
     checkR2 && env.FORECAST_BUCKET ? env.FORECAST_BUCKET : DEFAULT_CACHE_COALESCE_SCOPE;
   const coalesceKey = `${checkR2 ? "r2" : "edge"}:${slug}`;
 
-  return coalesceCacheRead(inFlightForecastReads, coalesceScope, coalesceKey, async () => {
+  return coalesceCacheRead(inFlightForecastReads(), coalesceScope, coalesceKey, async () => {
     const readNow = Date.now();
     // L2: POP-local Cloudflare Cache API (sub-ms, avoids R2 Class B read cost).
     const cacheApi = getDefaultCacheApi();
@@ -724,7 +725,7 @@ async function getCachedResource<T>(params: {
   const coalesceScope: object = env.FORECAST_BUCKET ?? DEFAULT_CACHE_COALESCE_SCOPE;
   const coalesceKey = `${kind}:${slug}`;
 
-  return (await coalesceCacheRead(inFlightResourceReads, coalesceScope, coalesceKey, async () => {
+  return (await coalesceCacheRead(inFlightResourceReads(), coalesceScope, coalesceKey, async () => {
     const readNow = Date.now();
     // L2: POP-local Cache API.
     const cacheApi = getDefaultCacheApi();

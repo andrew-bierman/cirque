@@ -1,3 +1,4 @@
+import { perRequest } from "@cirque/weather-core";
 import {
   type AlertSeverity,
   type AlertsResponse,
@@ -21,10 +22,10 @@ const NWS_USER_AGENT = "CirqueWeather/0.1 (open-source)";
 const NWS_TIMEOUT_MS = 5000;
 /** How long the last answer keeps being shown, as "could not be checked", while NWS is down. */
 const MAX_SAVED_ALERTS_AGE_MS = 12 * 3600_000;
-const inFlightAlerts = new WeakMap<
+const inFlightAlerts = perRequest(() => new WeakMap<
   object,
   Map<string, Promise<{ payload: AlertsResponse; cacheable: boolean }>>
->();
+>());
 
 interface NwsFeature {
   id?: unknown;
@@ -300,7 +301,7 @@ export function createAlertsRouter(deps?: RuntimeDeps) {
 
       const result = refresh
         ? await loadAlerts()
-        : await coalesceInFlight(inFlightAlerts, deps?.fetchFn, resort.slug, loadAlerts);
+        : await coalesceInFlight(inFlightAlerts(), deps?.fetchFn, resort.slug, loadAlerts);
 
       if (!result.cacheable) {
         set.headers["Cache-Control"] = "no-store";

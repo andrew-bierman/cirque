@@ -1,3 +1,4 @@
+import { perRequest } from "@cirque/weather-core";
 import type { TravelResult } from "@cirque/contracts";
 import type { FetcherLike } from "../pipeline/fetch-types";
 import type { Env } from "../types";
@@ -151,12 +152,12 @@ interface EtagCachedTravelSnapshot extends TravelR2Snapshot {
 
 const MAX_TRAVEL_R2_ETAG_ENTRIES = 64;
 
-let inFlightTravelR2Reads = new WeakMap<object, Map<string, Promise<TravelR2Snapshot>>>();
+let inFlightTravelR2Reads = perRequest(() => new WeakMap<object, Map<string, Promise<TravelR2Snapshot>>>());
 let etagTravelR2Cache = new WeakMap<object, Map<string, EtagCachedTravelSnapshot>>();
 
 /** Clears isolate-local travel R2 coalescing and ETag-validated snapshot caches. */
 export function clearTravelR2Cache(): void {
-  inFlightTravelR2Reads = new WeakMap();
+  inFlightTravelR2Reads = perRequest(() => new WeakMap());
   etagTravelR2Cache = new WeakMap();
 }
 
@@ -223,7 +224,7 @@ export async function readTravelR2Snapshot(
   const bucket = env.FORECAST_BUCKET;
   if (!bucket) return { payload: null, uploadedMs: null };
 
-  const bucketInFlight = getBucketMap(inFlightTravelR2Reads, bucket);
+  const bucketInFlight = getBucketMap(inFlightTravelR2Reads(), bucket);
   const existingFlight = bucketInFlight.get(key);
   if (existingFlight) {
     return existingFlight;

@@ -5,5 +5,6 @@ export * from "./snotel";
 export * from "./calibration";
 export * from "./backtest";
 export * from "./forecast";
+export * from "./request-scope";
 export * from "./track-record";
 export * from "./uncertainty";

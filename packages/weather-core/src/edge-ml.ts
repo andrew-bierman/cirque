@@ -1,3 +1,4 @@
+import { perRequest } from "./request-scope";
 import { z } from "zod";
 export interface ObjectBucketGetOptions {
   onlyIf?: { etagDoesNotMatch?: string };
@@ -682,10 +683,10 @@ interface EtagCachedEdgeModel {
   weights: CirqueEdgeModelWeights;
 }
 
-let inFlightEdgeModelReads = new WeakMap<
+let inFlightEdgeModelReads = perRequest(() => new WeakMap<
   ObjectBucketLike,
   Map<string, Promise<EdgeModelLoadResult>>
->();
+>());
 let etagValidatedEdgeModels = new WeakMap<
   ObjectBucketLike,
   Map<string, EtagCachedEdgeModel>
@@ -693,7 +694,7 @@ let etagValidatedEdgeModels = new WeakMap<
 
 /** Clears isolate-local R2 edge-model coalescing and ETag-validated caches. */
 export function clearEdgeModelCaches(): void {
-  inFlightEdgeModelReads = new WeakMap();
+  inFlightEdgeModelReads = perRequest(() => new WeakMap());
   etagValidatedEdgeModels = new WeakMap();
 }
 
@@ -732,7 +733,7 @@ async function readEdgeModelByKey(
     return { weights: null, failure: "missing" };
   }
 
-  const bucketInFlight = getBucketMap(inFlightEdgeModelReads, bucket);
+  const bucketInFlight = getBucketMap(inFlightEdgeModelReads(), bucket);
   const existingFlight = bucketInFlight.get(key);
   if (existingFlight) {
     return existingFlight;
