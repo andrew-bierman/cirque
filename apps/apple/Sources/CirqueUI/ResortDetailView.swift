@@ -34,6 +34,7 @@ public struct ResortDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
     var isCompactWidth: Bool {
         #if os(macOS)
@@ -303,6 +304,25 @@ struct WeatherAlertsBannerCard: View, Equatable {
         lhs.alerts == rhs.alerts && lhs.isExpanded == rhs.isExpanded
     }
 
+    @ViewBuilder
+    private func alertTitle(_ primary: WeatherAlertRowData) -> some View {
+        Text(primary.event)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .accessibilityIdentifier("alert-banner-event")
+        Text(primary.severityName)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .cirqueGlassSurface(in: Capsule(), tint: primary.tint)
+            .foregroundStyle(primary.tint)
+        if alerts.count > 1 {
+            Text("+\(alerts.count - 1) more")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
     var body: some View {
         if let primary = alerts.first {
             let tint = primary.tint
@@ -352,21 +372,10 @@ struct WeatherAlertsBannerCard: View, Equatable {
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(primary.event)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.primary)
-                            Text(primary.severityName)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .cirqueGlassSurface(in: Capsule(), tint: tint)
-                                .foregroundStyle(tint)
-                            if alerts.count > 1 {
-                                Text("+\(alerts.count - 1) more")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.secondary)
-                            }
+                        // Stacked when the row does not fit, so a warning never breaks inside a word.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) { alertTitle(primary) }
+                            VStack(alignment: .leading, spacing: 4) { alertTitle(primary) }
                         }
 
                         Text(primary.headline)

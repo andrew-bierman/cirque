@@ -5,7 +5,10 @@ import SwiftUI
 extension ResortDetailView {
     func heroHeader(forecast: ForecastResponse, band: BandForecast) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
+            let headerLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .top))
+            headerLayout {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(forecast.region.uppercased())
                         .font(.caption.weight(.semibold))
@@ -17,8 +20,8 @@ extension ResortDetailView {
                         .foregroundStyle(.secondary)
                         .cirqueNumericTransition(value: store.selectedBand)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 6) {
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 6) {
                     if forecast.briefing.powderDayAlert {
                         Label("Powder Alert", systemImage: "snowflake")
                             .font(.caption.weight(.semibold))
@@ -39,7 +42,10 @@ extension ResortDetailView {
             Text(formattedBriefingText(forecast.briefing.headline))
                 .font(.headline)
 
-            HStack(spacing: 12) {
+            let statLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
+            statLayout {
                 snowStatCard(title: "24h", range: band.snow24h, highlight: true)
                 snowStatCard(title: "48h", range: band.snow48h, highlight: false)
                 snowStatCard(title: "7d", range: band.snow7d, highlight: false)

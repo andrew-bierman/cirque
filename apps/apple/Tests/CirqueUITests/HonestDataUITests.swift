@@ -86,6 +86,33 @@ final class HonestDataUITests: XCTestCase {
         }
     }
 
+    func testAlertBannerStaysReadableAtLargeTextSizes() throws {
+        let server = try XCTUnwrap(server)
+        let now = Date()
+        let alert = { (id: String, event: String) in
+            """
+            {"id":"\(id)","event":"\(event)","severity":"extreme","headline":"Heavy snow","description":"",\
+            "startsAt":"\(now.formatted(.iso8601))","expiresAt":"\(now.addingTimeInterval(86400).formatted(.iso8601))",\
+            "source":"NWS"}
+            """
+        }
+        let body = """
+        {"resortSlug":"alta","resortName":"Alta Ski Area","status":"current","updatedAt":"\(now.formatted(.iso8601))",\
+        "alerts":[\(alert("a", "Blizzard Warning")),\(alert("b", "Wind Advisory"))]}
+        """
+        server.set("/v1/resorts/alta/alerts", .json(Data(body.utf8)))
+        let app = launch(
+            screen: "forecast", apiURL: server.baseURL.absoluteString,
+            extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        )
+        let banner = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Blizzard Warning")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
+        attachScreenshot("alert-banner-large-text")
+        // Squeezed into a narrow column, the event and severity wrapped a few letters at a time and
+        // the banner grew to most of a screen.
+        XCTAssertLessThan(banner.frame.height, app.windows.firstMatch.frame.height * 0.5, "\(banner.frame)")
+    }
+
     // MARK: - Switching mountains
 
     func testSwitchingMountainsNeverMixesTheirData() throws {
@@ -178,7 +205,7 @@ final class HonestDataUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func launch(screen: String, apiURL: String) -> XCUIApplication {
+    private func launch(screen: String, apiURL: String, extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CIRQUE_API_URL"] = apiURL
         // A cache of its own per launch, so no earlier forecast is shown as a saved one.
@@ -190,7 +217,7 @@ final class HonestDataUITests: XCTestCase {
             "-cirque.unitSystem", "imperial",
             "-cirque.favoriteSlugs", "()",
             "-cirque.alertRules", "reset"
-        ]
+        ] + extraArguments
         self.app = app
         app.launch()
         return app
