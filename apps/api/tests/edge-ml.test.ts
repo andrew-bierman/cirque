@@ -327,20 +327,20 @@ describe("forecast API with mocked edge weights binding", () => {
     expect(edgeLogs()).toEqual([]);
   });
 
-  test("US routes short and multi-horizon keys; corrupt MH degrades to the short model", async () => {
+  test("US resorts skip the trained layer: no weights are read and the blend is served", async () => {
     const { env, modelGets } = makeWeightsEnv({
       [CIRQUE_CONUS_MODEL_R2_KEY]: { payload: makeServingWeights("cirque-3.0-conus") },
-      [CIRQUE_CONUS_MH_MODEL_R2_KEY]: { throws: new SyntaxError("Unexpected end of JSON input") },
+      [CIRQUE_CONUS_MH_MODEL_R2_KEY]: { payload: makeServingWeights("cirque-3.1-conus-mh") },
     });
     const { res, forecast } = await requestForecast("alta", env);
 
     expect(res.status).toBe(200);
     expectServerTiming(res);
-    expect(forecast.provenance.mlModelVersion).toBe("cirque-3.0-conus");
-    expectWellFormedMlFields(forecast);
-    expect(modelGets).toContain(CIRQUE_CONUS_MH_MODEL_R2_KEY);
-    expect(edgeLogs().some((l) => l.includes('"failure":"unreadable"'))).toBe(true);
-    expect(edgeLogs().some((l) => l.includes("using older model"))).toBe(true);
+    expect(forecast.provenance.mlModelVersion).toBe("slr-rf-lgbm-v2");
+    expect(forecast.bands.mid.snow24h.p10Cm).toBeLessThanOrEqual(forecast.bands.mid.snow24h.p50Cm);
+    expect(forecast.bands.mid.snow24h.p90Cm).toBeGreaterThanOrEqual(forecast.bands.mid.snow24h.p50Cm);
+    expect(modelGets).toEqual([]);
+    expect(edgeLogs()).toEqual([]);
   });
 
   const degraded: Array<[string, () => ReturnType<typeof makeWeightsEnv>, string]> = [

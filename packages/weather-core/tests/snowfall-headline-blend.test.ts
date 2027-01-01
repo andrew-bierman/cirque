@@ -67,7 +67,8 @@ function forecastFirst24h(totalMm: number) {
     multiHorizon: ALWAYS_STORM_WEIGHTS,
   };
   return assembleForecastResponse({
-    resort: alta,
+    // The trained layer is off for US resorts, so the blend is exercised as a non-US resort.
+    resort: { ...alta, country: "CH" },
     env: {},
     times: Array.from({ length: hours }, (_, h) =>
       new Date(Date.UTC(2027, 0, 5) + h * 3_600_000).toISOString().slice(0, 16),

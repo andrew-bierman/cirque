@@ -16,6 +16,7 @@ import {
 } from "./edge-ml";
 import {
   calibrateSnowRange,
+  widenSnowRangeToMeasuredScatter,
   clamp,
   classifySnowQuality,
   computeApparentTempC,
@@ -1050,7 +1051,9 @@ export function buildBandForecast(params: {
   const rawSnow24h = ml24
     ? { p10Cm: ml24.p10Cm, p50Cm: ml24.p50Cm, p90Cm: ml24.p90Cm }
     : computeHorizonRange(hours24, 24);
-  const snow24h = applyCalibratedSnowRange(rawSnow24h, calibration, 24);
+  const snow24h = widenSnowRangeToMeasuredScatter(
+    applyCalibratedSnowRange(rawSnow24h, calibration, 24),
+  );
 
   const rawMl48 =
     activeMlMh && hourlySnowFracs && hourlyWindSin && hourlyWindCos && modelBandPrecip
@@ -1083,10 +1086,8 @@ export function buildBandForecast(params: {
   const uncalibratedSnow48h = rawMl48
     ? { p10Cm: rawMl48.p10Cm, p50Cm: rawMl48.p50Cm, p90Cm: rawMl48.p90Cm }
     : computeHorizonRange(hours48, 48);
-  const calSnow48h = applyCalibratedSnowRange(
-    uncalibratedSnow48h,
-    calibration,
-    48,
+  const calSnow48h = widenSnowRangeToMeasuredScatter(
+    applyCalibratedSnowRange(uncalibratedSnow48h, calibration, 48),
   );
   const snow48h = (() => {
     const p50Cm = roundTo(Math.max(snow24h.p50Cm, calSnow48h.p50Cm), 1);
@@ -1250,6 +1251,9 @@ export function buildBandForecast(params: {
     }
     dayIdx++;
   }
+  for (const day of daily) {
+    day.snow = widenSnowRangeToMeasuredScatter(day.snow);
+  }
 
   const snow7d = (() => {
     const raw7d = activeMlShort
@@ -1264,11 +1268,11 @@ export function buildBandForecast(params: {
           168,
         );
     const p50Cm = roundTo(Math.max(snow48h.p50Cm, raw7d.p50Cm), 1);
-    return {
+    return widenSnowRangeToMeasuredScatter({
       p10Cm: roundTo(Math.min(p50Cm, Math.max(snow48h.p10Cm, raw7d.p10Cm)), 1),
       p50Cm,
       p90Cm: roundTo(Math.max(p50Cm, snow48h.p90Cm, raw7d.p90Cm), 1),
-    };
+    });
   })();
 
   const microclimateNotes: string[] = [];
