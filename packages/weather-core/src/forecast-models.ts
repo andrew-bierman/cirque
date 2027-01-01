@@ -182,6 +182,14 @@ export const MODEL_SPECS: OpenMeteoModelSpec[] = [
     resolutionKm: 13.0,
     baseWeight: 0.21,
   },
+  {
+    openMeteoId: "gfs_global",
+    modelId: "noaa_gfs",
+    displayName: "NOAA GFS",
+    provider: "NOAA",
+    resolutionKm: 13.0,
+    baseWeight: 0.21,
+  },
 ];
 
 const MODEL_SPECS_BY_ID = new Map(MODEL_SPECS.map((m) => [m.openMeteoId, m]));
@@ -277,11 +285,14 @@ function buildNormalizedModelSpecs(
   );
 }
 
+/** `gfs_seamless` returns HRRR's own numbers in the US, which counted HRRR twice. */
 const CONUS_MODELS = buildNormalizedModelSpecs([
   "ecmwf_ifs025",
   "ncep_hrrr_conus",
   "ncep_nbm_conus",
-  "gfs_seamless",
+  "gfs_global",
+  "gem_seamless",
+  "icon_seamless",
 ]);
 const CANADA_MODELS = buildNormalizedModelSpecs([
   "ecmwf_ifs025",

@@ -114,7 +114,7 @@ const LandingVerificationSection = memo(function LandingVerificationSection({
             <div>
               <p className="font-semibold text-ink">Upper-air &amp; terrain physics</p>
               <p className="mt-1">
-                Combines HRRR, NBM, ECMWF IFS, and GFS with slope, aspect, and 700 hPa dendritic growth zone (DGZ) temperatures.
+                Combines HRRR, NBM, ECMWF IFS, GFS, GEM and ICON with slope, aspect, and 700 hPa dendritic growth zone (DGZ) temperatures.
               </p>
             </div>
             <div>

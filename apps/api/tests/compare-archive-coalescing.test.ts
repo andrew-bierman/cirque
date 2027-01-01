@@ -12,7 +12,14 @@ function makeOpenMeteoPayload() {
   for (let h = 0; h < totalHours; h += 1) {
     time.push(new Date(baseMs + h * 3600_000).toISOString().slice(0, 16));
   }
-  const models = ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"];
+  const models = [
+    "ecmwf_ifs025",
+    "ncep_hrrr_conus",
+    "ncep_nbm_conus",
+    "gfs_global",
+    "gem_seamless",
+    "icon_seamless",
+  ];
   const hourly: Record<string, unknown> = { time };
   models.forEach((modelId, mIdx) => {
     const temp: Array<number | null> = [];

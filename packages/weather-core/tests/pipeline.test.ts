@@ -28,7 +28,8 @@ describe("@cirque/weather-core pipeline", () => {
     const usIds = selectModelsForResort(alta!).map((m) => m.modelId);
     expect(usIds).toContain("noaa_hrrr");
     expect(usIds).toContain("noaa_nbm");
-    expect(usIds).not.toContain("dwd_icon");
+    expect(usIds).toContain("msc_gem");
+    expect(usIds).toContain("dwd_icon");
 
     const euIds = selectModelsForResort(chamonix!).map((m) => m.modelId);
     expect(euIds).toContain("dwd_icon");

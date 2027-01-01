@@ -88,7 +88,14 @@ function buildMockOpenMeteoResponse(options?: { models?: string[]; hours?: numbe
   const models =
     options?.models && options.models.length > 0
       ? options.models
-      : ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"];
+      : [
+        "ecmwf_ifs025",
+        "ncep_hrrr_conus",
+        "ncep_nbm_conus",
+        "gfs_global",
+        "gem_seamless",
+        "icon_seamless",
+      ];
 
   const hourly: Record<string, unknown> = { time };
 
@@ -462,7 +469,7 @@ describe("@cirque/api routes", () => {
 
     expect(forecast1.resortSlug).toBe("alta");
     expect(forecast1.provenance.cacheStatus).toBe("live");
-    expect(forecast1.models.length).toBe(4);
+    expect(forecast1.models.length).toBe(6);
     expect(forecast1.bands.mid.hourly.length).toBeGreaterThan(24);
     expect(forecast1.bands.mid.daily.length).toBeGreaterThanOrEqual(7);
     expect(forecast1.bands.mid.daily.length).toBeLessThanOrEqual(8);
@@ -764,7 +771,7 @@ describe("@cirque/api routes", () => {
     expect(forecast.bands.base.elevationM).toBe(2960);
     expect(forecast.bands.mid.elevationM).toBe(3360);
     expect(forecast.bands.summit.elevationM).toBe(3810);
-    expect(forecast.models.length).toBe(4);
+    expect(forecast.models.length).toBe(6);
     expect(forecast.briefing.headline).toContain("Mt Superior Mid");
     expect(forecast.bands.summit.currentTempC).toBeLessThan(forecast.bands.mid.currentTempC);
     expect(forecast.bands.mid.currentTempC).toBeLessThan(forecast.bands.base.currentTempC);
@@ -906,8 +913,15 @@ describe("@cirque/api routes", () => {
     }> = [
       {
         slug: "alta",
-        expectedOpenMeteoIds: ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"],
-        expectedModelIds: ["ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs"],
+        expectedOpenMeteoIds: [
+          "ecmwf_ifs025",
+          "ncep_hrrr_conus",
+          "ncep_nbm_conus",
+          "gfs_global",
+          "gem_seamless",
+          "icon_seamless",
+        ],
+        expectedModelIds: ["ecmwf_ifs", "noaa_hrrr", "noaa_nbm", "noaa_gfs", "msc_gem", "dwd_icon"],
       },
       {
         slug: "whistler-blackcomb",
