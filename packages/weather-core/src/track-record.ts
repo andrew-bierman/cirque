@@ -21,7 +21,7 @@ const SWE_MATCH_TOLERANCE_MS = 3 * 3600_000;
 
 const TRUTH_NOTES: Record<TrackRecordTruth, string> = {
   station:
-    "New snow measured at a nearby SNOTEL station, from its depth and water content. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
+    "New snow measured at a nearby SNOTEL station, from its depth and water content. A figure from water assumes 10:1 snow and never exceeds the wettest weather model. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
   model_analysis:
     "No snow station or resort report is available here, so no day is scored. Any estimate shown is Open-Meteo's own, not a measurement.",
 };

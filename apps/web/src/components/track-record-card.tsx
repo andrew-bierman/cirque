@@ -201,7 +201,7 @@ function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit:
 
   return (
     <div>
-      <TrackRecordSummaryStrip stats={stats} unit={unit} />
+      {record.score && <TrackRecordSummaryStrip stats={stats} unit={unit} />}
       <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
         <span className="inline-flex items-center gap-2">
           <span className={`w-5 ${RANGE_MARK}`} />
