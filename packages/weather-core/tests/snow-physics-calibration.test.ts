@@ -70,12 +70,20 @@ describe("column-aware SLR & cold-crystal physics", () => {
 
     // Underground 700 hPa (~3010 m) for a 3600 m summit must be ignored
     const highSummitBase = computeLearnedSlr({ ...common, elevationM: 3600 });
-    const highSummitWith700 = computeLearnedSlr({ ...common, elevationM: 3600, temp700mbC: -14 });
+    const highSummitWith700 = computeLearnedSlr({
+      ...common,
+      elevationM: 3600,
+      temp700mbC: -14,
+    });
     expect(highSummitWith700).toBe(highSummitBase);
 
     // Non-finite temp700mbC degrades safely
-    expect(computeLearnedSlr({ ...common, temp700mbC: Number.NaN })).toBe(surfaceOnly);
-    expect(computeLearnedSlr({ ...common, temp700mbC: Number.POSITIVE_INFINITY })).toBe(surfaceOnly);
+    expect(computeLearnedSlr({ ...common, temp700mbC: Number.NaN })).toBe(
+      surfaceOnly,
+    );
+    expect(
+      computeLearnedSlr({ ...common, temp700mbC: Number.POSITIVE_INFINITY }),
+    ).toBe(surfaceOnly);
   });
 });
 
@@ -213,8 +221,16 @@ describe("frontal-passage phase consistency and international horizon weights in
     ],
   };
   const testEdgeModels = {
-    shortHorizon: { ...DEFAULT_CIRQUE_EDGE_MODEL, version: "test-frontal", mlp: linearPrecipMlp },
-    multiHorizon: { ...DEFAULT_CIRQUE_EDGE_MODEL, version: "test-frontal", mlp: linearPrecipMlp },
+    shortHorizon: {
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version: "test-frontal",
+      mlp: linearPrecipMlp,
+    },
+    multiHorizon: {
+      ...DEFAULT_CIRQUE_EDGE_MODEL,
+      version: "test-frontal",
+      mlp: linearPrecipMlp,
+    },
   };
 
   function makeFrontalFetch(
@@ -257,7 +273,10 @@ describe("frontal-passage phase consistency and international horizon weights in
       {
         now,
         edgeModels: testEdgeModels,
-        fetchFn: makeFrontalFetch(() => -6, (h) => (h < 24 ? 1.5 : 0)),
+        fetchFn: makeFrontalFetch(
+          () => -6,
+          (h) => (h < 24 ? 1.5 : 0),
+        ),
       },
     );
 
@@ -310,7 +329,9 @@ describe("frontal-passage phase consistency and international horizon weights in
     );
     const makeAllModelsFetch: FetcherLike = async (input) => {
       const url = new URL(String(input));
-      const models = (url.searchParams.get("models") ?? "").split(",").filter(Boolean);
+      const models = (url.searchParams.get("models") ?? "")
+        .split(",")
+        .filter(Boolean);
       const hourly: Record<string, unknown> = { time: times };
       for (const m of models) {
         hourly[`temperature_2m_${m}`] = times.map(() => -6);
@@ -326,7 +347,11 @@ describe("frontal-passage phase consistency and international horizon weights in
       [whistler, "msc_gem"],
       [niseko, "jma_msm"],
     ] as const) {
-      const forecast = await generateResortForecast(resort, {}, { now, fetchFn: makeAllModelsFetch });
+      const forecast = await generateResortForecast(
+        resort,
+        {},
+        { now, fetchFn: makeAllModelsFetch },
+      );
       const weightSum = forecast.models.reduce((sum, m) => sum + m.weight, 0);
       expect(weightSum).toBeCloseTo(1.0, 2);
       const regional = forecast.models.find((m) => m.modelId === regionalId);
@@ -373,7 +398,9 @@ describe("SNOTEL ultrasonic snow-depth despiking and SWE delta", () => {
       { timestampMs: t0 + 23 * hourMs, value: 111 },
       { timestampMs: t0 + 24 * hourMs, value: 170 },
     ];
-    expect(computeWindowDepthDeltaCm(trailingGlitch, t0, t0 + 24 * hourMs)).toBe(11);
+    expect(
+      computeWindowDepthDeltaCm(trailingGlitch, t0, t0 + 24 * hourMs),
+    ).toBe(11);
 
     // Genuine steady heavy storm (+4 cm/h) is preserved intact
     const realStorm = Array.from({ length: 25 }, (_, h) => ({
@@ -402,13 +429,16 @@ describe("SNOTEL ultrasonic snow-depth despiking and SWE delta", () => {
 });
 
 describe("online empirical-Bayes calibration and walk-forward hindcast backtester", () => {
-  function buildSyntheticHistory(count: number, options?: {
-    resortSlug?: string;
-    biasFactor?: number;
-    halfWidthFrac?: number;
-    truthSource?: "station" | "model_analysis";
-    horizonHours?: number;
-  }): CalibrationObservationRecord[] {
+  function buildSyntheticHistory(
+    count: number,
+    options?: {
+      resortSlug?: string;
+      biasFactor?: number;
+      halfWidthFrac?: number;
+      truthSource?: "station" | "model_analysis";
+      horizonHours?: number;
+    },
+  ): CalibrationObservationRecord[] {
     const startMs = Date.parse("2026-12-01T06:00:00.000Z");
     const biasFactor = options?.biasFactor ?? 0.8; // under-forecast by 20%
     const halfWidthFrac = options?.halfWidthFrac ?? 0.12; // under-dispersed intervals
@@ -433,7 +463,9 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
         issuedAt,
         targetWindowStart: issuedAt,
         targetWindowEnd,
-        scoredAt: new Date(Date.parse(targetWindowEnd) + 3 * 3600_000).toISOString(),
+        scoredAt: new Date(
+          Date.parse(targetWindowEnd) + 3 * 3600_000,
+        ).toISOString(),
         observedSnowCm: obs,
         cirqueP10Cm: p10,
         cirqueP50Cm: p50,
@@ -452,8 +484,33 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     return records;
   }
 
+  it("never raises resorts read by the Brighton station, but still cuts them", () => {
+    const fit = (resortSlug: string, biasFactor: number) =>
+      fitOnlineCalibrationProfile(
+        buildSyntheticHistory(18, { resortSlug, biasFactor }),
+        {
+          asOf: "2026-12-22T06:00:00.000Z",
+          resortSlug,
+        },
+      ).horizons;
+
+    expect(fit("alta", 0.6).short.biasMultiplier).toBeGreaterThan(1.08);
+    for (const slug of ["brighton", "solitude"]) {
+      const low = fit(slug, 0.6);
+      expect(low.short.biasMultiplier).toBe(1);
+      expect(low.mid.biasMultiplier).toBe(1);
+      expect(low.short.modelSkillMultipliers).toEqual(
+        fit("alta", 0.6).short.modelSkillMultipliers,
+      );
+      expect(fit(slug, 1.5).short.biasMultiplier).toBeLessThan(0.95);
+    }
+  });
+
   it("enforces causal cutoffs, station-only guardrail, shrinkage bounds, and dry-day invariance", () => {
-    const records = buildSyntheticHistory(18, { biasFactor: 0.78, halfWidthFrac: 0.1 });
+    const records = buildSyntheticHistory(18, {
+      biasFactor: 0.78,
+      halfWidthFrac: 0.1,
+    });
 
     // 1. Causal cutoff before enough windows closed -> inactive neutral prior
     const earlyProfile = fitOnlineCalibrationProfile(records, {
@@ -471,20 +528,32 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     });
     expect(matureProfile.horizons.short.active).toBe(true);
     expect(matureProfile.horizons.short.biasMultiplier).toBeGreaterThan(1.08);
-    expect(matureProfile.horizons.short.biasMultiplier).toBeLessThanOrEqual(1.3);
+    expect(matureProfile.horizons.short.biasMultiplier).toBeLessThanOrEqual(
+      1.3,
+    );
     expect(matureProfile.horizons.short.spreadScale).toBeGreaterThan(1.1);
     expect(matureProfile.horizons.short.spreadScale).toBeLessThanOrEqual(1.45);
-    expect(matureProfile.horizons.short.modelSkillMultipliers.noaa_hrrr).toBeGreaterThan(
+    expect(
+      matureProfile.horizons.short.modelSkillMultipliers.noaa_hrrr,
+    ).toBeGreaterThan(
       matureProfile.horizons.short.modelSkillMultipliers.noaa_gfs!,
     );
 
     // 3. Dry forecasts stay strictly 0 even when biasMultiplier > 1
     expect(
-      applyCalibratedSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: 0 }, matureProfile, 24),
+      applyCalibratedSnowRange(
+        { p10Cm: 0, p50Cm: 0, p90Cm: 0 },
+        matureProfile,
+        24,
+      ),
     ).toEqual({ p10Cm: 0, p50Cm: 0, p90Cm: 0 });
 
     // 4. Calibrated quantiles stay ordered and monotone
-    const calRange = applyCalibratedSnowRange({ p10Cm: 8, p50Cm: 10, p90Cm: 12 }, matureProfile, 24);
+    const calRange = applyCalibratedSnowRange(
+      { p10Cm: 8, p50Cm: 10, p90Cm: 12 },
+      matureProfile,
+      24,
+    );
     expect(calRange.p50Cm).toBeGreaterThan(10);
     expect(calRange.p10Cm).toBeLessThanOrEqual(calRange.p50Cm);
     expect(calRange.p50Cm).toBeLessThanOrEqual(calRange.p90Cm);
@@ -519,7 +588,10 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
   });
 
   it("integrates online calibration into generateResortForecast while preserving monotonic horizons", async () => {
-    const records = buildSyntheticHistory(16, { biasFactor: 0.8, halfWidthFrac: 0.1 });
+    const records = buildSyntheticHistory(16, {
+      biasFactor: 0.8,
+      halfWidthFrac: 0.1,
+    });
     const profile = fitOnlineCalibrationProfile(records, {
       asOf: "2026-12-22T06:00:00.000Z",
       resortSlug: "alta",
@@ -538,10 +610,18 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
           relative_humidity_2m_ecmwf_ifs025: times.map(() => 86),
           precipitation_ecmwf_ifs025: times.map(() => 0.8),
           wind_speed_10m_ecmwf_ifs025: times.map(() => 18),
-          temperature_2m_ncep_hrrr_conus: times.map((_, h) => (h < 48 ? -7 : null)),
-          relative_humidity_2m_ncep_hrrr_conus: times.map((_, h) => (h < 48 ? 86 : null)),
-          precipitation_ncep_hrrr_conus: times.map((_, h) => (h < 48 ? 1.2 : null)),
-          wind_speed_10m_ncep_hrrr_conus: times.map((_, h) => (h < 48 ? 18 : null)),
+          temperature_2m_ncep_hrrr_conus: times.map((_, h) =>
+            h < 48 ? -7 : null,
+          ),
+          relative_humidity_2m_ncep_hrrr_conus: times.map((_, h) =>
+            h < 48 ? 86 : null,
+          ),
+          precipitation_ncep_hrrr_conus: times.map((_, h) =>
+            h < 48 ? 1.2 : null,
+          ),
+          wind_speed_10m_ncep_hrrr_conus: times.map((_, h) =>
+            h < 48 ? 18 : null,
+          ),
           temperature_2m_ncep_nbm_conus: times.map(() => -7),
           relative_humidity_2m_ncep_nbm_conus: times.map(() => 86),
           precipitation_ncep_nbm_conus: times.map(() => 0.9),
@@ -553,7 +633,11 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
         },
       });
 
-    const uncalibrated = await generateResortForecast(alta, {}, { now, fetchFn: makeFetch });
+    const uncalibrated = await generateResortForecast(
+      alta,
+      {},
+      { now, fetchFn: makeFetch },
+    );
     const calibrated = await generateResortForecast(
       alta,
       {},
@@ -561,12 +645,22 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     );
 
     expect(ForecastResponseSchema.safeParse(calibrated).success).toBe(true);
-    expect(calibrated.bands.mid.snow24h.p50Cm).toBeGreaterThan(uncalibrated.bands.mid.snow24h.p50Cm);
-    const calHrrrWeight = calibrated.models.find((m) => m.modelId === "noaa_hrrr")!.weight;
-    const baseHrrrWeight = uncalibrated.models.find((m) => m.modelId === "noaa_hrrr")!.weight;
+    expect(calibrated.bands.mid.snow24h.p50Cm).toBeGreaterThan(
+      uncalibrated.bands.mid.snow24h.p50Cm,
+    );
+    const calHrrrWeight = calibrated.models.find(
+      (m) => m.modelId === "noaa_hrrr",
+    )!.weight;
+    const baseHrrrWeight = uncalibrated.models.find(
+      (m) => m.modelId === "noaa_hrrr",
+    )!.weight;
     expect(calHrrrWeight).toBeGreaterThan(baseHrrrWeight);
 
-    for (const band of [calibrated.bands.base, calibrated.bands.mid, calibrated.bands.summit]) {
+    for (const band of [
+      calibrated.bands.base,
+      calibrated.bands.mid,
+      calibrated.bands.summit,
+    ]) {
       expect(band.snow24h.p10Cm).toBeLessThanOrEqual(band.snow24h.p50Cm);
       expect(band.snow24h.p50Cm).toBeLessThanOrEqual(band.snow24h.p90Cm);
       expect(band.snow48h.p50Cm).toBeGreaterThanOrEqual(band.snow24h.p50Cm);
@@ -580,7 +674,9 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     expect(estimateExceedanceProbability(10, 10, 20, 30)).toBe(0.9);
     expect(estimateExceedanceProbability(20, 10, 20, 30)).toBe(0.5);
     expect(estimateExceedanceProbability(30, 10, 20, 30)).toBe(0.1);
-    expect(estimateExceedanceProbability(9.99, 10, 20, 30)).toBeGreaterThan(0.9);
+    expect(estimateExceedanceProbability(9.99, 10, 20, 30)).toBeGreaterThan(
+      0.9,
+    );
     expect(estimateExceedanceProbability(9.99, 10, 20, 30)).toBeLessThan(0.91);
     expect(estimateExceedanceProbability(40, 10, 20, 30)).toBeLessThan(0.1);
     expect(estimateExceedanceProbability(15, 0, 0, 0)).toBe(0);
@@ -595,8 +691,13 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     expect(classifyStormIntensityRegime(35)).toBe("heavy");
 
     // Walk-forward backtest on biased + under-dispersed storm history improves every metric causally
-    const dataset = buildSyntheticHistory(24, { biasFactor: 0.78, halfWidthFrac: 0.1 });
-    const result = runWalkForwardCalibrationBacktest(dataset, { halfLifeDays: 14 });
+    const dataset = buildSyntheticHistory(24, {
+      biasFactor: 0.78,
+      halfWidthFrac: 0.1,
+    });
+    const result = runWalkForwardCalibrationBacktest(dataset, {
+      halfLifeDays: 14,
+    });
     expect(result.evaluatedCount).toBe(24);
     expect(result.calibratedWindowCount).toBeGreaterThan(10);
     expect(result.comparison).not.toBeNull();
@@ -605,7 +706,9 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
     expect(result.comparison!.deltaCrpsCm).toBeLessThan(0);
     expect(result.comparison!.deltaWinkler80Cm).toBeLessThan(0);
     expect(result.comparison!.deltaAbsBiasCm).toBeLessThan(0);
-    expect(result.comparison!.coverageAfter).toBeGreaterThan(result.comparison!.coverageBefore);
+    expect(result.comparison!.coverageAfter).toBeGreaterThan(
+      result.comparison!.coverageBefore,
+    );
     expect(result.comparison!.pairedCrpsZScore).toBeGreaterThan(2.0);
     expect(result.ensembleWeighting).not.toBeNull();
     expect(result.ensembleWeighting!.deltaMaeCm).toBeLessThan(0);
@@ -633,7 +736,9 @@ describe("online empirical-Bayes calibration and walk-forward hindcast backteste
 
 describe("live correction during storms", () => {
   const cutting = () => {
-    const profile = fitOnlineCalibrationProfile([], { asOf: "2026-12-31T00:00:00.000Z" });
+    const profile = fitOnlineCalibrationProfile([], {
+      asOf: "2026-12-31T00:00:00.000Z",
+    });
     for (const bucket of Object.values(profile.horizons)) {
       bucket.active = true;
       bucket.biasMultiplier = 0.8;
@@ -642,7 +747,11 @@ describe("live correction during storms", () => {
     return profile;
   };
   const apply = (p50Cm: number, horizonHours = 24, profile = cutting()) =>
-    applyCalibratedSnowRange({ p10Cm: p50Cm / 2, p50Cm, p90Cm: p50Cm * 2 }, profile, horizonHours);
+    applyCalibratedSnowRange(
+      { p10Cm: p50Cm / 2, p50Cm, p90Cm: p50Cm * 2 },
+      profile,
+      horizonHours,
+    );
 
   it("still cuts and narrows small snowfalls", () => {
     expect(apply(4)).toEqual({ p10Cm: 1.9, p50Cm: 3.2, p90Cm: 5.8 });
@@ -663,7 +772,14 @@ describe("live correction during storms", () => {
     const day = { p10Cm: 15, p50Cm: 30, p90Cm: 60 };
     expect(applyCalibratedSnowRange(day, cutting(), 48, 24)).toEqual(day);
     expect(applyCalibratedSnowRange(day, cutting(), 120, 24)).toEqual(day);
-    expect(applyCalibratedSnowRange({ p10Cm: 2, p50Cm: 4, p90Cm: 8 }, cutting(), 48, 24).p50Cm).toBe(3.2);
+    expect(
+      applyCalibratedSnowRange(
+        { p10Cm: 2, p50Cm: 4, p90Cm: 8 },
+        cutting(),
+        48,
+        24,
+      ).p50Cm,
+    ).toBe(3.2);
   });
 
   it("still raises a storm forecast", () => {
