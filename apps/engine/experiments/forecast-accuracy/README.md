@@ -71,6 +71,10 @@ and no combination of these four sources moved it by more than 0.01.
   totals, where it has not been measured; it can only widen them.
 - ECMWF in the test winters is the 00/12 UTC run at 6 hour steps from WeatherBench2. Production
   has hourly data from four runs a day.
+- The test ran on the source list served until 2027-01-01 (ECMWF, HRRR, NBM and `gfs_seamless`).
+  #946 then swapped in real GFS and added the Canadian and German models. Those two are not in
+  the archives used here. On the development winters with real GFS in the blend the trained layer
+  still made it worse (-0.015 and -0.010 cm, 95% ranges below zero).
 - Labels are volunteer and NWS hand measurements, mostly below resort elevation.
 - Nothing here was measured outside the US.
 - `ecmwf_ifs` (9 km) and `gfs_global` are servable from Open-Meteo but have no multi-winter
