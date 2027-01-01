@@ -33,6 +33,7 @@ import {
   hasAnyFiniteValue,
   findAnchorHourIndex,
 } from "./forecast-models";
+import { repairFaultySources } from "./source-faults";
 import { computeModelAgreementPct, buildBriefing } from "./forecast-summaries";
 export {
   SNOWFALL_PHYSICS_BLEND_START_MM,
@@ -675,7 +676,7 @@ export async function generateResortForecast(
           : resort,
       env,
       times,
-      models: normalizedModels,
+      models: repairFaultySources(normalizedModels),
       gridElevM,
       now,
       cacheStatus: "live",

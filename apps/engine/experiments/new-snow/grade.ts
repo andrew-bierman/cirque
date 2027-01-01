@@ -1,3 +1,4 @@
+/* eslint-disable -- one-off script, kept as the record of a finished run */
 const R="/home/andrew-bierman/Code/cirque.worktrees/retrain-new-snow/packages";const D="/home/andrew-bierman/.cache/cirque/new-snow";
 const {readServedWeights,runPowderDayCase}=await import(`${R}/weather-core/evals/powder-days/eval`);const {collectPowderDays}=await import(`${R}/weather-core/evals/powder-days/collect`);
 const old=await readServedWeights(),nw=await Bun.file(`${D}/cirque-4.0-conus.json`).json();

@@ -1,3 +1,4 @@
+/* eslint-disable -- one-off script, kept as the record of a finished run */
 import * as wc from "/home/andrew-bierman/Code/cirque.worktrees/retrain-new-snow/packages/weather-core/src/index";
 import { RESORTS_CATALOG, getResortBySlug } from "/home/andrew-bierman/Code/cirque.worktrees/retrain-new-snow/packages/contracts/src/index";
 import { readGzipJson, readServedWeights } from "/home/andrew-bierman/Code/cirque.worktrees/retrain-new-snow/packages/weather-core/evals/powder-days/eval";
