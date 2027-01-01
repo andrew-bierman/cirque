@@ -1,0 +1,68 @@
+One grading of cirque-4.0-conus (sha256 2546ec77ad8b) on 2027-01-01, winters 2025-26 and 2026-27 to 12-29.
+live = cirque-3.0-conus plus the storm lift from #913. new = cirque-4.0-conus. Error in cm.
+
+Verdict against the bar posted on #915 before grading: NOT PROMOTED
+1 lower error on all days, interval excludes zero      FAIL  1.437 to 1.386, 95% interval -0.11 to +0.01
+2 lower error on 15 cm+ days, resorts and stations     pass  10.00 to 9.19 and 10.23 to 9.02
+3 Jackson Hole, Aspen, Jay Peak on 10 cm+ days         pass  7.06 to 4.86, share caught 53% to 73%
+4 big forecasts 80-125% of what fell, range 75-88%     pass  96% and 87.8%
+5 dry days stay dry                                    pass  mean 0.39 cm for both
+  committed powder-day eval on the new model           not run, since check 1 had failed
+
+Full output of grade.ts:
+
+skipped stations 0
+1 ALL n=11526
+   live MAE 1.44 share 0.93 score 0.9 <4 95% inside 77%
+   new  MAE 1.39 share 1.01 score 1.0 <4 93% inside 89%
+   diff CI [-0.11, 0.01]
+  resorts all n=1149
+   live MAE 1.39 share 0.87 score 0.9 <4 94% inside 83%
+   new  MAE 1.35 share 0.91 score 0.9 <4 92% inside 92%
+   diff CI [-0.14, 0.06]
+  stations all n=10377
+   live MAE 1.44 share 0.94 score 0.9 <4 95% inside 77%
+   new  MAE 1.39 share 1.02 score 1.0 <4 93% inside 89%
+   diff CI [-0.11, 0.01]
+2 resorts >=15 n=60
+   live MAE 10.00 share 0.70 score 5.4 <4 30% inside 63%
+   new  MAE 9.19 share 0.68 score 5.8 <4 18% inside 70%
+   diff CI [-2.25, 0.75]
+2 stations >=15 n=362
+   live MAE 10.23 share 0.68 score 5.0 <4 41% inside 60%
+   new  MAE 9.02 share 0.65 score 5.2 <4 29% inside 64%
+   diff CI [-2.00, -0.30]
+3 weak resorts >=10 n=38
+   live MAE 7.06 share 0.53 score 3.0 <4 79% inside 45%
+   new  MAE 4.86 share 0.73 score 3.8 <4 55% inside 74%
+   diff CI [-3.15, -1.37]
+  jackson-hole >=10 n=8
+   live MAE 7.67 share 0.51 score 3.0 <4 88% inside 50%
+   new  MAE 7.17 share 0.52 score 3.1 <4 75% inside 50%
+   diff CI [-1.38, 0.55]
+  aspen-snowmass >=10 n=14
+   live MAE 7.72 share 0.50 score 2.7 <4 79% inside 36%
+   new  MAE 5.53 share 0.73 score 3.6 <4 57% inside 71%
+   diff CI [-3.46, -0.81]
+  jay-peak >=10 n=16
+   live MAE 6.18 share 0.56 score 3.2 <4 75% inside 50%
+   new  MAE 3.11 share 0.84 score 4.3 <4 44% inside 88%
+   diff CI [-4.70, -1.79]
+4 L big forecasts 266 ratio 1.18 inside when forecast>=1cm 58% | 5 dry mean 0.39 max 31.5 dry scored>=4 16 of 7574
+4 N big forecasts 301 ratio 0.96 inside when forecast>=1cm 88% | 5 dry mean 0.39 max 19.3 dry scored>=4 16 of 7574
+alta >=15 n=22
+   live MAE 12.47 share 0.62 score 5.9 <4 14% inside 68%
+   new  MAE 12.78 share 0.60 score 5.9 <4 14% inside 59%
+   diff CI [-0.85, 1.47]
+park-city >=15 n=13
+   live MAE 8.47 share 0.85 score 6.4 <4 23% inside 77%
+   new  MAE 6.87 share 0.82 score 6.5 <4 8% inside 92%
+   diff CI [-3.58, 0.57]
+palisades-tahoe >=15 n=10
+   live MAE 7.11 share 0.91 score 6.0 <4 10% inside 80%
+   new  MAE 8.52 share 0.71 score 5.8 <4 10% inside 70%
+   diff CI [-3.87, 6.87]
+telluride >=15 n=1
+   live MAE 5.30 share 0.65 score 3.7 <4 100% inside 100%
+   new  MAE 2.50 share 0.84 score 4.6 <4 0% inside 100%
+   diff CI [-2.80, -2.80]

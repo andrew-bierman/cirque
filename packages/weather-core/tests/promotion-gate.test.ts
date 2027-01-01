@@ -177,17 +177,19 @@ describe("holdout use", () => {
     expect(checkHoldoutUse(local, [], "local-spent", "sha-a", "2027-05-01")).toMatch(/spent/i);
   });
 
-  it("reserves the 2025-27 holdout for the frozen cirque-4.0 weights once", () => {
+  it("reserves a holdout for its one candidate, and the 2025-27 one is spent", () => {
     const pinned = "2546ec77ad8bdfc85253da9918d9f04cfb658c9f355c710f1e03a697a129bcb3";
-    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", "sha-a", "2027-01-01")).toMatch(
+    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", pinned, "2027-01-01")).toMatch(/spent/i);
+    const sealed = holdouts.map((entry) => ({ ...entry, status: "sealed" as const }));
+    expect(checkHoldoutUse(sealed, [], "conus-2025-27", "sha-a", "2027-01-01")).toMatch(
       /reserved/i,
     );
-    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", pinned, "2027-01-01")).toBeNull();
+    expect(checkHoldoutUse(sealed, [], "conus-2025-27", pinned, "2027-01-01")).toBeNull();
     const opened = [logEntry({ holdout: "conus-2025-27", candidateSha256: pinned })];
-    expect(checkHoldoutUse(holdouts, opened, "conus-2025-27", pinned, "2027-01-01")).toMatch(
+    expect(checkHoldoutUse(sealed, opened, "conus-2025-27", pinned, "2027-01-01")).toMatch(
       /already opened/i,
     );
-    expect(checkHoldoutUse(holdouts, [], "conus-2025-27", pinned, "2026-12-31")).toMatch(/ended/i);
+    expect(checkHoldoutUse(sealed, [], "conus-2025-27", pinned, "2026-12-31")).toMatch(/ended/i);
   });
 
   it("refuses a holdout whose last range has not ended", () => {
