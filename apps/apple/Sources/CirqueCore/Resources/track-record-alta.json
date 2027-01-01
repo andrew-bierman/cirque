@@ -3,7 +3,7 @@
   "resortName": "Alta Ski Area",
   "timezone": "America/Denver",
   "truth": "station",
-  "truthNote": "New snow measured at a nearby SNOTEL station, from its depth and water content. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
+  "truthNote": "New snow measured at a nearby SNOTEL station, from its depth and water content. A figure from water assumes 10:1 snow and never exceeds the wettest weather model. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
   "headline": "3 of 4 snow days landed in the forecast range.",
   "score": {
     "snowDays": 4,
