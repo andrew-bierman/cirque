@@ -1,11 +1,21 @@
 import { describe, expect, it } from "bun:test";
 import { type RawModelSeries, MODEL_SPECS } from "../src/forecast-models";
 import { repairFaultySources } from "../src/source-faults";
-import { type PowderDayCase, readGzipJson, readServedWeights, runPowderDayCase } from "../evals/powder-days/eval";
+import {
+  type PowderDayCase,
+  readGzipJson,
+  readServedWeights,
+  runPowderDayCase,
+} from "../evals/powder-days/eval";
 
 const HOURS = 168;
-const source = (id: string, tempC: number, mmPerDay: number): RawModelSeries => {
-  const fill = (value: number | null) => new Array<number | null>(HOURS).fill(value);
+const source = (
+  id: string,
+  tempC: number,
+  mmPerDay: number,
+): RawModelSeries => {
+  const fill = (value: number | null) =>
+    new Array<number | null>(HOURS).fill(value);
   return {
     spec: MODEL_SPECS.find((spec) => spec.openMeteoId === id)!,
     tempC: fill(tempC),
@@ -21,9 +31,13 @@ const source = (id: string, tempC: number, mmPerDay: number): RawModelSeries => 
   };
 };
 const sources = (temps: number[], mm = [20, 22, 18]) =>
-  ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus"].map((id, i) => source(id, temps[i]!, mm[i]!));
+  ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus"].map((id, i) =>
+    source(id, temps[i]!, mm[i]!),
+  );
 const dayMm = (model: RawModelSeries, day = 0) =>
-  model.precipMm.slice(day * 24, day * 24 + 24).reduce<number>((sum, mm) => sum + (mm ?? 0), 0);
+  model.precipMm
+    .slice(day * 24, day * 24 + 24)
+    .reduce<number>((sum, mm) => sum + (mm ?? 0), 0);
 
 describe("repairFaultySources", () => {
   it("leaves sources that disagree by ordinary amounts alone", () => {
@@ -45,9 +59,14 @@ describe("repairFaultySources", () => {
       source("ecmwf_ifs025", -5, 20),
       source("ncep_nbm_conus", -6, 20),
       warm,
-      { ...warm, spec: MODEL_SPECS.find((spec) => spec.openMeteoId === "gfs_seamless")! },
+      {
+        ...warm,
+        spec: MODEL_SPECS.find((spec) => spec.openMeteoId === "gfs_seamless")!,
+      },
     ];
-    expect(repairFaultySources(models).map((model) => model.tempC[0])).toEqual([-5, -6, -5.5, -5.5]);
+    expect(repairFaultySources(models).map((model) => model.tempC[0])).toEqual([
+      -5, -6, -5.5, -5.5,
+    ]);
   });
 
   it("does not guess which of two sources is wrong", () => {
@@ -73,9 +92,13 @@ describe("a broken source in a real storm", () => {
     const cases = await readGzipJson<PowderDayCase[]>(
       new URL("../evals/powder-days/cases.json.gz", import.meta.url),
     );
-    const day = cases.find(({ resort, date }) => resort === "alta" && date === "2024-11-27")!;
+    const day = cases.find(
+      ({ resort, date }) => resort === "alta" && date === "2024-11-27",
+    )!;
     // NBM really did run 20-30 degrees too warm that week. 30.5 cm fell; this was 5.4 cm.
-    expect((await runPowderDayCase(day, weights)).forecastCm).toBeGreaterThan(10);
+    expect((await runPowderDayCase(day, weights)).forecastCm).toBeGreaterThan(
+      10,
+    );
   });
 
   it("cannot zero a storm whichever source breaks", async () => {
@@ -84,7 +107,8 @@ describe("a broken source in a real storm", () => {
       new URL("../evals/powder-days/cases.json.gz", import.meta.url),
     );
     const day = cases.find(
-      ({ resort, date, observedCm }) => resort === "alta" && date > "2024-12-15" && observedCm >= 25,
+      ({ resort, date, observedCm }) =>
+        resort === "alta" && date > "2024-12-15" && observedCm >= 25,
     )!;
     const normal = (await runPowderDayCase(day, weights)).forecastCm;
     expect(normal).toBeGreaterThan(10);
@@ -97,9 +121,14 @@ describe("a broken source in a real storm", () => {
         const key = `${field}_${id}`;
         const hourly = {
           ...day.forecast.hourly,
-          [key]: day.forecast.hourly[key]!.map((value) => (typeof value === "number" ? change(value) : value)),
+          [key]: day.forecast.hourly[key]!.map((value) =>
+            typeof value === "number" ? change(value) : value,
+          ),
         };
-        const broken = await runPowderDayCase({ ...day, forecast: { ...day.forecast, hourly } }, weights);
+        const broken = await runPowderDayCase(
+          { ...day, forecast: { ...day.forecast, hourly } },
+          weights,
+        );
         expect(broken.forecastCm / normal).toBeGreaterThan(0.6);
         expect(broken.forecastCm / normal).toBeLessThan(2);
       }

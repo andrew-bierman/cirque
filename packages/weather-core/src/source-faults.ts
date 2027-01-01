@@ -18,7 +18,11 @@ const OTHERS_WET_MM = 10;
 
 type Series = Array<number | null>;
 
-function sumOver(series: Series, start: number, length = DAY_HOURS): { sum: number; hours: number } {
+function sumOver(
+  series: Series,
+  start: number,
+  length = DAY_HOURS,
+): { sum: number; hours: number } {
   let sum = 0;
   let hours = 0;
   const end = Math.min(series.length, start + length);
@@ -34,10 +38,15 @@ function sumOver(series: Series, start: number, length = DAY_HOURS): { sum: numb
 /** Two ids can serve one model's numbers; they must not vouch for each other. */
 const isSameSource = (a: RawModelSeries, b: RawModelSeries) =>
   [0, 1, 2, 3, 4, 5, 6, 7].every(
-    (i) => a.tempC[i * 3] === b.tempC[i * 3] && a.precipMm[i * 3] === b.precipMm[i * 3],
+    (i) =>
+      a.tempC[i * 3] === b.tempC[i * 3] &&
+      a.precipMm[i * 3] === b.precipMm[i * 3],
   );
 
-function hasFaultyTemperature(model: RawModelSeries, others: RawModelSeries[]): boolean {
+function hasFaultyTemperature(
+  model: RawModelSeries,
+  others: RawModelSeries[],
+): boolean {
   for (let day = 0; day < CHECK_DAYS; day++) {
     const own = sumOver(model.tempC, day * DAY_HOURS);
     if (own.hours < MIN_HOURS) continue;
@@ -47,7 +56,10 @@ function hasFaultyTemperature(model: RawModelSeries, others: RawModelSeries[]): 
       .map(({ sum, hours }) => own.sum / own.hours - sum / hours);
     // With only one other source there is no telling which of the two is wrong.
     if (gaps.length < 2) continue;
-    if (gaps.every((gap) => gap > MAX_TEMP_GAP_C) || gaps.every((gap) => gap < -MAX_TEMP_GAP_C)) {
+    if (
+      gaps.every((gap) => gap > MAX_TEMP_GAP_C) ||
+      gaps.every((gap) => gap < -MAX_TEMP_GAP_C)
+    ) {
       return true;
     }
   }
@@ -55,7 +67,10 @@ function hasFaultyTemperature(model: RawModelSeries, others: RawModelSeries[]): 
 }
 
 /** Replaces temperature and humidity with the other sources' mean, hour by hour. */
-function withTemperatureFrom(model: RawModelSeries, others: RawModelSeries[]): RawModelSeries {
+function withTemperatureFrom(
+  model: RawModelSeries,
+  others: RawModelSeries[],
+): RawModelSeries {
   const meanOf = (pick: (source: RawModelSeries) => Series): Series =>
     model.tempC.map((_, i) => {
       let sum = 0;
@@ -75,7 +90,10 @@ function withTemperatureFrom(model: RawModelSeries, others: RawModelSeries[]): R
   };
 }
 
-function withPlausiblePrecip(model: RawModelSeries, others: RawModelSeries[]): RawModelSeries {
+function withPlausiblePrecip(
+  model: RawModelSeries,
+  others: RawModelSeries[],
+): RawModelSeries {
   const totalsOver = (start: number, length: number) =>
     others
       .map((other) => sumOver(other.precipMm, start, length))
@@ -85,8 +103,16 @@ function withPlausiblePrecip(model: RawModelSeries, others: RawModelSeries[]): R
   const checked = CHECK_DAYS * DAY_HOURS;
   const own = sumOver(model.precipMm, 0, checked);
   const all = totalsOver(0, checked);
-  if (own.hours >= MIN_HOURS && own.sum === 0 && all.length >= 2 && Math.min(...all) >= OTHERS_WET_MM) {
-    return { ...model, precipMm: model.precipMm.map((mm, i) => (i < checked ? null : mm)) };
+  if (
+    own.hours >= MIN_HOURS &&
+    own.sum === 0 &&
+    all.length >= 2 &&
+    Math.min(...all) >= OTHERS_WET_MM
+  ) {
+    return {
+      ...model,
+      precipMm: model.precipMm.map((mm, i) => (i < checked ? null : mm)),
+    };
   }
 
   let precipMm: Series | undefined;
@@ -95,12 +121,16 @@ function withPlausiblePrecip(model: RawModelSeries, others: RawModelSeries[]): R
     const totals = totalsOver(start, DAY_HOURS);
     if (hours < MIN_HOURS || totals.length < 2) continue;
     const wettest = Math.max(...totals);
-    const limit = Math.max(wettest * MAX_PRECIP_RATIO, wettest + MIN_PRECIP_EXCESS_MM);
+    const limit = Math.max(
+      wettest * MAX_PRECIP_RATIO,
+      wettest + MIN_PRECIP_EXCESS_MM,
+    );
     if (sum <= limit) continue;
     precipMm ??= [...model.precipMm];
     for (let i = start; i < Math.min(precipMm.length, start + DAY_HOURS); i++) {
       const value = precipMm[i];
-      if (value !== null && value !== undefined) precipMm[i] = (value * limit) / sum;
+      if (value !== null && value !== undefined)
+        precipMm[i] = (value * limit) / sum;
     }
   }
   return precipMm ? { ...model, precipMm } : model;
@@ -110,21 +140,30 @@ function withPlausiblePrecip(model: RawModelSeries, others: RawModelSeries[]): R
  * Stops one broken weather source from zeroing or inflating a forecast. A source is only ever
  * judged against two or more others that all disagree with it the same way.
  */
-export function repairFaultySources(models: RawModelSeries[]): RawModelSeries[] {
+export function repairFaultySources(
+  models: RawModelSeries[],
+): RawModelSeries[] {
   if (models.length < 3) return models;
   const others = models.map((model) => {
     const distinct: RawModelSeries[] = [];
     for (const other of models) {
       if (other === model || isSameSource(other, model)) continue;
-      if (!distinct.some((seen) => isSameSource(seen, other))) distinct.push(other);
+      if (!distinct.some((seen) => isSameSource(seen, other)))
+        distinct.push(other);
     }
     return distinct;
   });
-  const faulty = models.map((model, i) => hasFaultyTemperature(model, others[i]!));
+  const faulty = models.map((model, i) =>
+    hasFaultyTemperature(model, others[i]!),
+  );
   return models.map((model, i) => {
-    const healthy = others[i]!.filter((other) => !faulty[models.indexOf(other)]);
+    const healthy = others[i]!.filter(
+      (other) => !faulty[models.indexOf(other)],
+    );
     const repaired =
-      faulty[i] && healthy.length > 0 ? withTemperatureFrom(model, healthy) : model;
+      faulty[i] && healthy.length > 0
+        ? withTemperatureFrom(model, healthy)
+        : model;
     return withPlausiblePrecip(repaired, others[i]!);
   });
 }
