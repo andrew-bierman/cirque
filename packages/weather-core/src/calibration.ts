@@ -9,7 +9,10 @@ export type HorizonBucket = "short" | "mid" | "extended";
  * high-res regional models (`msc_gem`, `meteofrance_arome`, `jma_msm`) sit on the same scale so
  * regional models do not accidentally double-weight against ECMWF/ICON/GFS.
  */
-export const HORIZON_MODEL_WEIGHTS: Record<HorizonBucket, Record<string, number>> = {
+export const HORIZON_MODEL_WEIGHTS: Record<
+  HorizonBucket,
+  Record<string, number>
+> = {
   short: {
     noaa_nbm: 0.2075,
     noaa_hrrr: 0.2027,
@@ -58,7 +61,9 @@ export function getPriorHorizonModelWeight(
   if (prior !== undefined && Number.isFinite(prior) && prior > 0) {
     return prior;
   }
-  return Number.isFinite(fallbackWeight) && fallbackWeight > 0 ? fallbackWeight : 0.15;
+  return Number.isFinite(fallbackWeight) && fallbackWeight > 0
+    ? fallbackWeight
+    : 0.15;
 }
 
 export interface CalibrationObservationRecord {
@@ -146,7 +151,11 @@ export function estimateNewSnowCm(
   sweGainMm: number | null,
   maxSnowCm: number,
 ): number {
-  if (sweGainMm === null || !(sweGainMm >= MIN_SWE_GAIN_MM) || !Number.isFinite(maxSnowCm)) {
+  if (
+    sweGainMm === null ||
+    !(sweGainMm >= MIN_SWE_GAIN_MM) ||
+    !Number.isFinite(maxSnowCm)
+  ) {
     return depthChangeCm;
   }
   const fromWaterCm = Math.min(sweGainMm * NEW_SNOW_CM_PER_SWE_MM, maxSnowCm);
@@ -167,6 +176,16 @@ const STORM_CUT_FADE_END_CM = 15;
 const STORM_CALIBRATED_LOW_SHARE = 0.2;
 const MIN_BIAS_MULTIPLIER = 0.75;
 const MAX_BIAS_MULTIPLIER = 1.3;
+/**
+ * Resorts read by the Brighton SNOTEL station, where live raises are off. In a replay of winter
+ * 2024-25 that station's new-snow estimate came to 1.9 times what was measured by hand 400 m away:
+ * on the days it raised the forecast 12.1 cm fell, against 11.8 cm forecast without the raise and
+ * 14.0 cm with it. Raises stay on elsewhere, where they made days of 15 cm or more better.
+ */
+const RESORTS_WITHOUT_RAISES: ReadonlySet<string> = new Set([
+  "brighton",
+  "solitude",
+]);
 const MIN_SPREAD_SCALE = 0.75;
 const MAX_SPREAD_SCALE = 1.45;
 const MIN_MODEL_MULTIPLIER = 0.5;
@@ -184,7 +203,9 @@ function kishFromSums(sumW: number, sumW2: number): number {
   return sumW2 > 0 ? (sumW * sumW) / sumW2 : 0;
 }
 
-function emptyHorizonAdjustment(horizonBucket: HorizonBucket): HorizonCalibrationAdjustment {
+function emptyHorizonAdjustment(
+  horizonBucket: HorizonBucket,
+): HorizonCalibrationAdjustment {
   return {
     horizonBucket,
     sampleCount: 0,
@@ -289,9 +310,11 @@ export function preparseCalibrationRecord(
   const endMs = Date.parse(record.targetWindowEnd);
   if (!Number.isFinite(endMs)) return null;
   const scoredMs = record.scoredAt ? Date.parse(record.scoredAt) : Number.NaN;
-  const availableMs = Number.isFinite(scoredMs) && scoredMs > endMs ? scoredMs : endMs;
+  const availableMs =
+    Number.isFinite(scoredMs) && scoredMs > endMs ? scoredMs : endMs;
   const isSnowEvent =
-    Math.max(record.observedSnowCm, record.cirqueP50Cm) >= SNOW_EVENT_THRESHOLD_CM;
+    Math.max(record.observedSnowCm, record.cirqueP50Cm) >=
+    SNOW_EVENT_THRESHOLD_CM;
   const obsPos = Math.max(0, record.observedSnowCm);
   const predPos = Math.max(0, record.cirqueP50Cm);
   const modelEntries: PreparsedModelErrorEntry[] = [];
@@ -302,7 +325,8 @@ export function preparseCalibrationRecord(
     if (!Number.isFinite(errCm)) continue;
     const modelPredCm = record.observedSnowCm + errCm;
     const isModelSnow =
-      Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >= SNOW_EVENT_THRESHOLD_CM;
+      Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >=
+      SNOW_EVENT_THRESHOLD_CM;
     modelEntries.push({
       modelId,
       errSq: errCm * errCm,
@@ -405,7 +429,8 @@ function accumulateHorizonRecord(
     if (!Number.isFinite(errCm)) continue;
     const modelPredCm = record.observedSnowCm + errCm;
     const isModelSnow =
-      Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >= SNOW_EVENT_THRESHOLD_CM;
+      Math.max(record.observedSnowCm, Math.max(0, modelPredCm)) >=
+      SNOW_EVENT_THRESHOLD_CM;
     const w = recencyWeight * (isModelSnow ? 1.0 : DRY_EVENT_WEIGHT);
     let entry = acc.modelStats.get(modelId);
     if (!entry) {
@@ -428,6 +453,7 @@ function finalizeHorizonBucket(
     minEffectiveSamples: number;
     minSpreadEffectiveSamples: number;
     targetCoverage: number;
+    maxBiasMultiplier: number;
   },
   scale = 1,
 ): HorizonCalibrationAdjustment {
@@ -435,23 +461,34 @@ function finalizeHorizonBucket(
     return emptyHorizonAdjustment(horizonBucket);
   }
 
-  const effectiveSampleSize = kishFromSums(Math.max(0, acc.allSumW), Math.max(0, acc.allSumW2));
+  const effectiveSampleSize = kishFromSums(
+    Math.max(0, acc.allSumW),
+    Math.max(0, acc.allSumW2),
+  );
   const snowEffectiveSampleSize = kishFromSums(
     Math.max(0, acc.snowSumW),
     Math.max(0, acc.snowSumW2),
   );
-  const weightedBiasCm = acc.allSumW > 0 ? roundTo(acc.biasNum / acc.allSumW, 3) : null;
-  const empiricalCoverage80pct = acc.allSumW > 0 ? roundTo(acc.covNum / acc.allSumW, 4) : null;
+  const weightedBiasCm =
+    acc.allSumW > 0 ? roundTo(acc.biasNum / acc.allSumW, 3) : null;
+  const empiricalCoverage80pct =
+    acc.allSumW > 0 ? roundTo(acc.covNum / acc.allSumW, 4) : null;
 
   // 1. Empirical-Bayes multiplicative snow bias correction (ratio of recency-weighted means)
   let biasMultiplier = 1;
   if (snowEffectiveSampleSize >= options.minEffectiveSamples) {
     const obsSum = Math.max(0, acc.obsSum * scale);
     const predSum = Math.max(0, acc.predSum * scale);
-    const rawRatio = (obsSum + BIAS_PRIOR_PSEUDO_CM) / (predSum + BIAS_PRIOR_PSEUDO_CM);
-    const shrinkage = snowEffectiveSampleSize / (snowEffectiveSampleSize + BIAS_SHRINKAGE_K);
+    const rawRatio =
+      (obsSum + BIAS_PRIOR_PSEUDO_CM) / (predSum + BIAS_PRIOR_PSEUDO_CM);
+    const shrinkage =
+      snowEffectiveSampleSize / (snowEffectiveSampleSize + BIAS_SHRINKAGE_K);
     biasMultiplier = roundTo(
-      clamp(1 + shrinkage * (rawRatio - 1), MIN_BIAS_MULTIPLIER, MAX_BIAS_MULTIPLIER),
+      clamp(
+        1 + shrinkage * (rawRatio - 1),
+        MIN_BIAS_MULTIPLIER,
+        options.maxBiasMultiplier,
+      ),
       4,
     );
   }
@@ -463,14 +500,22 @@ function finalizeHorizonBucket(
     effectiveSampleSize >= options.minSpreadEffectiveSamples
   ) {
     const coverageGap = options.targetCoverage - empiricalCoverage80pct;
-    const spreadShrinkage = effectiveSampleSize / (effectiveSampleSize + SPREAD_SHRINKAGE_K);
+    const spreadShrinkage =
+      effectiveSampleSize / (effectiveSampleSize + SPREAD_SHRINKAGE_K);
     const rawScale = Math.exp(1.25 * coverageGap * spreadShrinkage);
-    spreadScale = roundTo(clamp(rawScale, MIN_SPREAD_SCALE, MAX_SPREAD_SCALE), 4);
+    spreadScale = roundTo(
+      clamp(rawScale, MIN_SPREAD_SCALE, MAX_SPREAD_SCALE),
+      4,
+    );
   }
 
   // 3. Per-model skill weighting via recency-weighted inverse regularized MSE
   const modelRmseCm: Record<string, number> = {};
-  const eligibleModels: Array<{ modelId: string; nEff: number; invMse: number }> = [];
+  const eligibleModels: Array<{
+    modelId: string;
+    nEff: number;
+    invMse: number;
+  }> = [];
   for (const [modelId, stats] of acc.modelStats.entries()) {
     if (stats.count <= 0 || stats.weightSum <= 0) continue;
     const mse = Math.max(0, stats.weightedSqErrSum / stats.weightSum);
@@ -498,7 +543,11 @@ function finalizeHorizonBucket(
         const relativeSkill = invMse / meanInvMse;
         const shrinkage = nEff / (nEff + MODEL_WEIGHT_SHRINKAGE_K);
         modelSkillMultipliers[modelId] = roundTo(
-          clamp(1 + shrinkage * (relativeSkill - 1), MIN_MODEL_MULTIPLIER, MAX_MODEL_MULTIPLIER),
+          clamp(
+            1 + shrinkage * (relativeSkill - 1),
+            MIN_MODEL_MULTIPLIER,
+            MAX_MODEL_MULTIPLIER,
+          ),
           4,
         );
       }
@@ -538,15 +587,31 @@ function finalizeCalibrationProfile(
   },
   scale = 1,
 ): OnlineCalibrationProfile {
-  const shortAdj = finalizeHorizonBucket("short", buckets.short, fitOpts, scale);
-  const midAdj = finalizeHorizonBucket("mid", buckets.mid, fitOpts, scale);
-  let extendedAdj = finalizeHorizonBucket("extended", buckets.extended, fitOpts, scale);
+  const maxBiasMultiplier =
+    resortFilter && RESORTS_WITHOUT_RAISES.has(resortFilter)
+      ? 1
+      : MAX_BIAS_MULTIPLIER;
+  const finalize = (bucket: HorizonBucket) =>
+    finalizeHorizonBucket(
+      bucket,
+      buckets[bucket],
+      { ...fitOpts, maxBiasMultiplier },
+      scale,
+    );
+  const shortAdj = finalize("short");
+  const midAdj = finalize("mid");
+  let extendedAdj = finalize("extended");
 
   // D1 currently archives 24h and 48h windows; when extended has insufficient direct samples,
   // conservatively inherit damped 48h model-skill weights without extrapolating short-range bias.
-  if (!extendedAdj.active && Object.keys(midAdj.modelSkillMultipliers).length > 0) {
+  if (
+    !extendedAdj.active &&
+    Object.keys(midAdj.modelSkillMultipliers).length > 0
+  ) {
     const dampedMultipliers: Record<string, number> = {};
-    for (const [modelId, mult] of Object.entries(midAdj.modelSkillMultipliers)) {
+    for (const [modelId, mult] of Object.entries(
+      midAdj.modelSkillMultipliers,
+    )) {
       dampedMultipliers[modelId] = roundTo(1 + 0.5 * (mult - 1), 4);
     }
     extendedAdj = {
@@ -629,7 +694,12 @@ export class AnchoredCalibrationWindow {
     for (const rec of this.activeU.keys()) {
       const u = Math.exp(this.lambdaPerMs * (rec.endMs - newAnchorMs));
       this.activeU.set(rec, u);
-      updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, 1);
+      updateHorizonAccumulatorFromPreparsed(
+        this.buckets[rec.horizonBucket],
+        rec,
+        u,
+        1,
+      );
     }
   }
 
@@ -644,7 +714,12 @@ export class AnchoredCalibrationWindow {
     }
     const u = Math.exp(this.lambdaPerMs * (rec.endMs - this.anchorMs));
     this.activeU.set(rec, u);
-    updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, 1);
+    updateHorizonAccumulatorFromPreparsed(
+      this.buckets[rec.horizonBucket],
+      rec,
+      u,
+      1,
+    );
   }
 
   remove(rec: PreparsedCalibrationRecord): void {
@@ -657,7 +732,12 @@ export class AnchoredCalibrationWindow {
       this.removalsSinceRebuild = 0;
       return;
     }
-    updateHorizonAccumulatorFromPreparsed(this.buckets[rec.horizonBucket], rec, u, -1);
+    updateHorizonAccumulatorFromPreparsed(
+      this.buckets[rec.horizonBucket],
+      rec,
+      u,
+      -1,
+    );
     this.removalsSinceRebuild += 1;
     if (this.removalsSinceRebuild >= Math.max(64, this.activeU.size)) {
       this.rebuild(this.anchorMs);
@@ -665,11 +745,16 @@ export class AnchoredCalibrationWindow {
   }
 
   snapshot(asOfMs: number): OnlineCalibrationProfile {
-    if (this.activeU.size > 0 && Math.abs(asOfMs - this.anchorMs) > this.maxAnchorSpanMs) {
+    if (
+      this.activeU.size > 0 &&
+      Math.abs(asOfMs - this.anchorMs) > this.maxAnchorSpanMs
+    ) {
       this.rebuild(asOfMs);
     }
     const scale =
-      this.activeU.size > 0 ? Math.exp(-this.lambdaPerMs * (asOfMs - this.anchorMs)) : 1;
+      this.activeU.size > 0
+        ? Math.exp(-this.lambdaPerMs * (asOfMs - this.anchorMs))
+        : 1;
     return finalizeCalibrationProfile(
       asOfMs,
       this.halfLifeDays,
@@ -726,7 +811,8 @@ export function fitOnlineCalibrationProfile(
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
-    if (resortFilter && record.resortSlug.trim().toLowerCase() !== resortFilter) continue;
+    if (resortFilter && record.resortSlug.trim().toLowerCase() !== resortFilter)
+      continue;
     if (stationOnly && record.truthSource === "model_analysis") continue;
     if (
       !Number.isFinite(record.observedSnowCm) ||
@@ -740,7 +826,11 @@ export function fitOnlineCalibrationProfile(
     }
 
     const windowEndMs = Date.parse(record.targetWindowEnd);
-    if (!Number.isFinite(windowEndMs) || windowEndMs > safeAsOfMs || windowEndMs < minWindowEndMs) {
+    if (
+      !Number.isFinite(windowEndMs) ||
+      windowEndMs > safeAsOfMs ||
+      windowEndMs < minWindowEndMs
+    ) {
       continue;
     }
     if (record.scoredAt) {
@@ -748,12 +838,21 @@ export function fitOnlineCalibrationProfile(
       if (Number.isFinite(scoredMs) && scoredMs > safeAsOfMs) continue;
     }
 
-    const recencyWeight = Math.exp((safeAsOfMs - windowEndMs) * negLn2OverHalfLifeMs);
+    const recencyWeight = Math.exp(
+      (safeAsOfMs - windowEndMs) * negLn2OverHalfLifeMs,
+    );
     const isSnowEvent =
-      Math.max(record.observedSnowCm, record.cirqueP50Cm) >= SNOW_EVENT_THRESHOLD_CM;
+      Math.max(record.observedSnowCm, record.cirqueP50Cm) >=
+      SNOW_EVENT_THRESHOLD_CM;
     const eventWeight = recencyWeight * (isSnowEvent ? 1.0 : DRY_EVENT_WEIGHT);
     const bucket = resolveHorizonBucket(record.horizonHours);
-    accumulateHorizonRecord(buckets[bucket], record, recencyWeight, eventWeight, isSnowEvent);
+    accumulateHorizonRecord(
+      buckets[bucket],
+      record,
+      recencyWeight,
+      eventWeight,
+      isSnowEvent,
+    );
   }
 
   return finalizeCalibrationProfile(
@@ -785,7 +884,11 @@ export function resolveCalibratedHorizonModelWeights(
   let sum = 0;
   for (let i = 0; i < models.length; i++) {
     const m = models[i]!;
-    const prior = getPriorHorizonModelWeight(m.modelId, m.baseWeight, horizonHours);
+    const prior = getPriorHorizonModelWeight(
+      m.modelId,
+      m.baseWeight,
+      horizonHours,
+    );
     const mult = multipliers?.[m.modelId];
     const safeMult =
       mult !== undefined && Number.isFinite(mult)
@@ -798,12 +901,16 @@ export function resolveCalibratedHorizonModelWeights(
 
   if (sum <= 0) {
     const uniform = 1 / models.length;
-    for (let i = 0; i < models.length; i++) result.set(models[i]!.modelId, uniform);
+    for (let i = 0; i < models.length; i++)
+      result.set(models[i]!.modelId, uniform);
     return result;
   }
 
   // Enforce a safe minimum weight floor when multiple models are active so no feed is silenced
-  const floor = models.length > 1 ? Math.min(MIN_NORMALIZED_MODEL_WEIGHT, 0.5 / models.length) : 0;
+  const floor =
+    models.length > 1
+      ? Math.min(MIN_NORMALIZED_MODEL_WEIGHT, 0.5 / models.length)
+      : 0;
   let flooredSum = 0;
   for (let i = 0; i < models.length; i++) {
     const normalized = Math.max(floor, rawWeights[i]! / sum);
@@ -829,8 +936,12 @@ export function applyCalibratedSnowRange(
   windowHours: number = horizonHours,
 ): SnowRange {
   const safeP50 = Number.isFinite(range.p50Cm) ? Math.max(0, range.p50Cm) : 0;
-  const safeP10 = Number.isFinite(range.p10Cm) ? clamp(range.p10Cm, 0, safeP50) : 0;
-  const safeP90 = Number.isFinite(range.p90Cm) ? Math.max(safeP50, range.p90Cm) : safeP50;
+  const safeP10 = Number.isFinite(range.p10Cm)
+    ? clamp(range.p10Cm, 0, safeP50)
+    : 0;
+  const safeP90 = Number.isFinite(range.p90Cm)
+    ? Math.max(safeP50, range.p90Cm)
+    : safeP50;
 
   if (!calibration || safeP50 <= 0) {
     return {
@@ -852,13 +963,17 @@ export function applyCalibratedSnowRange(
 
   // The correction is fitted mostly on small and dry days against a station that reads low, so it
   // fades out of any cut as the storm grows. Raising or widening still applies in full.
-  const cmPerDay = safeP50 / Math.max(1, (Number.isFinite(windowHours) ? windowHours : 24) / 24);
+  const cmPerDay =
+    safeP50 /
+    Math.max(1, (Number.isFinite(windowHours) ? windowHours : 24) / 24);
   const storm = clamp(
-    (cmPerDay - STORM_CUT_FADE_START_CM) / (STORM_CUT_FADE_END_CM - STORM_CUT_FADE_START_CM),
+    (cmPerDay - STORM_CUT_FADE_START_CM) /
+      (STORM_CUT_FADE_END_CM - STORM_CUT_FADE_START_CM),
     0,
     1,
   );
-  const fadeCut = (mult: number) => (mult < 1 ? mult + storm * (1 - mult) : mult);
+  const fadeCut = (mult: number) =>
+    mult < 1 ? mult + storm * (1 - mult) : mult;
   const biasMult = fadeCut(
     clamp(
       Number.isFinite(adj.biasMultiplier) ? adj.biasMultiplier : 1,
@@ -878,7 +993,8 @@ export function applyCalibratedSnowRange(
   const lowerHalf = Math.max(0, safeP50 - safeP10) * biasMult * spreadScale;
   const upperHalf = Math.max(0, safeP90 - safeP50) * biasMult * spreadScale;
   // Widening a storm range must not push its low back to zero.
-  const stormLow = storm * p50Cm * Math.min(STORM_CALIBRATED_LOW_SHARE, safeP10 / safeP50);
+  const stormLow =
+    storm * p50Cm * Math.min(STORM_CALIBRATED_LOW_SHARE, safeP10 / safeP50);
   const p10Cm = roundTo(clamp(p50Cm - lowerHalf, stormLow, p50Cm), 1);
   const p90Cm = roundTo(Math.max(p50Cm, p50Cm + upperHalf), 1);
 
