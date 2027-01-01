@@ -67,13 +67,13 @@ const StationObservationBlock = memo(function StationObservationBlock({
           </p>
         </div>
         <div>
-          <p className="text-xs text-ink-muted">24h Obs</p>
+          <p className="text-xs text-ink-muted">24h depth gain</p>
           <p className="mt-0.5 text-lg font-semibold text-glacier tabular-nums">
             {formatReading(station, "snow24hCm", (value) => formatSnow(value, unit))}
           </p>
         </div>
         <div>
-          <p className="text-xs text-ink-muted">72h Obs</p>
+          <p className="text-xs text-ink-muted">72h depth gain</p>
           <p className="mt-0.5 text-lg font-semibold text-ink tabular-nums">
             {formatReading(station, "snow72hCm", (value) => formatSnow(value, unit))}
           </p>

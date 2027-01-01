@@ -42,11 +42,12 @@ const LandingVerificationSection = memo(function LandingVerificationSection({
     }
     const live = liveSummaryQuery.data?.data;
     const cirque = live?.models.find((model) => model.modelId === "cirque");
-    if (!live || live.source !== "d1" || live.sampleCount <= 0 || !cirque || cirque.coverage80pct === null) {
+    if (!live || live.source !== "d1" || live.sampleCount <= 0 || !cirque || cirque.coverage80pct === null || !cirque.coverageSampleCount) {
       return HOLDOUT_METRICS;
     }
     const nbm = live.models.find((model) => model.modelId === "noaa_nbm");
     const coveragePct = (cirque.coverage80pct * 100).toFixed(1);
+    const gradedWindows = cirque.coverageSampleCount.toLocaleString("en-US");
     const nbmComparison = nbm ? ` vs ${nbm.maeCm.toFixed(2)} cm NOAA NBM` : "";
 
     return HOLDOUT_METRICS.map((metric) =>
@@ -54,7 +55,7 @@ const LandingVerificationSection = memo(function LandingVerificationSection({
         ? {
             label: "Live ledger coverage",
             value: `${coveragePct}% in range`,
-            detail: `Measured across ${live.sampleCount.toLocaleString("en-US")} live scored windows (${cirque.maeCm.toFixed(2)} cm MAE, ${cirque.crpsCm.toFixed(2)} cm CRPS${nbmComparison}).`,
+            detail: `Of ${gradedWindows} windows where a station measured new snow. Across all ${live.sampleCount.toLocaleString("en-US")} scored windows, including zero readings and model estimates: ${cirque.maeCm.toFixed(2)} cm MAE, ${cirque.crpsCm.toFixed(2)} cm CRPS${nbmComparison}.`,
           }
         : metric,
     );

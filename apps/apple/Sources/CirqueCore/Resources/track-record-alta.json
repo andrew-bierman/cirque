@@ -3,7 +3,7 @@
   "resortName": "Alta Ski Area",
   "timezone": "America/Denver",
   "truth": "station",
-  "truthNote": "Measured as the change in snow depth at a nearby SNOTEL station. Settling and wind can lower it.",
+  "truthNote": "New snow measured at a nearby SNOTEL station, from its depth and water content. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
   "headline": "3 of 4 snow days landed in the forecast range.",
   "score": {
     "snowDays": 4,
@@ -16,7 +16,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -27,6 +28,7 @@
       "p50Cm": 28,
       "p90Cm": 41,
       "observedCm": 33,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": true
     },
@@ -36,7 +38,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -46,7 +49,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -56,7 +60,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -67,6 +72,7 @@
       "p50Cm": 5,
       "p90Cm": 9,
       "observedCm": 15,
+      "observedSource": "station_depth",
       "isInRange": false,
       "isSnowDay": true
     },
@@ -76,7 +82,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -86,7 +93,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -96,7 +104,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -106,7 +115,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -117,6 +127,7 @@
       "p50Cm": 6,
       "p90Cm": 11,
       "observedCm": 4,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": true
     },
@@ -127,6 +138,7 @@
       "p50Cm": 14,
       "p90Cm": 22,
       "observedCm": 17,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": true
     },
@@ -136,7 +148,8 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     },
@@ -146,9 +159,11 @@
       "p10Cm": 0,
       "p50Cm": 0.2,
       "p90Cm": 1,
-      "observedCm": 0,
+      "observedCm": 0.3,
+      "observedSource": "station_depth",
       "isInRange": true,
       "isSnowDay": false
     }
-  ]
+  ],
+  "ungradedDays": []
 }

@@ -101,7 +101,7 @@ test.describe("charts without sight", () => {
     await page.goto("/forecast/alta");
     const table = await openTable(page, "Forecast track record");
     const missed = table.getByRole("row", { name: /Mon, Jan 4/ });
-    await expect(missed.getByRole("cell")).toHaveText(['0.8"', '2"', '3.5"', '5.9"', "No"]);
+    await expect(missed.getByRole("cell")).toHaveText(['0.8"', '2"', '3.5"', '5.9"', "Station depth", "No"]);
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("dialog", { name: "Settings" })
@@ -109,7 +109,7 @@ test.describe("charts without sight", () => {
       .getByRole("button", { name: /metric|cm/i })
       .click();
     await page.keyboard.press("Escape");
-    await expect(missed.getByRole("cell")).toHaveText(["2 cm", "5 cm", "9 cm", "15 cm", "No"]);
+    await expect(missed.getByRole("cell")).toHaveText(["2 cm", "5 cm", "9 cm", "15 cm", "Station depth", "No"]);
     await expect(
       page.getByRole("img", { name: /Snowiest: Fri, Jan 8, measured 33 cm, forecast 18 cm to 41 cm/ }),
     ).toBeVisible();

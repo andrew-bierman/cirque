@@ -4,7 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchTrackRecord } from "@/lib/api";
-import { OBSERVED_LABELS, describeTrackRecord, formatTrackRecordDay } from "@/lib/chart-text";
+import {
+  OBSERVED_LABELS,
+  describeTrackRecord,
+  formatTrackRecordDay,
+  observedSourceLabel,
+} from "@/lib/chart-text";
 import {
   type TrackRecordDayEvaluation,
   type TrackRecordIntervalStatus,
@@ -20,7 +25,11 @@ import {
 } from "@/lib/units";
 import { useIsHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
-import type { TrackRecordDay, TrackRecordResponse } from "@cirque/contracts";
+import type {
+  TrackRecordDay,
+  TrackRecordResponse,
+  TrackRecordUngradedDay,
+} from "@cirque/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import { memo, useMemo, useState } from "react";
@@ -58,9 +67,9 @@ const DayRow = memo(function DayRow({
   const range = formatSnowInterval(day, unit);
   return (
     <div
-      title={`Forecast ${range}, ${observedLabel.toLowerCase()} ${formatSnow(day.observedCm, unit)}`}
+      title={`Forecast ${range}, ${observedLabel.toLowerCase()} ${formatSnow(day.observedCm, unit)} (${observedSourceLabel(day)})`}
       className={cn(
-        "grid grid-cols-[5.25rem_minmax(0,1fr)_3rem] items-center gap-3 rounded-lg px-1.5 py-1.5 text-xs tabular-nums transition-colors",
+        "grid grid-cols-[5.25rem_minmax(0,1fr)_4.5rem] items-center gap-3 rounded-lg px-1.5 py-1.5 text-xs tabular-nums transition-colors",
         isSelected && "bg-glacier-soft/55 dark:bg-glacier/15",
       )}
     >
@@ -87,7 +96,10 @@ const DayRow = memo(function DayRow({
           <div className={OBSERVED_MARK} />
         </div>
       </div>
-      <span className="text-right font-semibold text-ink">{formatSnow(day.observedCm, unit)}</span>
+      <span className="text-right">
+        <span className="block font-semibold text-ink">{formatSnow(day.observedCm, unit)}</span>
+        <span className="block text-[10px] text-ink-muted">{observedSourceLabel(day)}</span>
+      </span>
     </div>
   );
 });
@@ -148,7 +160,8 @@ function TrackRecordDayInspector({
         <span className="font-semibold text-ink">{formatTrackRecordDay(day.date)}</span>
         <span className="text-ink-secondary">
           {observedLabel}{" "}
-          <strong className="font-semibold text-ink">{formatSnow(day.observedCm, unit)}</strong>
+          <strong className="font-semibold text-ink">{formatSnow(day.observedCm, unit)}</strong> (
+          {observedSourceLabel(day).toLowerCase()})
         </span>
         <span className="text-ink-secondary">
           Expected{" "}
@@ -257,7 +270,33 @@ function TrackRecordChart({ record, unit }: { record: TrackRecordResponse; unit:
   );
 }
 
-/** Recent forecasts for this mountain beside the snow that then fell. */
+/** Past forecasts with nothing trustworthy to grade them against. */
+function UngradedDays({ days, unit }: { days: TrackRecordUngradedDay[]; unit: UnitSystem }) {
+  return (
+    <div data-testid="track-record-ungraded">
+      <p className="mb-1 text-xs font-medium text-ink-secondary">Not scored</p>
+      <ul className="divide-y divide-border/50 text-xs tabular-nums">
+        {days.map((day) => (
+          <li key={day.date} className="flex flex-wrap justify-between gap-x-3 py-1.5">
+            <span className="text-ink-secondary">
+              {formatTrackRecordDay(day.date)}
+              <span className="text-ink-muted"> · forecast {formatSnowInterval(day, unit)}</span>
+            </span>
+            <span className="text-ink-muted">
+              {day.reason === "station_no_new_snow"
+                ? "Station registered no new snow"
+                : day.modelEstimateCm === null
+                  ? "No measurement"
+                  : `Model estimate ${formatSnow(day.modelEstimateCm, unit)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Recent forecasts for this mountain beside the snow then measured. */
 export function TrackRecordCard({ resortSlug, unit }: { resortSlug: string; unit: UnitSystem }) {
   const isHydrated = useIsHydrated();
   const query = useQuery({
@@ -280,6 +319,9 @@ export function TrackRecordCard({ resortSlug, unit }: { resortSlug: string; unit
           <>
             <p className="text-sm font-semibold text-ink">{record.headline}</p>
             {record.days.length > 0 && <TrackRecordChart record={record} unit={unit} />}
+            {record.ungradedDays && record.ungradedDays.length > 0 && (
+              <UngradedDays days={record.ungradedDays} unit={unit} />
+            )}
             <p className="text-xs text-ink-muted">{record.truthNote}</p>
           </>
         )}

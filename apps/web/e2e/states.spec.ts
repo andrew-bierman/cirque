@@ -166,7 +166,7 @@ test.describe("Cirque Web loading, error, and empty states", () => {
         .getByRole("button", { name: "Retry loading SNOTEL observations" })
         .click();
 
-      await expect(snowpackPanel.getByText("24h Obs").first()).toBeVisible();
+      await expect(snowpackPanel.getByText("24h depth gain").first()).toBeVisible();
       await expect(snowpackPanel.getByText("SNOTEL observations unavailable")).toHaveCount(0);
       await expect(page.getByText(NO_STATIONS_COPY)).toHaveCount(0);
     });
@@ -390,11 +390,11 @@ test.describe("Cirque Web loading, error, and empty states", () => {
       await expect(page.getByTestId("hero-observed-snotel")).toContainText(
         "Past 24h snow not reported",
       );
-      await expect(page.getByText("No new snow in past 24h")).toHaveCount(0);
+      await expect(page.getByText("No station depth gain in past 24h")).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Snowpack & SNOTEL" }).click();
       const panel = page.getByRole("tabpanel");
-      await expect(panel.getByText("24h Obs").locator("xpath=following-sibling::p")).toHaveText("—");
+      await expect(panel.getByText("24h depth gain").locator("xpath=following-sibling::p")).toHaveText("—");
       await expect(panel.getByText(/^Read \d{1,2}:\d{2} [AP]M M[SD]T \(1 h ago\)$/)).toBeVisible();
       await expect(panel).toContainText(
         "No snow depth reading in the last 24 hours from Quiet Ridge.",

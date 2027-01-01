@@ -30,7 +30,7 @@ const SNOW_DAYS: Record<number, { forecast: [number, number, number]; observedCm
 };
 const fourteenDays = Array.from({ length: 14 }, (_, day) => {
   const snow = SNOW_DAYS[day];
-  return row(day * 24, snow?.forecast ?? DRY, snow?.observedCm ?? 0);
+  return row(day * 24, snow?.forecast ?? DRY, snow?.observedCm ?? 0.3);
 });
 
 describe("buildTrackRecord", () => {
@@ -55,13 +55,42 @@ describe("buildTrackRecord", () => {
 
   test("gives no score for a dry fortnight", () => {
     const record = buildTrackRecord(alta, Array.from({ length: 14 }, (_, day) => row(day * 24, DRY, 0)));
-    expect(record.headline).toBe("No snow days in the last 14 checked days.");
+    expect(record.headline).toBe("Not enough days with measured snow to score yet.");
     expect(record.score).toBeNull();
-    expect(record.days).toHaveLength(14);
+    expect(record.days).toEqual([]);
+    expect(record.ungradedDays).toHaveLength(14);
+  });
+
+  test("a zero station reading is neither a hit nor a miss", () => {
+    const record = buildTrackRecord(alta, [
+      row(0, [0, 5, 12], 0),
+      row(24, [5, 10, 18], 0),
+      row(48, [0, 2, 6], 3),
+    ]);
+    expect(record.days.map((day) => [day.date, day.observedSource])).toEqual([
+      ["2026-12-29", "station_depth"],
+    ]);
+    expect(record.ungradedDays?.map((day) => day.reason)).toEqual([
+      "station_no_new_snow",
+      "station_no_new_snow",
+    ]);
+    expect(record.headline).toBe("Not enough days with measured snow to score yet.");
+  });
+
+  test("takes new snow from water gain when the depth did not move", () => {
+    const window = (hours: number, sweMm: number): TrackRecordRow => ({
+      ...row(hours, [2, 6, 12], 0),
+      targetWindowStart: new Date(FIRST_RUN + hours * HOUR_MS).toISOString(),
+      targetWindowEnd: new Date(FIRST_RUN + (hours + 24) * HOUR_MS).toISOString(),
+      observedSweMm: sweMm,
+      maxModelCm: 20,
+    });
+    const [day] = buildTrackRecord(alta, [window(0, 100), window(24, 108)]).days;
+    expect(day).toMatchObject({ observedCm: 8, observedSource: "station_water", isInRange: true });
   });
 
   test("a storm nobody forecast is a snow day too", () => {
-    const days = [0, 1, 2, 3, 4].map((day) => row(day * 24, DRY, day === 2 ? 12 : 0));
+    const days = [0, 1, 2, 3, 4].map((day) => row(day * 24, DRY, day === 2 ? 12 : 0.3));
     expect(buildTrackRecord(alta, days).headline).toBe(
       "0 of 1 snow day landed in the forecast range.",
     );
@@ -98,7 +127,7 @@ describe("buildTrackRecord", () => {
   });
 
   test("ignores forecasts archived while some were still invented", () => {
-    const { days } = buildTrackRecord(alta, [-1, 0, 1].map((day) => row((day - 1) * 24, DRY, 0)));
+    const { days } = buildTrackRecord(alta, [-1, 0, 1].map((day) => row((day - 1) * 24, DRY, 0.3)));
     expect(days.map(({ date }) => date)).toEqual(["2026-12-27", "2026-12-26"]);
   });
 
@@ -106,12 +135,19 @@ describe("buildTrackRecord", () => {
     const niseko = getResortBySlug("niseko")!;
     // 21:00 UTC is 6 AM the next day in Japan
     const record = buildTrackRecord(niseko, [row(9, [5, 10, 20], 12)]);
-    expect(record.days[0]!.date).toBe("2026-12-28");
+    expect(record.days).toEqual([]);
+    expect(record.score).toBeNull();
+    expect(record.headline).toBe("Not scored: there is no snowfall measurement here.");
+    expect(record.ungradedDays![0]).toMatchObject({
+      date: "2026-12-28",
+      reason: "model_estimate_only",
+      modelEstimateCm: 12,
+    });
     expect(record.truth).toBe("model_analysis");
-    expect(record.truthNote).toContain("It is not a measurement.");
+    expect(record.truthNote).toContain("not a measurement");
     const station = buildTrackRecord(alta, []);
     expect(station.truth).toBe("station");
-    expect(station.truthNote).toContain("Settling and wind can lower it.");
+    expect(station.truthNote).toContain("stations often read zero while snow falls");
   });
 });
 
@@ -123,6 +159,6 @@ describe("buildTrackRecord truth", () => {
     ];
     expect(buildTrackRecord(alta, days).days.map((day) => day.date)).toEqual(["2026-12-28"]);
     const aspen = getResortBySlug("aspen-snowmass")!;
-    expect(buildTrackRecord(aspen, days).days).toHaveLength(2);
+    expect(buildTrackRecord(aspen, days).ungradedDays).toHaveLength(2);
   });
 });

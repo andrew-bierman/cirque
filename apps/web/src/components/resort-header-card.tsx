@@ -388,8 +388,8 @@ export const ResortHeroCard = memo(function ResortHeroCard({
                 {isReadingMissing(primaryObs, "snow24hCm")
                   ? "Past 24h snow not reported"
                   : primaryObs.snow24hCm > 0
-                    ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} observed`
-                    : "No new snow in past 24h"}
+                    ? `Past 24h: ${formatSnow(primaryObs.snow24hCm, unit)} station depth gain`
+                    : "No station depth gain in past 24h"}
                 {primaryObs.snowDepthCm > 0
                   ? ` · Base depth ${formatSnow(primaryObs.snowDepthCm, unit)}`
                   : ""}
