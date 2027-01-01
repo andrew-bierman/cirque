@@ -63,7 +63,10 @@ extension ResortDetailView {
                 stormWavesStrip(stormWaves)
             }
 
-            HStack(spacing: 16) {
+            let rowLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 16))
+            rowLayout {
                 HStack(spacing: 4) {
                     Image(systemName: "thermometer.snowflake")
                     Text(store.formatTemp(band.currentTempC))
@@ -79,24 +82,27 @@ extension ResortDetailView {
                     Text(String(format: "%.1f:1 SLR", band.avgSlr24h))
                         .cirqueNumericTransition(value: store.selectedBand)
                 }
-                Spacer()
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                 Text("\(Int(forecast.briefing.modelAgreementPct.rounded()))% agree")
                     .foregroundStyle(.secondary)
             }
             .font(.caption.weight(.medium))
 
-            HStack(spacing: 8) {
+            let windowLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 8))
+            windowLayout {
                 Image(systemName: "clock")
                     .foregroundStyle(.cyan)
                 Text("Best window: \(formattedBriefingText(forecast.briefing.bestWindow))")
                     .font(.caption.weight(.medium))
-                    .lineLimit(2)
-                Spacer(minLength: 6)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                 Text("Wind hold: \(forecast.briefing.windHoldRisk.displayName)")
                     .font(.caption)
                     .foregroundStyle(windHoldColor(forecast.briefing.windHoldRisk))
-                    .lineLimit(1)
-                    .fixedSize()
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
             }
 
             if let station = store.currentObservations?.stations.first {

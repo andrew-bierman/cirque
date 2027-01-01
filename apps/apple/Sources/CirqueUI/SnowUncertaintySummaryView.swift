@@ -5,6 +5,11 @@ struct SnowUncertaintySummaryView: View, Equatable {
     let range: SnowRange
     let modelAgreementPct: Double
     let unitSystem: UnitSystem
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.range == rhs.range && lhs.modelAgreementPct == rhs.modelAgreementPct && lhs.unitSystem == rhs.unitSystem
+    }
 
     init(
         range: SnowRange,
@@ -29,8 +34,13 @@ struct SnowUncertaintySummaryView: View, Equatable {
         let color = tierColor(for: summary.confidenceTier)
         let badges = summary.exceedanceBadges(unit: unitSystem)
 
+        // Side by side, the chips break words a few letters at a time at accessibility sizes.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+
         CirqueGlassContainer(spacing: 6) {
-            HStack(spacing: 8) {
+            layout {
                 Label(summary.confidenceTier.label, systemImage: "chart.bar.xaxis")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(color)
@@ -47,9 +57,11 @@ struct SnowUncertaintySummaryView: View, Equatable {
                         .cirqueGlassSurface(in: Capsule())
                 }
 
-                Spacer(minLength: 0)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("snow-uncertainty")
     }
 }

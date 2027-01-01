@@ -111,6 +111,12 @@ final class HonestDataUITests: XCTestCase {
         // Squeezed into a narrow column, the event and severity wrapped a few letters at a time and
         // the banner grew to most of a screen.
         XCTAssertLessThan(banner.frame.height, app.windows.firstMatch.frame.height * 0.5, "\(banner.frame)")
+
+        let chips = app.descendants(matching: .any).matching(identifier: "snow-uncertainty").firstMatch
+        for _ in 0 ..< 10 where !chips.exists { app.swipeUp() }
+        XCTAssertTrue(chips.exists)
+        attachScreenshot("uncertainty-large-text")
+        XCTAssertLessThan(chips.frame.height, app.windows.firstMatch.frame.height * 0.4, "\(chips.frame)")
     }
 
     // MARK: - Switching mountains
