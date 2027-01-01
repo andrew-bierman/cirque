@@ -12,7 +12,14 @@ function buildMockOpenMeteoPayload(startIso = "2026-12-29T00:00", hours = 72) {
     new Date(startMs + i * 3600_000).toISOString().slice(0, 16),
   );
   const hourly: Record<string, Array<number | string>> = { time };
-  for (const modelId of ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"]) {
+  for (const modelId of [
+    "ecmwf_ifs025",
+    "ncep_hrrr_conus",
+    "ncep_nbm_conus",
+    "gfs_global",
+    "gem_seamless",
+    "icon_seamless",
+  ]) {
     hourly[`temperature_2m_${modelId}`] = Array.from({ length: hours }, () => -6);
     hourly[`relative_humidity_2m_${modelId}`] = Array.from({ length: hours }, () => 85);
     hourly[`precipitation_${modelId}`] = Array.from({ length: hours }, () => 1.2);

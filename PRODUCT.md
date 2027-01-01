@@ -12,7 +12,7 @@ Backcountry skiers, snowboarders, and resort riders checking storm timing, snow 
 
 ## Product Purpose
 
-Cirque combines four NWP feeds (`HRRR`, `NBM`, `ECMWF IFS`, `GFS`) with terrain slope/aspect and 700 hPa upper-air physics to produce calibrated `p10–p90` snowfall intervals, snow-to-liquid ratios, and elevation-band forecasts verified against `SNOTEL` and global `GHCN-Daily` stations.
+Cirque combines six NWP feeds (`HRRR`, `NBM`, `ECMWF IFS`, `GFS`, `GEM`, `ICON`) with terrain slope/aspect and 700 hPa upper-air physics to produce calibrated `p10–p90` snowfall intervals, snow-to-liquid ratios, and elevation-band forecasts verified against `SNOTEL` and global `GHCN-Daily` stations.
 
 ## Positioning
 

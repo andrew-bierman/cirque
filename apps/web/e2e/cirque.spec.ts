@@ -82,7 +82,7 @@ test.describe("Cirque Web E2E", () => {
     const physicsTab = page.getByRole("tab", { name: "Upper-Air Physics" });
     await expect(modelSpreadTab).toHaveAttribute("aria-selected", "true");
     await expect(
-      page.getByText("HRRR, ECMWF, NBM, and GFS spread alongside calibrated p10–p90 trajectory"),
+      page.getByText("HRRR, ECMWF, NBM, GFS, GEM and ICON spread alongside calibrated p10–p90 trajectory"),
     ).toBeVisible();
 
     await snowpackTab.click();

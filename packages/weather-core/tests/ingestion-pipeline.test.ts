@@ -24,7 +24,7 @@ const MODEL_IDS = [
   "ecmwf_ifs025",
   "ncep_hrrr_conus",
   "ncep_nbm_conus",
-  "gfs_seamless",
+  "gfs_global",
 ] as const;
 
 const FIELD_DEFAULTS = {
@@ -229,9 +229,9 @@ describe("partial model outages", () => {
       if (key.endsWith("_ncep_hrrr_conus"))
         hourly[key] = (hourly[key] as unknown[]).slice(0, 30);
     }
-    hourly.wind_speed_10m_gfs_seamless = [];
-    hourly.relative_humidity_2m_gfs_seamless = [70];
-    delete hourly.freezing_level_height_gfs_seamless;
+    hourly.wind_speed_10m_gfs_global = [];
+    hourly.relative_humidity_2m_gfs_global = [70];
+    delete hourly.freezing_level_height_gfs_global;
 
     const forecast = await forecastFor(hourly);
     expect(forecast.provenance.cacheStatus).toBe("live");
@@ -271,7 +271,7 @@ describe("hours missing from every model", () => {
       { ...hourly },
       "precipitation",
       (h) => (h >= 6 && h < 12 ? 9 : 1),
-      ["gfs_seamless"],
+      ["gfs_global"],
     );
     const edgeModels = {
       shortHorizon: spreadSensitiveWeights,
@@ -314,7 +314,7 @@ describe("hours missing from every model", () => {
 
   it("counts hours that different models cover between them", async () => {
     const hourly = setField(healthyHourly(), "precipitation", (h) => (h < 12 ? 1 : null));
-    setField(hourly, "precipitation", (h) => (h < 12 ? null : 1), ["gfs_seamless"]);
+    setField(hourly, "precipitation", (h) => (h < 12 ? null : 1), ["gfs_global"]);
     expect((await forecastFor(hourly)).provenance.cacheStatus).toBe("live");
   });
 });
@@ -326,7 +326,7 @@ describe("malformed upstream values", () => {
         healthyHourly(),
         field,
         (h) => (h === 3 ? "n/a" : FIELD_DEFAULTS[field]),
-        ["gfs_seamless"],
+        ["gfs_global"],
       );
       const forecast = await forecastFor(hourly);
       expect(`${field}: ${forecast.provenance.cacheStatus}`).toBe(
@@ -366,7 +366,7 @@ describe("malformed upstream values", () => {
         healthyHourly(),
         field,
         (h) => (h === 3 ? 1e308 : FIELD_DEFAULTS[field]),
-        ["gfs_seamless"],
+        ["gfs_global"],
       );
       const forecast = await forecastFor(hourly);
       expect(`${field}: ${forecast.provenance.cacheStatus}`).toBe(
@@ -379,7 +379,7 @@ describe("malformed upstream values", () => {
     const withSample = (field: string, sample: number | null) => {
       const hourly = healthyHourly();
       const baseline = FIELD_DEFAULTS[field as Field] ?? -6;
-      hourly[`${field}_gfs_seamless`] = (hourly.time as string[]).map((_, h) =>
+      hourly[`${field}_gfs_global`] = (hourly.time as string[]).map((_, h) =>
         h === 3 ? sample : baseline,
       );
       return forecastFor(hourly);

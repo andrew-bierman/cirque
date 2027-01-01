@@ -110,7 +110,7 @@ const TELEMETRY_TABS: ReadonlyArray<{
   {
     value: "models",
     label: "Model Spread",
-    description: "HRRR, ECMWF, NBM, and GFS spread alongside calibrated p10–p90 trajectory",
+    description: "HRRR, ECMWF, NBM, GFS, GEM and ICON spread alongside calibrated p10–p90 trajectory",
   },
   {
     value: "snowpack",

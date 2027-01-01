@@ -10,7 +10,14 @@ function buildMockOpenMeteoPayload(hours = 168) {
   const time = Array.from({ length: hours }, (_, h) =>
     new Date(baseTime + h * 3600 * 1000).toISOString().slice(0, 16),
   );
-  const models = ["ecmwf_ifs025", "ncep_hrrr_conus", "ncep_nbm_conus", "gfs_seamless"];
+  const models = [
+    "ecmwf_ifs025",
+    "ncep_hrrr_conus",
+    "ncep_nbm_conus",
+    "gfs_global",
+    "gem_seamless",
+    "icon_seamless",
+  ];
   const hourly: Record<string, unknown> = { time };
 
   for (const modelId of models) {
