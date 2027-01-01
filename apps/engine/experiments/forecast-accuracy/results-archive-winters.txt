@@ -1,0 +1,42 @@
+[conus-archive-2021-22] rows main 57075 cand 57075 joined 57075; candidate live==phys on 1.000
+== conus-archive-2021-22: station-days 57075 stations 575 days with 15 cm+ measured 965
+  served               miss 0.770 cm | 15cm+ days miss 8.54 cm, share of that snow forecast 0.72 | corr 0.809 | range held (fc>=1cm, n=12299) 0.568, fc>=15 0.786, below low 0.316, above high 0.116 | range score 0.7797
+  candidate            miss 0.763 cm | 15cm+ days miss 8.33 cm, share of that snow forecast 0.73 | corr 0.812 | range held (fc>=1cm, n=12294) 0.884, fc>=15 0.828, below low 0.032, above high 0.084 | range score 0.7290
+  served + range rule  miss 0.770 cm | 15cm+ days miss 8.54 cm, share of that snow forecast 0.72 | corr 0.809 | range held (fc>=1cm, n=12299) 0.886, fc>=15 0.863, below low 0.037, above high 0.077 | range score 0.7407
+  miss, candidate minus served: -0.0074 cm, 95% -0.0107 to -0.0042
+  15cm+ days miss, candidate minus served: -0.207 cm, 95% -0.265 to -0.156
+  range score, candidate minus served: -0.0507, 95% -0.0570 to -0.0443
+  range score, served + range rule minus served: -0.0390, 95% -0.0434 to -0.0348
+== conus-archive-2021-22 / 7 resort stations (not a bar): station-days 935 stations 7 days with 15 cm+ measured 49
+  served               miss 1.551 cm | 15cm+ days miss 9.50 cm, share of that snow forecast 0.86 | corr 0.832 | range held (fc>=1cm, n=298) 0.557, fc>=15 0.727, below low 0.332, above high 0.111 | range score 1.5470
+  candidate            miss 1.525 cm | 15cm+ days miss 9.60 cm, share of that snow forecast 0.85 | corr 0.831 | range held (fc>=1cm, n=296) 0.821, fc>=15 0.818, below low 0.054, above high 0.125 | range score 1.4196
+  served + range rule  miss 1.551 cm | 15cm+ days miss 9.50 cm, share of that snow forecast 0.86 | corr 0.832 | range held (fc>=1cm, n=298) 0.872, fc>=15 0.864, below low 0.050, above high 0.077 | range score 1.4601
+  miss, candidate minus served: -0.0262 cm, 95% -0.0444 to -0.0087
+  15cm+ days miss, candidate minus served: +0.100 cm, 95% -0.016 to +0.276
+  range score, candidate minus served: -0.1274, 95% -0.1976 to -0.0601
+  range score, served + range rule minus served: -0.0869, 95% -0.1212 to -0.0503
+[conus-archive-2022-23a] rows main 21475 cand 21475 joined 21475; candidate live==phys on 1.000
+== conus-archive-2022-23a: station-days 21475 stations 565 days with 15 cm+ measured 405
+  served               miss 0.945 cm | 15cm+ days miss 11.86 cm, share of that snow forecast 0.57 | corr 0.771 | range held (fc>=1cm, n=5247) 0.532, fc>=15 0.812, below low 0.313, above high 0.155 | range score 0.9711
+  candidate            miss 0.937 cm | 15cm+ days miss 11.69 cm, share of that snow forecast 0.57 | corr 0.775 | range held (fc>=1cm, n=5274) 0.852, fc>=15 0.767, below low 0.030, above high 0.118 | range score 0.9099
+  served + range rule  miss 0.945 cm | 15cm+ days miss 11.86 cm, share of that snow forecast 0.57 | corr 0.771 | range held (fc>=1cm, n=5247) 0.855, fc>=15 0.870, below low 0.033, above high 0.111 | range score 0.9163
+  miss, candidate minus served: -0.0083 cm, 95% -0.0137 to -0.0032
+  15cm+ days miss, candidate minus served: -0.167 cm, 95% -0.272 to -0.057
+  range score, candidate minus served: -0.0612, 95% -0.0700 to -0.0533
+  range score, served + range rule minus served: -0.0548, 95% -0.0618 to -0.0481
+== conus-archive-2022-23a / 7 resort stations (not a bar): station-days 327 stations 7 days with 15 cm+ measured 32
+  served               miss 2.801 cm | 15cm+ days miss 14.52 cm, share of that snow forecast 0.71 | corr 0.789 | range held (fc>=1cm, n=150) 0.527, fc>=15 0.762, below low 0.313, above high 0.160 | range score 3.0151
+  candidate            miss 2.761 cm | 15cm+ days miss 14.47 cm, share of that snow forecast 0.71 | corr 0.797 | range held (fc>=1cm, n=151) 0.795, fc>=15 0.762, below low 0.033, above high 0.172 | range score 2.8376
+  served + range rule  miss 2.801 cm | 15cm+ days miss 14.52 cm, share of that snow forecast 0.71 | corr 0.789 | range held (fc>=1cm, n=150) 0.827, fc>=15 0.905, below low 0.033, above high 0.140 | range score 2.8951
+  miss, candidate minus served: -0.0401 cm, 95% -0.0790 to +0.0021
+  15cm+ days miss, candidate minus served: -0.056 cm, 95% -0.346 to +0.236
+  range score, candidate minus served: -0.1774, 95% -0.3040 to -0.0886
+  range score, served + range rule minus served: -0.1200, 95% -0.1987 to -0.0609
+== pooled: station-days 78550 stations 642 days with 15 cm+ measured 1370
+  served               miss 0.818 cm | 15cm+ days miss 9.52 cm, share of that snow forecast 0.67 | corr 0.794 | range held (fc>=1cm, n=17546) 0.557, fc>=15 0.792, below low 0.315, above high 0.128 | range score 0.8320
+  candidate            miss 0.810 cm | 15cm+ days miss 9.33 cm, share of that snow forecast 0.68 | corr 0.798 | range held (fc>=1cm, n=17568) 0.874, fc>=15 0.815, below low 0.031, above high 0.094 | range score 0.7784
+  served + range rule  miss 0.818 cm | 15cm+ days miss 9.52 cm, share of that snow forecast 0.67 | corr 0.794 | range held (fc>=1cm, n=17546) 0.877, fc>=15 0.864, below low 0.036, above high 0.087 | range score 0.7887
+  miss, candidate minus served: -0.0077 cm, 95% -0.0109 to -0.0046
+  15cm+ days miss, candidate minus served: -0.196 cm, 95% -0.253 to -0.136
+  range score, candidate minus served: -0.0536, 95% -0.0589 to -0.0481
+  range score, served + range rule minus served: -0.0433, 95% -0.0479 to -0.0393
