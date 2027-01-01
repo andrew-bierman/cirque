@@ -54,7 +54,14 @@ describe("@cirque/weather-core pipeline", () => {
     const parsed = ForecastResponseSchema.safeParse(forecast);
     expect(parsed.success).toBe(true);
     expect(forecast.provenance.engineVersion).toBe("1.0.3-test");
-    expect(forecast.provenance.mlModelVersion).toBe("cirque-2.0-conus");
+    // A US resort runs no trained layer, so the override cannot name one for it.
+    expect(forecast.provenance.mlModelVersion).toBe("slr-rf-lgbm-v2");
+    const abroad = buildFallbackForecast(
+      { ...alta, country: "CH" },
+      { ENGINE_VERSION: "1.0.3-test", ML_MODEL_VERSION: "cirque-2.0-conus" },
+      new Date("2026-12-14T00:00:00Z"),
+    );
+    expect(abroad.provenance.mlModelVersion).toBe("cirque-2.0-conus");
     expect(forecast.provenance.cacheStatus).toBe("fallback");
     expect(forecast.bands.summit.snow24h.p90Cm).toBeGreaterThanOrEqual(
       forecast.bands.summit.snow24h.p10Cm,
@@ -271,7 +278,7 @@ describe("@cirque/weather-core pipeline", () => {
     const globalRes: CirqueEdgeModelWeights = {
       ...DEFAULT_CIRQUE_EDGE_MODEL,
       version: "cirque-3.2-global-residual",
-      mlp: makeTestMlp(1.0, 0.2),
+      mlp: makeTestMlp(0, 0.2),
     };
 
     const store = new Map<string, string>([
@@ -279,8 +286,10 @@ describe("@cirque/weather-core pipeline", () => {
       [CIRQUE_CONUS_MH_MODEL_R2_KEY, JSON.stringify(conusMh)],
       [CIRQUE_GLOBAL_MODEL_R2_KEY, JSON.stringify(globalRes)],
     ]);
+    let bucketReads = 0;
     const bucket: ObjectBucketLike = {
       async get(key: string) {
+        bucketReads += 1;
         const raw = store.get(key);
         return raw ? { json: async () => JSON.parse(raw) } : null;
       },
@@ -310,52 +319,59 @@ describe("@cirque/weather-core pipeline", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
 
+    // The trained layer is off for US resorts: the weights are not even read.
     const alta = getResortBySlug("alta")!;
-    const mlForecast = await generateResortForecast(
+    const readsBefore = bucketReads;
+    const usForecast = await generateResortForecast(
       alta,
       { FORECAST_BUCKET: bucket },
       { fetchFn: mockFetch, now },
     );
-    expect(mlForecast.provenance.mlModelVersion).toBe("cirque-3.0-conus");
+    expect(usForecast.provenance.mlModelVersion).toBe("slr-rf-lgbm-v2");
+    expect(bucketReads).toBe(readsBefore);
+
+    // Same mountain filed outside the US, where the trained layer still runs.
+    const chamonix = { ...alta, country: "CH" };
+    const mlForecast = await generateResortForecast(
+      chamonix,
+      { FORECAST_BUCKET: bucket },
+      { fetchFn: mockFetch, now },
+    );
+    expect(mlForecast.provenance.mlModelVersion).toBe("cirque-3.2-global-residual");
     expect(mlForecast.bands.mid.snow24h.p10Cm).toBeLessThanOrEqual(mlForecast.bands.mid.snow24h.p50Cm);
     expect(mlForecast.bands.mid.snow24h.p50Cm).toBeLessThanOrEqual(mlForecast.bands.mid.snow24h.p90Cm);
     expect(mlForecast.bands.mid.snow48h.p50Cm).toBeGreaterThanOrEqual(mlForecast.bands.mid.snow24h.p50Cm);
     expect(mlForecast.bands.mid.snow7d.p50Cm).toBeGreaterThanOrEqual(mlForecast.bands.mid.snow48h.p50Cm);
 
-    // Day 0 routes to cirque-3.0-conus while Day 1 routes to cirque-3.1-conus-mh (higher biasBoost)
-    expect(mlForecast.bands.mid.daily[1]!.snow.p50Cm).toBeGreaterThan(
-      mlForecast.bands.mid.daily[0]!.snow.p50Cm,
-    );
-
     // Real band slopeDeg flows into MLP inference
-    const steepAlta = {
-      ...alta,
+    const steepChamonix = {
+      ...chamonix,
       bands: {
-        ...alta.bands,
-        mid: { ...alta.bands.mid, slopeDeg: 42 },
+        ...chamonix.bands,
+        mid: { ...chamonix.bands.mid, slopeDeg: 42 },
       },
     };
-    const gentleAlta = {
-      ...alta,
+    const gentleChamonix = {
+      ...chamonix,
       bands: {
-        ...alta.bands,
-        mid: { ...alta.bands.mid, slopeDeg: 8 },
+        ...chamonix.bands,
+        mid: { ...chamonix.bands.mid, slopeDeg: 8 },
       },
     };
     const steepForecast = await generateResortForecast(
-      steepAlta,
+      steepChamonix,
       { FORECAST_BUCKET: bucket },
       { fetchFn: mockFetch, now },
     );
     const gentleForecast = await generateResortForecast(
-      gentleAlta,
+      gentleChamonix,
       { FORECAST_BUCKET: bucket },
       { fetchFn: mockFetch, now },
     );
     expect(steepForecast.bands.mid.snow24h.p50Cm).not.toBe(gentleForecast.bands.mid.snow24h.p50Cm);
 
     // Fallback to heuristic SLR when R2 bucket is unavailable
-    const heuristicForecast = await generateResortForecast(alta, {}, { fetchFn: mockFetch, now });
+    const heuristicForecast = await generateResortForecast(chamonix, {}, { fetchFn: mockFetch, now });
     expect(heuristicForecast.provenance.mlModelVersion).toBe("slr-rf-lgbm-v2");
     expect(heuristicForecast.bands.mid.snow24h.p50Cm).not.toBe(mlForecast.bands.mid.snow24h.p50Cm);
 
@@ -369,7 +385,7 @@ describe("@cirque/weather-core pipeline", () => {
       );
       expect(ForecastResponseSchema.safeParse(res).success).toBe(true);
       const expectedVersion =
-        resort.country.toUpperCase() === "US" ? "cirque-3.0-conus" : "cirque-3.2-global-residual";
+        resort.country.toUpperCase() === "US" ? "slr-rf-lgbm-v2" : "cirque-3.2-global-residual";
       expect(res.provenance.mlModelVersion).toBe(expectedVersion);
       for (const band of [res.bands.base, res.bands.mid, res.bands.summit]) {
         expect(band.snow24h.p10Cm).toBeLessThanOrEqual(band.snow24h.p50Cm);

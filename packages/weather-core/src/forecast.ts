@@ -294,6 +294,17 @@ function isValidCompareItem(item: CompareResortItem): boolean {
   );
 }
 
+/**
+ * Whether the trained snowfall layer adjusts this resort's forecast. It is off in the US: on
+ * 106,150 day-ahead station-days of hand-measured snowfall (Jan-Apr 2024 and winter 2024-25)
+ * and on two earlier winters scored once, the blended weather-model total was at least as close
+ * without it (`apps/engine/experiments/forecast-accuracy/README.md`). Nothing comparable has been
+ * measured outside the US, so the global model stays on there.
+ */
+export function usesTrainedSnowLayer(country: string): boolean {
+  return !(typeof country === "string" && country.trim().toUpperCase() === "US");
+}
+
 /** Turns parsed model series into a forecast. Exported for `testing.ts`; app code calls `generateResortForecast`. */
 export function assembleForecastResponse(params: {
   resort: Resort;
@@ -316,9 +327,11 @@ export function assembleForecastResponse(params: {
     now,
     cacheStatus,
     dataSources,
-    edgeModels,
     calibration,
   } = params;
+  const edgeModels = usesTrainedSnowLayer(resort.country)
+    ? params.edgeModels
+    : undefined;
   const weightsByBucket = buildHorizonWeightMaps(models, calibration);
   const canReuseMidTotals = models.every(
     (m) => Math.min(48, m.tempC.length) <= times.length,
@@ -414,11 +427,13 @@ export function assembleForecastResponse(params: {
     provenance: {
       generatedAt: now.toISOString(),
       engineVersion: resolveEngineVersion(env),
-      mlModelVersion:
-        env.ML_MODEL_VERSION ??
-        (edgeModels?.shortHorizon.mlp
-          ? edgeModels.shortHorizon.version
-          : SLR_MODEL_WEIGHTS.version),
+      // Where the trained layer is off, say so instead of naming a model that did not run.
+      mlModelVersion: usesTrainedSnowLayer(resort.country)
+        ? (env.ML_MODEL_VERSION ??
+          (edgeModels?.shortHorizon.mlp
+            ? edgeModels.shortHorizon.version
+            : SLR_MODEL_WEIGHTS.version))
+        : SLR_MODEL_WEIGHTS.version,
       modelsUsed: modelBreakdowns.map((m) => m.modelId),
       dataSources,
       cacheStatus,
@@ -469,7 +484,7 @@ export async function generateResortForecast(
       options?.edgeModels !== undefined
         ? // ML is an enhancement: a failed lookup must not discard live weather
           Promise.resolve(options.edgeModels).catch(() => undefined)
-        : env.FORECAST_BUCKET
+        : env.FORECAST_BUCKET && usesTrainedSnowLayer(resort.country)
           ? loadEdgeModelsForCountry(env.FORECAST_BUCKET, resort.country)
           : Promise.resolve(undefined),
       options?.calibration !== undefined

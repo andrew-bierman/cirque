@@ -643,6 +643,41 @@ export function computeWindHoldRisk(
   return "low";
 }
 
+/**
+ * How far hand-measured daily snowfall lands from a day-ahead forecast total, fitted on
+ * 106,150 station-days at 727 US stations (Jan-Apr 2024 and winter 2024-25, see
+ * `apps/engine/experiments/forecast-accuracy/README.md`). The weather models agree with each
+ * other far more often than they agree with the snow stake, so a range built from their
+ * spread held the measured total on only 4 days in 10.
+ */
+const MEASURED_SCATTER_HIGH_CM_PER_SQRT_CM = 2.4;
+const MEASURED_SCATTER_LOW_SHARE = 0.3;
+const MEASURED_SCATTER_LOW_START_CM = 4;
+const MEASURED_SCATTER_LOW_FULL_CM = 16;
+
+/**
+ * Widens a snowfall range until it is as wide as measured snowfall has scattered around
+ * forecasts of that size. It never narrows a range and never moves the middle.
+ */
+export function widenSnowRangeToMeasuredScatter(range: SnowRange): SnowRange {
+  const p50Cm = Number.isFinite(range.p50Cm) ? Math.max(0, range.p50Cm) : 0;
+  if (p50Cm <= 0.05) return range;
+  const lowShare =
+    clamp(
+      (p50Cm - MEASURED_SCATTER_LOW_START_CM) /
+        (MEASURED_SCATTER_LOW_FULL_CM - MEASURED_SCATTER_LOW_START_CM),
+      0,
+      1,
+    ) * MEASURED_SCATTER_LOW_SHARE;
+  const lowCm = p50Cm * lowShare;
+  const highCm = p50Cm + MEASURED_SCATTER_HIGH_CM_PER_SQRT_CM * Math.sqrt(p50Cm);
+  return {
+    p10Cm: roundTo(Math.min(finiteOr(range.p10Cm, lowCm), lowCm), 1),
+    p50Cm: range.p50Cm,
+    p90Cm: roundTo(Math.max(finiteOr(range.p90Cm, highCm), highCm), 1),
+  };
+}
+
 export function calibrateSnowRange(
   p50Cm: number,
   spreadCm: number,
