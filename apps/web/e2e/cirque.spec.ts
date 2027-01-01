@@ -1140,6 +1140,7 @@ test.describe("Cirque Web E2E", () => {
               maeCm: 4.83,
               crpsCm: 1.939,
               coverage80pct: 0.423,
+              coverageSampleCount: 310,
               brier12in: 0.0182,
             },
             {
@@ -1162,7 +1163,8 @@ test.describe("Cirque Web E2E", () => {
     await expect(section).toContainText("792 mountain sensors");
     await expect(section).toContainText("197,350 storms");
     await expect(section).toContainText("42.3% in range");
-    await expect(section).toContainText("1,129 live scored windows");
+    await expect(section).toContainText("310 windows where a station measured new snow");
+    await expect(section).toContainText("all 1,129 scored windows");
 
     const sectionText = await section.innerText();
     expect(sectionText).not.toContain("80% of the time");

@@ -137,9 +137,9 @@ describe("track record text", () => {
   test("gives the result, the days checked and the snowiest day", () => {
     const { summary, columns, rows } = describeTrackRecord(record, "metric");
     expect(summary).toBe(
-      "3 of 4 snow days landed in the forecast range. 14 checked days. Snowiest: Fri, Jan 8, measured 33 cm, forecast 18 cm to 41 cm.",
+      "3 of 4 snow days landed in the forecast range. 14 graded days. Snowiest: Fri, Jan 8, measured 33 cm, forecast 18 cm to 41 cm.",
     );
-    expect(columns).toEqual(["Day", "Low", "Expected", "High", "Measured", "In range"]);
+    expect(columns).toEqual(["Day", "Low", "Expected", "High", "Measured", "Source", "In range"]);
     expect(rows).toHaveLength(14);
   });
 

@@ -14,7 +14,7 @@ import { and, eq, gte } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import { createDb } from "../db/client";
 import { forecastLedger, verificationScores } from "../db/schema";
-import { getLedgerCacheGeneration } from "../storage/ledger";
+import { getLedgerCacheGeneration, parseNumericRecord } from "../storage/ledger";
 import type { Env, RuntimeDeps } from "../types";
 import { errorResponse, markImmutableJsonPayload, respondWithConditionalJson } from "./http-cache";
 import { getRequestRuntime } from "./runtime";
@@ -106,6 +106,9 @@ async function readTrackRecord(
         p90Cm: forecastLedger.cirqueP90Cm,
         observedCm: verificationScores.observedSnowCm,
         observedSweMm: verificationScores.observedSweMm,
+        targetWindowStart: forecastLedger.targetWindowStart,
+        targetWindowEnd: forecastLedger.targetWindowEnd,
+        modelTotalsJson: forecastLedger.modelTotalsJson,
       })
       .from(forecastLedger)
       .leftJoin(verificationScores, eq(verificationScores.ledgerId, forecastLedger.id))
@@ -120,9 +123,16 @@ async function readTrackRecord(
           ),
         ),
       );
-    const trackRecord = buildTrackRecord(resort, rows);
+    const trackRecord = buildTrackRecord(
+      resort,
+      rows.map(({ modelTotalsJson, ...row }) => {
+        const totals = Object.values(parseNumericRecord(modelTotalsJson));
+        return { ...row, maxModelCm: totals.length > 0 ? Math.max(...totals) : null };
+      }),
+    );
     // Never sticky-cache an empty track record so newly scored/seeded days appear immediately.
-    if (trackRecord.days.length > 0 && getLedgerCacheGeneration(dbBinding) === startGen) {
+    const checkedCount = trackRecord.days.length + (trackRecord.ungradedDays?.length ?? 0);
+    if (checkedCount > 0 && getLedgerCacheGeneration(dbBinding) === startGen) {
       markImmutableJsonPayload(trackRecord);
       if (!dbCache) {
         dbCache = new Map();
@@ -189,7 +199,7 @@ export function createTrackRecordRouter(deps?: RuntimeDeps) {
       detail: {
         summary: "Forecast track record",
         description:
-          "Up to 14 recent 24-hour mid-mountain forecasts beside the snow that fell, one per local day. `truth: \"station\"` is a measured change in snow depth; `model_analysis` is Open-Meteo's own estimate, not a measurement. `score` is null until 5 days are checked, or when none was a snow day.",
+          "Up to 14 recent 24-hour mid-mountain forecasts, one per local day. `days` are graded against new snow measured at a SNOTEL station (`observedSource` says whether from depth or water gain). `ungradedDays` have no trustworthy observation (the station registered no new snow, or there is no station) and are neither hits nor misses. No resort snow reports are used. `score` is null until 5 days are graded, or when none was a snow day.",
       },
     },
   );

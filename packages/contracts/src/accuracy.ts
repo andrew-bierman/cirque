@@ -42,7 +42,10 @@ export const LiveModelVerificationSchema = z.object({
   sampleCount: z.number().int().min(0),
   maeCm: z.number().min(0),
   crpsCm: z.number().min(0),
+  /** Share of `coverageSampleCount` windows that landed in range. */
   coverage80pct: z.number().min(0).max(1).nullable(),
+  /** Windows where a station measured new snow; a zero or model-estimate reading grades nothing. */
+  coverageSampleCount: z.number().int().min(0).optional(),
   brier12in: z.number().min(0).max(1),
 });
 export type LiveModelVerification = z.infer<typeof LiveModelVerificationSchema>;

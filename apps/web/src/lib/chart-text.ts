@@ -8,7 +8,7 @@ import {
   formatTemp,
   formatWind,
 } from "@/lib/units";
-import type { TrackRecordResponse, TrackRecordTruth } from "@cirque/contracts";
+import type { TrackRecordDay, TrackRecordResponse, TrackRecordTruth } from "@cirque/contracts";
 import { isCalendarDate } from "@cirque/contracts";
 
 /** What a chart shows, in words and as a table. */
@@ -327,6 +327,14 @@ export const OBSERVED_LABELS: Record<TrackRecordTruth, string> = {
   model_analysis: "Estimated",
 };
 
+export const OBSERVED_SOURCE_LABELS: Record<NonNullable<TrackRecordDay["observedSource"]>, string> = {
+  station_depth: "Station depth",
+  station_water: "Station water",
+};
+
+export const observedSourceLabel = (day: TrackRecordDay) =>
+  day.observedSource ? OBSERVED_SOURCE_LABELS[day.observedSource] : "Station";
+
 const TRACK_RECORD_DAY = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
   weekday: "short",
@@ -359,7 +367,7 @@ export const formatTrackRecordDay = (date: string) => {
 export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSystem): ChartText {
   const { days, headline, truth } = record;
   const observedLabel = OBSERVED_LABELS[truth];
-  const columns = ["Day", "Low", "Expected", "High", observedLabel, "In range"];
+  const columns = ["Day", "Low", "Expected", "High", observedLabel, "Source", "In range"];
   const count = days.length;
   if (count === 0) return { summary: headline, columns, rows: [] };
 
@@ -375,6 +383,7 @@ export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSyste
       formatSnow(day.p50Cm, unit),
       formatSnow(day.p90Cm, unit),
       formatSnow(day.observedCm, unit),
+      observedSourceLabel(day),
       day.isInRange ? "Yes" : "No",
     ];
     rows[i] = row;
@@ -385,7 +394,7 @@ export function describeTrackRecord(record: TrackRecordResponse, unit: UnitSyste
   }
 
   return {
-    summary: `${headline} ${count} checked ${count === 1 ? "day" : "days"}. Snowiest: ${snowiestRow![0]}, ${observedLabel.toLowerCase()} ${spellInches(snowiestRow![4]!)}, forecast ${spellInches(snowiestRow![1]!)} to ${spellInches(snowiestRow![3]!)}.`,
+    summary: `${headline} ${count} graded ${count === 1 ? "day" : "days"}. Snowiest: ${snowiestRow![0]}, ${observedLabel.toLowerCase()} ${spellInches(snowiestRow![4]!)}, forecast ${spellInches(snowiestRow![1]!)} to ${spellInches(snowiestRow![3]!)}.`,
     columns,
     rows,
   };

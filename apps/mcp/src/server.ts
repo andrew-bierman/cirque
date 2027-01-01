@@ -275,7 +275,7 @@ export function createCirqueServer(api = DEFAULT_API, fetchFn: typeof fetch = fe
     {
       title: "Get Forecast Track Record",
       description:
-        "Read how recent Cirque 24-hour forecasts for a resort compared with the snow that then fell, one per day for up to 14 days. Always report truthNote with the numbers. When truth is model_analysis, observedCm is an estimate, not a measurement. A null score means there is nothing to score yet, not a poor result.",
+        "Read how recent Cirque 24-hour forecasts for a resort compared with the snow that then fell, one per day for up to 14 days. Always report truthNote with the numbers. Only `days` are graded, against new snow measured at a station (not resort-reported). `ungradedDays` have no trustworthy observation: never call them hits or misses, or say no snow fell; modelEstimateCm is an estimate, not a measurement. A null score means there is nothing to score yet, not a poor result.",
       inputSchema: RESORT_INPUT,
       annotations: READ_ONLY_ANNOTATIONS,
     },

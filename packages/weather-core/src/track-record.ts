@@ -3,7 +3,9 @@ import type {
   TrackRecordDay,
   TrackRecordResponse,
   TrackRecordTruth,
+  TrackRecordUngradedDay,
 } from "@cirque/contracts";
+import { estimateNewSnowCm } from "./calibration";
 import { hasSnotelStation } from "./snotel";
 
 /** Forecasts archived before this include invented ones and station times that were hours off. */
@@ -15,12 +17,13 @@ const SNOW_DAY_CM = 2.5;
 const ISSUE_HOUR = 6;
 const MAX_HOURS_FROM_ISSUE_HOUR = 3;
 const MAX_CLOCK_FORMATTERS = 64;
+const SWE_MATCH_TOLERANCE_MS = 3 * 3600_000;
 
 const TRUTH_NOTES: Record<TrackRecordTruth, string> = {
   station:
-    "Measured as the change in snow depth at a nearby SNOTEL station. Settling and wind can lower it.",
+    "New snow measured at a nearby SNOTEL station, from its depth and water content. Resort snow reports are not used. Days when the station registered no new snow are not scored, because stations often read zero while snow falls.",
   model_analysis:
-    "No snow station reports here, so this uses Open-Meteo's own estimate of past snowfall. It is not a measurement.",
+    "No snow station or resort report is available here, so no day is scored. Any estimate shown is Open-Meteo's own, not a measurement.",
 };
 
 /** A stored 24-hour forecast. `observedCm` is null until its window has been checked. */
@@ -30,8 +33,30 @@ export interface TrackRecordRow {
   p50Cm: number;
   p90Cm: number;
   observedCm: number | null;
-  /** Null when the row was scored against model analysis rather than a station. */
+  /** The station's total water at the window end. Null when scored against model analysis. */
   observedSweMm?: number | null;
+  /** The window the forecast covers, used to find the water gained across it. */
+  targetWindowStart?: string;
+  targetWindowEnd?: string;
+  /** The wettest weather model's total, which caps snow inferred from water. */
+  maxModelCm?: number | null;
+}
+
+/** Water gained over a row's window, from the reading an earlier row stored near its start. */
+function waterGainMm(
+  row: TrackRecordRow,
+  readings: ReadonlyArray<{ endMs: number; sweMm: number }>,
+): number | null {
+  const startMs = Date.parse(row.targetWindowStart ?? "");
+  if (row.observedSweMm == null || !Number.isFinite(startMs)) return null;
+  let best: { offsetMs: number; sweMm: number } | null = null;
+  for (const reading of readings) {
+    const offsetMs = Math.abs(reading.endMs - startMs);
+    if (offsetMs <= SWE_MATCH_TOLERANCE_MS && (!best || offsetMs < best.offsetMs)) {
+      best = { offsetMs, sweMm: reading.sweMm };
+    }
+  }
+  return best ? row.observedSweMm - best.sweMm : null;
 }
 
 const localClockFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -116,43 +141,79 @@ function pickDailyForecasts(
   return byDate;
 }
 
-function writeHeadline(checkedDays: number, snowDays: number, inRange: number): string {
-  if (checkedDays < MIN_CHECKED_DAYS) return "Not enough checked forecasts yet.";
+function writeHeadline(
+  truth: TrackRecordTruth,
+  checkedDays: number,
+  ungradedDays: number,
+  snowDays: number,
+  inRange: number,
+): string {
+  if (truth === "model_analysis") return "Not scored: there is no snowfall measurement here.";
+  if (checkedDays < MIN_CHECKED_DAYS) {
+    return ungradedDays > 0
+      ? "Not enough days with measured snow to score yet."
+      : "Not enough checked forecasts yet.";
+  }
   if (snowDays === 0) return `No snow days in the last ${checkedDays} checked days.`;
   return `${inRange} of ${snowDays} snow ${snowDays === 1 ? "day" : "days"} landed in the forecast range.`;
 }
 
-/** Puts recent forecasts for a resort beside the snow that fell, one per local day. */
+/** Puts recent forecasts for a resort beside the snow measured, one per local day. */
 export function buildTrackRecord(
   resort: Resort,
   rows: readonly TrackRecordRow[],
 ): TrackRecordResponse {
   const byDate = pickDailyForecasts(rows, resort.timezone);
   const truth: TrackRecordTruth = hasSnotelStation(resort) ? "station" : "model_analysis";
-  const allDays: TrackRecordDay[] = [];
-  for (const [date, { row }] of byDate) {
-    if (row.observedCm === null) continue;
-    // Days scored before a resort had a station are not station measurements
-    if (truth === "station" && row.observedSweMm === null) continue;
-    const observedCm = row.observedCm;
-    allDays.push({
-      date,
-      issuedAt: row.issuedAt,
-      p10Cm: row.p10Cm,
-      p50Cm: row.p50Cm,
-      p90Cm: row.p90Cm,
+  const readings: Array<{ endMs: number; sweMm: number }> = [];
+  for (const row of rows) {
+    const endMs = Date.parse(row.targetWindowEnd ?? "");
+    if (row.observedSweMm != null && Number.isFinite(endMs)) {
+      readings.push({ endMs, sweMm: row.observedSweMm });
+    }
+  }
+
+  const checked = [...byDate]
+    .filter(
+      ([, { row }]) =>
+        row.observedCm !== null &&
+        // Days scored before a resort had a station are not station measurements
+        !(truth === "station" && row.observedSweMm === null),
+    )
+    .sort((a, b) => (b[0] > a[0] ? 1 : -1))
+    .slice(0, TRACK_RECORD_MAX_DAYS);
+
+  const days: TrackRecordDay[] = [];
+  const ungradedDays: TrackRecordUngradedDay[] = [];
+  for (const [date, { row }] of checked) {
+    const { issuedAt, p10Cm, p50Cm, p90Cm } = row;
+    const forecast = { date, issuedAt, p10Cm, p50Cm, p90Cm };
+    const readingCm = row.observedCm!;
+    if (truth === "model_analysis") {
+      ungradedDays.push({
+        ...forecast,
+        reason: "model_estimate_only",
+        modelEstimateCm: readingCm,
+      });
+      continue;
+    }
+    const observedCm = estimateNewSnowCm(
+      readingCm,
+      waterGainMm(row, readings),
+      row.maxModelCm ?? Number.NaN,
+    );
+    if (!(observedCm > 0)) {
+      ungradedDays.push({ ...forecast, reason: "station_no_new_snow", modelEstimateCm: null });
+      continue;
+    }
+    days.push({
+      ...forecast,
       observedCm,
-      isInRange: observedCm >= row.p10Cm && observedCm <= row.p90Cm,
-      isSnowDay: Math.max(row.p50Cm, observedCm) >= SNOW_DAY_CM,
+      observedSource: observedCm > readingCm ? "station_water" : "station_depth",
+      isInRange: observedCm >= p10Cm && observedCm <= p90Cm,
+      isSnowDay: Math.max(p50Cm, observedCm) >= SNOW_DAY_CM,
     });
   }
-  if (allDays.length > 1) {
-    allDays.sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
-  }
-  const days =
-    allDays.length > TRACK_RECORD_MAX_DAYS
-      ? allDays.slice(0, TRACK_RECORD_MAX_DAYS)
-      : allDays;
 
   let snowDayCount = 0;
   let inRange = 0;
@@ -169,11 +230,12 @@ export function buildTrackRecord(
     timezone: resort.timezone,
     truth,
     truthNote: TRUTH_NOTES[truth],
-    headline: writeHeadline(days.length, snowDayCount, inRange),
+    headline: writeHeadline(truth, days.length, ungradedDays.length, snowDayCount, inRange),
     score:
       days.length >= MIN_CHECKED_DAYS && snowDayCount > 0
         ? { snowDays: snowDayCount, inRange }
         : null,
     days,
+    ungradedDays,
   };
 }

@@ -231,11 +231,12 @@ test("track record tool passes on the result and what it was compared with", asy
   expect(isError).toBe(false);
   expect(content.data).toMatchObject({
     truth: "model_analysis",
-    truthNote: expect.stringContaining("It is not a measurement."),
-    headline: "5 of 6 snow days landed in the forecast range.",
-    score: { snowDays: 6, inRange: 5 },
+    truthNote: expect.stringContaining("not a measurement"),
+    headline: "Not scored: there is no snowfall measurement here.",
+    score: null,
+    days: [],
   });
-  expect(content.data?.days).toHaveLength(6);
+  expect(content.data?.ungradedDays).toHaveLength(6);
 });
 
 test("track record tool reports an unreadable record, not an empty one", async () => {

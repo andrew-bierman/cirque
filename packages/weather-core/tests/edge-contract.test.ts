@@ -604,7 +604,7 @@ describe("weather-core boundary contracts", () => {
       rowFor(2, 15),
       rowFor(3, 16),
       rowFor(4, 2.499, { p10Cm: 2, p50Cm: 2.4, p90Cm: 3 }),
-      rowFor(5, 0, { p10Cm: 2, p50Cm: 2.5, p90Cm: 3 }),
+      rowFor(5, 0.1, { p10Cm: 2, p50Cm: 2.5, p90Cm: 3 }),
       rowFor(6, 12, { issuedAt: new Date(firstRun + 6 * 24 * HOUR_MS + 5 * HOUR_MS).toISOString() }),
     ]);
     expect(edgeDays.days.map((day) => day.date)).toEqual([

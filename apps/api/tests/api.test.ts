@@ -54,6 +54,7 @@ import {
   selectEdgeModelKey,
 } from "../src/services/edge-ml";
 import { computePinballCrpsCm, scoreClosedLedgerEntries } from "../src/services/ledger-scorer";
+import { clearLedgerMemoryCaches } from "../src/storage/ledger";
 import {
   FORECAST_FAILURE_TTL_MS,
   FORECAST_TTL_MS,
@@ -2256,6 +2257,8 @@ describe("@cirque/api routes", () => {
     // Twice the stored pinball loss, the same scale as the raw models' CRPS
     expect(cirqueModel?.crpsCm).toBe(1.44);
     expect(cirqueModel?.coverage80pct).toBe(1);
+    expect(cirqueModel?.coverageSampleCount).toBe(1);
+
     expect(cirqueModel?.brier12in).toBeGreaterThanOrEqual(0);
     expect(cirqueModel?.brier12in).toBeLessThanOrEqual(1);
 
@@ -2267,6 +2270,13 @@ describe("@cirque/api routes", () => {
     const hrrrModel = liveSummary.models.find((m) => m.modelId === "noaa_hrrr");
     expect(hrrrModel?.maeCm).toBe(7.0);
     expect(hrrrModel?.brier12in).toBe(1);
+
+    // A station that read zero cannot say whether the forecast landed
+    sqlite.run("UPDATE verification_scores SET observed_snow_cm = 0");
+    clearLedgerMemoryCaches();
+    const flatRes = await app.request("/v1/accuracy/live-summary", {}, { DB: mockDb });
+    const zero = LiveVerificationSummarySchema.parse(await flatRes.json()).models[0];
+    expect(zero).toMatchObject({ coverage80pct: null, coverageSampleCount: 0 });
   });
 
   it("caps band.snow7d and model snow7dCm to first 168h instead of 15-day window", async () => {

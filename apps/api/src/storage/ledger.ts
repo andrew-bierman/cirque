@@ -672,6 +672,7 @@ interface BreakdownAccumulator {
   absErrSum: number;
   crpsSum: number;
   coverageSum: number;
+  coverageCount: number;
   brierSum: number;
 }
 
@@ -681,7 +682,7 @@ function accumulateBreakdown(
   label: string,
   absErr: number,
   crps: number,
-  covered: number,
+  covered: number | null,
   brier: number,
 ): void {
   let entry = map.get(key);
@@ -692,6 +693,7 @@ function accumulateBreakdown(
       absErrSum: 0,
       crpsSum: 0,
       coverageSum: 0,
+      coverageCount: 0,
       brierSum: 0,
     };
     map.set(key, entry);
@@ -699,7 +701,10 @@ function accumulateBreakdown(
   entry.count += 1;
   entry.absErrSum += absErr;
   entry.crpsSum += crps;
-  entry.coverageSum += covered;
+  if (covered !== null) {
+    entry.coverageSum += covered;
+    entry.coverageCount += 1;
+  }
   entry.brierSum += brier;
 }
 
@@ -711,7 +716,8 @@ function finalizeBreakdowns(map: Map<string, BreakdownAccumulator>): LiveVerific
       sampleCount: agg.count,
       maeCm: roundTo(agg.absErrSum / agg.count, 2),
       crpsCm: roundTo(agg.crpsSum / agg.count, 3),
-      coverage80pct: roundTo(agg.coverageSum / agg.count, 3),
+      coverage80pct:
+        agg.coverageCount > 0 ? roundTo(agg.coverageSum / agg.coverageCount, 3) : null,
       brier12in: roundTo(agg.brierSum / agg.count, 4),
     }))
     .sort((a, b) => b.sampleCount - a.sampleCount || a.key.localeCompare(b.key));
@@ -751,6 +757,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         .select({
           resortSlug: verificationScores.resortSlug,
           observedSnowCm: verificationScores.observedSnowCm,
+          observedSweMm: verificationScores.observedSweMm,
           cirqueErrorCm: verificationScores.cirqueErrorCm,
           crpsCm: verificationScores.crpsCm,
           withinP10P90: verificationScores.withinP10P90,
@@ -778,6 +785,7 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
       let cirqueAbsErrSum = 0;
       let cirqueCrpsSum = 0;
       let cirqueCoverageSum = 0;
+      let cirqueCoverageCount = 0;
       let cirqueBrierSum = 0;
 
       const rawAgg = new Map<string, { count: number; absErrSum: number; brierSum: number }>();
@@ -790,12 +798,16 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         const cirqueErr = Number(row.cirqueErrorCm);
         const absErr = Math.abs(cirqueErr);
         const crps = crpsFromMeanPinballCm(Number(row.crpsCm));
-        const covered = row.withinP10P90 ? 1 : 0;
+        // Only a station that registered new snow can say whether a forecast landed
+        const covered = row.observedSweMm !== null && obs > 0 ? (row.withinP10P90 ? 1 : 0) : null;
         const y12 = obs >= THRESHOLD_12IN_CM ? 1 : 0;
 
         cirqueAbsErrSum += absErr;
         cirqueCrpsSum += crps;
-        cirqueCoverageSum += covered;
+        if (covered !== null) {
+          cirqueCoverageSum += covered;
+          cirqueCoverageCount += 1;
+        }
 
         const p12 =
           row.cirqueP10Cm !== null && row.cirqueP50Cm !== null && row.cirqueP90Cm !== null
@@ -846,7 +858,9 @@ export async function getLiveVerificationSummary(env: Env): Promise<LiveVerifica
         sampleCount: n,
         maeCm: roundTo(cirqueAbsErrSum / n, 2),
         crpsCm: roundTo(cirqueCrpsSum / n, 3),
-        coverage80pct: roundTo(cirqueCoverageSum / n, 3),
+        coverage80pct:
+          cirqueCoverageCount > 0 ? roundTo(cirqueCoverageSum / cirqueCoverageCount, 3) : null,
+        coverageSampleCount: cirqueCoverageCount,
         brier12in: roundTo(cirqueBrierSum / n, 4),
       };
 
