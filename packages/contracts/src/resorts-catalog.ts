@@ -884,7 +884,16 @@ export const RESORTS_CATALOG: Resort[] = [
         slopeDeg: 29,
       },
     },
-    stations: [],
+    stations: [
+      {
+        network: "SNOTEL",
+        stationId: "999:WA:SNTL",
+        name: "Marten Ridge",
+        elevationM: 1073,
+        latitude: 48.7629,
+        longitude: -121.6982,
+      },
+    ],
   },
   {
     slug: "banff-sunshine",
